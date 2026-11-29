@@ -1021,6 +1021,27 @@ diff-against-preset view, and validation errors inline. **The editor and
 Rollback is explicitly **not** used: the terrain state is far too large to snapshot per tick,
 and turn-based play does not need it.
 
+Implemented in `tt-net` (#46). Neither half reads a clock or owns a socket: callers pass
+`now_ms`, and the authority loop decides when a late tick closes.
+- **`Transport`:** a reliable plus an unreliable channel, with datagrams capped at
+  `MAX_DATAGRAM` = 1200 bytes. `memory_network` provides it for host-and-play, and `Lossy`
+  drops datagrams in tests.
+- **`LockstepClient`:** after stepping to tick `t`, it has assigned inputs to every tick
+  below `t + delay`. It steps a `LockstepSim` (`WorldSim` for a `World`) only on host frames.
+  It reports `World::checksum` every `checksum_interval` ticks and pings for RTT.
+- **`LockstepHost`:** a pure state machine that stamps inputs into frames.
+  - On-time inputs pass through.
+  - Late ones (after a deadline close) are merged: the newest buttons are kept, and every
+    command is kept, one per tick, in order.
+  - A missing player's buttons are **held**, not released, so a late packet can't fire a
+    charging weapon.
+  - It keeps the whole input log (`log()`) for replays and late joiners.
+- **Delay (`DelayTuner`):** `ceil((srtt + 2·rttvar) / tick) + 1`, clamped to 2–8. It rises
+  at once and falls one tick after 16 agreeing samples.
+- **Checksums (`ChecksumBook`):** the first disagreement per tick becomes a `Desync`.
+
+The tokio loop, deadlines and the app wiring are `tt-server` (#47).
+
 ### 12.2 Topology
 
 - **Host authority (relay model).** The host (`tt-server`) collects inputs, orders them,
@@ -1037,7 +1058,10 @@ and turn-based play does not need it.
 - QUIC via `quinn` (reliable-ordered stream for control, unreliable datagrams for redundant
   input frames). TLS with a self-signed cert pinned via the lobby code.
 - Each input datagram redundantly carries the last 4 ticks of that player's input, so a lost
-  packet costs nothing.
+  packet costs nothing. `tt-net` goes further: every datagram carries all inputs the host
+  hasn't consumed yet, oldest first, trimmed from the newest end to fit. Frames go the
+  same way, from the first one the client lacks. Nothing is dropped until the other side
+  has it, and receiving input *n* implies having every input before it.
 - NAT traversal: UDP hole punching through a small STUN-ish rendezvous service; fall back to
   a TURN-style relay operated alongside the lobby service. The lobby service and the content
   API are the same `axum` app (§13).

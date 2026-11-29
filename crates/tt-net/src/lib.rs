@@ -1,9 +1,35 @@
-//! Transport, lockstep driver, session state machine.
+//! Transport, lockstep driver, session state machine (CLAUDE.md §12).
 //!
-//! See CLAUDE.md §2 for this crate's place in the dependency graph.
+//! Deterministic lockstep with input delay (§12.1):
+//!
+//! - [`transport`]: the [`Transport`] trait (reliable + unreliable channels), implemented by
+//!   [`memory`] for host-and-play and by the QUIC transport (#48).
+//! - [`wire`]: the messages clients and the host exchange, with resend-until-consumed
+//!   redundancy.
+//! - [`client`]: [`LockstepClient`], which sends local input `delay` ticks ahead, steps a
+//!   [`LockstepSim`] only on authoritative frames, reports checksums and measures RTT.
+//! - [`host`]: [`LockstepHost`], which stamps every player's inputs into frames. It is a pure
+//!   state machine; the tokio authority loop around it is `tt-server` (#47).
+//! - [`delay`]: input-delay auto-tuning from RTT (2–8 ticks).
+//! - [`checksum`]: per-tick checksum comparison and desync detection (§3.4).
+//!
+//! Neither side reads a clock: callers pass `now_ms`, and the host's caller decides when a
+//! late player's tick is closed anyway. That keeps both halves unit-testable without a
+//! network or a runtime.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-// Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
-use tt_proto as _;
-use tt_sim as _;
+pub mod checksum;
+pub mod client;
+pub mod delay;
+pub mod host;
+pub mod memory;
+pub mod transport;
+pub mod wire;
+
+pub use checksum::{ChecksumBook, Desync};
+pub use client::{ClientConfig, LockstepClient, LockstepSim, NetError, WorldSim};
+pub use delay::DelayTuner;
+pub use host::LockstepHost;
+pub use memory::{memory_network, Lossy, MemoryEndpoint};
+pub use transport::{Channel, Packet, PeerId, Transport, TransportError, MAX_DATAGRAM};

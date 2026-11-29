@@ -1,0 +1,562 @@
+//! The client lockstep driver (§12.1): send local input `delay` ticks ahead, step the sim
+//! only on the host's authoritative frames, and report checksums.
+//!
+//! [`LockstepClient`] owns a [`Transport`] link to the host but no clock: the caller passes
+//! `now_ms` to [`LockstepClient::poll`] and decides how many ticks to step per frame (wall-clock
+//! pacing stays in `tt-app`). Per frame:
+//!
+//! ```text
+//! client.set_held(buttons); client.queue_command(..);  // local input, as it happens
+//! client.poll(now_ms)?;                                  // receive frames, pings, resends
+//! while paced && client.step(&mut sim)?.is_some() {}     // step every available frame
+//! ```
+//!
+//! # Input timing
+//! After stepping to tick `t`, the client has assigned inputs to every tick below
+//! `t + delay`. Each new tick takes the currently held buttons and at most one queued
+//! command. When the delay rises, the extra ticks repeat the held buttons; when it falls,
+//! assignment pauses until the gap has shrunk. Either way no command is dropped or doubled,
+//! and every tick is assigned exactly once.
+//!
+//! # Prediction
+//! None here: the sim only ever sees host frames. The render-side input echo (§12.4) lives in
+//! `tt-ui::input::LocalEcho`.
+
+use crate::delay::DelayTuner;
+use crate::transport::{Channel, PeerId, Transport, TransportError};
+use crate::wire::{decode, encode, encode_inputs, ClientMsg, DecodeError, HostMsg};
+use std::collections::{BTreeMap, VecDeque};
+use tt_proto::{Buttons, Command, PlayerId, PlayerInput, TickInput};
+
+/// A simulation the driver can step. Implemented for [`WorldSim`]; tests use stand-ins.
+pub trait LockstepSim {
+    /// The next tick to be simulated (`World::tick`).
+    fn tick(&self) -> u64;
+    /// Advance exactly one tick with the authoritative input.
+    fn step(&mut self, input: &TickInput);
+    /// State checksum at the current tick (`World::checksum`).
+    fn checksum(&self) -> u128;
+}
+
+/// A `World` plus its match content, as a [`LockstepSim`].
+pub struct WorldSim<'a> {
+    /// The world.
+    pub world: &'a mut tt_sim::World,
+    /// Its match content.
+    pub content: &'a tt_sim::Content,
+}
+
+impl LockstepSim for WorldSim<'_> {
+    fn tick(&self) -> u64 {
+        self.world.tick
+    }
+    fn step(&mut self, input: &TickInput) {
+        self.world.step(input, self.content);
+    }
+    fn checksum(&self) -> u128 {
+        self.world.checksum()
+    }
+}
+
+/// Client settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientConfig {
+    /// This client's player slot.
+    pub player: PlayerId,
+    /// Players in the match (length of every frame).
+    pub players: usize,
+    /// The host's transport id.
+    pub host: PeerId,
+    /// Input delay before any RTT is known, ticks.
+    pub initial_delay: u32,
+    /// Report a checksum whenever the sim reaches a multiple of this tick (must match every
+    /// peer: the session handshake should exchange it, see `tt_sim::CHECKSUM_INTERVAL`).
+    pub checksum_interval: u64,
+    /// Ping the host this often, ms.
+    pub ping_interval_ms: u64,
+    /// Resend unconsumed inputs this often while not stepping, ms.
+    pub resend_interval_ms: u64,
+}
+
+impl ClientConfig {
+    /// Defaults for `player` of `players`, host at `PeerId(0)`.
+    pub fn new(player: PlayerId, players: usize) -> Self {
+        ClientConfig {
+            player,
+            players,
+            host: PeerId(0),
+            initial_delay: crate::delay::DEFAULT_DELAY,
+            checksum_interval: tt_sim::CHECKSUM_INTERVAL,
+            ping_interval_ms: 250,
+            resend_interval_ms: 16,
+        }
+    }
+}
+
+/// What went wrong in the driver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetError {
+    /// The transport refused a send.
+    Transport(TransportError),
+    /// The host sent something undecodable.
+    Decode(DecodeError),
+    /// The host sent a frame with the wrong number of players.
+    BadFrame {
+        /// The frame's tick.
+        tick: u64,
+        /// Players in it.
+        players: usize,
+    },
+    /// The sim is not at the tick the driver expects (someone else stepped it).
+    OutOfSync {
+        /// Tick the driver expected.
+        expected: u64,
+        /// Tick the sim is at.
+        actual: u64,
+    },
+}
+
+impl core::fmt::Display for NetError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            NetError::Transport(e) => write!(f, "transport: {e}"),
+            NetError::Decode(e) => write!(f, "decode: {e}"),
+            NetError::BadFrame { tick, players } => {
+                write!(f, "frame for tick {tick} has {players} players")
+            }
+            NetError::OutOfSync { expected, actual } => {
+                write!(f, "sim at tick {actual}, driver expected {expected}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for NetError {}
+
+impl From<TransportError> for NetError {
+    fn from(e: TransportError) -> Self {
+        NetError::Transport(e)
+    }
+}
+
+/// Client lockstep driver. See the [module docs](self).
+pub struct LockstepClient<T> {
+    transport: T,
+    cfg: ClientConfig,
+    tuner: DelayTuner,
+    /// Next tick to step.
+    next_step: u64,
+    /// Next tick (sequence) to assign an input to.
+    next_seq: u64,
+    /// Assigned inputs the host hasn't consumed: contiguous, oldest first, starting at
+    /// `next_seq - unacked.len()`.
+    unacked: VecDeque<PlayerInput>,
+    /// Received frames not yet stepped.
+    frames: BTreeMap<u64, TickInput>,
+    /// Frames `0..have` have been received.
+    have: u64,
+    held: Buttons,
+    commands: VecDeque<Command>,
+    /// In-flight pings: (nonce, sent at ms).
+    pings: VecDeque<(u32, u64)>,
+    next_nonce: u32,
+    last_ping_ms: Option<u64>,
+    last_input_send_ms: Option<u64>,
+    now_ms: u64,
+    rtt_ms: Option<u64>,
+    desync: Option<u64>,
+    started: bool,
+}
+
+impl<T: Transport> LockstepClient<T> {
+    /// A driver for a match starting at tick 0.
+    pub fn new(transport: T, cfg: ClientConfig) -> Self {
+        LockstepClient {
+            transport,
+            tuner: DelayTuner::new(cfg.initial_delay),
+            cfg,
+            next_step: 0,
+            next_seq: 0,
+            unacked: VecDeque::new(),
+            frames: BTreeMap::new(),
+            have: 0,
+            held: Buttons::empty(),
+            commands: VecDeque::new(),
+            pings: VecDeque::new(),
+            next_nonce: 0,
+            last_ping_ms: None,
+            last_input_send_ms: None,
+            now_ms: 0,
+            rtt_ms: None,
+            desync: None,
+            started: false,
+        }
+    }
+
+    /// Buttons held right now. Applies to the next tick this client assigns.
+    pub fn set_held(&mut self, buttons: Buttons) {
+        self.held = buttons;
+    }
+
+    /// Queue a command; commands go out one per assigned tick, in order.
+    pub fn queue_command(&mut self, command: Command) {
+        self.commands.push_back(command);
+    }
+
+    /// Commands queued but not yet assigned to a tick.
+    pub fn queued_commands(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// Current input delay, ticks.
+    pub fn delay(&self) -> u32 {
+        self.tuner.delay()
+    }
+
+    /// Latest round-trip time to the host, ms.
+    pub fn rtt_ms(&self) -> Option<u64> {
+        self.rtt_ms
+    }
+
+    /// Received frames waiting to be stepped (how far behind the host this client is).
+    pub fn buffered(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// The tick the host reported checksums disagreeing at, once it has. The match must
+    /// stop stepping (§3.4); dumping state is #49.
+    pub fn desync(&self) -> Option<u64> {
+        self.desync
+    }
+
+    /// This client's player.
+    pub fn player(&self) -> PlayerId {
+        self.cfg.player
+    }
+
+    /// The transport (e.g. to read loss statistics in tests).
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
+    /// Receive and process everything waiting; send pings and resends that are due.
+    pub fn poll(&mut self, now_ms: u64) -> Result<(), NetError> {
+        self.now_ms = now_ms;
+        if !self.started {
+            self.started = true;
+            self.assign_inputs();
+            self.send_inputs()?;
+        }
+        while let Some(pkt) = self.transport.recv() {
+            if pkt.from != self.cfg.host {
+                continue;
+            }
+            match decode::<HostMsg>(&pkt.bytes).map_err(NetError::Decode)? {
+                HostMsg::Frames {
+                    first,
+                    frames,
+                    consumed,
+                } => {
+                    for (k, players) in frames.into_iter().enumerate() {
+                        let tick = first + k as u64;
+                        if players.len() != self.cfg.players {
+                            return Err(NetError::BadFrame {
+                                tick,
+                                players: players.len(),
+                            });
+                        }
+                        if tick >= self.next_step {
+                            self.frames
+                                .entry(tick)
+                                .or_insert(TickInput { tick, players });
+                        }
+                    }
+                    self.have = self.have.max(self.next_step);
+                    while self.frames.contains_key(&self.have) {
+                        self.have += 1;
+                    }
+                    let oldest = self.next_seq - self.unacked.len() as u64;
+                    let done = consumed
+                        .saturating_sub(oldest)
+                        .min(self.unacked.len() as u64);
+                    self.unacked.drain(..done as usize);
+                }
+                HostMsg::Pong { nonce } => {
+                    if let Some(i) = self.pings.iter().position(|&(n, _)| n == nonce) {
+                        let (_, sent) = self.pings[i];
+                        self.pings.drain(..=i);
+                        let rtt = now_ms.saturating_sub(sent);
+                        self.rtt_ms = Some(rtt);
+                        self.tuner.sample(rtt * 1000);
+                    }
+                }
+                HostMsg::Desync { tick } => {
+                    self.desync = Some(self.desync.map_or(tick, |d| d.min(tick)));
+                }
+            }
+        }
+        if self
+            .last_ping_ms
+            .is_none_or(|t| now_ms >= t + self.cfg.ping_interval_ms)
+        {
+            self.last_ping_ms = Some(now_ms);
+            let nonce = self.next_nonce;
+            self.next_nonce = self.next_nonce.wrapping_add(1);
+            self.pings.push_back((nonce, now_ms));
+            while self.pings.len() > 16 {
+                self.pings.pop_front(); // lost pings
+            }
+            self.send(Channel::Unreliable, &ClientMsg::Ping { nonce })?;
+        }
+        if self
+            .last_input_send_ms
+            .is_none_or(|t| now_ms >= t + self.cfg.resend_interval_ms)
+        {
+            // Keep the host informed while stalled (lost inputs, `have_frames` for resends).
+            self.send_inputs()?;
+        }
+        Ok(())
+    }
+
+    /// Step one tick if its frame has arrived. Returns the tick stepped, or `None` if the
+    /// frame isn't here yet (the sim waits: that is lockstep).
+    pub fn step<S: LockstepSim>(&mut self, sim: &mut S) -> Result<Option<u64>, NetError> {
+        if sim.tick() != self.next_step {
+            return Err(NetError::OutOfSync {
+                expected: self.next_step,
+                actual: sim.tick(),
+            });
+        }
+        let Some(frame) = self.frames.remove(&self.next_step) else {
+            return Ok(None);
+        };
+        sim.step(&frame);
+        let stepped = self.next_step;
+        self.next_step += 1;
+        if self.cfg.checksum_interval > 0 && sim.tick().is_multiple_of(self.cfg.checksum_interval) {
+            let msg = ClientMsg::Checksum {
+                tick: sim.tick(),
+                value: sim.checksum(),
+            };
+            self.send(Channel::Reliable, &msg)?;
+        }
+        self.assign_inputs();
+        self.send_inputs()?;
+        Ok(Some(stepped))
+    }
+
+    /// Assign inputs to every tick below `next_step + delay` (see the module docs).
+    fn assign_inputs(&mut self) {
+        let target = self.next_step + self.tuner.delay() as u64;
+        let mut first = true;
+        while self.next_seq < target {
+            let command = if first {
+                self.commands.pop_front()
+            } else {
+                None
+            };
+            first = false;
+            self.unacked.push_back(PlayerInput {
+                buttons: self.held,
+                command,
+            });
+            self.next_seq += 1;
+        }
+    }
+
+    fn send_inputs(&mut self) -> Result<(), NetError> {
+        self.last_input_send_ms = Some(self.now_ms);
+        let first = self.next_seq - self.unacked.len() as u64;
+        let inputs = self.unacked.make_contiguous();
+        let (bytes, _) = encode_inputs(first, inputs, self.have);
+        self.transport
+            .send(self.cfg.host, Channel::Unreliable, &bytes)?;
+        Ok(())
+    }
+
+    fn send(&mut self, channel: Channel, msg: &ClientMsg) -> Result<(), NetError> {
+        self.transport.send(self.cfg.host, channel, &encode(msg))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::memory_network;
+    use crate::wire::encode_frames;
+
+    /// A sim that just folds inputs into a hash.
+    #[derive(Default)]
+    struct Fold {
+        tick: u64,
+        h: u128,
+        seen: Vec<TickInput>,
+    }
+
+    impl LockstepSim for Fold {
+        fn tick(&self) -> u64 {
+            self.tick
+        }
+        fn step(&mut self, input: &TickInput) {
+            self.h = self.h.wrapping_mul(31).wrapping_add(input.tick as u128 + 1);
+            self.seen.push(input.clone());
+            self.tick += 1;
+        }
+        fn checksum(&self) -> u128 {
+            self.h
+        }
+    }
+
+    fn client_and_host() -> (
+        LockstepClient<crate::memory::MemoryEndpoint>,
+        crate::memory::MemoryEndpoint,
+    ) {
+        let mut net = memory_network(2);
+        let c = net.pop().unwrap();
+        let host = net.pop().unwrap();
+        let mut cfg = ClientConfig::new(PlayerId(0), 1);
+        cfg.checksum_interval = 2;
+        (LockstepClient::new(c, cfg), host)
+    }
+
+    fn host_msgs(host: &mut crate::memory::MemoryEndpoint) -> Vec<(Channel, ClientMsg)> {
+        std::iter::from_fn(|| host.recv())
+            .map(|p| (p.channel, decode::<ClientMsg>(&p.bytes).unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn starts_by_covering_the_delay_and_steps_only_on_frames() {
+        let (mut c, mut host) = client_and_host();
+        let mut sim = Fold::default();
+        c.set_held(Buttons::RIGHT);
+        c.poll(0).unwrap();
+        let msgs = host_msgs(&mut host);
+        let inputs = msgs
+            .iter()
+            .find_map(|(_, m)| match m {
+                ClientMsg::Inputs { first, inputs, .. } => Some((*first, inputs.len())),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(inputs, (0, 3), "ticks 0..delay");
+        assert_eq!(c.step(&mut sim).unwrap(), None, "no frame yet");
+        let frames: Vec<_> = (0..2).map(|t| TickInput::empty(t, 1)).collect();
+        host.send(
+            PeerId(1),
+            Channel::Unreliable,
+            &encode_frames(0, &frames, 2).0,
+        )
+        .unwrap();
+        c.poll(1).unwrap();
+        assert_eq!(c.step(&mut sim).unwrap(), Some(0));
+        assert_eq!(c.step(&mut sim).unwrap(), Some(1));
+        assert_eq!(c.step(&mut sim).unwrap(), None);
+        assert_eq!(sim.tick, 2);
+        // Stepping to tick 2 reported a checksum, and inputs now cover ticks 2..5 (0 and 1
+        // were consumed).
+        let msgs = host_msgs(&mut host);
+        assert!(msgs.iter().any(|(ch, m)| *ch == Channel::Reliable
+            && *m
+                == ClientMsg::Checksum {
+                    tick: 2,
+                    value: sim.h
+                }));
+        let last = msgs
+            .iter()
+            .rev()
+            .find_map(|(_, m)| match m {
+                ClientMsg::Inputs {
+                    first,
+                    inputs,
+                    have_frames,
+                } => Some((*first, inputs.len(), *have_frames)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(last, (2, 3, 2));
+    }
+
+    #[test]
+    fn commands_go_one_per_tick_and_out_of_sync_sims_are_refused() {
+        let (mut c, mut host) = client_and_host();
+        c.queue_command(Command::SkipTurn);
+        c.queue_command(Command::CycleVariant);
+        c.poll(0).unwrap();
+        let Some((_, ClientMsg::Inputs { inputs, .. })) = host_msgs(&mut host)
+            .into_iter()
+            .find(|(_, m)| matches!(m, ClientMsg::Inputs { .. }))
+        else {
+            panic!()
+        };
+        // The start assigns three ticks in one go: only the first takes a command.
+        assert_eq!(inputs[0].command, Some(Command::SkipTurn));
+        assert_eq!(inputs[1].command, None);
+        assert_eq!(c.queued_commands(), 1);
+        let mut sim = Fold {
+            tick: 5,
+            ..Fold::default()
+        };
+        assert_eq!(
+            c.step(&mut sim),
+            Err(NetError::OutOfSync {
+                expected: 0,
+                actual: 5
+            })
+        );
+    }
+
+    #[test]
+    fn pongs_measure_rtt_and_desync_is_reported() {
+        let (mut c, mut host) = client_and_host();
+        c.poll(100).unwrap();
+        let nonce = host_msgs(&mut host)
+            .into_iter()
+            .find_map(|(_, m)| match m {
+                ClientMsg::Ping { nonce } => Some(nonce),
+                _ => None,
+            })
+            .unwrap();
+        host.send(
+            PeerId(1),
+            Channel::Unreliable,
+            &encode(&HostMsg::Pong { nonce }),
+        )
+        .unwrap();
+        host.send(
+            PeerId(1),
+            Channel::Reliable,
+            &encode(&HostMsg::Desync { tick: 90 }),
+        )
+        .unwrap();
+        c.poll(220).unwrap();
+        assert_eq!(c.rtt_ms(), Some(120));
+        assert!(
+            c.delay() > 3,
+            "120 ms RTT needs more than the default delay"
+        );
+        assert_eq!(c.desync(), Some(90));
+    }
+
+    #[test]
+    fn malformed_frames_are_errors() {
+        let (mut c, mut host) = client_and_host();
+        let frames = vec![TickInput::empty(0, 3)];
+        host.send(
+            PeerId(1),
+            Channel::Unreliable,
+            &encode_frames(0, &frames, 0).0,
+        )
+        .unwrap();
+        assert_eq!(
+            c.poll(0),
+            Err(NetError::BadFrame {
+                tick: 0,
+                players: 3
+            })
+        );
+        host.send(PeerId(1), Channel::Unreliable, &[0xEE]).unwrap();
+        assert!(matches!(c.poll(1), Err(NetError::Decode(_))));
+    }
+}
