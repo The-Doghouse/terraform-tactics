@@ -263,7 +263,17 @@ fn failing_generator_falls_back_to_classic_hills() {
     assert!(reg.register(Box::new(Void)).is_none());
     assert_eq!(
         reg.iter().map(|g| g.id()).collect::<Vec<_>>(),
-        ["cavern", "classic_hills", "multi_island", "tunnels", "void"]
+        [
+            "canyon",
+            "cavern",
+            "classic_hills",
+            "floating_platforms",
+            "maze",
+            "multi_island",
+            "sky_arena",
+            "tunnels",
+            "void"
+        ]
     );
     let p = MapParams {
         map_type: MapTypeId("void".into()),
