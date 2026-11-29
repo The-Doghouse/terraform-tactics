@@ -849,6 +849,11 @@ not done yet.
   - **Off-thread planning:** `AiPlayer::needs_plan` and `prepare` let hosts plan on a
     worker thread. `tt-app` does, with a 400 ms wall-clock deadline (`with_deadline`).
 - Movement tools are #145.
+- In a match, AI input goes through the lockstep client like a human's, so it reaches the
+  sim `delay` ticks (2–8) after the AI computed it from the world. Open-loop steps (hold for
+  N ticks, `SetAim`) are unaffected. Closed-loop steps, which press until the world shows a
+  result (`Step::Face`, `Step::WalkTo`), overshoot by up to `delay` ticks unless they
+  account for it.
 
 ### 9.5 Reserved extension points
 
@@ -1064,7 +1069,11 @@ Implemented in `tt-net` (#46). Neither half reads a clock or owns a socket: call
   drops datagrams in tests.
 - **`LockstepClient`:** after stepping to tick `t`, it has assigned inputs to every tick
   below `t + delay`. It steps a `LockstepSim` (`WorldSim` for a `World`) only on host frames.
-  It reports `World::checksum` every `checksum_interval` ticks and pings for RTT.
+  It reports `World::checksum` every `checksum_interval` ticks and pings for RTT. A client
+  owns one or more player **slots** (`ClientConfig::for_slots`): a hot-seat machine owns
+  every local team plus its AI players, and every slot's input for a tick travels in one
+  datagram. The host accepts input only for the slots the authority assigned to that peer
+  (protocol version 2).
 - **`LockstepHost`:** a pure state machine that stamps inputs into frames.
   - On-time inputs pass through.
   - Late ones (after a deadline close) are merged: the newest buttons are kept, and every
@@ -1076,7 +1085,7 @@ Implemented in `tt-net` (#46). Neither half reads a clock or owns a socket: call
   at once and falls one tick after 16 agreeing samples.
 - **Checksums (`ChecksumBook`):** the first disagreement per tick becomes a `Desync`.
 
-The tokio loop, deadlines and the app wiring are `tt-server` (#47).
+The tokio loop, deadlines and the app wiring are `tt-server` (#47), described in §12.2.
 
 ### 12.2 Topology
 
@@ -1088,6 +1097,28 @@ The tokio loop, deadlines and the app wiring are `tt-server` (#47).
 - Optional dedicated server: the same `tt-server` binary with `--headless`.
 - Host migration (stretch): because every peer has the full input log, a surviving peer can
   become host by replaying the log. Implement the log sync, defer the election to v1.1.
+
+Implemented in `tt_server::authority` (#47).
+- **`Authority::poll(now_ms)`** is the whole loop body: receive, close ticks, send frames.
+  - A tick closes as soon as every player's input is in.
+  - If some inputs are in but others aren't, it closes `grace_ms` (250) after the first one
+    arrived, and the late player's input is merged later.
+  - If nobody has sent anything, nothing closes, so a paused game never becomes a burst of
+    empty ticks.
+  - Frames go out after every close and every `resend_ms` (16).
+  - On a desync it stops closing ticks and sends `Desync` to every peer.
+- **`tt_server::spawn`** runs `poll` on a single-threaded tokio runtime in a background
+  thread, on wall time, and `HostHandle` stops it.
+- **`tt-app`:** every match is host-and-play.
+  - `Game` owns an `Authority` and one `LockstepClient` owning all local slots, over
+    `memory_network`. The world steps only on authority frames, which are recorded as they
+    are stepped.
+  - The windowed game uses `HostMode::Background` (tokio). Tests and `tt-app --headless`
+    use `HostMode::Inline`, which pumps the same `poll` on the game's own clock so they
+    stay frame-exact.
+  - Local input lands `delay` ticks after it is given: 3 by default, 2 once RTT is measured.
+- **`tt-server --headless`** runs an all-AI match through the authority and real clients
+  (§17). Listening for remote players needs the QUIC transport (#48).
 
 ### 12.3 Transport
 
@@ -1322,6 +1353,12 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
 | Soak | 1000-turn AI-vs-AI headless matches, assert no hang/desync/NaN/saturation | nightly |
 
 A headless `tt-server --sim-only --ai-all` mode exists specifically to run soak tests fast.
+It is `tt-server --headless [--teams N] [--ai-level L] [--clients one|each] [--loss PER_MILLE]
+[--ticks N] [--replay FILE]` (`tt_server::soak`, #47):
+- An all-AI match runs through the real authority and lockstep clients, pumped with a
+  virtual clock, about 140× real time for a Small 4-team match.
+- It exits non-zero if the clients disagree.
+- `--replay` saves the input log, and `cargo xtask verify-replay` re-checks it.
 
 ---
 

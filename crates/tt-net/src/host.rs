@@ -74,30 +74,42 @@ impl LockstepHost {
         &self.log
     }
 
-    /// Handle a message from `player`. Returns an immediate reply for that player, if any.
-    /// Messages from unknown players are ignored.
-    pub fn handle(&mut self, player: PlayerId, msg: ClientMsg) -> Option<HostMsg> {
+    /// Handle a message from a peer that owns the player slots `owned` (a hot-seat client
+    /// owns several). Returns an immediate reply for that peer, if any. Inputs for slots the
+    /// peer doesn't own, or that don't exist, are ignored.
+    pub fn handle(&mut self, owned: &[PlayerId], msg: ClientMsg) -> Option<HostMsg> {
         let next = self.next_tick();
-        let slot = self.slots.get_mut(player.0 as usize)?;
         match msg {
             ClientMsg::Inputs {
                 first,
+                slots,
                 inputs,
                 have_frames,
             } => {
-                for (k, input) in inputs.into_iter().enumerate() {
-                    let seq = first + k as u64;
-                    if seq >= slot.consumed {
-                        // First copy wins: resends of an input are identical anyway.
-                        slot.queue.entry(seq).or_insert(input);
+                for (s, player) in slots.iter().enumerate() {
+                    if !owned.contains(player) {
+                        continue;
                     }
+                    let Some(slot) = self.slots.get_mut(player.0 as usize) else {
+                        continue;
+                    };
+                    for (k, tick) in inputs.iter().enumerate() {
+                        let seq = first + k as u64;
+                        if let (true, Some(input)) = (seq >= slot.consumed, tick.get(s)) {
+                            // First copy wins: resends of an input are identical anyway.
+                            slot.queue.entry(seq).or_insert_with(|| input.clone());
+                        }
+                    }
+                    slot.have = slot.have.max(have_frames.min(next));
                 }
-                slot.have = slot.have.max(have_frames.min(next));
                 None
             }
             ClientMsg::Checksum { tick, value } => {
-                if let Some(d) = self.book.record(player, tick, value) {
-                    self.desyncs.push(d);
+                // One report per peer stands for every slot it owns.
+                for &player in owned {
+                    if let Some(d) = self.book.record(player, tick, value) {
+                        self.desyncs.push(d);
+                    }
                 }
                 None
             }
@@ -152,12 +164,18 @@ impl LockstepHost {
         &self.log[self.log.len() - 1]
     }
 
-    /// The `Frames` datagram for `player`: everything from the first frame it lacks, as much
-    /// as fits, plus its consumed-input mark. `None` for an unknown player.
-    pub fn frames_for(&self, player: PlayerId) -> Option<Vec<u8>> {
-        let slot = self.slots.get(player.0 as usize)?;
-        let from = slot.have.min(self.next_tick());
-        let (bytes, _) = encode_frames(from, &self.log[from as usize..], slot.consumed);
+    /// The `Frames` datagram for a peer owning `owned`: everything from the first frame it
+    /// lacks, as much as fits, plus how far its inputs are consumed. `None` if it owns no
+    /// existing slot.
+    pub fn frames_for(&self, owned: &[PlayerId]) -> Option<Vec<u8>> {
+        let mine: Vec<&Slot> = owned
+            .iter()
+            .filter_map(|p| self.slots.get(p.0 as usize))
+            .collect();
+        let have = mine.iter().map(|s| s.have).min()?;
+        let consumed = mine.iter().map(|s| s.consumed).min()?;
+        let from = have.min(self.next_tick());
+        let (bytes, _) = encode_frames(from, &self.log[from as usize..], consumed);
         Some(bytes)
     }
 
@@ -190,10 +208,11 @@ mod tests {
 
     fn send(h: &mut LockstepHost, p: u8, first: u64, inputs: Vec<PlayerInput>) {
         h.handle(
-            PlayerId(p),
+            &[PlayerId(p)],
             ClientMsg::Inputs {
                 first,
-                inputs,
+                slots: vec![PlayerId(p)],
+                inputs: inputs.into_iter().map(|i| vec![i]).collect(),
                 have_frames: 0,
             },
         );
@@ -264,15 +283,17 @@ mod tests {
         for _ in 0..5 {
             h.close_tick();
         }
-        let get = |h: &LockstepHost| match decode::<HostMsg>(&h.frames_for(PlayerId(0)).unwrap()) {
+        let get = |h: &LockstepHost| match decode::<HostMsg>(&h.frames_for(&[PlayerId(0)]).unwrap())
+        {
             Ok(HostMsg::Frames { first, frames, .. }) => (first, frames.len()),
             other => panic!("{other:?}"),
         };
         assert_eq!(get(&h), (0, 5));
         h.handle(
-            PlayerId(0),
+            &[PlayerId(0)],
             ClientMsg::Inputs {
                 first: 0,
+                slots: vec![PlayerId(0)],
                 inputs: vec![],
                 have_frames: 3,
             },
@@ -280,33 +301,62 @@ mod tests {
         assert_eq!(get(&h), (3, 2));
         // A client can't claim frames that don't exist yet.
         h.handle(
-            PlayerId(0),
+            &[PlayerId(0)],
             ClientMsg::Inputs {
                 first: 0,
+                slots: vec![PlayerId(0)],
                 inputs: vec![],
                 have_frames: 99,
             },
         );
         assert_eq!(get(&h), (5, 0));
-        assert!(h.frames_for(PlayerId(3)).is_none());
+        assert!(h.frames_for(&[PlayerId(3)]).is_none());
     }
 
     #[test]
     fn pings_are_answered_and_checksums_compared() {
         let mut h = LockstepHost::new(2);
         assert_eq!(
-            h.handle(PlayerId(1), ClientMsg::Ping { nonce: 4 }),
+            h.handle(&[PlayerId(1)], ClientMsg::Ping { nonce: 4 }),
             Some(HostMsg::Pong { nonce: 4 })
         );
-        h.handle(PlayerId(0), ClientMsg::Checksum { tick: 30, value: 1 });
-        h.handle(PlayerId(1), ClientMsg::Checksum { tick: 30, value: 1 });
+        h.handle(&[PlayerId(0)], ClientMsg::Checksum { tick: 30, value: 1 });
+        h.handle(&[PlayerId(1)], ClientMsg::Checksum { tick: 30, value: 1 });
         assert!(h.take_desyncs().is_empty());
-        h.handle(PlayerId(0), ClientMsg::Checksum { tick: 60, value: 1 });
-        h.handle(PlayerId(1), ClientMsg::Checksum { tick: 60, value: 2 });
+        h.handle(&[PlayerId(0)], ClientMsg::Checksum { tick: 60, value: 1 });
+        h.handle(&[PlayerId(1)], ClientMsg::Checksum { tick: 60, value: 2 });
         assert_eq!(h.take_desyncs()[0].tick, 60);
         assert_eq!(h.first_desync(), Some(60));
-        assert!(h
-            .handle(PlayerId(7), ClientMsg::Ping { nonce: 1 })
-            .is_none());
+    }
+
+    #[test]
+    fn a_peer_may_only_send_for_slots_it_owns() {
+        let mut h = LockstepHost::new(3);
+        // A peer owning players 0 and 2 sends for 0, 1 and 2: player 1's input is ignored.
+        h.handle(
+            &[PlayerId(0), PlayerId(2)],
+            ClientMsg::Inputs {
+                first: 0,
+                slots: vec![PlayerId(0), PlayerId(1), PlayerId(2)],
+                inputs: vec![vec![
+                    input(Buttons::LEFT, None),
+                    input(Buttons::RIGHT, None),
+                    input(Buttons::JUMP, None),
+                ]],
+                have_frames: 0,
+            },
+        );
+        assert_eq!(h.waiting_on(), [PlayerId(1)]);
+        let f = h.close_tick().clone();
+        assert_eq!(f.players[0].buttons, Buttons::LEFT);
+        assert_eq!(f.players[1].buttons, Buttons::empty());
+        assert_eq!(f.players[2].buttons, Buttons::JUMP);
+        // One checksum from a multi-slot peer counts for all its slots.
+        h.handle(
+            &[PlayerId(0), PlayerId(2)],
+            ClientMsg::Checksum { tick: 1, value: 5 },
+        );
+        h.handle(&[PlayerId(1)], ClientMsg::Checksum { tick: 1, value: 6 });
+        assert_eq!(h.take_desyncs()[0].values, [Some(5), Some(6), Some(5)]);
     }
 }

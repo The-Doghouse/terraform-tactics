@@ -6,10 +6,14 @@
 //! pacing stays in `tt-app`). Per frame:
 //!
 //! ```text
-//! client.set_held(buttons); client.queue_command(..);  // local input, as it happens
+//! client.set_held(player, buttons); client.queue_command(player, ..); // local input
 //! client.poll(now_ms)?;                                  // receive frames, pings, resends
 //! while paced && client.step(&mut sim)?.is_some() {}     // step every available frame
 //! ```
+//!
+//! A client owns one or more player *slots*: a networked player owns one, a hot-seat machine
+//! owns every local team, and local AI players are slots too (§9.4: AI is a client). Every
+//! slot's input for a tick travels in the same datagram.
 //!
 //! # Input timing
 //! After stepping to tick `t`, the client has assigned inputs to every tick below
@@ -61,8 +65,8 @@ impl LockstepSim for WorldSim<'_> {
 /// Client settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientConfig {
-    /// This client's player slot.
-    pub player: PlayerId,
+    /// The player slots this client sends input for (at least one).
+    pub slots: Vec<PlayerId>,
     /// Players in the match (length of every frame).
     pub players: usize,
     /// The host's transport id.
@@ -79,10 +83,15 @@ pub struct ClientConfig {
 }
 
 impl ClientConfig {
-    /// Defaults for `player` of `players`, host at `PeerId(0)`.
+    /// Defaults for one slot, `player` of `players`, host at `PeerId(0)`.
     pub fn new(player: PlayerId, players: usize) -> Self {
+        Self::for_slots(vec![player], players)
+    }
+
+    /// Defaults for a client owning several slots (hot-seat, local AI).
+    pub fn for_slots(slots: Vec<PlayerId>, players: usize) -> Self {
         ClientConfig {
-            player,
+            slots,
             players,
             host: PeerId(0),
             initial_delay: crate::delay::DEFAULT_DELAY,
@@ -148,15 +157,17 @@ pub struct LockstepClient<T> {
     next_step: u64,
     /// Next tick (sequence) to assign an input to.
     next_seq: u64,
-    /// Assigned inputs the host hasn't consumed: contiguous, oldest first, starting at
-    /// `next_seq - unacked.len()`.
-    unacked: VecDeque<PlayerInput>,
+    /// Assigned inputs the host hasn't consumed: contiguous ticks, oldest first, starting at
+    /// `next_seq - unacked.len()`; one input per slot each.
+    unacked: VecDeque<Vec<PlayerInput>>,
     /// Received frames not yet stepped.
     frames: BTreeMap<u64, TickInput>,
     /// Frames `0..have` have been received.
     have: u64,
-    held: Buttons,
-    commands: VecDeque<Command>,
+    /// Held buttons, per slot.
+    held: Vec<Buttons>,
+    /// Queued commands, per slot.
+    commands: Vec<VecDeque<Command>>,
     /// In-flight pings: (nonce, sent at ms).
     pings: VecDeque<(u32, u64)>,
     next_nonce: u32,
@@ -171,6 +182,7 @@ pub struct LockstepClient<T> {
 impl<T: Transport> LockstepClient<T> {
     /// A driver for a match starting at tick 0.
     pub fn new(transport: T, cfg: ClientConfig) -> Self {
+        let n = cfg.slots.len();
         LockstepClient {
             transport,
             tuner: DelayTuner::new(cfg.initial_delay),
@@ -180,8 +192,8 @@ impl<T: Transport> LockstepClient<T> {
             unacked: VecDeque::new(),
             frames: BTreeMap::new(),
             have: 0,
-            held: Buttons::empty(),
-            commands: VecDeque::new(),
+            held: vec![Buttons::empty(); n],
+            commands: vec![VecDeque::new(); n],
             pings: VecDeque::new(),
             next_nonce: 0,
             last_ping_ms: None,
@@ -193,19 +205,43 @@ impl<T: Transport> LockstepClient<T> {
         }
     }
 
-    /// Buttons held right now. Applies to the next tick this client assigns.
-    pub fn set_held(&mut self, buttons: Buttons) {
-        self.held = buttons;
+    fn slot(&self, player: PlayerId) -> Option<usize> {
+        self.cfg.slots.iter().position(|&p| p == player)
     }
 
-    /// Queue a command; commands go out one per assigned tick, in order.
-    pub fn queue_command(&mut self, command: Command) {
-        self.commands.push_back(command);
+    /// Buttons `player` holds right now; they apply to the next tick this client assigns.
+    /// Returns `false` (and does nothing) if `player` isn't one of this client's slots.
+    pub fn set_held(&mut self, player: PlayerId, buttons: Buttons) -> bool {
+        let Some(s) = self.slot(player) else {
+            return false;
+        };
+        self.held[s] = buttons;
+        true
     }
 
-    /// Commands queued but not yet assigned to a tick.
+    /// Queue a command for `player`; each slot's commands go out one per assigned tick, in
+    /// order. Returns `false` if `player` isn't one of this client's slots.
+    pub fn queue_command(&mut self, player: PlayerId, command: Command) -> bool {
+        let Some(s) = self.slot(player) else {
+            return false;
+        };
+        self.commands[s].push_back(command);
+        true
+    }
+
+    /// Commands queued (over all slots) but not yet assigned to a tick.
     pub fn queued_commands(&self) -> usize {
-        self.commands.len()
+        self.commands.iter().map(VecDeque::len).sum()
+    }
+
+    /// Whether the next tick's frame has arrived, so [`LockstepClient::step`] would step.
+    pub fn ready(&self) -> bool {
+        self.frames.contains_key(&self.next_step)
+    }
+
+    /// The next tick this client will step.
+    pub fn next_tick(&self) -> u64 {
+        self.next_step
     }
 
     /// Current input delay, ticks.
@@ -229,9 +265,9 @@ impl<T: Transport> LockstepClient<T> {
         self.desync
     }
 
-    /// This client's player.
-    pub fn player(&self) -> PlayerId {
-        self.cfg.player
+    /// The player slots this client owns.
+    pub fn slots(&self) -> &[PlayerId] {
+        &self.cfg.slots
     }
 
     /// The transport (e.g. to read loss statistics in tests).
@@ -350,16 +386,18 @@ impl<T: Transport> LockstepClient<T> {
         let target = self.next_step + self.tuner.delay() as u64;
         let mut first = true;
         while self.next_seq < target {
-            let command = if first {
-                self.commands.pop_front()
-            } else {
-                None
-            };
+            let tick = (0..self.cfg.slots.len())
+                .map(|s| PlayerInput {
+                    buttons: self.held[s],
+                    command: if first {
+                        self.commands[s].pop_front()
+                    } else {
+                        None
+                    },
+                })
+                .collect();
             first = false;
-            self.unacked.push_back(PlayerInput {
-                buttons: self.held,
-                command,
-            });
+            self.unacked.push_back(tick);
             self.next_seq += 1;
         }
     }
@@ -368,7 +406,7 @@ impl<T: Transport> LockstepClient<T> {
         self.last_input_send_ms = Some(self.now_ms);
         let first = self.next_seq - self.unacked.len() as u64;
         let inputs = self.unacked.make_contiguous();
-        let (bytes, _) = encode_inputs(first, inputs, self.have);
+        let (bytes, _) = encode_inputs(first, &self.cfg.slots, inputs, self.have);
         self.transport
             .send(self.cfg.host, Channel::Unreliable, &bytes)?;
         Ok(())
@@ -430,18 +468,23 @@ mod tests {
     fn starts_by_covering_the_delay_and_steps_only_on_frames() {
         let (mut c, mut host) = client_and_host();
         let mut sim = Fold::default();
-        c.set_held(Buttons::RIGHT);
+        assert!(c.set_held(PlayerId(0), Buttons::RIGHT));
+        assert!(!c.set_held(PlayerId(5), Buttons::LEFT), "not a slot");
         c.poll(0).unwrap();
         let msgs = host_msgs(&mut host);
         let inputs = msgs
             .iter()
             .find_map(|(_, m)| match m {
-                ClientMsg::Inputs { first, inputs, .. } => Some((*first, inputs.len())),
+                ClientMsg::Inputs { first, inputs, .. } => {
+                    assert!(inputs.iter().all(|t| t[0].buttons == Buttons::RIGHT));
+                    Some((*first, inputs.len()))
+                }
                 _ => None,
             })
             .unwrap();
         assert_eq!(inputs, (0, 3), "ticks 0..delay");
         assert_eq!(c.step(&mut sim).unwrap(), None, "no frame yet");
+        assert!(!c.ready());
         let frames: Vec<_> = (0..2).map(|t| TickInput::empty(t, 1)).collect();
         host.send(
             PeerId(1),
@@ -450,6 +493,7 @@ mod tests {
         )
         .unwrap();
         c.poll(1).unwrap();
+        assert!(c.ready());
         assert_eq!(c.step(&mut sim).unwrap(), Some(0));
         assert_eq!(c.step(&mut sim).unwrap(), Some(1));
         assert_eq!(c.step(&mut sim).unwrap(), None);
@@ -471,6 +515,7 @@ mod tests {
                     first,
                     inputs,
                     have_frames,
+                    ..
                 } => Some((*first, inputs.len(), *have_frames)),
                 _ => None,
             })
@@ -481,8 +526,8 @@ mod tests {
     #[test]
     fn commands_go_one_per_tick_and_out_of_sync_sims_are_refused() {
         let (mut c, mut host) = client_and_host();
-        c.queue_command(Command::SkipTurn);
-        c.queue_command(Command::CycleVariant);
+        c.queue_command(PlayerId(0), Command::SkipTurn);
+        c.queue_command(PlayerId(0), Command::CycleVariant);
         c.poll(0).unwrap();
         let Some((_, ClientMsg::Inputs { inputs, .. })) = host_msgs(&mut host)
             .into_iter()
@@ -491,8 +536,8 @@ mod tests {
             panic!()
         };
         // The start assigns three ticks in one go: only the first takes a command.
-        assert_eq!(inputs[0].command, Some(Command::SkipTurn));
-        assert_eq!(inputs[1].command, None);
+        assert_eq!(inputs[0][0].command, Some(Command::SkipTurn));
+        assert_eq!(inputs[1][0].command, None);
         assert_eq!(c.queued_commands(), 1);
         let mut sim = Fold {
             tick: 5,
@@ -505,6 +550,32 @@ mod tests {
                 actual: 5
             })
         );
+    }
+
+    #[test]
+    fn a_multi_slot_client_sends_every_slot_per_tick() {
+        let mut net = memory_network(2);
+        let ep = net.pop().unwrap();
+        let mut host = net.pop().unwrap();
+        let mut c = LockstepClient::new(
+            ep,
+            ClientConfig::for_slots(vec![PlayerId(2), PlayerId(0)], 3),
+        );
+        c.set_held(PlayerId(0), Buttons::LEFT);
+        c.set_held(PlayerId(2), Buttons::JUMP);
+        c.queue_command(PlayerId(2), Command::SkipTurn);
+        c.poll(0).unwrap();
+        let Some((_, ClientMsg::Inputs { slots, inputs, .. })) = host_msgs(&mut host)
+            .into_iter()
+            .find(|(_, m)| matches!(m, ClientMsg::Inputs { .. }))
+        else {
+            panic!()
+        };
+        assert_eq!(slots, [PlayerId(2), PlayerId(0)]);
+        assert_eq!(inputs[0][0].buttons, Buttons::JUMP);
+        assert_eq!(inputs[0][0].command, Some(Command::SkipTurn));
+        assert_eq!(inputs[0][1].buttons, Buttons::LEFT);
+        assert_eq!(inputs[0][1].command, None);
     }
 
     #[test]

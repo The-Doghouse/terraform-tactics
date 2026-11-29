@@ -14,7 +14,7 @@
 mod game;
 
 use anyhow::{Context, Result};
-use game::{Game, MatchConfig};
+use game::{Game, HostMode, MatchConfig};
 use glam::Vec2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -32,9 +32,7 @@ use tt_audio::{AudioEngine, SpeechBank, Volumes};
 use tt_content as _;
 use tt_fixed as _;
 use tt_mapgen as _;
-use tt_net as _;
 use tt_replay as _;
-use tt_server as _;
 
 struct Args {
     headless: bool,
@@ -64,6 +62,13 @@ impl Args {
             theme: self.theme.clone(),
             ai_teams: self.ai_teams,
             ai_level: self.ai_level,
+            // The windowed game hosts on tokio; the headless renderer pumps the host
+            // itself so its scripted frames are exact.
+            host: if self.headless {
+                HostMode::Inline
+            } else {
+                HostMode::Background
+            },
         }
     }
 }
