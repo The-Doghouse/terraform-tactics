@@ -1,0 +1,1231 @@
+# AGENTS.md — Project **Terraform Tactics** (working title)
+
+A turn-based artillery game in the lineage of *Worms Armageddon* / *Worms: World Party*:
+deformable 2D terrain, a huge weapon roster, teams of walking critters, wind, crates,
+vehicles, and a scheme editor deep enough to be a second game.
+
+This file is the contract for any agent (human or model) working in this repo.
+**Read it fully before writing code**, and follow §20 to claim work before you start —
+several agents work this repo at once. If a change contradicts this document, update this
+document in the same change.
+
+---
+
+## 0. TL;DR for an agent starting cold
+
+| Question | Answer |
+| --- | --- |
+| Language | Rust 2021, stable toolchain pinned in `rust-toolchain.toml` |
+| Renderer | `wgpu` (Vulkan / Metal / DX12 / GL / WebGPU) |
+| Windowing | `winit` |
+| UI | Custom immediate-mode HUD on top of `egui` for tool/debug/menus |
+| Simulation | Hand-rolled deterministic fixed-point sim. **No ECS framework in the sim.** |
+| Netcode | Deterministic lockstep, input-delayed, turn-gated; host-and-play |
+| Content API | `axum` + `utoipa` → OpenAPI 3.1, codegen'd clients |
+| Content format | RON on disk, JSON over the wire, same `serde` types |
+| Determinism | Non-negotiable. See §3. Any `f32` in `sim-core` is a bug. |
+| Build | `cargo xtask` for anything beyond `cargo build` |
+| Coordination | GitHub issues via `gh`. **Start every session at §20** — claim an issue before writing code. |
+
+Golden rule: **the simulation is a pure function.**
+`fn step(state: &State, inputs: &Inputs) -> State` — no clock, no RNG source outside the
+state, no filesystem, no GPU, no allocations whose count depends on pointer values.
+
+---
+
+## 1. Design pillars
+
+1. **Deterministic first.** Replays, netcode, AI search, and test fixtures all fall out of
+   determinism for free. Everything else is negotiable; this is not.
+2. **Data-driven everything.** Weapons, maps, schemes, vehicles, and environmental events
+   are data, not code. A new weapon should be a file + (occasionally) one new behaviour
+   node, never a new `match` arm in ten places.
+3. **The terrain is the main character.** Destruction must feel chunky, readable, and
+   physically honest at 60 Hz even with tens of thousands of pixels changing per frame.
+4. **Local and online are the same code path.** Host-and-play runs a real server in-process.
+   There is no "singleplayer mode" that bypasses the netcode.
+5. **Configurability is a feature, not an escape hatch.** The scheme editor is a first-class
+   screen with the same validation rules as the HTTP API.
+6. **Readable at a glance.** Health bars, wind, timers, and weapon state must be legible in
+   a screenshot. Keyboard-only play must be fully viable.
+
+### Non-goals (v1)
+
+- 3D, or 2.5D terrain.
+- Mod scripting in a VM (Lua/WASM). Hook points are reserved (§9.5) but not shipped.
+- Mobile touch controls. Keyboard + mouse + gamepad only.
+- Dedicated-server matchmaking at scale. One relay, one lobby list, no skill rating.
+
+---
+
+## 2. Repository layout
+
+A single Cargo workspace. Crates are small and acyclic; the dependency arrows below are
+enforced in CI by `cargo xtask check-deps`.
+
+```
+terraform-tactics/
+├── Cargo.toml                  # workspace
+├── rust-toolchain.toml
+├── AGENTS.md                   # this file
+├── crates/
+│   ├── tt-fixed/               # Q32.32 fixed-point scalar, vector, trig tables
+│   ├── tt-rng/                 # PCG64 + deterministic distributions
+│   ├── tt-proto/               # serde types shared by sim, API, and net. No logic.
+│   ├── tt-terrain/             # material grid, destruction, collision queries, meshing
+│   ├── tt-mapgen/              # map generators, one module per map type
+│   ├── tt-sim/                 # THE simulation. Pure. No I/O, no wgpu, no tokio.
+│   ├── tt-content/             # load/validate/index RON content into sim-ready tables
+│   ├── tt-ai/                  # AI players; consumes tt-sim as a pure forward model
+│   ├── tt-net/                 # transport, lockstep driver, session state machine
+│   ├── tt-server/              # headless host: lockstep authority + OpenAPI service
+│   ├── tt-render/              # wgpu renderer, passes, pipelines, sprite/particle batching
+│   ├── tt-ui/                  # HUD overlays, menus, scheme editor, egui integration
+│   ├── tt-audio/               # kira-backed mixer, event-driven from sim events
+│   ├── tt-app/                 # the binary: winit loop, wiring, host-and-play
+│   └── tt-replay/              # replay container read/write, verification harness
+├── content/                    # shipped game data (RON)
+│   ├── weapons/ · vehicles/ · schemes/ · maps/ · effects/ · teams/ · themes/
+├── assets/                     # textures, atlases, audio, fonts (git-lfs)
+├── xtask/                      # build tooling, codegen, asset pipeline, fuzz drivers
+└── docs/                       # ADRs, openapi.json (generated), protocol spec
+```
+
+Dependency direction (nothing may point left):
+
+```
+tt-fixed ─┬─ tt-rng ─┐
+          ├─ tt-proto ┼─ tt-terrain ─ tt-mapgen ─┐
+          └───────────┘                           ├─ tt-sim ─┬─ tt-ai
+                                   tt-content ────┘           ├─ tt-net ── tt-server
+                                                              ├─ tt-replay
+                                                              └─ tt-render ─ tt-ui ─ tt-app
+```
+
+`tt-sim` must compile with `--no-default-features` on a target with no OS. CI builds it for
+`wasm32-unknown-unknown` purely as a purity test.
+
+---
+
+## 3. Determinism contract
+
+This section is law.
+
+### 3.1 Numerics
+
+- **No floating point anywhere in `tt-sim`, `tt-terrain`, `tt-mapgen`, `tt-ai`.**
+  `#![deny(clippy::float_arithmetic)]` is set at the crate root of each.
+- Scalars are `Fx` = Q32.32 in an `i64` (`tt-fixed::Fx`). Rationale: 32 fractional bits give
+  sub-micron precision on a 4096-px map; `i64` mul/div via `i128` intermediate is cheap and
+  exact on every target.
+- `Fx` ops saturate rather than wrap, and saturation increments a `sim.diagnostics.saturations`
+  counter which must be `0` in tests.
+- Trig is table-driven: 16384-entry sine LUT, linear interpolation in fixed point.
+  `Fx::sqrt` is integer Newton-Raphson with a fixed iteration count. No `libm`.
+- Serialization of `Fx` is the raw `i64`, never a decimal string.
+
+### 3.2 Ordering and iteration
+
+- Entities live in generational arenas (`tt-sim::arena::Arena<T>`), iterated by **index
+  order**, never by hash order. `HashMap` is banned in sim state; use `BTreeMap` or
+  `IndexMap` with a deterministic hasher if you truly need a map.
+- Collision pairs are resolved in a stable sorted order by `(entity_a.index, entity_b.index)`.
+- `rayon` is permitted in the sim only for passes proven order-independent, and only behind
+  `--features parallel-sim`, with a CI job asserting parallel and serial produce identical
+  hashes.
+
+### 3.3 Randomness
+
+- One RNG per `World`, `tt-rng::Pcg64` seeded from the match seed. It is part of the state
+  and therefore part of the hash.
+- **Sub-streams:** derive child RNGs by `rng.stream(DOMAIN_CONST)` so adding a particle
+  effect cannot shift weapon spread. Domains are `const u64` in `tt-sim::rng_domains`.
+- Cosmetic randomness (particles, chatter, idle animation) uses the *presentation* RNG in
+  `tt-render`, which is never part of the hash.
+
+### 3.4 Verification
+
+- `World::checksum() -> u128` — an FNV-1a over a canonical byte encoding of the state,
+  computed every tick in debug and every 30 ticks in release.
+- Lockstep peers exchange checksums; a mismatch halts the match with a desync report
+  (both states dumped to `~/.terraform-tactics/desync/`).
+- `cargo xtask verify-replays` replays every file in `tests/replays/` and asserts the final
+  checksum matches the stored one. **This runs on every PR and must stay green.**
+- `tests/replays/` grows by one case per shipped bug. A desync bug is not fixed until a
+  replay reproducing it exists.
+
+---
+
+## 4. Simulation core (`tt-sim`)
+
+### 4.1 Tick model
+
+- Fixed `TICK = 1/60 s` as `Fx`. The sim never sees wall-clock time.
+- `World::step(&mut self, input: &TickInput)` advances exactly one tick.
+- Render interpolates between the last two states by an alpha computed in `tt-app`.
+- A turn is a wrapper state machine over ticks, not a separate clock.
+
+### 4.2 Top-level state
+
+```rust
+pub struct World {
+    pub tick: u64,
+    pub rng: Pcg64,
+    pub terrain: Terrain,
+    pub wind: Wind,
+    pub weather: WeatherState,
+    pub teams: Arena<Team>,
+    pub worms: Arena<Worm>,
+    pub projectiles: Arena<Projectile>,
+    pub crates: Arena<CratePickup>,
+    pub vehicles: Arena<Vehicle>,
+    pub mines: Arena<Mine>,
+    pub ropes: Arena<RopeConstraint>,
+    pub turn: TurnState,
+    pub scheme: SchemeId,          // index into immutable content tables
+    pub events: EventQueue,        // drained by render/audio, not part of checksum
+    pub diagnostics: Diagnostics,
+}
+```
+
+Immutable content (weapon stats, vehicle stats, scheme values) lives in `&Content`, passed
+to `step` by reference. It is hashed **once** at match start into the match seed so that two
+peers with different content files desync immediately and loudly rather than subtly.
+
+### 4.3 Turn state machine
+
+```
+Idle → Deploy(team) → Aim → Charge → Fire → Flight → Settle → Retreat → EndTurn
+                                   ↑_________________|   (multi-shot weapons)
+                      ↓ any state can fall through to Settle on timeout
+EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next team)
+```
+
+- `Settle` waits for all bodies below a velocity threshold **or** a hard cap
+  (`scheme.settle_timeout_ticks`) — never an unbounded wait, or an oscillating body hangs
+  the match.
+- `Retreat` (configurable seconds) lets the active worm move after firing.
+- Hot-seat, AI, and remote players all feed the same `TickInput`. The turn machine does not
+  know who is controlling.
+
+### 4.4 Worm physics
+
+Worms are not rigid bodies; they are a bespoke character controller, because Worms-like
+movement is a specific, tuned feel:
+
+- Walking: step-up to `scheme.max_step_px` (default 7), slide down slopes up to a max angle,
+  else fall.
+- Jump (`Enter`) and backflip (`Enter` twice): fixed impulse vectors from the scheme.
+- Falling damage: `(fall_distance_px - threshold) * scheme.fall_damage_scale`, capped.
+- Airborne worms collide with terrain via swept-circle vs material grid (§5.3).
+- Rope/jetpack/parachute are *movement tools* implemented as `MovementMode` variants on the
+  worm, not as weapons with special cases.
+
+### 4.5 Projectiles
+
+- Integrated with semi-implicit Euler at sim rate; fast projectiles (bullets, railgun) use
+  a swept segment raycast instead of discrete steps.
+- Forces: gravity (scheme), wind (per-weapon `wind_factor`), drag (per-weapon), and
+  environmental modifiers (§8).
+- Collision response is a per-weapon `ImpactBehaviour`: `Detonate`, `Bounce { restitution,
+  max_bounces }`, `Stick`, `Dig { depth }`, `Cluster { spawn }`, `Pierce { count }`.
+
+### 4.6 Events
+
+`EventQueue` carries `SimEvent` values (explosion, damage, pickup, death, splash, dig,
+chat-bubble). Render and audio consume these; the sim never reads them back. This keeps
+presentation entirely downstream and lets the headless server drop them for free.
+
+---
+
+## 5. Terrain (`tt-terrain`)
+
+### 5.1 Representation
+
+```rust
+pub struct Terrain {
+    pub width: u32, pub height: u32,          // px, power-of-two-ish, up to 8192 × 2400
+    materials: Box<[MaterialId]>,             // 1 byte per px, 0 = air
+    chunks: Box<[ChunkMeta]>,                 // 128×128 px chunks
+    pub water_level: Fx,
+    pub indestructible_border: BorderFlags,
+}
+```
+
+- `MaterialId` indexes a material table: `{ name, destructible, density, friction,
+  restitution, is_ice, is_water, damage_on_contact, tint_index }`. Ice maps get a slippery
+  material; volcano maps get `lava` with `damage_on_contact`.
+- Chunks carry `dirty: bool`, `empty: bool`, `solid_count: u32` — most queries early-out on
+  `empty`/full chunks.
+
+### 5.2 Destruction
+
+- `carve_circle(center, radius, falloff)` and `carve_poly(...)` clear materials, mark chunks
+  dirty, and return an `AffectedRegion`.
+- **Island detachment:** after a carve, run a connected-components pass restricted to the
+  affected chunks plus a one-chunk halo. Components not touching an anchored border become
+  `FallingDebris` bodies (a small blob with its own material bitmap) that fall and re-merge
+  on landing. Cap the number of simultaneous debris bodies (`scheme.max_debris`) and merge
+  the rest instantly to bound worst-case cost.
+- Deposition (girders, concrete-donkey rubble, bridge weapons) uses `paint_mask`.
+- All destruction is integer-exact; the GPU never writes back to terrain state.
+
+### 5.3 Collision queries
+
+- `solid_at(px, py)`, `first_solid_along(segment)` (DDA), `swept_circle(from, to, r)`.
+- A per-chunk coarse bitmask (one bit per 8×8 px) accelerates raycasts.
+- Surface normals are estimated from a 5×5 Sobel over the solidity field, quantized to 64
+  directions so they are stable under tiny edits.
+
+### 5.4 GPU upload
+
+- Dirty chunks upload as `R8Uint` texture tiles once per frame (`tt-render::terrain`).
+- The renderer textures the terrain by material + theme: a triplanar-ish lookup using the
+  material id, a depth-from-edge field (computed as an 8-bit distance transform on dirty
+  chunks only), and a theme atlas. This gives the classic "crust + fill" look with carved
+  edges that re-crust correctly.
+
+---
+
+## 6. Map generation (`tt-mapgen`)
+
+One module per type, all behind:
+
+```rust
+pub trait MapGenerator {
+    fn id(&self) -> MapTypeId;
+    fn params_schema(&self) -> &'static ParamSchema; // drives UI + OpenAPI
+    fn generate(&self, p: &MapParams, rng: &mut Pcg64) -> Terrain;
+}
+```
+
+`MapParams` carries `{ map_type, theme, size: MapSize, seed, water_level, cavern: bool,
+object_density, bridges, custom: BTreeMap<String, ParamValue> }`.
+
+### 6.1 Shipped map types (v1)
+
+| Type | Technique | Notable params |
+| --- | --- | --- |
+| `classic_hills` | fBm ridge noise → heightfield → solid below | `roughness`, `peak_count` |
+| `multi_island` | Poisson-disk island seeds → metaball blobs → erosion | `island_count`, `separation`, `size_variance` |
+| `cavern` | Closed border + cellular-automata cave carve (4-5 rule) | `fill_pct`, `smoothing_passes`, `connectivity` |
+| `tunnels` | Agent/worm-walk digging through solid rock | `agent_count`, `walk_len`, `brush_radius` |
+| `floating_platforms` | Grid-jittered slabs + optional rope anchors | `rows`, `cols`, `slab_size` |
+| `ice_shelf` | Hills with `ice` crust, crevasses, floating bergs on water | `crevasse_count`, `berg_count` |
+| `volcano` | Central cone, lava lake at base, lava tubes, periodic eruption anchor | `cone_height`, `lava_level`, `tube_count` |
+| `maze` | Recursive-division or Kruskal maze, thick walls | `cell_size`, `braid_pct` |
+| `sky_arena` | Thin top platforms, no bottom → heavy fall risk | `platform_count` |
+| `canyon` | Two tall masses + a crossing bridge network | `gap_width`, `bridge_count` |
+| `imported` | PNG mask or `.lev`-style bitmap import | `path`, `material_mapping` |
+
+### 6.2 Generation pipeline
+
+```
+seed → base field → type-specific carve → erosion pass → material assignment (theme)
+     → water/lava fill → validation → spawn-point solve → object placement (mines, barrels, bridges)
+```
+
+### 6.3 Validation (every generator must pass)
+
+- `spawn_points >= teams * worms_per_team`, each on walkable surface with headroom.
+- Reachability: a flood-fill with worm movement rules must connect ≥ `scheme.min_reachable_pct`
+  (default 70%) of spawn points, or the generator retries with a derived seed (max 8 tries,
+  then falls back to `classic_hills`).
+- No worm spawns inside lava/water or under an unavoidable instant-death condition.
+- Solid fraction within `[0.12, 0.75]`.
+
+Validation lives in `tt-mapgen::validate` and is shared by the HTTP API, so `POST /maps/validate`
+gives the exact same verdict as the game.
+
+### 6.4 Themes
+
+A theme is content, not code: `content/themes/<name>.ron` defines the material→texture atlas
+mapping, palette, sky gradient/parallax layers, ambient audio bed, particle tint, and default
+weather weights. Themes: `grassland`, `desert`, `arctic`, `volcanic`, `urban`, `jungle`,
+`alien`, `underwater`. **Theme and map type are independent axes** — arctic caverns and
+volcanic islands must both work.
+
+---
+
+## 7. Weapons (`tt-content` + `tt-sim::weapons`)
+
+### 7.1 Data model
+
+A weapon is a RON file. Code supplies *behaviour nodes*; data composes them.
+
+```ron
+// content/weapons/bazooka.ron
+Weapon(
+    id: "bazooka",
+    name: "Bazooka",
+    category: Projectile,
+    icon: "weapons/bazooka",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: None,
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/rocket",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 1.0,
+        gravity_scale: 1.0,
+        impact: Detonate,
+        trail: Some("smoke"),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 45,
+            radius_px: 44,
+            falloff: Linear,
+            knockback: 1.0,
+            terrain_radius_px: 44,
+            shake: 0.6,
+        )),
+    ],
+    sounds: (fire: "fire/rocket", impact: "explode/medium"),
+    tags: [Standard, WindAffected],
+)
+```
+
+Numeric fields in content are decimals for authoring ergonomics and are converted to `Fx`
+**once** at load with a documented rounding rule (round-half-to-even on the 32nd fractional
+bit). `tt-content` is the only place a float→fixed conversion is allowed.
+
+### 7.2 Behaviour node taxonomy
+
+- `LaunchKind`: `Projectile`, `Hitscan`, `Melee`, `Placed`, `AirStrike`, `Summon`,
+  `Utility`, `VehicleEntry`.
+- `ImpactBehaviour`: as §4.5.
+- `EffectSpec`: `Explosion`, `Cluster`, `Burn`, `Poison`, `Freeze`, `Push`, `Teleport`,
+  `Heal`, `TerrainPaint`, `SpawnEntity`, `Homing`, `Drill`, `Beam`, `SpawnWeather`.
+- `AimMode`: `Angular`, `FreeCursor`, `DirectionOnly`, `Trajectory` (homing target pick),
+  `None`.
+
+A weapon is a list of these; the sim walks the list. Adding `Freeze` adds one enum variant +
+one handler, and *every* weapon can then use it.
+
+### 7.3 Roster targets (v1 ≈ 60 weapons)
+
+Grouped by family — ship at least two per family in Phase 3:
+
+- **Ballistic:** bazooka, homing missile, mortar, grenade, cluster bomb, banana bomb,
+  holy hand grenade, sticky bomb.
+- **Hitscan/precision:** shotgun, handgun, uzi, minigun, longbow, railgun.
+- **Melee/push:** fire punch, dragon ball, baseball bat, prod, kamikaze.
+- **Placed:** dynamite, mine, landmine cluster, proximity charge.
+- **Air:** air strike, napalm strike, mine strike, carpet bomb, mail strike.
+- **Terrain tools:** girder, bridge kit, drill, blowtorch, pneumatic drill, concrete donkey
+  (super), earthquake-in-a-can.
+- **Movement:** rope, bungee, parachute, jetpack, teleport, low-gravity.
+- **Utility:** skip go, surrender, crate spy, health boost, team shield.
+- **Elemental (theme-linked):** flamethrower, freeze ray, acid flask, lightning rod,
+  lava bomb.
+- **Supers:** concrete donkey, armageddon, nuclear test, meteor shower, tsunami.
+
+### 7.4 Weapon configuration (user-facing)
+
+Every numeric field above is overridable per scheme:
+
+```ron
+// content/schemes/pro.ron (excerpt)
+weapon_overrides: {
+    "bazooka": (ammo: Infinite, damage_scale: 1.0, radius_scale: 1.0),
+    "holy_hand_grenade": (ammo: Limited(1), delay_turns: 5, crate_probability: 0.02),
+    "banana_bomb": (ammo: Limited(2), damage: 50, cluster_count: 5),
+},
+```
+
+Override resolution order: `base weapon → theme override → scheme override → lobby override`.
+Resolution happens once at match start into a flat `WeaponTable`; the sim reads only the
+flat table. Clients hash the table and compare — mismatched configs cannot start a match.
+
+Per-weapon knobs exposed in the UI: `ammo`, `damage`, `radius`, `power`, `delay_turns`
+(turns before available), `crate_probability`, `uses_per_turn`, `ends_turn`, `fuse_seconds`,
+`wind_factor`, `cluster_count`, `homing_strength`.
+
+---
+
+## 8. Environment (`tt-sim::weather`)
+
+### 8.1 Wind
+
+- `Wind { current: Fx, target: Fx, change_rate: Fx }`, re-rolled at turn start within
+  `scheme.wind_range`, optionally drifting mid-turn (`scheme.wind_drift`).
+- Affects projectiles by `wind_factor`, particles, flame spread, rain angle, and the HUD
+  wind bar.
+
+### 8.2 Environmental events
+
+```rust
+pub enum EnvEvent {
+    Earthquake { magnitude: Fx, duration_ticks: u32 },
+    AcidRain   { dps: Fx, duration_ticks: u32 },
+    Rain       { intensity: Fx, raises_water: bool },
+    Snow       { intensity: Fx, accumulates: bool },
+    Sandstorm  { wind_bias: Fx, visibility: Fx },
+    Eruption   { vents: Vec<IVec2>, lava_rate: Fx },
+    Fog        { visibility: Fx },
+    Thaw       { ice_melt_rate: Fx },
+    MeteorShower { rate: Fx, damage: Fx },
+    Tide       { amplitude: Fx, period_ticks: u32 },
+    LowGravity { scale: Fx, duration_ticks: u32 },
+}
+```
+
+Mechanics:
+
+- **Earthquake** — screen shake plus a terrain settling pass: unsupported overhangs are
+  re-evaluated by the island-detachment routine; loose worms take knock damage. Bounded cost
+  by processing chunks in a fixed order over N ticks.
+- **Acid rain** — periodic small damage to exposed worms (raycast upward for cover), and
+  slowly dissolves `soft` materials. Vehicles take double.
+- **Rain** — raises `water_level` by a fixed amount per tick when `raises_water`, drowning
+  low worms. Also extinguishes fire.
+- **Snow** — accumulates by painting a thin `snow` material on upward-facing surfaces, which
+  then becomes slippery. Changes map topology over a long match.
+- **Eruption** — lava emitters at vents; lava is a material with cellular-automaton flow at
+  a reduced tick rate (every 6th tick) for determinism and cost.
+- **Tide / water rise** — generalizes sudden death's rising water.
+
+### 8.3 Scheduling
+
+Scheme config:
+
+```ron
+environment: (
+    enabled: true,
+    events_per_match: Range(2, 5),
+    earliest_turn: 3,
+    weights: { "earthquake": 1.0, "acid_rain": 0.8, "rain": 1.2, "eruption": 0.4 },
+    theme_bias: true,          // volcanic maps favour eruption, arctic favours snow
+    announce_turns_ahead: 1,   // telegraphed in the HUD
+),
+```
+
+Events fire in `EnvironmentalTick` between turns, chosen with the sim RNG. Always telegraph
+before they land — surprise global damage is bad game feel and worse netcode UX.
+
+---
+
+## 9. Crates, vehicles, mines, AI
+
+### 9.1 Crates
+
+- Types: `Weapon`, `Health`, `Utility`, `Trap` (explodes), `Fuel`, `Vehicle`.
+- Drop at `EndTurn` with `scheme.crate_rate`; position sampled on a reachable surface
+  (reuses mapgen's reachability field), parachuted down.
+- Weapon crate contents are weighted by each weapon's `crate_probability`, with the scheme's
+  `crate_exclusions` removed.
+- `CrateShower` is an EnvEvent-adjacent effect for chaotic schemes.
+
+### 9.2 Vehicles
+
+Vehicles are a distinct entity, not a worm variant. A worm enters by walking into one and
+pressing `E`; the worm becomes `Riding(vehicle)` and the vehicle gets the turn's input.
+
+```rust
+pub struct Vehicle {
+    pub kind: VehicleKindId,
+    pub pos: Vec2Fx, pub vel: Vec2Fx, pub angle: Fx,
+    pub health: Fx, pub fuel: Fx,
+    pub rider: Option<WormId>,
+    pub weapons: SmallVec<[WeaponId; 4]>,   // vehicle-only weapons
+    pub state: VehicleState,
+}
+```
+
+Shipped kinds (v1):
+
+| Kind | Movement | Weapons | Notes |
+| --- | --- | --- | --- |
+| `tank` | tracked, climbs ≤30° | cannon (angular), MG | tanky, slow, crushes small terrain |
+| `helicopter` | thrust + tilt, fuel-limited | rockets, bombs | fuel burns per tick |
+| `hovercraft` | floats on water, skims ice | mines | ice/water maps |
+| `mech` | walks, jumps high | stomp, grenade launcher | stomp carves terrain |
+| `submarine` | underwater only | torpedoes | underwater theme |
+| `drill_rig` | burrows through terrain | drill, charge | makes tunnels |
+
+Rules: vehicles take explosive damage with a multiplier, explode on destruction (damaging the
+rider), have fuel, and are ejected from on turn end unless `scheme.vehicle_persist`. Vehicle
+specs are content files with the same override pipeline as weapons.
+
+### 9.3 Mines & objects
+
+Proximity mines with configurable fuse (`0..5s`, `scheme.dud_mine_chance`), oil barrels
+(chain explosions), and destructible scenery placed by mapgen.
+
+### 9.4 AI players (`tt-ai`)
+
+- AI is a **client**, not a sim feature. It produces `TickInput` like a human. This keeps the
+  sim pure and lets AI run on the host for all AI slots.
+- Difficulty tiers 1–5 configure: aim error (°), power error, weapon-choice temperature,
+  simulated "look-ahead" budget, use of advanced movement (rope/jetpack), and whether it
+  accounts for wind.
+- Decision loop:
+  1. Enumerate candidate (weapon, target) pairs with cheap heuristics.
+  2. For the top K, run a forward simulation using a **cloned sub-world** at reduced fidelity
+     (projectile + terrain only) to score expected damage minus self-damage.
+  3. Pick by softmax over score with temperature from difficulty.
+  4. Translate to an input plan (walk to position → aim → charge → fire), executed over the
+     following ticks with injected human-ish jitter.
+- Budget: AI planning must fit in `scheme.ai_think_ms` (default 400 ms) on one thread. It
+  runs on the *host* before the turn starts, so it never stalls the lockstep.
+- Because the forward model is the real sim, AI improves for free when the sim improves.
+
+### 9.5 Reserved extension points
+
+`tt-sim::hooks` defines no-op trait objects (`OnTurnStart`, `OnDamage`, `OnCrateSpawn`)
+reserved for a future WASM mod host. **Do not implement a scripting VM in v1**; just keep the
+seams.
+
+---
+
+## 10. Rendering (`tt-render`)
+
+### 10.1 Stack
+
+`wgpu` 0.20+ over `winit`. Backends: Vulkan (Linux/Windows), Metal (macOS), DX12 (Windows),
+GL fallback, WebGPU for a future web build. Shaders in WGSL under `crates/tt-render/shaders/`.
+
+### 10.2 Frame graph
+
+```
+1. Upload pass      — dirty terrain chunks, instance buffers, uniform ring buffer
+2. Background       — sky gradient + N parallax layers (theme)
+3. Terrain          — fullscreen-ish quad per visible chunk; material + edge-distance → atlas
+4. Water/Lava       — scrolling distortion, depth-tinted, refraction sample of the scene
+5. Entities         — sprite instances (worms, vehicles, crates, projectiles), sorted by layer
+6. Particles        — GPU-simulated (compute) for cosmetics; CPU-driven spawns from SimEvents
+7. Lighting         — additive point lights (explosions, lava, flares) into an HDR target
+8. Post             — bloom, chromatic aberration on explosion, screen shake offset, tonemap
+9. UI               — HUD overlays then egui, both in sRGB, unaffected by shake
+```
+
+Targets: HDR `Rgba16Float` scene target, resolved to swapchain. Resolution-independent:
+the game renders at a virtual 1920×1080 world scale with a camera that zooms/pans.
+
+### 10.3 Performance rules
+
+- One instance buffer per sprite layer, one draw call per layer. No per-entity draws.
+- Terrain chunk uploads use a staging belt; never `write_texture` the whole map.
+- Target: 144 fps at 1440p on a mid-range 2020 GPU, 60 fps on integrated graphics at 1080p.
+- `tt-render` owns zero game logic. If a renderer change needs sim data it doesn't have, add
+  a field to `SimEvent` or the interpolated snapshot, not a back-channel.
+
+### 10.4 Camera
+
+Smooth follow with lookahead on the active entity; auto-frames projectiles in flight; free
+pan/zoom with middle-drag and wheel; cinematic auto-zoom on explosions (toggleable).
+
+---
+
+## 11. UI/UX (`tt-ui`)
+
+### 11.1 Split
+
+- **HUD/overlays** — custom, drawn through `tt-render`'s sprite/text batcher. Must be pixel-
+  crisp, themeable, and legible. Not egui.
+- **Menus, lobby, scheme editor, map editor, debug** — `egui`, with a custom visual style.
+
+### 11.2 In-match overlays
+
+| Overlay | Content | Behaviour |
+| --- | --- | --- |
+| Team bar (top) | per-team total health bars, team colour, name | animates on damage |
+| Worm nameplates | name + health, team colour, above worm | fade when camera far; hide during flight |
+| Wind indicator (bottom-centre) | direction arrow + magnitude bar | colour-shifts at extremes |
+| Turn timer (top-right) | seconds, plus retreat timer | pulses red < 5s |
+| Weapon wheel / grid (`Tab`) | categorized grid, ammo counts, delay locks | keyboard navigable, radial option |
+| Aim HUD | angle readout, power charge bar, trajectory hint (optional per scheme) | arc hint off in "pro" schemes |
+| Crate ping | off-screen arrow + icon | |
+| Event banner | incoming environmental event, telegraphed | |
+| Chat / emotes | bottom-left, per-match | |
+| Net status | ping, tick drift, desync warning | only when relevant |
+
+### 11.3 Keyboard controls (defaults — fully rebindable)
+
+```
+Movement        ← →           walk        (hold Shift: careful/slow step)
+                ↑ ↓           aim up / down   (hold Shift: fine aim)
+                Enter         jump         (Enter ×2 quickly: backflip)
+                Backspace     back-jump
+Weapons         Tab           open/close weapon grid
+                1–9           weapon category hotbar
+                F1–F12        quick weapon slots (user-assigned)
+                Q / E         cycle weapon in category
+                R             reload/cycle ammo variant (where applicable)
+Firing          Space (hold)  charge power, release to fire
+                Space (tap)   fire fixed-power weapons
+                1–5           set fuse timer (after selecting timed weapon)
+Targeting       Mouse / arrows + Ctrl   place cursor for air strikes & teleport
+                Left click    confirm cursor target
+Vehicles        E             enter / exit vehicle
+                W A S D       vehicle-specific controls when riding
+Utility         Z             centre camera on active worm
+                X             cycle through own worms (view only)
+                C             toggle trajectory hint (if scheme allows)
+                Esc           pause / menu
+                `             dev console (debug builds)
+                F5            quick-save replay bookmark
+```
+
+Rebinding lives in `settings.ron`, with a conflict-detecting UI. Gamepad mapping mirrors this.
+
+### 11.4 UX requirements
+
+- **Keyboard-only must be complete.** Air-strike targeting via arrow keys + Ctrl is required,
+  not a stub.
+- Every destructive confirmation (surrender, leave match) needs an explicit second key.
+- Colour-blind-safe team palettes (8 teams) verified against deuteranopia/protanopia sims;
+  team identity is also encoded by a shape glyph on nameplates, never colour alone.
+- Full-screen text scaling option; minimum 14 px effective font at 1080p.
+- A "first turn" contextual tutorial overlay, dismissible permanently.
+- Input latency budget: key press → visible response ≤ 2 frames locally (input is applied
+  predictively for the local active player; see §12.4).
+
+### 11.5 Scheme editor
+
+A full screen that edits the same `Scheme` struct the API accepts. Sections: match rules,
+turn/retreat timers, sudden death, physics, crates, environment, weapons grid (with per-
+weapon ammo/damage/delay/probability), vehicles, AI. Must support import/export to RON/JSON,
+diff-against-preset view, and validation errors inline. **The editor and
+`POST /schemes/validate` share one validator in `tt-content::validate`.**
+
+---
+
+## 12. Networking (`tt-net`, `tt-server`)
+
+### 12.1 Model
+
+**Deterministic lockstep with input delay**, not state replication.
+
+- The match is defined by `(content_hash, scheme_hash, map_params, seed, input_log)`.
+- Each tick, every peer needs every peer's `PlayerInput` for that tick. Inputs are tiny
+  (bitflags + quantized aim), so bandwidth is a few hundred bytes/s per player.
+- Input delay: 3 ticks (50 ms) default, auto-tuned from RTT between 2 and 8 ticks.
+- Because the game is turn-based, only the active player produces meaningful input; the rest
+  send empty frames, which the host can coalesce. Bandwidth stays trivial even at 8 players.
+
+Rollback is explicitly **not** used: the terrain state is far too large to snapshot per tick,
+and turn-based play does not need it.
+
+### 12.2 Topology
+
+- **Host authority (relay model).** The host (`tt-server`) collects inputs, orders them,
+  stamps them to a tick, and broadcasts the complete input frame. Clients simulate.
+- Host-and-play: `tt-app` spawns `tt-server` on a tokio runtime in-process; the local client
+  connects over an in-memory channel transport implementing the same `Transport` trait as the
+  network one. **There is no special-case code path.**
+- Optional dedicated server: the same `tt-server` binary with `--headless`.
+- Host migration (stretch): because every peer has the full input log, a surviving peer can
+  become host by replaying the log. Implement the log sync, defer the election to v1.1.
+
+### 12.3 Transport
+
+- QUIC via `quinn` (reliable-ordered stream for control, unreliable datagrams for redundant
+  input frames). TLS with a self-signed cert pinned via the lobby code.
+- Each input datagram redundantly carries the last 4 ticks of that player's input, so a lost
+  packet costs nothing.
+- NAT traversal: UDP hole punching through a small STUN-ish rendezvous service; fall back to
+  a TURN-style relay operated alongside the lobby service. The lobby service and the content
+  API are the same `axum` app (§13).
+
+### 12.4 Local prediction (presentation only)
+
+The active local player's aim/walk is reflected immediately in the **render** layer via an
+input echo; the sim still waits for the authoritative frame. Because turn-based movement is
+forgiving, the visual correction is imperceptible. **Never let prediction touch `World`.**
+
+### 12.5 Session state machine
+
+```
+Lobby(config) → ContentHandshake → MapGenSync → Countdown → InMatch → PostMatch
+                      ↓ mismatch → reject with diff
+InMatch: on peer timeout → Pause(grace 30s) → {resume | drop player → AI takeover}
+```
+
+- Dropped players are taken over by AI (`scheme.ai_takeover`) so the match continues.
+- Spectators receive the input stream and simulate locally — free spectating, zero extra work.
+- A late-joining spectator receives the input log from tick 0 and fast-forwards.
+
+### 12.6 Anti-cheat posture
+
+Lockstep means every client simulates everything, so hidden information (crate contents
+before pickup) must be derived from the shared seed — accept that a modified client can see
+it. Checksums catch divergence, not malice. Document this honestly; don't pretend otherwise.
+
+---
+
+## 13. OpenAPI service (`tt-server::api`)
+
+### 13.1 Purpose
+
+A single HTTP service, embedded in the host (and runnable standalone), that lets tools,
+scripts, companion apps, and agents inspect and author content: *"create me a map like this",
+"add this weapon", "what does this scheme do"*. It is also the lobby/matchmaking front end.
+
+Stack: `axum` + `tower-http` + `utoipa` (derive `ToSchema`/`IntoParams` on `tt-proto` types)
++ `utoipa-swagger-ui`. Spec served at `/openapi.json` and `/docs`.
+
+`xtask gen-openapi` writes `docs/openapi.json`; **CI fails if it differs from the committed
+copy**, so the spec can never silently drift. Typed clients (TS, Python) are generated from it
+in `xtask gen-clients`.
+
+### 13.2 Endpoint surface (v1)
+
+```
+GET    /health
+GET    /version                         → { game, protocol, content_hash }
+
+# Content: weapons
+GET    /weapons                         ?category=&tag=&page=
+GET    /weapons/{id}
+POST   /weapons                         body: Weapon  → validate + register (session-scoped)
+PUT    /weapons/{id}
+DELETE /weapons/{id}
+POST   /weapons/validate                → { ok, errors[], warnings[], balance_hints[] }
+GET    /weapons/schema                  → JSON Schema for Weapon
+
+# Content: vehicles, effects, themes, teams — same CRUD shape
+GET|POST|PUT|DELETE  /vehicles[/{id}]
+GET|POST|PUT|DELETE  /effects[/{id}]        # environmental event definitions
+GET|POST|PUT|DELETE  /themes[/{id}]
+GET|POST|PUT|DELETE  /teams[/{id}]
+
+# Maps
+GET    /maps/types                      → [{ id, name, params_schema }]
+GET    /maps/themes
+POST   /maps/generate                   body: MapParams → { map_id, seed, preview_png_url, stats }
+GET    /maps/{id}                       → metadata
+GET    /maps/{id}/preview.png           ?width=&height=
+GET    /maps/{id}/mask.png              → raw solidity mask
+POST   /maps/import                     multipart PNG + material_mapping
+POST   /maps/validate                   body: MapParams | mask → playability report
+
+# Schemes
+GET    /schemes                         → presets + user schemes
+GET    /schemes/{id}
+POST   /schemes                         body: Scheme
+POST   /schemes/validate
+GET    /schemes/schema
+
+# Lobby & match
+GET    /lobbies                         ?region=&has_space=
+POST   /lobbies                         body: LobbyConfig → { lobby_id, join_code, quic_endpoint }
+GET    /lobbies/{id}
+PATCH  /lobbies/{id}                    # change scheme/map/slots while in lobby
+POST   /lobbies/{id}/join               body: { player_name, team } → ticket
+POST   /lobbies/{id}/slots              # add/remove AI players, set difficulty
+DELETE /lobbies/{id}
+POST   /lobbies/{id}/start
+
+GET    /matches/{id}                    → live summary (tick, turn, teams, health)
+GET    /matches/{id}/events             → SSE stream of SimEvents (spectator/telemetry)
+POST   /matches/{id}/chat
+
+# Replays
+GET    /replays                         ?player=&since=
+GET    /replays/{id}                    → metadata
+GET    /replays/{id}/download
+POST   /replays/verify                  → determinism check report
+
+# Introspection (for agents/tools)
+GET    /catalog                         → everything loaded, with hashes
+GET    /rng/preview                     ?seed=&domain=   (debug builds only)
+```
+
+### 13.3 Conventions
+
+- JSON, `camelCase` over the wire (`#[serde(rename_all = "camelCase")]`), RON on disk.
+- Errors are RFC 9457 `application/problem+json` with a stable `type` URI per error class.
+- Every mutating endpoint is idempotent given an `Idempotency-Key` header.
+- Pagination: `?page=&per_page=` with `X-Total-Count`.
+- Auth: bearer token; host generates one at startup and prints it. Localhost may be opened
+  without auth behind an explicit `--insecure-local` flag (**off by default**).
+- Content registered via `POST` is session-scoped and marked `source: "api"`; persisting to
+  `content/` requires `?persist=true` and is refused if the server is mid-match.
+- **Changing content mid-match is forbidden** and returns `409 Conflict` — it would desync
+  every peer. The API must enforce this, not just document it.
+
+### 13.4 Validation is shared
+
+`tt-content::validate` is the single implementation used by the API, the in-game editors, and
+the loader. A weapon that the API accepts must load in-game byte-identically. Balance hints
+(e.g. "radius 400 px exceeds 3× the largest shipped weapon") are warnings, never errors.
+
+---
+
+## 14. Configuration & schemes
+
+Three layers, merged at startup:
+
+1. **Content** (`content/`) — shipped data, read-only.
+2. **User content** (`~/.terraform-tactics/content/`) — overrides and additions.
+3. **Lobby config** — the scheme + map params for one match.
+
+`Scheme` fields (non-exhaustive, all exposed in UI and API):
+
+```
+match:    teams(2..8), worms_per_team(1..8), worm_health, team_health_pool,
+          turn_time_s, retreat_time_s, round_time_limit_min, hot_seat
+sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Armageddon|None), water_rise_px_per_turn
+physics:  gravity, wind_range, wind_drift, fall_damage_scale, max_step_px, friction_scale
+crates:   rate, health_amount, weapon_weighting, trap_chance, vehicle_crate_chance
+map:      type, theme, size(Small|Medium|Large|Huge|Custom{w,h}), cavern, object_density, seed
+env:      enabled, events_per_match, earliest_turn, weights, theme_bias
+ai:       count, difficulty_per_slot, think_ms, takeover_on_drop
+weapons:  per-weapon overrides (§7.4)
+vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns
+misc:     artillery_mode, worm_select(Random|Sequential|Manual), place_worms_manually,
+          friendly_fire, donor_cards, anti_sink, blood, replay_auto_save
+```
+
+Presets to ship: `beginner`, `intermediate`, `pro`, `shopper`, `crazy_crates`, `artillery`,
+`darkside`, `vehicles_only`, `survivor`, `blast_zone`.
+
+---
+
+## 15. Replays & persistence
+
+- A replay is `{ header(content_hash, scheme, map_params, seed, players), input_log, checksum_log }`.
+  Tiny — minutes of play in a few KB.
+- Container: length-prefixed `postcard` frames, zstd-compressed, magic `TTRP`, versioned.
+- Playback supports seek (replay from tick 0 at speed, with periodic snapshots every 30 s for
+  coarse seeking), speed control, free camera, and per-tick stepping.
+- `tt-replay::verify` re-simulates and compares `checksum_log` — this is the determinism test
+  harness and the backbone of CI.
+
+---
+
+## 16. Audio (`tt-audio`)
+
+- `kira` for mixing; events come from `SimEvent`, never from sim-internal polling.
+- Buses: SFX, voice (team speech banks), music, ambience. Per-bus volume in settings.
+- Positional panning/attenuation from camera-relative position.
+- Team speech banks are content (`content/teams/*/speech.ron`) so users can add their own.
+- Audio is *never* in the determinism path.
+
+---
+
+## 17. Testing strategy
+
+| Layer | Approach | Gate |
+| --- | --- | --- |
+| `tt-fixed` | property tests vs `i128` rationals; round-trip serialization | PR |
+| `tt-terrain` | property tests (carve then query), snapshot PNGs of destruction cases | PR |
+| `tt-mapgen` | every type × every size × 200 seeds must pass validation | PR (nightly for the full sweep) |
+| `tt-sim` | unit tests per weapon effect; golden replays | PR |
+| Determinism | `xtask verify-replays` on x86-64 + aarch64 (macOS + Linux) runners | PR, **blocking** |
+| Cross-platform | the same replay must produce an identical checksum on all CI targets | PR, blocking |
+| `tt-net` | loopback matches with injected latency/loss (`turmoil`-style harness) | PR |
+| API | schema diff check + contract tests against generated client | PR |
+| Fuzz | `cargo-fuzz` on content deserialization and replay parsing | nightly |
+| Perf | criterion benches on terrain carve, 10k-projectile step, frame time | nightly, regression alert |
+| Soak | 1000-turn AI-vs-AI headless matches, assert no hang/desync/NaN/saturation | nightly |
+
+A headless `tt-server --sim-only --ai-all` mode exists specifically to run soak tests fast.
+
+---
+
+## 18. Milestones
+
+Each phase ends with a demo and a tagged build. Do not start a phase before its predecessor's
+exit criteria are green.
+
+**Phase 0 — Foundations (2 wks)**
+Workspace, CI, `tt-fixed`, `tt-rng`, `tt-proto`, replay container, checksum plumbing.
+*Exit:* `xtask verify-replays` runs on an empty sim across three OSes.
+
+**Phase 1 — Terrain & window (3 wks)**
+`tt-terrain`, `classic_hills` generator, `tt-render` with terrain + camera, chunk uploads.
+*Exit:* carve a crater with a mouse click at 144 fps; destruction is deterministic.
+
+**Phase 2 — Core loop (4 wks)**
+Worm controller, turn state machine, three weapons (bazooka/grenade/shotgun), HUD basics,
+hot-seat for 2 teams, wind.
+*Exit:* a full local match that can be won, saved as a replay, and verified.
+
+**Phase 3 — Content explosion (5 wks)**
+Weapon behaviour node system, 60-weapon roster, crates, mines, scheme loading + overrides,
+weapon grid UI, audio.
+*Exit:* all presets playable; weapon table hash check works.
+
+**Phase 4 — Maps & environment (4 wks)**
+All map types, all themes, mapgen validation, environmental events, water/lava.
+*Exit:* 200-seed sweep green for every type × size; eruption and earthquake demo.
+
+**Phase 5 — Netcode (5 wks)**
+`Transport` abstraction, in-memory host-and-play, QUIC transport, lobby state machine,
+desync reporting, drop/AI-takeover, spectating.
+*Exit:* 8-player online match across three machines, 200 ms RTT, 1% loss, zero desyncs over
+50 turns.
+
+**Phase 6 — AI & vehicles (4 wks)**
+`tt-ai` with 5 difficulties, forward-model scoring, vehicles + vehicle weapons.
+*Exit:* difficulty 4 AI beats a competent human ~40% of the time; soak test green.
+
+**Phase 7 — API & tooling (3 wks)**
+Full OpenAPI surface, generated clients, scheme editor, map editor, swagger UI.
+*Exit:* a map, a weapon, and a scheme created entirely over HTTP and played in-game.
+
+**Phase 8 — Polish (ongoing)**
+Visual effects, accessibility pass, rebinding UI, tutorial, settings, performance budget,
+localization scaffolding.
+
+---
+
+## 19. Conventions for agents working here
+
+### Code
+
+- `rustfmt` default, `clippy -D warnings`. CI enforces both.
+- `#![forbid(unsafe_code)]` everywhere except `tt-render` (wgpu/bytemuck interop) and
+  `tt-fixed` (none expected, but reserved). Any `unsafe` needs a `// SAFETY:` comment and a
+  reviewer sign-off noted in the PR.
+- No `unwrap()`/`expect()` outside tests, `xtask`, and startup paths that genuinely cannot
+  recover. Use `thiserror` in libraries, `anyhow` in binaries.
+- Public items in `tt-sim`, `tt-proto`, and `tt-terrain` need doc comments. Others are
+  encouraged.
+- Prefer `SmallVec`/arena indices over `Box<dyn Trait>` in hot sim paths.
+- Newtype your IDs (`WeaponId`, `WormId`, `TeamId`). Never pass bare `u32` across a boundary.
+
+### Changes
+
+- One concern per PR. A new weapon + a renderer refactor is two PRs.
+- **If you touch `tt-sim`, `tt-terrain`, `tt-mapgen`, `tt-content`, or `tt-fixed`, you have
+  changed the simulation.** You must:
+  1. Bump `SIM_VERSION` in `tt-proto`.
+  2. Regenerate or explicitly re-bless affected golden replays, explaining why in the PR body.
+  3. Confirm `xtask verify-replays` is green on all CI targets.
+- Content-only changes (new RON files) do not bump `SIM_VERSION` but do change
+  `content_hash`, which is checked at match start — note it in the PR.
+- Architectural decisions go in `docs/adr/NNNN-title.md` (one page: context, decision,
+  consequences). Link the ADR from the PR.
+
+### Definition of done
+
+A feature is done when: it has tests; it is reachable from the UI with keyboard only (if
+user-facing); it is configurable via scheme if it affects balance; it is exposed in the API if
+it is content; determinism CI is green; and this file reflects it.
+
+### Things that will get a PR rejected
+
+- A float in a sim crate.
+- A `HashMap` iteration affecting sim state.
+- Reading wall-clock time, env vars, or files from inside `tt-sim`.
+- Game logic in `tt-render` or `tt-ui`.
+- A netcode "special case" for singleplayer.
+- Adding a weapon by adding a `match` arm in the sim rather than a behaviour node.
+- Mutating content while a match is live.
+
+---
+
+## 20. Working alongside other agents (GitHub issue protocol)
+
+Multiple agents and humans work this repo concurrently. Coordination happens **in GitHub, via
+the `gh` CLI** — never through chat, memory, or assumption. The issue tracker is the shared
+source of truth for who is doing what. If it isn't in an issue, it isn't claimed.
+
+### 20.1 One-time bootstrap: seed the backlog
+
+The **first** agent in a fresh repo creates the full workstream backlog before writing any
+code. Check whether bootstrap already happened:
+
+```bash
+gh issue list --label workstream --state all --limit 1
+```
+
+If that returns nothing, bootstrap. Create the labels, then one issue per workstream for
+every phase in §18 — the whole project, not just the current phase. Open issues are the plan;
+an empty tracker means other agents have nothing to pick up and will collide with you.
+
+```bash
+# labels: phase, area, status, size
+for l in "phase:0 Foundations" "phase:1 Terrain" "phase:2 CoreLoop" "phase:3 Content" \
+         "phase:4 Maps" "phase:5 Netcode" "phase:6 AIVehicles" "phase:7 API" "phase:8 Polish"; do
+  gh label create "${l%% *}" --description "${l#* }" --color 1D76DB --force
+done
+for l in area:sim area:terrain area:mapgen area:render area:ui area:net area:api \
+         area:ai area:content area:audio area:tooling area:ci; do
+  gh label create "$l" --color 0E8A16 --force
+done
+gh label create status:available  --description "Unclaimed, ready to pick up"   --color C2E0C6 --force
+gh label create status:in-progress --description "Claimed by an agent or human" --color FBCA04 --force
+gh label create status:blocked     --description "Waiting on another issue"     --color D93F0B --force
+gh label create status:review      --description "PR open, awaiting review"     --color 5319E7 --force
+gh label create workstream         --description "A unit of project work"       --color BFD4F2 --force
+gh label create needs-decision     --description "Needs a human call"           --color E99695 --force
+```
+
+Create one issue per workstream. Every issue body uses this template:
+
+```bash
+gh issue create \
+  --title "[phase:1][area:terrain] Material grid + chunked destruction" \
+  --label "workstream,phase:1,area:terrain,status:available" \
+  --body "$(cat <<'BODY'
+## Goal
+Implement `tt-terrain`: material grid, chunk metadata, carve/paint, collision queries.
+
+## Scope
+- [ ] `Terrain` struct and `MaterialId` table loading
+- [ ] `carve_circle` / `carve_poly` / `paint_mask` with dirty-chunk tracking
+- [ ] `solid_at`, `first_solid_along` (DDA), `swept_circle`
+- [ ] Connected-component island detachment with halo limiting
+- [ ] Property tests + destruction snapshot tests
+
+## Out of scope
+GPU upload (separate issue), mapgen (separate issue).
+
+## Spec
+AGENTS.md §5.
+
+## Depends on
+#<id of tt-fixed issue>
+
+## Definition of done
+AGENTS.md §19 "Definition of done". Determinism CI green.
+BODY
+)"
+```
+
+Rules for the backlog:
+
+- **Slice issues so two agents rarely touch the same files.** Crate boundaries are the
+  natural seam. If two issues must edit the same module, mark one `status:blocked` with a
+  `Depends on #N` line rather than letting them race.
+- Each issue names its spec section in this file, so an agent can start with no other context.
+- Cross-cutting work (renames, dependency bumps, CI changes) gets its own issue and is done
+  alone, never bundled.
+- Record dependencies both ways: `Depends on #N` in the blocked issue, `Blocks #M` in the
+  blocker. Keep `status:blocked` accurate — a stale block starves the queue.
+- Re-run the bootstrap check at the start of each phase; add issues the phase revealed.
+
+### 20.2 Every session starts here
+
+Before doing anything else — before reading code, before planning:
+
+```bash
+gh issue list --label "status:available" --state open \
+  --json number,title,labels,body --limit 50
+```
+
+Pick the highest-value unblocked issue: earliest phase first, then unblocked, then whatever
+the human steering you asked for. Verify nobody beat you to it, then **claim it atomically
+and visibly**:
+
+```bash
+gh issue edit <N> --add-label status:in-progress --remove-label status:available
+gh issue comment <N> --body "Claimed by Claude Code session \`$(hostname)-$$\` at $(date -u +%FT%TZ). Starting work; branch \`agent/<N>-<slug>\`."
+```
+
+Then re-read the issue immediately after claiming. If someone else commented a claim first,
+**yield**: revert your label edit, comment that you're releasing it, and pick another issue.
+Last writer wins on labels, so the comment timestamps are the tiebreak, and the earlier one
+wins.
+
+If no issue is `status:available`:
+- Look for `status:blocked` issues whose blockers have closed and unblock them.
+- Look for `status:review` PRs that need a rebase or a CI fix.
+- If genuinely nothing is open, open new issues for gaps you can see against §18 and say so;
+  do not invent work outside the plan.
+
+### 20.3 While working
+
+- Branch name: `agent/<issue-number>-<short-slug>`. Never commit to `main`.
+- Comment on the issue when something another agent needs to know changes: an interface you
+  added to a shared crate, a dependency you discovered, a decision that affects their area.
+  Assume other agents read the issue and nothing else.
+- If the work turns out to be bigger than the issue, **split it**: open follow-up issues
+  (`status:available`) and narrow the current one, rather than quietly expanding scope into
+  files other agents own.
+- If you hit a blocker: `gh issue edit <N> --add-label status:blocked --remove-label status:in-progress`,
+  comment why and on what, then release it and pick up something else.
+- If a decision needs a human: add `needs-decision`, state the options and your recommendation
+  in a comment, and move on to other work. Don't idle.
+- Rebase on `main` before opening the PR; if another agent landed in your area, resolve it in
+  your branch, not theirs.
+
+### 20.4 Opening the PR
+
+```bash
+gh pr create \
+  --title "[area:terrain] Material grid + chunked destruction (#<N>)" \
+  --body "$(cat <<'BODY'
+Closes #<N>
+
+## What
+<one paragraph>
+
+## Simulation impact
+<none | SIM_VERSION bumped to X; golden replays re-blessed because Y>
+
+## Verification
+- [ ] `cargo clippy --workspace -- -D warnings`
+- [ ] `cargo test --workspace`
+- [ ] `cargo xtask verify-replays` green on all targets
+- [ ] Keyboard-reachable (if user-facing)
+- [ ] AGENTS.md updated (if behaviour or architecture changed)
+
+## Notes for other agents
+<interfaces added, files touched that others may be in, follow-ups opened>
+BODY
+)"
+gh issue edit <N> --add-label status:review --remove-label status:in-progress
+gh issue comment <N> --body "PR opened: <url>"
+```
+
+Then watch CI and fix failures on that branch. **Do not merge your own PR** unless the human
+running the session explicitly tells you to. Merging is a human decision here, because
+concurrent agents cannot see each other's un-merged work.
+
+### 20.5 After merge
+
+- Confirm the issue auto-closed (`Closes #N`); close it manually if not.
+- Remove `status:review`.
+- Unblock dependents: for each issue listing `Depends on #<N>`, if all its blockers are now
+  closed, swap `status:blocked` → `status:available` and comment that it's ready.
+- Pick the next issue (§20.2) rather than ending the session idle.
+
+### 20.6 Invariants
+
+- An issue is in exactly one `status:*` state at all times.
+- An agent holds **one** `status:in-progress` issue at a time. Finish or release before claiming another.
+- Never edit another agent's branch; never take over their `status:in-progress` issue without
+  commenting first and waiting for a reply or a clear 24h+ silence.
+- Never close an issue you did not complete; release it instead.
+- If you change this protocol, change it in this file in the same PR, and comment on the
+  affected open issues so other agents pick up the change.
+
+---
+
+## 21. Risks and mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Cross-platform determinism drift | Fixed point only; CI checksum comparison across x86-64/aarch64 from Phase 0, not Phase 5 |
+| Terrain destruction cost spikes (big explosions + island detach) | Chunked work, halo-limited components, `max_debris` cap, benches with regression alerts |
+| Lava/water CA is expensive or non-deterministic | Runs at 1/6 tick rate, fixed iteration order, bounded cell budget per tick |
+| Weapon roster becomes 60 bespoke code paths | Behaviour node taxonomy enforced in review; a new `match` arm needs justification |
+| AI too slow or too dumb | Forward model reuses the sim; strict ms budget; difficulty is error injection, not a worse algorithm |
+| NAT traversal failures | Relay fallback from day one of Phase 5; measure hole-punch success rate |
+| OpenAPI spec drift | Spec is generated and diff-checked in CI; clients regenerated from it |
+| Scope creep (3D, modding VM, ranked play) | Listed as explicit non-goals; new scope requires an ADR |
+| Asset production bottleneck | Placeholder art pipeline from Phase 1; themes are data so art can land late |
+
+---
+
+## 22. Glossary
+
+- **Scheme** — the full rule configuration for a match (weapons, timers, physics, crates).
+- **Tick** — one 1/60 s simulation step; the unit of netcode and replays.
+- **Turn** — one team's playable period; many ticks.
+- **Settle** — the post-fire period where the sim waits for everything to stop moving.
+- **Behaviour node** — a composable data-described weapon/effect primitive.
+- **Checksum** — the per-tick state hash used for desync detection and replay verification.
+- **Host-and-play** — one process running both the authoritative server and a local client.
+- **Content hash** — hash of all loaded content; must match across peers to start a match.
+
