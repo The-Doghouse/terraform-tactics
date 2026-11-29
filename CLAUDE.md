@@ -396,6 +396,16 @@ renders a map to PNG.
 | `canyon` | Two tall masses + a crossing bridge network | `gap_width`, `bridge_count` |
 | `imported` | PNG mask or `.lev`-style bitmap import | `path`, `material_mapping` |
 
+Shipped so far: `classic_hills`, plus three from #37:
+- **`multi_island`:** asymmetric metaball bumps from the sea bed, with ridged and fBm
+  erosion.
+- **`cavern`:** a 4-5 CA on 16 px cells, keeping only the largest cave. Wall regions not
+  connected to the border are dissolved, so nothing floats (§5.2). Its `fillPct` range is
+  0.42–0.50 because percolation is sharp.
+- **`tunnels`:** random-walk diggers, biased horizontal so floors are walkable.
+
+All three keep every terrain pixel anchored.
+
 ### 6.2 Generation pipeline
 
 ```
