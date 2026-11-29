@@ -50,6 +50,7 @@ pub mod cavern;
 pub mod classic_hills;
 mod error;
 pub mod floating_platforms;
+pub mod ice_shelf;
 pub mod maze;
 pub mod multi_island;
 pub mod noise;
@@ -57,6 +58,7 @@ mod params;
 pub mod sky_arena;
 mod spawn;
 pub mod tunnels;
+pub mod volcano;
 
 pub use classic_hills::ClassicHills;
 pub use error::{MapGenError, Rejection};
@@ -154,6 +156,8 @@ impl Registry {
         r.register(Box::new(sky_arena::SkyArena));
         r.register(Box::new(canyon::Canyon));
         r.register(Box::new(maze::Maze));
+        r.register(Box::new(ice_shelf::IceShelf));
+        r.register(Box::new(volcano::Volcano));
         r
     }
 

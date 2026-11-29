@@ -414,6 +414,16 @@ Shipped so far: `classic_hills`, plus three from #37:
 Each slab or platform has a small bedrock core as its anchor. Slab sizes scale with map
 height.
 
+#39 added two more:
+- **`ice_shelf`:** a shelf with an ice crust over snow and rock, sloping into the sea at
+  both ends. V-shaped crevasses stop short of the sea. Bergs are ice columns standing on
+  the sea bed.
+- **`volcano`:** a concave cone with a crater bowl holding a lava pool, and lowland basins
+  filled with lava up to the `lavaLevel` line. Edge rims keep the lava on the map, and
+  closed lava tubes inside the cone are half full.
+
+`imported` is #129, waiting on a decision about where mask pixels live.
+
 ### 6.2 Generation pipeline
 
 ```
