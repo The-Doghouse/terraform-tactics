@@ -633,7 +633,7 @@ GL fallback, WebGPU for a future web build. Shaders in WGSL under `crates/tt-ren
 
 ```
 1. Upload pass      — dirty terrain chunks, instance buffers, uniform ring buffer
-2. Background       — sky gradient + N parallax layers (theme)
+2. Background       — sky gradient + N parallax layers (theme), one instanced draw (`tt-render::background`)
 3. Terrain          — fullscreen-ish quad per visible chunk; material + edge-distance → atlas
 4. Water/Lava       — scrolling distortion, depth-tinted, refraction sample of the scene
 5. Entities         — sprite instances (worms, vehicles, crates, projectiles), sorted by layer

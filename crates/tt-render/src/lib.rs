@@ -6,6 +6,7 @@
 //! - [`Gpu`] — instance/adapter/device/queue with backend fallback.
 //! - [`Renderer`] — the frame graph (§10.2): fixed pass order, HDR `Rgba16Float` scene
 //!   target, hue-preserving filmic tonemap to the output, per-pass GPU timings ([`Renderer::timings`]).
+//! - [`background`] — sky gradient, sun and instanced procedural parallax layers per theme.
 //! - [`terrain`] — the terrain pass: material ids + edge SDF → procedural crust/fill look.
 //! - [`camera`] — camera data and the follow/zoom/shake controller (§10.4).
 //! - [`capture`] — headless render-to-PNG for visual checks without a window.
@@ -14,6 +15,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod background;
 pub mod camera;
 pub mod capture;
 mod frame;
@@ -23,6 +25,7 @@ pub mod terrain_sdf;
 mod timing;
 mod uniforms;
 
+pub use background::{BackgroundTheme, LayerShape, ParallaxLayer};
 pub use frame::{FrameParams, PassId, Renderer, HDR_FORMAT};
 pub use gpu::{Gpu, GpuError};
 pub use timing::PassTiming;
