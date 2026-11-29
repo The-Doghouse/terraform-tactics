@@ -46,6 +46,8 @@ struct Args {
     teams: u8,
     debug_carve: bool,
     scheme: String,
+    map_type: Option<String>,
+    theme: Option<String>,
 }
 
 impl Args {
@@ -56,6 +58,8 @@ impl Args {
             teams: self.teams,
             debug_carve: self.debug_carve || self.headless,
             scheme: self.scheme.clone(),
+            map_type: self.map_type.clone(),
+            theme: self.theme.clone(),
         }
     }
 }
@@ -71,6 +75,8 @@ fn parse_args() -> Result<Args> {
         teams: 2,
         debug_carve: false,
         scheme: "intermediate".into(),
+        map_type: None,
+        theme: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -83,6 +89,8 @@ fn parse_args() -> Result<Args> {
             "--teams" => a.teams = it.next().context("--teams N")?.parse()?,
             "--debug-carve" => a.debug_carve = true,
             "--scheme" => a.scheme = it.next().context("--scheme ID")?,
+            "--map" => a.map_type = Some(it.next().context("--map TYPE")?),
+            "--theme" => a.theme = Some(it.next().context("--theme ID")?),
             "--size" => {
                 a.size = match it
                     .next()
@@ -99,6 +107,9 @@ fn parse_args() -> Result<Args> {
             "-h" | "--help" => {
                 println!(
                     "terraform-tactics [--seed S] [--size small|medium|large|huge] [--teams 2-8] [--scheme ID]"
+                );
+                println!(
+                    "                  [--map TYPE] [--theme grassland|desert|arctic|volcanic|urban|jungle|alien|underwater]"
                 );
                 println!("                  [--no-vsync] [--debug-carve] [--headless [--frames N] [--out FILE]]");
                 std::process::exit(0);
@@ -133,6 +144,7 @@ fn headless(args: &Args) -> Result<()> {
         Vec2::new(size.0 as f32, size.1 as f32),
     )?;
     renderer.set_background(&game.background());
+    renderer.set_palette(&gpu, &game.palette());
     load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -248,6 +260,7 @@ impl App {
             Vec2::new(config.width as f32, config.height as f32),
         )?;
         renderer.set_background(&game.background());
+        renderer.set_palette(&gpu, &game.palette());
         load_sprites(&mut renderer, &gpu);
         Ok(State {
             window,
@@ -360,7 +373,7 @@ impl ApplicationHandler for App {
                             st.renderer.set_terrain(
                                 &st.gpu,
                                 &st.game.world.terrain,
-                                &tt_render::terrain::TerrainPalette::grassland(),
+                                &st.game.palette(),
                             );
                         }
                         Err(e) => eprintln!("new match: {e}"),

@@ -140,6 +140,7 @@ pub struct Renderer {
     bg_buffer: wgpu::Buffer,
     bg_bind: wgpu::BindGroup,
     bg_theme: BackgroundTheme,
+    palette: TerrainPalette,
     bg_anchor: [f32; 2],
     bg_dirty: bool,
     tonemap: wgpu::RenderPipeline,
@@ -380,6 +381,7 @@ impl Renderer {
             bg_buffer,
             bg_bind,
             bg_theme: BackgroundTheme::grassland(),
+            palette: TerrainPalette::grassland(),
             bg_anchor: [size.0 as f32 * 0.5, size.1 as f32 * 0.5],
             bg_dirty: true,
             tonemap,
@@ -514,6 +516,7 @@ impl Renderer {
         terrain: &Terrain,
         palette: &TerrainPalette,
     ) -> SyncStats {
+        self.palette = *palette;
         self.set_background_anchor(glam::Vec2::new(
             terrain.width() as f32 * 0.5,
             terrain.height() as f32 * 0.5,
@@ -529,7 +532,18 @@ impl Renderer {
     pub fn sync_terrain(&mut self, gpu: &Gpu, terrain: &Terrain) -> SyncStats {
         match &mut self.terrain {
             Some(tr) if tr.matches(terrain) => tr.sync(gpu, terrain),
-            _ => self.set_terrain(gpu, terrain, &TerrainPalette::grassland()),
+            _ => {
+                let palette = self.palette;
+                self.set_terrain(gpu, terrain, &palette)
+            }
+        }
+    }
+
+    /// Switch the terrain palette (theme change), keeping it for later re-creations.
+    pub fn set_palette(&mut self, gpu: &Gpu, palette: &TerrainPalette) {
+        self.palette = *palette;
+        if let Some(tr) = &self.terrain {
+            tr.set_palette(gpu, palette);
         }
     }
 

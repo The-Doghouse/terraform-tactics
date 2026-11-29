@@ -77,6 +77,21 @@ pub fn read_effects(root: &Path) -> Result<Vec<crate::env::EnvEventDef>, LoadErr
     )
 }
 
+/// Parse one theme file.
+pub fn parse_theme(src: &str) -> Result<crate::theme::Theme, String> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(src)
+        .map_err(|e| e.to_string())
+}
+
+/// Read and parse `<root>/themes/*.ron` in file-name order (missing directory = none).
+pub fn read_themes(root: &Path) -> Result<Vec<crate::theme::Theme>, LoadError> {
+    read_all(root, "themes", parse_theme, |t: &crate::theme::Theme| {
+        t.id.clone()
+    })
+}
+
 /// Read and parse `<root>/schemes/*.ron` in file-name order (missing directory = none).
 pub fn read_schemes(root: &Path) -> Result<Vec<Scheme>, LoadError> {
     read_all(root, "schemes", parse_scheme, |s: &Scheme| s.id.clone())
@@ -124,7 +139,11 @@ pub fn load_dir(root: &Path) -> Result<(Content, Report), LoadError> {
     let weapons = read_weapons(root)?;
     let schemes = read_schemes(root)?;
     let effects = read_effects(root)?;
-    Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)
+    let themes = read_themes(root)?;
+    let (mut content, mut report) =
+        Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)?;
+    report.merge(content.add_themes(&themes).map_err(LoadError::Build)?);
+    Ok((content, report))
 }
 
 #[cfg(test)]

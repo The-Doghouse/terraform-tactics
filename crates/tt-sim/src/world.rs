@@ -83,6 +83,25 @@ impl Rules {
         }
         r
     }
+
+    /// Scale the environmental-event weights by `theme`'s weather multipliers (§8.3
+    /// `themeBias`), when the match scheme asks for it. Events the scheme does not weight
+    /// stay impossible; a multiplier of 0 rules one out.
+    pub fn apply_theme_bias(&mut self, content: &Content, theme: &str) {
+        let on = content
+            .scheme
+            .as_ref()
+            .is_some_and(|s| s.def.environment.theme_bias);
+        let Some(bias) = content.theme_weather.get(theme).filter(|_| on) else {
+            return;
+        };
+        for (id, w) in &mut self.env.weights {
+            let name = content.effects.get(*id as usize).map(|e| e.id.as_str());
+            if let Some(m) = name.and_then(|n| bias.get(n)) {
+                *w *= *m;
+            }
+        }
+    }
 }
 
 /// Which worm a player is controlling. Set by the turn state machine (#18); `None` between
@@ -271,6 +290,7 @@ impl World {
             ..
         } = generate_map(&Registry::standard(), map, &MaterialTable::standard(), req)?;
         let mut world = Self::with_terrain(match_seed, content, terrain);
+        world.rules.apply_theme_bias(content, &map.theme.0);
         world.place_map_objects(content, &object_points);
         Ok((world, spawn_points))
     }

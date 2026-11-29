@@ -46,6 +46,10 @@ pub struct MatchConfig {
     pub debug_carve: bool,
     /// Scheme preset id (`content/schemes/`).
     pub scheme: String,
+    /// Map generator id (§6.1); `None` = the scheme's map type.
+    pub map_type: Option<String>,
+    /// Theme id (§6.4); `None` = the scheme's theme.
+    pub theme: Option<String>,
 }
 
 /// The running game.
@@ -85,14 +89,24 @@ impl Game {
     /// A new hot-seat match on a generated map.
     pub fn new(cfg: &MatchConfig, viewport: Vec2) -> anyhow::Result<Game> {
         // The match content: the scheme's rules and weapon overrides, resolved once (§7.4).
-        // Its map section applies once those generators exist (#37–#39).
         let content = load_content()?
             .for_preset(&cfg.scheme)
             .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", cfg.scheme))?;
         let (seed, size) = (cfg.seed, cfg.size);
+        // Map type and theme: the command line, else the scheme's map section.
+        let scheme_map = content.scheme.as_ref().map(|s| &s.def.map);
+        let pick = |arg: &Option<String>, from_scheme: Option<&String>, default: &str| {
+            arg.clone()
+                .or_else(|| from_scheme.filter(|s| !s.is_empty()).cloned())
+                .unwrap_or_else(|| default.into())
+        };
         let map = MapParams {
-            map_type: MapTypeId("classic_hills".into()),
-            theme: ThemeId("grassland".into()),
+            map_type: MapTypeId(pick(
+                &cfg.map_type,
+                scheme_map.map(|m| &m.map_type),
+                "classic_hills",
+            )),
+            theme: ThemeId(pick(&cfg.theme, scheme_map.map(|m| &m.theme), "grassland")),
             size,
             seed,
             water_level: tt_proto::Fx::from_ratio(1, 10),
@@ -274,9 +288,21 @@ impl Game {
         Ok(Some(path))
     }
 
-    /// Background for this match's theme (placeholder built-ins until #41).
+    /// Background for this match's theme (§6.4): the content theme, or the built-in
+    /// placeholder if it is not loaded (presentation never fails a match).
     pub fn background(&self) -> tt_render::BackgroundTheme {
-        tt_render::BackgroundTheme::builtin_or_default(&self.map.theme.0)
+        match self.content.themes.get(&self.map.theme.0) {
+            Some(t) => tt_render::BackgroundTheme::from_theme(t),
+            None => tt_render::BackgroundTheme::builtin_or_default(&self.map.theme.0),
+        }
+    }
+
+    /// Terrain palette for this match's theme (§6.4), grassland if it is not loaded.
+    pub fn palette(&self) -> tt_render::terrain::TerrainPalette {
+        match self.content.themes.get(&self.map.theme.0) {
+            Some(t) => tt_render::terrain::TerrainPalette::from_theme(t),
+            None => tt_render::terrain::TerrainPalette::grassland(),
+        }
     }
 
     /// What the input mapper needs to know about the selected weapon. The cursor is only
