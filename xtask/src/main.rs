@@ -443,7 +443,7 @@ fn determinism_i686(args: &[String]) -> Result<()> {
     let out_dir = root.join("target").join("determinism");
     std::fs::create_dir_all(&out_dir)?;
     let script = "set -e; uname -m; \
-        cargo test -q -p tt-fixed -p tt-rng -p tt-proto -p tt-sim -p tt-replay; \
+        cargo test -q -p tt-fixed -p tt-rng -p tt-proto -p tt-terrain -p tt-sim -p tt-replay; \
         cargo run -q -p xtask -- verify-replays; \
         cargo run -q -p xtask -- replay-digest --out /out/digest-i686.txt";
     let status = Command::new("docker")
