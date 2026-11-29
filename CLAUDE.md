@@ -546,6 +546,8 @@ the press. Hitscan rays use the `WEAPON_SPREAD` stream. Ammo is per team, and
   `turn.shots < uses_per_turn`, so `endsTurn: false` keeps the worm in control without
   giving unlimited shots.
 - **Ammo at 0** deselects the weapon.
+- **Hitscan rays start at the worm's centre (#177),** lengthened by the muzzle offset, so a
+  worm overlapping the shooter is hit. Melee already reached it.
 - **A tool that can't engage** (a rope that hits nothing, a parachute on the ground, low
   gravity already on) emits no `Fired` and costs nothing. Fixtures:
 `new-replay --match --weapon <id>` (`tests/replays/weapon-*.ttrp`).

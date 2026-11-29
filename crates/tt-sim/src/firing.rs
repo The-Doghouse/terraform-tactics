@@ -412,7 +412,13 @@ fn fire(
                     .map_or(1, |w| w.motion.facing.sign());
                 let ray = aim_dir(a, facing);
                 let ctx = EffectCtx { dir: ray, ..ctx };
-                for at in ray_hits(world, muzzle, ray * h.range_px, worm_id, h.pierce) {
+                // From the worm's centre, so a worm overlapping the shooter (behind the
+                // muzzle) is hit too (#177); the muzzle offset is added to keep the reach.
+                let (from, reach) = match world.worms.get(worm_id) {
+                    Some(w) => (w.pos, h.range_px + body + MUZZLE_GAP),
+                    None => (muzzle, h.range_px),
+                };
+                for at in ray_hits(world, from, ray * reach, worm_id, h.pierce) {
                     effects::run(world, content, &ctx, at);
                 }
             }
@@ -732,6 +738,46 @@ mod tests {
         }
         fn count(&self, f: fn(&SimEvent) -> bool) -> usize {
             self.events.iter().filter(|e| f(e)).count()
+        }
+    }
+
+    /// Fire `weapon` once at an enemy `gap` px in front of the shooter's centre (they
+    /// overlap below 10 px: worms don't collide); the enemy's damage.
+    fn point_blank(c: &Content, weapon: &str, gap: i32) -> Fx {
+        let mut w = duel(c);
+        let mut p = Pad {
+            w: &mut w,
+            c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select(weapon);
+        p.face_enemy();
+        let me = p.w.active.expect("active").worm;
+        let other = p.w.worms.iter().map(|(id, _)| id).find(|&id| id != me);
+        let other = other.expect("other");
+        let at = p.w.worms.get(me).expect("me").pos + Vec2Fx::from_ints(gap, 0);
+        p.w.worms.get_mut(other).expect("o").pos = at;
+        let before = p.w.worms.get(other).expect("o").health;
+        p.tick(Buttons::FIRE, None);
+        p.tick(Buttons::empty(), None);
+        assert!(
+            p.count(|e| matches!(e, SimEvent::Fired { .. })) >= 1,
+            "{weapon} fired"
+        );
+        before - p.w.worms.get(other).expect("o").health
+    }
+
+    #[test]
+    fn hitscan_and_melee_hit_a_worm_overlapping_the_shooter() {
+        // #177: the ray started at the muzzle, 9 px out, so a target whose disk lay behind it
+        // took nothing from the shotgun.
+        let c = content();
+        for weapon in ["shotgun", "handgun", "fire_punch", "baseball_bat"] {
+            for gap in [0, 2, 3, 6, 9] {
+                let dmg = point_blank(&c, weapon, gap);
+                assert!(dmg > Fx::ZERO, "{weapon} at {gap} px: no damage");
+            }
         }
     }
 
