@@ -159,7 +159,9 @@ fn main() -> Result<()> {
             eprintln!(
                 "                             generate placeholder art + pack atlases (assets/generated/)"
             );
-            eprintln!("  new-replay <name> [--ticks N] [--seed S] [--players P] [--demo]");
+            eprintln!(
+                "  new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match]"
+            );
             eprintln!(
                 "                             record an idle-input fixture into tests/replays/"
             );
@@ -382,7 +384,9 @@ fn bless_replays(args: &[String]) -> Result<()> {
 
 fn new_replay(args: &[String]) -> Result<()> {
     let Some(name) = args.first().filter(|a| !a.starts_with("--")) else {
-        bail!("usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--demo]");
+        bail!(
+            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match]"
+        );
     };
     let ticks: u64 = flag(args, "--ticks").unwrap_or("600").parse()?;
     let seed: u64 = flag(args, "--seed").unwrap_or("1").parse()?;
@@ -400,7 +404,8 @@ fn new_replay(args: &[String]) -> Result<()> {
     );
     let mut header = header;
     let demo = args.iter().any(|a| a == "--demo");
-    if demo {
+    let full_match = args.iter().any(|a| a == "--match");
+    if demo || full_match {
         // Generated map + periodic debug carves: exercises mapgen, carving, island
         // detachment and debris under the replay gate.
         header.map_params = Some(tt_proto::MapParams {
@@ -414,12 +419,30 @@ fn new_replay(args: &[String]) -> Result<()> {
             bridges: 0,
             custom: Default::default(),
         });
-        header.debug_input = true;
+        header.debug_input = demo;
     }
     let mut lcg = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     let inputs: Vec<_> = (0..ticks)
         .map(|t| {
             let mut input = tt_proto::TickInput::empty(t, players as usize);
+            if full_match {
+                // Every player sends the same script; only the active team's player is heard.
+                // Walk, careful-step, jump, backflip, back-jump, then skip the turn.
+                use tt_proto::Buttons as B;
+                let b = match t % 400 {
+                    20..=110 => B::RIGHT,
+                    111..=150 => B::LEFT | B::FINE,
+                    160 | 230 | 235 => B::JUMP,
+                    300 => B::BACK_JUMP,
+                    320..=360 => B::LEFT,
+                    _ => B::empty(),
+                };
+                let command = (t % 400 == 399).then_some(tt_proto::Command::SkipTurn);
+                for p in &mut input.players {
+                    p.buttons = b;
+                    p.command = command.clone();
+                }
+            }
             if demo && t.is_multiple_of(20) {
                 lcg = lcg
                     .wrapping_mul(6364136223846793005)

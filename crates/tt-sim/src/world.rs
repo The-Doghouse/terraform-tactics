@@ -3,6 +3,7 @@
 use crate::arena::Arena;
 use crate::checksum::Fnv128;
 use crate::entities::{Projectile, Team, Worm};
+use crate::turn::{TurnRules, TurnState};
 use crate::worm::{Intent, MovementParams};
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,8 @@ pub struct Rules {
     pub debug_input: bool,
     /// Worm movement constants (§4.4).
     pub movement: MovementParams,
+    /// Turn timers (§4.3).
+    pub turn: TurnRules,
 }
 
 /// Which worm a player is controlling. Set by the turn state machine (#18); `None` between
@@ -116,6 +119,8 @@ pub struct World {
     pub prev_input: TickInput,
     /// The worm being controlled, if any.
     pub active: Option<ActiveWorm>,
+    /// Turn state machine (§4.3).
+    pub turn: TurnState,
     /// The destructible map (§5). Contributes `Terrain::state_hash()` to the checksum.
     pub terrain: Terrain,
     /// Match rules.
@@ -155,6 +160,7 @@ impl World {
             projectiles: Arena::new(),
             prev_input: TickInput::default(),
             active: None,
+            turn: TurnState::default(),
             terrain,
             rules: Rules::default(),
             events: EventQueue::default(),
@@ -191,6 +197,7 @@ impl World {
         // --- systems run here, in a fixed order (turn → input → movement → projectiles →
         //     terrain → damage → cleanup). Each issue adds its pass. ---
         let debris_cfg = DebrisConfig::default();
+        crate::turn::pre_step(self, input);
 
         // Debug commands, in player order.
         if self.rules.debug_input {
@@ -233,6 +240,7 @@ impl World {
             );
         }
 
+        crate::turn::post_step(self);
         self.terrain.finish_tick();
 
         self.prev_input.clone_from(input);
@@ -267,6 +275,7 @@ impl World {
             projectiles: &'a Arena<ProjectileId, Projectile>,
             prev_input: &'a TickInput,
             active: &'a Option<ActiveWorm>,
+            turn: &'a TurnState,
             terrain: u128,
             rules: &'a Rules,
         }
@@ -279,6 +288,7 @@ impl World {
             projectiles,
             prev_input,
             active,
+            turn,
             terrain,
             rules,
             events: _,
@@ -294,6 +304,7 @@ impl World {
             projectiles,
             prev_input,
             active,
+            turn,
             terrain: terrain.state_hash(),
             rules,
         });
@@ -322,6 +333,10 @@ mod tests {
             w.teams.push(Team {
                 id: TeamId(t),
                 palette_index: t,
+                player: PlayerId(t),
+                next_worm: 0,
+                surrendered: false,
+                worms: Vec::new(),
             });
             for i in 0..4 {
                 w.worms.insert(Worm::new(
@@ -488,5 +503,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xd174_44c9_1655_5b60_1bc9_2d84_0e6d_f0bb;
+    const GOLDEN: u128 = 0x749d_5cd4_c67d_b036_e215_0f40_8e49_9fc5;
 }

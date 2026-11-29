@@ -19,7 +19,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
-use tt_proto::{MapParams, TeamId, TickInput, PROTOCOL_VERSION, SIM_VERSION};
+use tt_proto::{MapParams, PlayerId, TeamId, TickInput, PROTOCOL_VERSION, SIM_VERSION};
+use tt_sim::turn::TeamSetup;
 use tt_sim::{Content, World};
 
 /// File magic.
@@ -398,9 +399,24 @@ pub fn initial_world(header: &ReplayHeader, content: &Content) -> World {
     let mut world = match &header.map_params {
         Some(map) => {
             let teams = header.players.len().max(1) as u32;
-            World::generate(header.seed, content, map, &tt_mapgen_requirements(teams))
-                .map(|(w, _)| w)
-                .unwrap_or_else(|_| World::new(header.seed, content))
+            match World::generate(header.seed, content, map, &tt_mapgen_requirements(teams)) {
+                Ok((mut w, spawns)) => {
+                    // One team of WORMS_PER_TEAM per player (hot-seat/multi-team players
+                    // arrive with lobby config, #26/#49).
+                    let setup: Vec<TeamSetup> = (0..header.players.len())
+                        .map(|p| TeamSetup {
+                            player: PlayerId(p as u8),
+                            worms: WORMS_PER_TEAM as u8,
+                        })
+                        .collect();
+                    if setup.len() >= 2 {
+                        // Failure leaves an idle world; verification then reports mismatches.
+                        let _ = w.setup_match(&setup, &spawns, tt_proto::Fx::from_int(100));
+                    }
+                    w
+                }
+                Err(_) => World::new(header.seed, content),
+            }
         }
         None => World::new(header.seed, content),
     };
@@ -408,8 +424,11 @@ pub fn initial_world(header: &ReplayHeader, content: &Content) -> World {
     world
 }
 
+/// Worms per team in replay-built matches.
+pub const WORMS_PER_TEAM: u32 = 4;
+
 fn tt_mapgen_requirements(teams: u32) -> tt_sim::MapRequirements {
-    tt_sim::MapRequirements::for_match(teams, 4)
+    tt_sim::MapRequirements::for_match(teams, WORMS_PER_TEAM)
 }
 
 /// Re-simulate `replay` and compare every recorded checksum (§3.4).
