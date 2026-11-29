@@ -14,7 +14,14 @@
 //! single local client whose window stopped rendering), nothing closes, so a pause never
 //! turns into a burst of empty ticks.
 //!
-//! On a desync the authority stops closing ticks and tells every peer (§3.4).
+//! On a desync the authority stops closing ticks and tells every peer, with every player's
+//! checksum at that tick (§3.4).
+//!
+//! # The end
+//! Each client reports [`ClientMsg::Over`] when its match ends. The final checksum is
+//! compared like any other, and once every peer has reported, [`Authority::over_at`] says so
+//! (§12.5 `PostMatch`). A known peer saying hello mid-match is told [`Reject::InProgress`];
+//! joining a running match is #51.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +29,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tt_net::wire::{decode, encode, ClientMsg, HostMsg};
-use tt_net::{Channel, LockstepHost, PeerId, Transport};
+use tt_net::{Channel, LockstepHost, PeerId, Reject, Transport};
 use tt_proto::PlayerId;
 
 /// Authority settings.
@@ -75,6 +82,7 @@ pub struct Authority<T> {
     waiting_since: Option<u64>,
     last_frames_ms: Option<u64>,
     halted_at: Option<u64>,
+    over: BTreeMap<PeerId, u64>,
     stats: AuthorityStats,
 }
 
@@ -88,6 +96,7 @@ impl<T: Transport> Authority<T> {
             waiting_since: None,
             last_frames_ms: None,
             halted_at: None,
+            over: BTreeMap::new(),
             stats: AuthorityStats::default(),
         }
     }
@@ -107,6 +116,18 @@ impl<T: Transport> Authority<T> {
         self.stats
     }
 
+    /// The match is over for every peer: the last tick any of them reported (§12.5
+    /// `PostMatch`).
+    pub fn over_at(&self) -> Option<u64> {
+        let all = self.cfg.peers.keys().all(|p| self.over.contains_key(p));
+        all.then(|| self.over.values().copied().max().unwrap_or(0))
+    }
+
+    /// The settings.
+    pub fn config(&self) -> &AuthorityConfig {
+        &self.cfg
+    }
+
     /// One loop iteration at wall time `now_ms`: receive, close ticks, send frames. Returns
     /// how many ticks closed.
     pub fn poll(&mut self, now_ms: u64) -> u32 {
@@ -115,7 +136,10 @@ impl<T: Transport> Authority<T> {
         for d in self.host.take_desyncs() {
             if self.halted_at.is_none() {
                 self.halted_at = Some(d.tick);
-                let msg = encode(&HostMsg::Desync { tick: d.tick });
+                let msg = encode(&HostMsg::Desync {
+                    tick: d.tick,
+                    values: d.values,
+                });
                 self.broadcast(Channel::Reliable, |_| Some(msg.clone()));
             }
         }
@@ -149,6 +173,17 @@ impl<T: Transport> Authority<T> {
                 self.stats.bad_messages += 1;
                 continue;
             };
+            match msg {
+                ClientMsg::Hello { .. } => {
+                    let r = encode(&HostMsg::Reject(Reject::InProgress));
+                    self.send(pkt.from, Channel::Reliable, &r);
+                    continue;
+                }
+                ClientMsg::Over { tick, .. } => {
+                    self.over.insert(pkt.from, tick);
+                }
+                _ => {}
+            }
             if let Some(reply) = self.host.handle(owned, msg) {
                 self.send(pkt.from, Channel::Unreliable, &encode(&reply));
             }
@@ -198,21 +233,33 @@ impl<T: Transport> Authority<T> {
     }
 }
 
-/// An [`Authority`] running on a tokio runtime in a background thread. Dropping the handle
-/// stops it; [`HostHandle::stop`] also returns the authority (for its input log).
-pub struct HostHandle<T> {
+/// A host loop body that [`spawn`] can run: an [`Authority`], or a
+/// [`Session`](crate::session::Session) that becomes one.
+pub trait HostLoop: Send + 'static {
+    /// One iteration at wall time `now_ms`; returns how many ticks closed.
+    fn poll(&mut self, now_ms: u64) -> u32;
+}
+
+impl<T: Transport + Send + 'static> HostLoop for Authority<T> {
+    fn poll(&mut self, now_ms: u64) -> u32 {
+        Authority::poll(self, now_ms)
+    }
+}
+
+/// A host loop running on a tokio runtime in a background thread. Dropping the handle stops
+/// it; [`HostHandle::stop`] also returns the loop (for the authority's input log).
+pub struct HostHandle<H> {
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<Authority<T>>>,
+    thread: Option<JoinHandle<H>>,
 }
 
 /// How often the background authority polls.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
-/// Run `authority` on a single-threaded tokio runtime in a new thread (§12.2 host-and-play).
-/// Its clock is wall time since this call.
-pub fn spawn<T: Transport + Send + 'static>(
-    mut authority: Authority<T>,
-) -> std::io::Result<HostHandle<T>> {
+/// Run `host` on a single-threaded tokio runtime in a new thread (§12.2 host-and-play). Its
+/// clock is wall time since this call, plus `start_ms` (so a session pumped inline during
+/// its handshake keeps a monotonic clock).
+pub fn spawn<H: HostLoop>(mut host: H, start_ms: u64) -> std::io::Result<HostHandle<H>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()?;
@@ -227,9 +274,9 @@ pub fn spawn<T: Transport + Send + 'static>(
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 while !flag.load(Ordering::Relaxed) {
                     tick.tick().await;
-                    authority.poll(start.elapsed().as_millis() as u64);
+                    host.poll(start_ms + start.elapsed().as_millis() as u64);
                 }
-                authority
+                host
             })
         })?;
     Ok(HostHandle {
@@ -238,15 +285,15 @@ pub fn spawn<T: Transport + Send + 'static>(
     })
 }
 
-impl<T> HostHandle<T> {
-    /// Stop the loop and return the authority (`None` if its thread panicked).
-    pub fn stop(mut self) -> Option<Authority<T>> {
+impl<H> HostHandle<H> {
+    /// Stop the loop and return it (`None` if its thread panicked).
+    pub fn stop(mut self) -> Option<H> {
         self.stop.store(true, Ordering::Relaxed);
         self.thread.take()?.join().ok()
     }
 }
 
-impl<T> Drop for HostHandle<T> {
+impl<H> Drop for HostHandle<H> {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
@@ -336,10 +383,10 @@ mod tests {
         let mut net = memory_network(2).into_iter();
         let host_ep = net.next().unwrap();
         let client_ep = net.next().unwrap();
-        let handle = spawn(Authority::new(
-            host_ep,
-            AuthorityConfig::new(2, peers(&[(1, &[0, 1])])),
-        ))
+        let handle = spawn(
+            Authority::new(host_ep, AuthorityConfig::new(2, peers(&[(1, &[0, 1])]))),
+            0,
+        )
         .unwrap();
         let mut client = LockstepClient::new(
             client_ep,
@@ -407,7 +454,10 @@ mod tests {
             let got: Vec<HostMsg> = std::iter::from_fn(|| ep.recv())
                 .filter_map(|p| decode(&p.bytes).ok())
                 .collect();
-            assert!(got.contains(&HostMsg::Desync { tick: 30 }));
+            assert!(got.contains(&HostMsg::Desync {
+                tick: 30,
+                values: vec![Some(1), Some(2)],
+            }));
         }
         // Inputs keep arriving but no tick closes now.
         for (ep, slot) in [(&mut a, 0u8), (&mut b, 1)] {

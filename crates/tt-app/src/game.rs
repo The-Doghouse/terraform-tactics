@@ -13,14 +13,17 @@
 
 use glam::Vec2;
 use std::path::PathBuf;
-use tt_net::{ClientConfig, LockstepClient, LockstepSim, MemoryEndpoint, PeerId};
+use tt_net::session::{decode_setup, encode_setup};
+use tt_net::{
+    LockstepClient, LockstepSim, Manifest, MemoryEndpoint, PeerId, SessionClient, SessionEvent,
+};
 use tt_proto::{
     Command, IVec2, MapParams, MapSize, MapTypeId, PlayerId, TeamId, ThemeId, TickInput,
 };
 use tt_render::camera::{Camera, CameraController};
 use tt_render::scene::{Echo, SceneSnapshot};
 use tt_replay::{PlayerInfo, ReplayHeader, ReplayWriter};
-use tt_server::{Authority, AuthorityConfig, HostHandle};
+use tt_server::{AuthorityConfig, HostHandle, Session, SessionConfig};
 use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
 use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
@@ -82,8 +85,8 @@ pub enum HostMode {
 enum Host {
     /// Held for its `Drop`, which stops the host thread with the game.
     #[allow(dead_code)]
-    Background(HostHandle<MemoryEndpoint>),
-    Inline(Box<Authority<MemoryEndpoint>>),
+    Background(HostHandle<Session<MemoryEndpoint>>),
+    Inline(Box<Session<MemoryEndpoint>>),
 }
 
 /// The world plus the live replay recorder, as the lockstep driver's sim: every frame the
@@ -120,6 +123,8 @@ pub struct Game {
     pub saved_replay: Option<PathBuf>,
     /// Directory replays are saved to (default `~/.terraform-tactics/replays`).
     pub replay_dir: PathBuf,
+    /// Directory desync dumps go to (default `~/.terraform-tactics/desync`, §3.4).
+    pub desync_dir: PathBuf,
     /// Simulation state.
     pub world: World,
     /// Immutable content.
@@ -157,7 +162,8 @@ impl Game {
     /// A new hot-seat match on a generated map.
     pub fn new(cfg: &MatchConfig, viewport: Vec2) -> anyhow::Result<Game> {
         // The match content: the scheme's rules and weapon overrides, resolved once (§7.4).
-        let content = load_content()?
+        let base = load_content()?;
+        let content = base
             .for_preset(&cfg.scheme)
             .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", cfg.scheme))?;
         let (seed, size) = (cfg.seed, cfg.size);
@@ -201,30 +207,38 @@ impl Game {
         );
         header.map_params = Some(map.clone());
         header.debug_input = cfg.debug_carve;
-        let world = tt_replay::initial_world(&header, &content);
-        if world.teams.len() != teams as usize {
-            anyhow::bail!("match setup failed (map too small for {teams} teams?)");
-        }
-        let mut recorder = ReplayWriter::new(Vec::new(), &header)?;
-        recorder.checksum(0, world.checksum())?;
-        // Host-and-play: an authority and one local client owning every slot.
+        // Host-and-play goes through the full session (§12.5): a host and one local client
+        // owning every slot. The handshake runs inline (it is instant locally); then the
+        // host runs in the background or stays inline.
         let players = teams as usize;
         let slots: Vec<PlayerId> = (0..teams).map(PlayerId).collect();
         let mut eps = tt_net::memory_network(2).into_iter();
         let (Some(host_ep), Some(client_ep)) = (eps.next(), eps.next()) else {
             anyhow::bail!("in-memory transport");
         };
-        let authority = Authority::new(
+        let manifest = Manifest::of(&base);
+        let mut session = Session::new(
             host_ep,
-            AuthorityConfig::new(players, [(PeerId(1), slots.clone())].into()),
+            SessionConfig {
+                authority: AuthorityConfig::new(players, [(PeerId(1), slots)].into()),
+                manifest: manifest.clone(),
+                setup: encode_setup(&header),
+                checksum_interval: CHECKSUM_INTERVAL,
+                expected_checksum: None,
+                countdown_ms: 0,
+            },
         );
+        let joining = SessionClient::new(client_ep, PeerId(0), "local", manifest);
+        let (header, content, world, client) = join(&mut session, joining, &base)?;
+        if world.teams.len() != teams as usize {
+            anyhow::bail!("match setup failed (map too small for {teams} teams?)");
+        }
+        let mut recorder = ReplayWriter::new(Vec::new(), &header)?;
+        recorder.checksum(0, world.checksum())?;
         let host = match cfg.host {
-            HostMode::Background => Host::Background(tt_server::spawn(authority)?),
-            HostMode::Inline => Host::Inline(Box::new(authority)),
+            HostMode::Background => Host::Background(tt_server::spawn(session, 0)?),
+            HostMode::Inline => Host::Inline(Box::new(session)),
         };
-        let mut ccfg = ClientConfig::for_slots(slots, players);
-        ccfg.checksum_interval = CHECKSUM_INTERVAL;
-        let client = LockstepClient::new(client_ep, ccfg);
         let (w, h) = (world.terrain.width() as f32, world.terrain.height() as f32);
         let zoom = (viewport.x / w).max(viewport.y / h) * 1.02;
         let mut camera = CameraController::new(Camera::new(Vec2::new(w, h) * 0.5, zoom, viewport));
@@ -235,6 +249,7 @@ impl Game {
             recorder: Some(recorder),
             saved_replay: None,
             replay_dir: data_dir().join("replays"),
+            desync_dir: data_dir().join("desync"),
             world,
             content,
             camera,
@@ -279,8 +294,8 @@ impl Game {
     /// Run the inline authority (a background one runs by itself), then receive frames.
     fn pump(&mut self) {
         let now = self.now_ms();
-        if let Host::Inline(a) = &mut self.host {
-            a.poll(now);
+        if let Host::Inline(s) = &mut self.host {
+            s.poll(now);
         }
         if let Err(e) = self.client.poll(now) {
             eprintln!("net: {e}");
@@ -378,11 +393,7 @@ impl Game {
         }
         self.pump();
         while self.accumulator >= STEP_S && self.client.ready() {
-            if let Some(t) = self.client.desync() {
-                if !self.desync_reported {
-                    eprintln!("net: desync at tick {t}; the match is halted");
-                    self.desync_reported = true;
-                }
+            if self.client.desync().is_some() {
                 break;
             }
             self.accumulator -= STEP_S;
@@ -422,6 +433,26 @@ impl Game {
             // The input just sent lets the authority close the next tick.
             self.pump();
         }
+        if self.client.desync().is_some() && !self.desync_reported {
+            self.desync_reported = true;
+            if let Some(d) = self.client.desync().cloned() {
+                eprintln!("net: desync at tick {}; the match is halted", d.tick);
+                match self.dump_desync(&d) {
+                    Ok(Some(dir)) => eprintln!("net: desync dump in {}", dir.display()),
+                    Ok(None) => {}
+                    Err(e) => eprintln!("net: desync dump: {e}"),
+                }
+            }
+        }
+        if self.is_over() {
+            // PostMatch (§12.5); sent once.
+            if let Err(e) = self
+                .client
+                .report_over(self.world.tick, self.world.checksum())
+            {
+                eprintln!("net: {e}");
+            }
+        }
         if self.is_over() && self.saved_replay.is_none() {
             if let Err(e) = self.save_replay() {
                 eprintln!("replay: {e}");
@@ -454,6 +485,41 @@ impl Game {
     /// The match has a winner (or a draw).
     pub fn is_over(&self) -> bool {
         matches!(self.world.turn.phase, TurnPhase::MatchOver { .. })
+    }
+
+    /// Write a desync dump (§3.4) to [`Game::desync_dir`]: the replay so far (which ends the
+    /// recording; the match is halted anyway), this world's state and the host's report.
+    pub fn dump_desync(&mut self, d: &tt_net::Desync) -> anyhow::Result<Option<PathBuf>> {
+        use tt_replay::desync::{dump_name, write_dump, DesyncInfo};
+        let Some(rec) = self.recorder.take() else {
+            return Ok(None);
+        };
+        let replay = rec.finish(self.world.tick, self.world.checksum())?;
+        let info = DesyncInfo {
+            tick: d.tick,
+            values: d.values.clone(),
+        };
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |t| t.as_secs());
+        let dir = write_dump(
+            &self.desync_dir,
+            &dump_name(&info, secs),
+            &self.header,
+            &info,
+            &replay,
+            &[("local", &self.world)],
+        )?;
+        Ok(Some(dir))
+    }
+
+    /// The host's session phase (§12.5), when it runs inline.
+    #[cfg(test)]
+    fn session_phase(&self) -> Option<tt_net::Phase> {
+        match &self.host {
+            Host::Inline(s) => Some(s.phase()),
+            Host::Background(_) => None,
+        }
     }
 
     /// Finish the replay and write it to `~/.terraform-tactics/replays/`. Idempotent.
@@ -733,6 +799,43 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Shipped content from `content/` (cwd or the workspace).
+/// Run a local client's session handshake against an inline host (§12.5): content
+/// handshake, then build the world from the host's setup (MapGenSync), countdown, start.
+/// Returns the setup, the match content, the world at tick 0 and the lockstep client.
+fn join(
+    session: &mut Session<MemoryEndpoint>,
+    mut c: SessionClient<MemoryEndpoint>,
+    base: &Content,
+) -> anyhow::Result<(ReplayHeader, Content, World, LockstepClient<MemoryEndpoint>)> {
+    let mut built = None;
+    for _ in 0..64 {
+        session.poll(0);
+        while let Some(e) = c.poll()? {
+            match e {
+                SessionEvent::Setup(a) => {
+                    let header: ReplayHeader = decode_setup(&a.setup)?;
+                    let content = tt_replay::match_content(&header, base)?;
+                    let world = tt_replay::initial_world(&header, &content);
+                    c.map_ready(world.checksum())?;
+                    built = Some((header, content, world));
+                }
+                SessionEvent::Countdown { .. } => {}
+                SessionEvent::Start => {
+                    let Some((header, content, world)) = built else {
+                        anyhow::bail!("session started before the setup");
+                    };
+                    let Ok(client) = c.into_lockstep(|_| {}) else {
+                        anyhow::bail!("session not started");
+                    };
+                    return Ok((header, content, world, client));
+                }
+                SessionEvent::Rejected(r) => anyhow::bail!("the host rejected this client: {r}"),
+            }
+        }
+    }
+    anyhow::bail!("session handshake stalled ({:?})", session.phase())
+}
+
 fn load_content() -> anyhow::Result<Content> {
     let candidates = [
         PathBuf::from("content"),
@@ -833,6 +936,47 @@ mod tests {
         let report = tt_replay::verify(&replay, &g.content).expect("verifies");
         assert!(report.mismatches.is_empty() && report.compared > 0);
         let _ = std::fs::remove_dir_all(&g.replay_dir);
+        // The client reported the end, so the host's session is in PostMatch (§12.5).
+        g.update(STEP_S);
+        assert_eq!(g.session_phase(), Some(tt_net::Phase::PostMatch));
+    }
+
+    #[test]
+    fn a_local_match_starts_through_the_session_handshake() {
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        assert_eq!(g.session_phase(), Some(tt_net::Phase::InMatch));
+        // The world came from the setup the host sent, and is what a replay rebuilds.
+        let rebuilt = tt_replay::initial_world(&g.header, &g.content);
+        assert_eq!(g.world.checksum(), rebuilt.checksum());
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert!(g.world.tick > 0);
+    }
+
+    #[test]
+    fn a_desync_dump_holds_the_replay_and_this_world() {
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        g.desync_dir = std::env::temp_dir().join(format!("tt-app-desync-{}", std::process::id()));
+        for _ in 0..40 {
+            g.update(STEP_S);
+        }
+        let d = tt_net::Desync {
+            tick: 30,
+            values: vec![Some(1), Some(2)],
+        };
+        let dir = g.dump_desync(&d).unwrap().expect("dumped");
+        assert!(dir.starts_with(&g.desync_dir));
+        let report = std::fs::read_to_string(dir.join("report.txt")).unwrap();
+        assert!(report.contains("Desync at tick 30."), "{report}");
+        let state = std::fs::read_to_string(dir.join("state-local.txt")).unwrap();
+        assert!(state.contains(&format!("checksum {:032x}", g.world.checksum())));
+        let replay = tt_replay::read(&std::fs::read(dir.join("replay.ttrp")).unwrap()[..]).unwrap();
+        assert_eq!(replay.final_tick, g.world.tick);
+        tt_replay::verify(&replay, &g.content).expect("the dump re-simulates");
+        // Only one dump per match: the recording ended with it.
+        assert_eq!(g.dump_desync(&d).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&g.desync_dir);
     }
 
     #[test]

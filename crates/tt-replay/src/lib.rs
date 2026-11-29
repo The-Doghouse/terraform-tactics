@@ -20,6 +20,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod desync;
+
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use tt_content::scheme::{OverrideLayer, Scheme};
