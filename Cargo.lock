@@ -3480,9 +3480,12 @@ dependencies = [
  "ron",
  "serde_json",
  "tt-content",
+ "tt-fixed",
+ "tt-mapgen",
  "tt-proto",
  "tt-replay",
  "tt-sim",
+ "tt-terrain",
 ]
 
 [[package]]

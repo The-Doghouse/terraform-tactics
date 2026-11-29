@@ -76,6 +76,11 @@ impl MapGenerator for MultiIsland {
         &SCHEMA
     }
 
+    /// Separate by design: crossing takes a rope, girder or teleport.
+    fn min_reachable_fraction(&self) -> Option<Fx> {
+        Some(Fx::ZERO)
+    }
+
     fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain {
         let (w, h) = ctx.params.size.dims();
         let (wi, hi) = (w as i64, h as i64);

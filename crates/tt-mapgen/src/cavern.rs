@@ -191,6 +191,11 @@ impl MapGenerator for Cavern {
         &SCHEMA
     }
 
+    /// Tall shafts are rope territory: half the spawns sharing an area is enough.
+    fn min_reachable_fraction(&self) -> Option<Fx> {
+        Some(Fx::HALF)
+    }
+
     fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain {
         let (w, h) = ctx.params.size.dims();
         let (gw, gh) = (

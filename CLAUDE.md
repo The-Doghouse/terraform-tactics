@@ -440,6 +440,17 @@ seed → base field → type-specific carve → erosion pass → material assign
 - No worm spawns inside lava/water or under an unavoidable instant-death condition.
 - Solid fraction within `[0.12, 0.75]`. A sparse-by-design type may lower the floor with
   `MapGenerator::min_solid_fraction`: `floating_platforms` uses 0.03 and `sky_arena` 0.005.
+- Reachability is `tt_mapgen::ReachField` (#40), a union-find over standable ground:
+  - Edges join ground a worm can walk to (step ≤ 7), drop to, or jump or backflip to
+    (about 26 px up over 64, or 60 px up over 18).
+  - It is undirected, so a one-way drop still connects two areas.
+  - Lava surfaces are wadeable and count as ground; water is never ground.
+  - When the floor applies, only the spawn points in the main area are kept.
+  - Types separated by design opt out with `MapGenerator::min_reachable_fraction`:
+    `multi_island`, `floating_platforms` and `sky_arena` use 0, and `cavern` uses 0.5.
+  - Crates will reuse it (#131).
+- `cargo xtask mapgen-sweep [--seeds N]` runs every type × size × seed on all cores.
+  `.github/workflows/nightly.yml` runs it with 200 seeds, and any fallback fails it.
 
 Validation lives in `tt-mapgen::validate` and is shared by the HTTP API, so `POST /maps/validate`
 gives the exact same verdict as the game.

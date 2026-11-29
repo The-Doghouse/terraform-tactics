@@ -16,6 +16,8 @@ pub enum Rejection {
         /// Spawn points required.
         required: u32,
     },
+    /// Too few spawn points share one reachable area ([`crate::ReachField`]).
+    Unreachable(Fx),
 }
 
 /// A request that cannot produce a map.
@@ -54,6 +56,9 @@ impl fmt::Display for Rejection {
             Rejection::SolidFraction(v) => write!(f, "solid fraction {v} outside [0.12, 0.75]"),
             Rejection::TooFewSpawnPoints { found, required } => {
                 write!(f, "{found} spawn points, {required} required")
+            }
+            Rejection::Unreachable(share) => {
+                write!(f, "only {share} of spawn points share a reachable area")
             }
         }
     }

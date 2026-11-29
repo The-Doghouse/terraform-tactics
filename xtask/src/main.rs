@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 mod assets;
+mod sweep;
 
 /// Allowed internal dependency edges, mirroring the CLAUDE.md §2 diagram.
 /// Any `tt-*` dependency not listed here is a violation.
@@ -141,6 +142,7 @@ fn main() -> Result<()> {
         Some("replay-digest") => replay_digest(&args[1..]),
         Some("determinism-i686") => determinism_i686(&args[1..]),
         Some("assets") => assets::run(&workspace_root(), &args[1..]),
+        Some("mapgen-sweep") => sweep::run(&args[1..]),
         _ => {
             eprintln!("usage: cargo xtask <command>");
             eprintln!(
@@ -158,6 +160,10 @@ fn main() -> Result<()> {
             eprintln!("  bless-replays <names|--all> --reason <why>");
             eprintln!(
                 "                             re-record checksums after an INTENTIONAL sim change"
+            );
+            eprintln!("  mapgen-sweep [--seeds N] [--sizes small,…] [--types a,b]");
+            eprintln!(
+                "                             every map type × size × seed must validate (§6.3)"
             );
             eprintln!("  assets [--out DIR] [--check]");
             eprintln!(

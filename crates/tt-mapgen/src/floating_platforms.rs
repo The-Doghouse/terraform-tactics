@@ -65,6 +65,11 @@ impl MapGenerator for FloatingPlatforms {
         &SCHEMA
     }
 
+    /// Separate by design: crossing takes a rope, girder or teleport.
+    fn min_reachable_fraction(&self) -> Option<Fx> {
+        Some(Fx::ZERO)
+    }
+
     fn min_solid_fraction(&self) -> Option<Fx> {
         Some(Fx::from_ratio(3, 100))
     }
