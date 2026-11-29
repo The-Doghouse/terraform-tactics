@@ -5,6 +5,7 @@
 //! `Projectile` by #19, `Team` by #18. Add fields freely; every field is state and
 //! automatically part of the checksum.
 
+use crate::worm::Motion;
 use serde::{Deserialize, Serialize};
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{TeamId, WeaponId};
@@ -18,17 +19,40 @@ pub struct Team {
     pub palette_index: u8,
 }
 
-/// A worm.
+/// A worm (§4.4). Movement lives in [`crate::worm`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Worm {
     /// Owning team.
     pub team: TeamId,
-    /// Centre position, px.
+    /// Centre of the collision disk, px.
     pub pos: Vec2Fx,
-    /// Velocity, px/tick.
+    /// Velocity, px/tick (airborne only; walking moves whole pixels).
     pub vel: Vec2Fx,
     /// Hit points.
     pub health: Fx,
+    /// Movement mode and controller state.
+    pub motion: Motion,
+}
+
+impl Worm {
+    /// A new airborne worm centred at `pos`; it settles onto the ground by itself.
+    pub fn new(team: TeamId, pos: Vec2Fx, health: Fx) -> Worm {
+        Worm {
+            team,
+            pos,
+            vel: Vec2Fx::ZERO,
+            health,
+            motion: Motion {
+                peak_y: pos.y,
+                ..Motion::default()
+            },
+        }
+    }
+
+    /// `true` unless dead.
+    pub fn is_alive(&self) -> bool {
+        self.motion.mode != crate::worm::MovementMode::Dead
+    }
 }
 
 /// A projectile in flight.
