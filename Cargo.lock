@@ -2581,6 +2581,10 @@ dependencies = [
 name = "tt-net"
 version = "0.1.0"
 dependencies = [
+ "postcard",
+ "serde",
+ "tt-content",
+ "tt-fixed",
  "tt-proto",
  "tt-sim",
 ]

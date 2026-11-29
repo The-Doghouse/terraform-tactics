@@ -1,0 +1,241 @@
+//! Lockstep wire protocol (§12.1, §12.3): what clients and the host send each other.
+//!
+//! Messages are `postcard`-encoded behind a one-byte [`PROTOCOL_VERSION`].
+//!
+//! # Inputs (client → host, unreliable)
+//! A client tags each input with the tick it is meant for (its *sequence number*) and keeps
+//! it until the host reports it consumed. Every [`ClientMsg::Inputs`] carries a contiguous run
+//! starting at the **oldest unconsumed** input, so a lost datagram costs nothing: the next one
+//! repeats it. That covers §12.3's "last 4 ticks" redundancy and goes further, since nothing is
+//! dropped until the host has it. The run is trimmed from the newest end to fit
+//! [`MAX_DATAGRAM`], so receiving input *n* always implies having received every input before
+//! it.
+//!
+//! # Frames (host → client, unreliable)
+//! The host's closed ticks ([`TickInput`]s). The client reports how many contiguous frames it
+//! has (`have_frames`), and the host resends from there. Same reasoning, same trimming.
+//!
+//! # Control (reliable)
+//! Checksums go client → host every `checksum_interval` ticks. The host answers a mismatch
+//! with [`HostMsg::Desync`]. Pings and pongs are unreliable, for RTT.
+
+use crate::transport::MAX_DATAGRAM;
+use serde::{Deserialize, Serialize};
+use tt_proto::{PlayerInput, TickInput};
+
+/// Bumped on any change to these types.
+pub const PROTOCOL_VERSION: u8 = 1;
+
+/// Client → host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientMsg {
+    /// Unreliable. Inputs for ticks `first..first + inputs.len()`.
+    Inputs {
+        /// Tick (sequence number) of `inputs[0]`.
+        first: u64,
+        /// Consecutive inputs.
+        inputs: Vec<PlayerInput>,
+        /// Frames `0..have_frames` have all been received.
+        have_frames: u64,
+    },
+    /// Reliable. `World::checksum` after stepping to `tick`.
+    Checksum {
+        /// World tick the checksum was taken at.
+        tick: u64,
+        /// Checksum.
+        value: u128,
+    },
+    /// Unreliable. Answered by [`HostMsg::Pong`] with the same nonce.
+    Ping {
+        /// Echoed back.
+        nonce: u32,
+    },
+}
+
+/// Host → client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HostMsg {
+    /// Unreliable. Closed ticks `first..first + frames.len()`; `frames[k][p]` is player
+    /// `p`'s input for tick `first + k`.
+    Frames {
+        /// Tick of `frames[0]`.
+        first: u64,
+        /// Every player's input, per tick.
+        frames: Vec<Vec<PlayerInput>>,
+        /// The recipient's inputs with sequence `< consumed` are in frames; stop resending.
+        consumed: u64,
+    },
+    /// Unreliable. Reply to [`ClientMsg::Ping`].
+    Pong {
+        /// The ping's nonce.
+        nonce: u32,
+    },
+    /// Reliable. Peers disagreed on the checksum at `tick`: the match must halt (§3.4).
+    Desync {
+        /// First tick found to disagree.
+        tick: u64,
+    },
+}
+
+/// A message that could not be decoded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    /// Empty message.
+    Empty,
+    /// Sent by a different protocol version.
+    Version(u8),
+    /// Malformed payload.
+    Malformed,
+}
+
+impl core::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            DecodeError::Empty => write!(f, "empty message"),
+            DecodeError::Version(v) => {
+                write!(f, "protocol version {v}, expected {PROTOCOL_VERSION}")
+            }
+            DecodeError::Malformed => write!(f, "malformed message"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+/// Version byte + postcard.
+pub fn encode<M: Serialize>(msg: &M) -> Vec<u8> {
+    let mut out = vec![PROTOCOL_VERSION];
+    // Serializing these types into a Vec cannot fail (no maps with non-string keys, no
+    // unsupported types); an error here is a bug, so fall back to an empty payload that the
+    // receiver rejects as malformed.
+    out.extend(postcard::to_allocvec(msg).unwrap_or_default());
+    out
+}
+
+/// Inverse of [`encode`].
+pub fn decode<'a, M: Deserialize<'a>>(bytes: &'a [u8]) -> Result<M, DecodeError> {
+    let (&v, rest) = bytes.split_first().ok_or(DecodeError::Empty)?;
+    if v != PROTOCOL_VERSION {
+        return Err(DecodeError::Version(v));
+    }
+    postcard::from_bytes(rest).map_err(|_| DecodeError::Malformed)
+}
+
+/// Encode an `Inputs` message with as many of `inputs` (oldest first) as fit a datagram.
+/// Returns the bytes and how many inputs went in (always ≥ 1 if `inputs` is non-empty).
+pub fn encode_inputs(first: u64, inputs: &[PlayerInput], have_frames: u64) -> (Vec<u8>, usize) {
+    fit(inputs.len(), |n| {
+        encode(&ClientMsg::Inputs {
+            first,
+            inputs: inputs[..n].to_vec(),
+            have_frames,
+        })
+    })
+}
+
+/// Encode a `Frames` message with as many of `frames` (oldest first) as fit a datagram.
+pub fn encode_frames(first: u64, frames: &[TickInput], consumed: u64) -> (Vec<u8>, usize) {
+    fit(frames.len(), |n| {
+        encode(&HostMsg::Frames {
+            first,
+            frames: frames[..n].iter().map(|f| f.players.clone()).collect(),
+            consumed,
+        })
+    })
+}
+
+/// Largest `n ≤ len` whose encoding fits [`MAX_DATAGRAM`] (at least 1 when `len > 0`, so an
+/// oversize single item surfaces as a transport error instead of a silent stall). Binary
+/// search: about log2(len) encodes when the whole run doesn't fit.
+fn fit(len: usize, enc: impl Fn(usize) -> Vec<u8>) -> (Vec<u8>, usize) {
+    let all = enc(len);
+    if all.len() <= MAX_DATAGRAM || len <= 1 {
+        return (all, len);
+    }
+    // Invariant: `lo` fits (or is 1), `hi` doesn't.
+    let (mut lo, mut hi) = (1, len);
+    let mut best = enc(1);
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        let b = enc(mid);
+        if b.len() <= MAX_DATAGRAM {
+            lo = mid;
+            best = b;
+        } else {
+            hi = mid;
+        }
+    }
+    (best, lo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tt_proto::{Buttons, Command, IVec2};
+
+    #[test]
+    fn round_trips_and_checks_version() {
+        let msgs = [
+            ClientMsg::Inputs {
+                first: 5,
+                inputs: vec![PlayerInput::EMPTY; 3],
+                have_frames: 4,
+            },
+            ClientMsg::Checksum {
+                tick: 30,
+                value: u128::MAX - 7,
+            },
+            ClientMsg::Ping { nonce: 9 },
+        ];
+        for m in msgs {
+            assert_eq!(decode::<ClientMsg>(&encode(&m)), Ok(m));
+        }
+        let mut bytes = encode(&HostMsg::Pong { nonce: 1 });
+        bytes[0] = PROTOCOL_VERSION + 1;
+        assert_eq!(
+            decode::<HostMsg>(&bytes),
+            Err(DecodeError::Version(PROTOCOL_VERSION + 1))
+        );
+        assert_eq!(decode::<HostMsg>(&[]), Err(DecodeError::Empty));
+        assert_eq!(
+            decode::<HostMsg>(&[PROTOCOL_VERSION, 200]),
+            Err(DecodeError::Malformed)
+        );
+    }
+
+    #[test]
+    fn trimming_keeps_the_oldest_and_fits() {
+        let fat = PlayerInput {
+            buttons: Buttons::all(),
+            command: Some(Command::Target {
+                at: IVec2::new(-123_456, 987_654),
+            }),
+        };
+        let inputs = vec![fat; 500];
+        let (bytes, n) = encode_inputs(1_000_000, &inputs, 999_999);
+        assert!(bytes.len() <= MAX_DATAGRAM, "{}", bytes.len());
+        assert!(n > 20 && n < 500, "{n}");
+        // One more would not fit (raw encode: `encode_inputs` itself would trim it).
+        let more = encode(&ClientMsg::Inputs {
+            first: 1_000_000,
+            inputs: inputs[..n + 1].to_vec(),
+            have_frames: 999_999,
+        });
+        assert!(more.len() > MAX_DATAGRAM);
+        let ClientMsg::Inputs {
+            first, inputs: got, ..
+        } = decode(&bytes).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!((first, got.len()), (1_000_000, n));
+
+        let frames: Vec<TickInput> = (0..300).map(|t| TickInput::empty(t, 8)).collect();
+        let (bytes, n) = encode_frames(0, &frames, 0);
+        assert!(
+            bytes.len() <= MAX_DATAGRAM && n >= 32,
+            "{} {n}",
+            bytes.len()
+        );
+    }
+}

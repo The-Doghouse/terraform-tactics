@@ -1,0 +1,97 @@
+//! The [`Transport`] abstraction (§12.2–12.3): message delivery between peers, nothing more.
+//!
+//! A transport moves opaque byte messages on two channels:
+//!
+//! - [`Channel::Reliable`]: delivered once, in order (QUIC stream in #48). Any size.
+//! - [`Channel::Unreliable`]: may be lost or reordered, never duplicated into garbage
+//!   (QUIC datagram). At most [`MAX_DATAGRAM`] bytes, so the protocol stays honest on every
+//!   transport.
+//!
+//! Transports are polled, never blocking: the lockstep driver and host call
+//! [`Transport::recv`] until it returns `None`. Host-and-play uses the in-memory transport
+//! ([`crate::memory`]) through this same trait, so there is no singleplayer special case.
+
+use core::fmt;
+
+/// Largest unreliable message, bytes. Fits one QUIC datagram on a 1280-byte-MTU path.
+pub const MAX_DATAGRAM: usize = 1200;
+
+/// A peer on a transport. The host is conventionally `PeerId(0)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PeerId(pub u16);
+
+/// Delivery guarantee of a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Channel {
+    /// Delivered exactly once, in order with other reliable messages to the same peer.
+    Reliable,
+    /// Best effort: may be dropped or reordered. At most [`MAX_DATAGRAM`] bytes.
+    Unreliable,
+}
+
+/// A received message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packet {
+    /// Sender.
+    pub from: PeerId,
+    /// Channel it arrived on.
+    pub channel: Channel,
+    /// Payload.
+    pub bytes: Vec<u8>,
+}
+
+/// Why a send failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransportError {
+    /// No link to this peer.
+    UnknownPeer(PeerId),
+    /// The peer is gone (its endpoint was dropped or the connection closed).
+    Closed(PeerId),
+    /// An unreliable message over [`MAX_DATAGRAM`].
+    TooLarge {
+        /// Message size.
+        len: usize,
+        /// Limit.
+        max: usize,
+    },
+}
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TransportError::UnknownPeer(p) => write!(f, "no link to peer {}", p.0),
+            TransportError::Closed(p) => write!(f, "peer {} disconnected", p.0),
+            TransportError::TooLarge { len, max } => {
+                write!(f, "datagram of {len} bytes exceeds {max}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for TransportError {}
+
+/// Message delivery between peers (§12.2). Implemented by the in-memory transport here and
+/// by the QUIC transport (#48).
+pub trait Transport {
+    /// This endpoint's id.
+    fn local_id(&self) -> PeerId;
+
+    /// Queue `bytes` for `to`. Unreliable messages may be silently dropped by the network,
+    /// but an oversize one is an error.
+    fn send(&mut self, to: PeerId, channel: Channel, bytes: &[u8]) -> Result<(), TransportError>;
+
+    /// Next received message, or `None` if nothing is waiting. Never blocks.
+    fn recv(&mut self) -> Option<Packet>;
+}
+
+/// Check the unreliable size limit (shared by every transport).
+pub fn check_size(channel: Channel, len: usize) -> Result<(), TransportError> {
+    if channel == Channel::Unreliable && len > MAX_DATAGRAM {
+        Err(TransportError::TooLarge {
+            len,
+            max: MAX_DATAGRAM,
+        })
+    } else {
+        Ok(())
+    }
+}

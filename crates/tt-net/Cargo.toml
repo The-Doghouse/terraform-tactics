@@ -10,3 +10,9 @@ rust-version.workspace = true
 [dependencies]
 tt-proto = { workspace = true, features = ["std"] }
 tt-sim = { workspace = true, features = ["std"] }
+serde = { workspace = true }
+postcard = { workspace = true }
+
+[dev-dependencies]
+tt-content = { workspace = true, features = ["std"] }
+tt-fixed = { workspace = true }
