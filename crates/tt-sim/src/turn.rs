@@ -12,13 +12,14 @@
 //!   hurt.
 //! - **Fire/Flight**: entered via [`fired`] (weapons, #20). Nobody has control. Flight ends
 //!   when no projectiles remain.
-//! - **Settle**: waits until the world is quiet (every living worm grounded, no projectiles,
-//!   no falling debris) **or** `settle_timeout_ticks` pass, so an oscillating body cannot hang
-//!   the match.
+//! - **Settle**: waits until the world is quiet **or** `settle_timeout_ticks` pass, so an
+//!   oscillating body cannot hang the match. Quiet means every living worm is grounded, and
+//!   there are no projectiles, falling debris, moving objects, burning fuses or flames.
 //! - **Retreat**: the shooter may move for `retreat_ticks`, then a final Settle.
 //! - **EndTurn**: win check, SuddenDeathCheck (stub), CrateDrop (`crate::crates`), EnvironmentalTick
-//!   (stub, #42), then
-//!   Deploy picks the next living team and that team's next living worm (sequential order).
+//!   (stub, #42), then Deploy. Deploy ticks poison on every living worm (never below 1 HP)
+//!   and picks the next living team and that team's next living worm (sequential order). If
+//!   that worm is frozen, it thaws by one turn and the team's turn is skipped.
 //!
 //! The machine does not know who is controlling: hot-seat, AI and remote players all arrive
 //! as `TickInput` (§4.3).
@@ -229,6 +230,7 @@ impl World {
         self.projectiles.is_empty()
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
+            && self.fires.is_empty()
             && self.worms.iter().all(|(_, w)| {
                 matches!(
                     w.motion.mode,
@@ -359,7 +361,22 @@ impl World {
             .find(|&t| self.team_alive(t))
     }
 
+    /// Poison ticks for every living worm at the start of each turn (never below 1 HP).
+    fn tick_poison(&mut self) {
+        let ids: alloc::vec::Vec<tt_proto::WormId> = self.worms.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            let Some(w) = self.worms.get_mut(id) else {
+                continue;
+            };
+            if w.is_alive() && w.poison > Fx::ZERO {
+                let dmg = w.poison.min(w.health - Fx::ONE).max(Fx::ZERO);
+                crate::worm::damage(w, id, dmg, tt_proto::DamageSource::Poison, &mut self.events);
+            }
+        }
+    }
+
     fn deploy(&mut self, team: TeamId) {
+        self.tick_poison();
         let t = &self.teams[team.0 as usize];
         let n = t.worms.len();
         let pick = (0..n)
@@ -374,6 +391,15 @@ impl World {
         self.teams[team.0 as usize].next_worm = ((i + 1) % n) as u32;
         self.turn.turn_number += 1;
         self.turn.team = Some(team);
+        // A frozen worm thaws by one turn and its team's turn is skipped.
+        if let Some(w) = self.worms.get_mut(worm).filter(|w| w.frozen_turns > 0) {
+            w.frozen_turns -= 1;
+            let turns = w.frozen_turns;
+            self.events.push(SimEvent::Frozen { worm, turns });
+            self.turn.worm = None;
+            self.turn.phase = TurnPhase::EndTurn;
+            return;
+        }
         self.turn.worm = Some(worm);
         self.turn.turn_ticks_left = self.rules.turn.turn_ticks;
         self.turn.start_health = self.worms.get(worm).map_or(Fx::ZERO, |w| w.health);

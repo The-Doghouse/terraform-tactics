@@ -45,6 +45,10 @@ pub struct Worm {
     pub motion: Motion,
     /// Crosshair angle, degrees: 0 = level with the facing direction, +90 = straight up.
     pub aim: Fx,
+    /// Poison damage taken at the start of every turn, HP (0 = healthy; `Heal` cures).
+    pub poison: Fx,
+    /// Own turns still to skip while frozen (0 = not frozen).
+    pub frozen_turns: u32,
 }
 
 impl Worm {
@@ -60,6 +64,8 @@ impl Worm {
                 ..Motion::default()
             },
             aim: Fx::ZERO,
+            poison: Fx::ZERO,
+            frozen_turns: 0,
         }
     }
 

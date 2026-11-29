@@ -1,0 +1,18 @@
+// A ray that freezes the first worms it touches for two of their turns.
+Weapon(
+    id: "freeze_ray",
+    name: "Freeze Ray",
+    category: Elemental,
+    icon: "weapons/freeze_ray",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.3,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Hitscan(HitscanSpec(range_px: 700.0, pierce: 1)),
+    effects: [
+        Freeze(StatusSpec(radius_px: 12, turns: 2)),
+    ],
+    sounds: (fire: "fire/zap"),
+    tags: [Standard, Ice],
+)

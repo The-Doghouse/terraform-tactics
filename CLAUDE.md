@@ -508,7 +508,13 @@ Grouped by family — ship at least two per family in Phase 3:
 Shipped so far: the ballistic and hitscan/precision families, plus melee (fire punch,
 dragon ball, baseball bat, prod), dynamite, and air/carpet/mail strikes
 (`content/weapons/`). Each has a `tests/replays/weapon-<id>.ttrp` fixture. Mine weapons
-shipped with #33. Napalm waits on #31, and kamikaze waits on #102. `DirectionOnly` and `None` aim
+shipped with #33. Utility and elemental weapons shipped with #31: skip go, health
+boost, flamethrower, freeze ray, acid flask, lightning rod, lava bomb and napalm strike.
+Kamikaze waits on #102, and the supers on #110 (after #42). Status lives on the worm:
+`poison` ticks at every Deploy and never takes a worm below 1 HP, and `Heal` cures it.
+`frozen_turns` makes Deploy skip that worm's team. Burn flames are sim entities
+(`tt_sim::fires`, `World::fires`). They fall, stick and burn touching worms every 10
+ticks, last 3 s, hold the turn while alive, and drown in water. `DirectionOnly` and `None` aim
 keep the shot level. Cluster bomblets are ordinary weapons
 tagged `Fragment` (`Limited(0)` ammo, never in crates, hidden by UIs). `WeaponId`s are
 indices into the id-sorted table, so adding a weapon shifts them. Regenerate any fixture

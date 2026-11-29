@@ -5,8 +5,9 @@
 //! effect has one handler. Adding an effect means adding one variant in `tt-content` and one
 //! arm in [`apply`]. See `docs/behaviour-nodes.md`.
 //!
-//! Effects marked as stubs in `tt-content` (Burn, Poison, Freeze, Beam,
-//! SpawnWeather) are explicit no-ops until their issues land; the validator warns about them.
+//! `SpawnWeather` is still a stub (#42): an explicit no-op the validator warns about. Burn
+//! scatters [`crate::fires`]; Poison and Freeze set worm status (ticked by the turn machine).
+//! Beam is applied instantly along the shot.
 //! `Homing` acts during flight (in [`crate::projectile`]) and does nothing on landing.
 
 use crate::projectile::{explode, falloff, KNOCKBACK_SPEED};
@@ -14,8 +15,8 @@ use crate::worm::{self, MovementMode};
 use crate::World;
 use alloc::vec::Vec;
 use tt_content::weapon::{
-    ClusterSpec, EffectSpec, EntityKind, Falloff, HealSpec, PaintShape, PaintSpec, PushSpec,
-    SpawnEntitySpec,
+    BeamSpec, ClusterSpec, EffectSpec, EntityKind, Falloff, HealSpec, PaintShape, PaintSpec,
+    PushSpec, SpawnEntitySpec, StatusSpec,
 };
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
@@ -87,12 +88,12 @@ pub fn apply(
         // Acts during flight (see `projectile`).
         EffectSpec::Homing(_) => {}
         EffectSpec::SpawnEntity(s) => spawn_entities(world, content, ctx, at, s),
-        // Stubs until their issues land (#31, #42); the validator warns.
-        EffectSpec::Burn(_)
-        | EffectSpec::Poison(_)
-        | EffectSpec::Freeze(_)
-        | EffectSpec::Beam(_)
-        | EffectSpec::SpawnWeather(_) => {}
+        EffectSpec::Burn(s) => crate::fires::ignite(world, at, s, ctx.source()),
+        EffectSpec::Poison(s) => poison(world, ctx, at, s),
+        EffectSpec::Freeze(s) => freeze(world, ctx, at, s),
+        EffectSpec::Beam(b) => beam(world, ctx, at, b),
+        // Stub until #42; the validator warns.
+        EffectSpec::SpawnWeather(_) => {}
     }
 }
 
@@ -326,11 +327,91 @@ fn heal(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, h: &HealSpec<Fx>) {
             continue;
         }
         w.health += h.amount;
+        w.poison = Fx::ZERO; // healing cures poison
         world.events.push(SimEvent::Healed {
             worm: id,
             amount: h.amount.ceil_int().clamp(0, u16::MAX as i64) as u16,
         });
     }
+}
+
+/// Living worms (not `immune`) whose edge is within `radius` of `at`, in index order.
+fn worms_near(world: &World, ctx: &EffectCtx, at: Vec2Fx, radius: Fx) -> Vec<WormId> {
+    let r = world.rules.movement.radius;
+    world
+        .worms
+        .iter()
+        .filter(|(id, w)| {
+            Some(*id) != ctx.immune && w.is_alive() && (w.pos - at).length() - r <= radius
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Poison worms in the radius: `amount` HP at the start of every turn until healed (never
+/// below 1 HP). A stronger poison replaces a weaker one.
+fn poison(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, s: &StatusSpec<Fx>) {
+    for id in worms_near(world, ctx, at, s.radius_px) {
+        if let Some(w) = world.worms.get_mut(id) {
+            if s.amount > w.poison {
+                w.poison = s.amount;
+                world.events.push(SimEvent::Poisoned {
+                    worm: id,
+                    per_turn: s.amount.ceil_int().clamp(0, u16::MAX as i64) as u16,
+                });
+            }
+        }
+    }
+}
+
+/// Freeze worms in the radius for `turns` of their own turns (they skip them).
+fn freeze(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, s: &StatusSpec<Fx>) {
+    let turns = s.turns.max(1);
+    for id in worms_near(world, ctx, at, s.radius_px) {
+        if let Some(w) = world.worms.get_mut(id) {
+            if turns > w.frozen_turns {
+                w.frozen_turns = turns;
+                world.events.push(SimEvent::Frozen { worm: id, turns });
+            }
+        }
+    }
+}
+
+/// A beam from `at` along the shot direction: every worm within reach of the line up to
+/// the first terrain takes `damagePerTick × durationTicks`, applied at once.
+fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
+    let dir = if ctx.dir == Vec2Fx::ZERO {
+        Vec2Fx::new(Fx::ONE, Fx::ZERO)
+    } else {
+        ctx.dir
+    };
+    let mut end = at + dir * b.range_px;
+    if let Some(h) = world.terrain.first_solid_along_fx(at, end) {
+        end = Vec2Fx::from_ints(h.before.x, h.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF);
+    }
+    let reach = world.rules.movement.radius + Fx::from_int(3);
+    let total = b.damage_per_tick * b.duration_ticks as i32;
+    let ids: Vec<WormId> = world
+        .worms
+        .iter()
+        .filter(|(id, w)| {
+            Some(*id) != ctx.immune
+                && w.is_alive()
+                && crate::projectile::segment_disk(at, end - at, w.pos, reach).is_some()
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in ids {
+        if let Some(w) = world.worms.get_mut(id) {
+            worm::damage(w, id, total, ctx.source(), &mut world.events);
+        }
+    }
+    // Where it struck (lights, sound, sparks).
+    world.events.push(SimEvent::Explosion {
+        pos: end,
+        radius: Fx::from_int(6),
+        shake: Fx::from_ratio(1, 5),
+    });
 }
 
 /// Highest search distance for a free spot when teleporting, px.

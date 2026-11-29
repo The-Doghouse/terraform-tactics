@@ -1,0 +1,16 @@
+// Patch yourself up (and cure poison).
+Weapon(
+    id: "health_boost",
+    name: "Health Boost",
+    category: Utility,
+    icon: "weapons/health_boost",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.4,
+    aim: None,
+    launch: Utility,
+    effects: [Heal(HealSpec(amount: 30))],
+    sounds: (fire: "place/heal"),
+    tags: [Standard],
+)

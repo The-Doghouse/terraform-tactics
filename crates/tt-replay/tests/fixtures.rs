@@ -92,6 +92,13 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-proximity-charge.ttrp", "proximity_charge", 1),
         ("weapon-landmine-cluster.ttrp", "landmine_cluster", 1),
         ("weapon-mine-strike.ttrp", "mine_strike", 1),
+        ("weapon-health-boost.ttrp", "health_boost", 1),
+        ("weapon-flamethrower.ttrp", "flamethrower", 2),
+        ("weapon-freeze-ray.ttrp", "freeze_ray", 1),
+        ("weapon-acid-flask.ttrp", "acid_flask", 2),
+        ("weapon-lightning-rod.ttrp", "lightning_rod", 1),
+        ("weapon-lava-bomb.ttrp", "lava_bomb", 1),
+        ("weapon-napalm-strike.ttrp", "napalm_strike", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
@@ -119,15 +126,25 @@ fn weapon_fixtures_fire_their_weapon() {
             let placed = world.objects.iter().count() + triggered;
             assert!(placed >= fired, "{name}: {placed} mines for {fired} uses");
         }
-        // The prod only pushes and mines wait; everything else makes explosions.
-        if weapon != "prod" && !mines.contains(&weapon) {
+        // Weapons whose effects are not explosions (push, mines, heal, fire, ice).
+        let no_blast = [
+            "prod",
+            "health_boost",
+            "flamethrower",
+            "freeze_ray",
+            "napalm_strike",
+        ];
+        if !no_blast.contains(&weapon) && !mines.contains(&weapon) {
             assert!(
                 booms >= fired / 2,
                 "{name}: {booms} explosions for {fired} shots"
             );
         }
         // Air strikes drop five bodies per call.
-        if (weapon.ends_with("_strike") || weapon == "carpet_bomb") && !mines.contains(&weapon) {
+        if (weapon.ends_with("_strike") || weapon == "carpet_bomb")
+            && !mines.contains(&weapon)
+            && !no_blast.contains(&weapon)
+        {
             assert!(
                 booms >= fired * 3,
                 "{name}: {booms} explosions for {fired} strikes"

@@ -38,6 +38,8 @@ pub const DEBRIS: u64 = domain("debris");
 pub const SPEECH: u64 = domain("speech");
 /// Sudden death.
 pub const SUDDEN_DEATH: u64 = domain("sudden_death");
+/// Flame scatter (`Burn`).
+pub const FIRE: u64 = domain("fire");
 
 /// Every domain, for the uniqueness test. Keep in sync.
 pub const ALL: &[(&str, u64)] = &[
@@ -51,6 +53,7 @@ pub const ALL: &[(&str, u64)] = &[
     ("debris", DEBRIS),
     ("speech", SPEECH),
     ("sudden_death", SUDDEN_DEATH),
+    ("fire", FIRE),
 ];
 
 #[cfg(test)]

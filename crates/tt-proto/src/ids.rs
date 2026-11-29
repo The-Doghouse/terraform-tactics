@@ -34,6 +34,8 @@ entity_ids! {
     MineId;
     /// A map object: mine or oil barrel (§9.3).
     ObjectId;
+    /// A burning flame (§7.2 `Burn`).
+    FireId;
 }
 
 macro_rules! index_ids {
