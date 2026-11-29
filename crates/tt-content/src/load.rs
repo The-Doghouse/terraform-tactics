@@ -153,7 +153,26 @@ Weapon(
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
         let (content, report) = load_dir(&root).unwrap_or_else(|e| panic!("{e}"));
         assert!(report.ok, "{report:?}");
-        for id in ["bazooka", "grenade", "shotgun"] {
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        // §7.3 ballistic + hitscan families (#28) and their fragments.
+        for id in [
+            "bazooka",
+            "homing_missile",
+            "mortar",
+            "grenade",
+            "cluster_bomb",
+            "banana_bomb",
+            "holy_hand_grenade",
+            "sticky_bomb",
+            "shotgun",
+            "handgun",
+            "uzi",
+            "minigun",
+            "longbow",
+            "railgun",
+            "cluster_fragment",
+            "banana_fragment",
+        ] {
             assert!(content.weapons.id_of(id).is_some(), "{id} missing");
         }
         assert_ne!(content.hash, 0);

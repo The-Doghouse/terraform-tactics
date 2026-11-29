@@ -67,8 +67,19 @@ fn weapon_fixtures_fire_their_weapon() {
     let content = content();
     for (name, weapon, min_shots) in [
         ("weapon-bazooka.ttrp", "bazooka", 3),
+        ("weapon-homing-missile.ttrp", "homing_missile", 2),
+        ("weapon-mortar.ttrp", "mortar", 3),
         ("weapon-grenade.ttrp", "grenade", 3),
+        ("weapon-cluster-bomb.ttrp", "cluster_bomb", 3),
+        ("weapon-banana-bomb.ttrp", "banana_bomb", 1),
+        ("weapon-holy-hand-grenade.ttrp", "holy_hand_grenade", 1),
+        ("weapon-sticky-bomb.ttrp", "sticky_bomb", 3),
         ("weapon-shotgun.ttrp", "shotgun", 4),
+        ("weapon-handgun.ttrp", "handgun", 4),
+        ("weapon-uzi.ttrp", "uzi", 3),
+        ("weapon-minigun.ttrp", "minigun", 2),
+        ("weapon-longbow.ttrp", "longbow", 3),
+        ("weapon-railgun.ttrp", "railgun", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
@@ -85,6 +96,25 @@ fn weapon_fixtures_fire_their_weapon() {
             booms >= fired / 2,
             "{name}: {booms} explosions for {fired} shots"
         );
+        // Cluster weapons scatter fragments (which may still splash into the sea).
+        let fragment = match weapon {
+            "mortar" | "cluster_bomb" => Some("cluster_fragment"),
+            "banana_bomb" => Some("banana_fragment"),
+            _ => None,
+        };
+        if let Some(f) = fragment {
+            let fid = content.weapons.id_of(f).expect(f);
+            let spawned = ev
+                .iter()
+                .filter(
+                    |e| matches!(e, SimEvent::ProjectileSpawned { weapon, .. } if *weapon == fid),
+                )
+                .count();
+            assert!(
+                spawned >= fired * 5,
+                "{name}: {spawned} fragments for {fired} shots"
+            );
+        }
         if weapon == "grenade" {
             assert!(
                 ev.iter().any(|e| matches!(e, SimEvent::Bounced { .. })),

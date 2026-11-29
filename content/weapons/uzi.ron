@@ -1,0 +1,21 @@
+// One burst of ten rounds with a wide spread.
+Weapon(
+    id: "uzi",
+    name: "Uzi",
+    category: Hitscan,
+    icon: "weapons/uzi",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.5,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Hitscan(HitscanSpec(range_px: 1400.0, spread_deg: 6.0, rays: 10, pierce: 0)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 5, radius_px: 8, falloff: None, knockback: 0.25,
+            terrain_radius_px: 6, shake: 0.1,
+        )),
+    ],
+    sounds: (fire: "fire/uzi", impact: "hit/bullet"),
+    tags: [Standard],
+)

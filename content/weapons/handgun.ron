@@ -1,0 +1,21 @@
+// Six aimed shots per turn.
+Weapon(
+    id: "handgun",
+    name: "Handgun",
+    category: Hitscan,
+    icon: "weapons/handgun",
+    ammo: Infinite,
+    uses_per_turn: 6,
+    ends_turn: true,
+    crate_probability: 0.4,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Hitscan(HitscanSpec(range_px: 1600.0, spread_deg: 1.5, rays: 1, pierce: 0)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 5, radius_px: 8, falloff: None, knockback: 0.3,
+            terrain_radius_px: 5, shake: 0.05,
+        )),
+    ],
+    sounds: (fire: "fire/handgun", impact: "hit/bullet"),
+    tags: [Standard],
+)

@@ -1,0 +1,29 @@
+// A fast, flat arrow that passes through one worm before stopping. Two shots.
+Weapon(
+    id: "longbow",
+    name: "Longbow",
+    category: Hitscan,
+    icon: "weapons/longbow",
+    ammo: Limited(3),
+    uses_per_turn: 2,
+    ends_turn: true,
+    crate_probability: 0.4,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/pellet",
+        mass: 0.5,
+        drag: 0.0,
+        wind_factor: 0.3,
+        gravity_scale: 0.4,
+        launch_speed: Some(20.0),
+        impact: Pierce(count: 1),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 15, radius_px: 8, falloff: None, knockback: 1.5,
+            terrain_radius_px: 0, shake: 0.1,
+        )),
+    ],
+    sounds: (fire: "fire/bow", impact: "hit/arrow"),
+    tags: [Standard, WindAffected],
+)

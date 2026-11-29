@@ -1,0 +1,30 @@
+// Fixed-power shell that bursts into fragments on impact.
+Weapon(
+    id: "mortar",
+    name: "Mortar",
+    category: Projectile,
+    icon: "weapons/mortar",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.5,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/cluster",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 1.0,
+        gravity_scale: 1.0,
+        launch_speed: Some(11.0),
+        impact: Cluster(spawn: "cluster_fragment", count: 6),
+        trail: Some("smoke"),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 25, radius_px: 30, falloff: Linear, knockback: 0.8,
+            terrain_radius_px: 28, shake: 0.4,
+        )),
+    ],
+    sounds: (fire: "fire/mortar", impact: "explode/small"),
+    tags: [Standard, WindAffected],
+)

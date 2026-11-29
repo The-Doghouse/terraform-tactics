@@ -1,0 +1,32 @@
+// Heavy, barely bounces, and makes a very large hole. Fixed 3 s fuse.
+Weapon(
+    id: "holy_hand_grenade",
+    name: "Holy Hand Grenade",
+    category: Projectile,
+    icon: "weapons/holy_hand_grenade",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 3,
+    crate_probability: 0.05,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: Some(Fuse(seconds: 3.0, adjustable: false)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/grenade",
+        mass: 2.0,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        launch_speed: Some(10.0),
+        impact: Bounce(restitution: 0.2),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 100, radius_px: 110, falloff: Linear, knockback: 2.0,
+            terrain_radius_px: 100, shake: 1.0,
+        )),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/huge"),
+    tags: [Standard],
+)

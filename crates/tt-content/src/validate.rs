@@ -115,7 +115,17 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
     if w.uses_per_turn == 0 {
         v.error("usesPerTurn", "must be at least 1");
     }
-    if w.ammo == Ammo::Limited(0) {
+    if w.tags.contains(&Tag::Fragment) {
+        if w.ammo != Ammo::Limited(0) {
+            v.error(
+                "ammo",
+                "a Fragment must have Limited(0) ammo (never selectable)",
+            );
+        }
+        if w.crate_probability != 0.0 {
+            v.error("crateProbability", "a Fragment never comes from crates");
+        }
+    } else if w.ammo == Ammo::Limited(0) {
         v.warn("ammo", "Limited(0): the weapon can only come from crates");
     }
     v.range("crateProbability", w.crate_probability, 0.0, 1.0);

@@ -1,0 +1,21 @@
+// A perfectly straight ray that passes through up to nine worms.
+Weapon(
+    id: "railgun",
+    name: "Railgun",
+    category: Hitscan,
+    icon: "weapons/railgun",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.1,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Hitscan(HitscanSpec(range_px: 4000.0, spread_deg: 0.0, rays: 1, pierce: 8)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 30, radius_px: 12, falloff: None, knockback: 1.2,
+            terrain_radius_px: 10, shake: 0.4,
+        )),
+    ],
+    sounds: (fire: "fire/railgun", impact: "hit/bullet"),
+    tags: [Standard],
+)
