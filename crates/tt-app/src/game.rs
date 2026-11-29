@@ -73,6 +73,8 @@ pub struct Game {
     pub frame_events: Vec<tt_proto::SimEvent>,
     /// HUD animation state and this frame's HUD (§11.2).
     pub hud: (tt_ui::hud::HudState, tt_render::hud::HudBatch),
+    /// The Tab weapon grid (§11.2).
+    pub grid: tt_ui::weapon_grid::WeaponGrid,
     last_dt: f32,
     accumulator: f64,
     pending: Vec<Command>,
@@ -136,6 +138,7 @@ impl Game {
             snapshots: Default::default(),
             frame_events: Vec::new(),
             hud: Default::default(),
+            grid: Default::default(),
             last_dt: 0.0,
             accumulator: 0.0,
             pending: Vec::new(),
@@ -310,8 +313,25 @@ impl Game {
 
     /// Drain this frame's key presses: queue sim commands, return presentation actions.
     pub fn ui_actions(&mut self) -> Vec<UiAction> {
+        // The grid only makes sense while the local player may pick a weapon.
+        let can_pick = self.world.active.is_some()
+            && self.world.turn.phase == TurnPhase::Aim
+            && self.world.turn.shots == 0;
+        if !can_pick {
+            self.grid.open = false;
+        }
+        self.input.set_grid_open(self.grid.open);
         let ctx = Self::map_context(&self.world, &self.content);
         let actions = self.input.take_ui_actions(&ctx);
+        if can_pick {
+            let entries = self.grid_entries();
+            for a in &actions {
+                if let Some(weapon) = self.grid.handle(*a, &entries, self.world.turn.weapon) {
+                    self.input.push_command(Command::SelectWeapon { weapon });
+                }
+            }
+            self.input.set_grid_open(self.grid.open);
+        }
         for a in &actions {
             if *a == UiAction::CenterCamera {
                 if let Some(w) = self.world.active.and_then(|a| self.world.worms.get(a.worm)) {
@@ -322,6 +342,29 @@ impl Game {
             }
         }
         actions
+    }
+
+    /// What the weapon grid lists for the team whose turn it is: every non-`Fragment`
+    /// weapon with the sim's ammo and delay lock ([`World::weapon_status`]).
+    pub fn grid_entries(&self) -> Vec<tt_ui::weapon_grid::GridEntry> {
+        let Some(team) = self.world.turn.team else {
+            return Vec::new();
+        };
+        self.content
+            .weapons
+            .iter()
+            .filter(|(_, w)| !w.tags.contains(&tt_content::weapon::Tag::Fragment))
+            .filter_map(|(id, w)| {
+                let st = self.world.weapon_status(&self.content, team, id)?;
+                Some(tt_ui::weapon_grid::GridEntry {
+                    weapon: id,
+                    name: w.name.clone(),
+                    category: w.category,
+                    ammo: st.ammo,
+                    locked_rounds: st.locked_rounds,
+                })
+            })
+            .collect()
     }
 
     /// Interpolation factor between the two snapshots (§4.1).
@@ -352,6 +395,11 @@ impl Game {
     pub fn build_hud(&mut self) {
         let echo = self.echo();
         let camera = self.camera.render_camera();
+        let entries = if self.grid.open {
+            self.grid_entries()
+        } else {
+            Vec::new()
+        };
         let (state, batch) = &mut self.hud;
         let (prev, cur) = &self.snapshots;
         state.build(
@@ -364,6 +412,13 @@ impl Game {
             self.time as f32,
             self.last_dt,
             tt_ui::hud::HudStyle::default(),
+        );
+        self.grid.draw(
+            batch,
+            &entries,
+            self.world.turn.weapon,
+            camera.viewport,
+            1.0,
         );
         if let Some([x, y]) = self.input.cursor() {
             tt_ui::hud::target_cursor(
@@ -518,5 +573,69 @@ mod tests {
         g.update(STEP_S * 1.01);
         assert!(!g.world.terrain.is_solid(x, y), "carved at the click");
         assert_ne!(g.world.checksum(), before);
+    }
+
+    #[test]
+    fn weapon_grid_and_hotbar_select_through_the_sim() {
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        let press = |g: &mut Game, k: &str| {
+            g.input.key_down(k.into());
+            g.ui_actions();
+            g.input.key_up(&k.into());
+            g.update(STEP_S * 1.01);
+        };
+        // Hotbar 2 = guns: the first usable one.
+        press(&mut g, "Digit2");
+        let sel = |g: &Game| {
+            g.world
+                .turn
+                .weapon
+                .and_then(|w| g.content.weapons.get(w))
+                .map(|w| w.id.clone())
+        };
+        let first_gun = sel(&g).expect("a gun");
+        assert_eq!(
+            g.content
+                .weapons
+                .get(g.world.turn.weapon.unwrap())
+                .unwrap()
+                .category,
+            tt_content::weapon::Category::Hitscan
+        );
+        // E cycles within guns.
+        press(&mut g, "KeyE");
+        assert_ne!(sel(&g).as_deref(), Some(first_gun.as_str()));
+        // Tab opens the grid on the current weapon; Up moves to Projectile; Enter selects.
+        let pos = g
+            .world
+            .active
+            .and_then(|a| g.world.worms.get(a.worm))
+            .unwrap()
+            .pos;
+        press(&mut g, "Tab");
+        assert!(g.grid.open);
+        press(&mut g, "ArrowUp");
+        press(&mut g, "Enter");
+        assert!(!g.grid.open);
+        let w = g.content.weapons.get(g.world.turn.weapon.unwrap()).unwrap();
+        assert_eq!(w.category, tt_content::weapon::Category::Projectile);
+        let after = g
+            .world
+            .active
+            .and_then(|a| g.world.worms.get(a.worm))
+            .unwrap()
+            .pos;
+        assert_eq!(pos, after, "grid keys never moved or jumped the worm");
+        // Fragments are never listed.
+        assert!(g.grid_entries().iter().all(|e| !g
+            .content
+            .weapons
+            .get(e.weapon)
+            .unwrap()
+            .tags
+            .contains(&tt_content::weapon::Tag::Fragment)));
     }
 }
