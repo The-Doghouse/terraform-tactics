@@ -505,6 +505,12 @@ Grouped by family — ship at least two per family in Phase 3:
   lava bomb.
 - **Supers:** concrete donkey, armageddon, nuclear test, meteor shower, tsunami.
 
+Shipped so far: the ballistic and hitscan/precision families (`content/weapons/`), each
+with a `tests/replays/weapon-<id>.ttrp` fixture. Cluster bomblets are ordinary weapons
+tagged `Fragment` (`Limited(0)` ammo, never in crates, hidden by UIs). `WeaponId`s are
+indices into the id-sorted table, so adding a weapon shifts them. Regenerate any fixture
+that records `SelectWeapon` with `new-replay`; don't re-bless it.
+
 ### 7.4 Weapon configuration (user-facing)
 
 Every numeric field above is overridable per scheme:

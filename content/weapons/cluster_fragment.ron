@@ -1,0 +1,26 @@
+// Fragment of the cluster bomb and mortar. Never selectable.
+Weapon(
+    id: "cluster_fragment",
+    name: "Cluster Fragment",
+    category: Projectile,
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/bomblet",
+        mass: 0.5,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Detonate,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 20, radius_px: 26, falloff: Linear, knockback: 0.7,
+            terrain_radius_px: 22, shake: 0.25,
+        )),
+    ],
+    sounds: (impact: "explode/small"),
+    tags: [Fragment],
+)

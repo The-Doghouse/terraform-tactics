@@ -1,0 +1,32 @@
+// Pick a target (Target command), then charge and fire: it flies ballistic for half a
+// second, then steers in. Weak to wind until it locks on.
+Weapon(
+    id: "homing_missile",
+    name: "Homing Missile",
+    category: Projectile,
+    icon: "weapons/homing_missile",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.6,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Trajectory,
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/homing",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.5,
+        gravity_scale: 1.0,
+        impact: Detonate,
+        trail: Some("smoke"),
+    )),
+    effects: [
+        Homing(HomingSpec(strength: 0.12, delay_ticks: 30)),
+        Explosion(ExplosionSpec(
+            damage: 50, radius_px: 46, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 44, shake: 0.6,
+        )),
+    ],
+    sounds: (fire: "fire/rocket", impact: "explode/medium"),
+    tags: [Standard, WindAffected],
+)

@@ -1,0 +1,32 @@
+// The big cluster: a timed bouncer whose fragments are as strong as the bomb itself.
+Weapon(
+    id: "banana_bomb",
+    name: "Banana Bomb",
+    category: Projectile,
+    icon: "weapons/banana_bomb",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 2,
+    crate_probability: 0.15,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: Some(Fuse(seconds: 3.0, adjustable: true)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/cluster",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Bounce(restitution: 0.55),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 75, radius_px: 60, falloff: Linear, knockback: 1.4,
+            terrain_radius_px: 56, shake: 0.9,
+        )),
+        Cluster(ClusterSpec(spawn: "banana_fragment", count: 5, speed: 6.0, spread_deg: 40.0)),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/large"),
+    tags: [Standard],
+)

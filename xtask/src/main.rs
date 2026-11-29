@@ -487,6 +487,14 @@ fn new_replay(args: &[String]) -> Result<()> {
                     // 40-tick charge (released
                     // at 91) for charge weapons, taps at 50 and 250 for fixed-power ones.
                     let charged = content.weapons.get(wid).is_some_and(|w| w.charge.is_some());
+                    // Cursor/homing weapons get a target near the middle of the map.
+                    let targeted = content.weapons.get(wid).is_some_and(|w| {
+                        matches!(
+                            w.aim,
+                            tt_content::weapon::AimMode::FreeCursor
+                                | tt_content::weapon::AimMode::Trajectory
+                        )
+                    });
                     b = match t % 400 {
                         10..=39 if charged => B::UP,
                         10..=24 => B::DOWN,
@@ -497,6 +505,9 @@ fn new_replay(args: &[String]) -> Result<()> {
                     command = match t % 400 {
                         5 => Some(tt_proto::Command::SelectWeapon { weapon: wid }),
                         6 => Some(tt_proto::Command::SetFuse { seconds: 2 }),
+                        7 if targeted => Some(tt_proto::Command::Target {
+                            at: tt_proto::IVec2::new(1024, 400),
+                        }),
                         399 => Some(tt_proto::Command::SkipTurn),
                         _ => None,
                     };

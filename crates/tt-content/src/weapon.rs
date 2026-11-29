@@ -597,6 +597,9 @@ pub enum Tag {
     Ice,
     Movement,
     Terrain,
+    /// Spawned by another weapon (cluster bomblets). Never selectable, never in crates:
+    /// must have `ammo: Limited(0)` and `crateProbability: 0`. UIs hide it.
+    Fragment,
 }
 
 // ------------------------------------------------------------------------------ mapping

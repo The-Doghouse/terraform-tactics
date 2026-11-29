@@ -1,0 +1,31 @@
+// Timed bouncer that scatters five fragments when the fuse runs out.
+Weapon(
+    id: "cluster_bomb",
+    name: "Cluster Bomb",
+    category: Projectile,
+    icon: "weapons/cluster_bomb",
+    ammo: Limited(5),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.7,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: Some(Fuse(seconds: 3.0, adjustable: true)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/cluster",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Bounce(restitution: 0.5),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 20, radius_px: 30, falloff: Linear, knockback: 0.8,
+            terrain_radius_px: 28, shake: 0.4,
+        )),
+        Cluster(ClusterSpec(spawn: "cluster_fragment", count: 5, speed: 4.0, spread_deg: 55.0)),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/small"),
+    tags: [Standard],
+)

@@ -1,0 +1,30 @@
+// Sticks to the first thing it touches, then waits for its fuse.
+Weapon(
+    id: "sticky_bomb",
+    name: "Sticky Bomb",
+    category: Projectile,
+    icon: "weapons/sticky_bomb",
+    ammo: Limited(3),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.5,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: Some(Fuse(seconds: 5.0, adjustable: true)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/grenade",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Stick,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 45, radius_px: 44, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 42, shake: 0.6,
+        )),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/medium"),
+    tags: [Standard],
+)
