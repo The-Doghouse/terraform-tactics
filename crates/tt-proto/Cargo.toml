@@ -9,6 +9,12 @@ rust-version.workspace = true
 
 [dependencies]
 tt-fixed = { workspace = true, default-features = false }
+serde = { workspace = true }
+bitflags = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+postcard = { workspace = true }
 
 [features]
 default = ["std"]

@@ -1,0 +1,163 @@
+//! Simulation events: the one-way channel from the sim to render/audio/telemetry (§4.6).
+//!
+//! The sim pushes these; it never reads them back, and they are not part of the checksum.
+//! The headless server drops them for free.
+
+use crate::ids::{CrateId, ProjectileId, TeamId, VehicleId, WeaponId, WormId};
+use crate::IVec2;
+use serde::{Deserialize, Serialize};
+use tt_fixed::{Fx, Vec2Fx};
+
+/// What caused damage (for kill feed, speech banks and stats).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DamageSource {
+    /// A weapon, fired by a worm (if known).
+    Weapon {
+        /// The weapon.
+        weapon: WeaponId,
+        /// Who fired it.
+        by: Option<WormId>,
+    },
+    /// Fall damage.
+    Fall,
+    /// Drowning / out of bounds.
+    Drown,
+    /// Environmental event or hazardous material (lava, acid).
+    Environment,
+    /// Sudden death.
+    SuddenDeath,
+}
+
+/// Category of a speech line; speech banks (`content/teams/*/speech.ron`) map cues to clips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub enum SpeechCue {
+    /// Start of this worm's turn.
+    TurnStart,
+    /// Fired a weapon.
+    Fire,
+    /// Took damage.
+    Hurt,
+    /// Damaged an enemy.
+    Hit,
+    /// Hurt a teammate.
+    FriendlyFire,
+    /// Missed everything.
+    Miss,
+    /// About to die / dying.
+    Death,
+    /// Team won.
+    Victory,
+    /// Turn timer running low.
+    Hurry,
+}
+
+/// A presentation-relevant thing that happened during a tick.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub enum SimEvent {
+    /// A turn began.
+    TurnStarted {
+        /// Active team.
+        team: TeamId,
+        /// Active worm.
+        worm: WormId,
+    },
+    /// A weapon was fired.
+    Fired {
+        /// Who fired.
+        worm: WormId,
+        /// What.
+        weapon: WeaponId,
+        /// Muzzle position.
+        pos: Vec2Fx,
+        /// Launch direction (unit vector) scaled by power.
+        dir: Vec2Fx,
+    },
+    /// A projectile was spawned (for trails/sprites).
+    ProjectileSpawned {
+        /// The projectile.
+        id: ProjectileId,
+        /// Weapon it belongs to.
+        weapon: WeaponId,
+    },
+    /// A projectile bounced off terrain.
+    Bounced {
+        /// The projectile.
+        id: ProjectileId,
+        /// Contact point.
+        pos: Vec2Fx,
+        /// Impact speed (for sound volume).
+        speed: Fx,
+    },
+    /// An explosion (drives particles, light, shake, sound).
+    Explosion {
+        /// Centre.
+        pos: Vec2Fx,
+        /// Damage radius in pixels.
+        radius: Fx,
+        /// Screen-shake strength.
+        shake: Fx,
+    },
+    /// Terrain was removed (craters) — for debris particles; dirty chunks come from terrain.
+    TerrainCarved {
+        /// Centre.
+        center: IVec2,
+        /// Radius in pixels.
+        radius: u16,
+    },
+    /// A worm took damage.
+    Damaged {
+        /// Victim.
+        worm: WormId,
+        /// Amount (whole HP).
+        amount: u16,
+        /// Cause.
+        source: DamageSource,
+    },
+    /// A worm died.
+    Died {
+        /// Victim.
+        worm: WormId,
+        /// Cause.
+        source: DamageSource,
+    },
+    /// Something hit water.
+    Splash {
+        /// Position.
+        pos: Vec2Fx,
+        /// Size of the splash.
+        strength: Fx,
+    },
+    /// A crate was picked up.
+    CrateCollected {
+        /// The crate.
+        id: CrateId,
+        /// Who collected it.
+        worm: WormId,
+    },
+    /// A worm entered or left a vehicle.
+    VehicleToggled {
+        /// The vehicle.
+        vehicle: VehicleId,
+        /// The worm.
+        worm: WormId,
+        /// `true` on entry.
+        entered: bool,
+    },
+    /// A worm says something. The team's speech bank (content) picks the actual clip.
+    Speech {
+        /// Speaker.
+        worm: WormId,
+        /// What kind of line.
+        cue: SpeechCue,
+    },
+    /// The match ended.
+    MatchEnded {
+        /// Winning team, or `None` for a draw.
+        winner: Option<TeamId>,
+    },
+}
