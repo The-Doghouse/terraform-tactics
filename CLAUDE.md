@@ -813,6 +813,23 @@ not done yet.
 - Budget: AI planning must fit in `scheme.ai_think_ms` (default 400 ms) on one thread. It
   runs on the *host* before the turn starts, so it never stalls the lockstep.
 - Because the forward model is the real sim, AI improves for free when the sim improves.
+- Implemented in `tt-ai` (#53), in four modules:
+  - **`search::candidates`:** usable weapons over facings × 13 angles × 6 charges, plus
+    cursor strikes on each enemy.
+  - **`search::estimate`:** the reduced-fidelity filter. It integrates each projectile in
+    `Fx` against the terrain (gravity, wind if `wind_aware`, drag) and values the blast,
+    with friendly damage weighted ×2. Hitscan rays are cast.
+  - **`search::simulate`:** the forward model. It plays the top `keep` shots on a cloned
+    `World` until the shot settles. The score is enemy HP lost + 30 per kill, minus 1.5×
+    own HP lost and 60 per own death.
+  - **`search::choose`:** a softmax with a fixed-point `exp_neg`.
+- `Profile::for_difficulty` sets aim and power error, temperature, `keep`, the
+  forward-tick budget, wind awareness and reaction delays.
+- The budget is counted in simulated ticks, so decisions are a pure function of the world
+  and the AI's seed. `AiPlayer::with_deadline` adds a wall-clock cut-off.
+- Tier 5 filters about 1,600 candidates, then simulates 10 shots in about 25 ms (release).
+- `tt-app --ai N --ai-level D` makes the last N teams AI.
+- Movement, more launch kinds and threaded planning are #139.
 
 ### 9.5 Reserved extension points
 

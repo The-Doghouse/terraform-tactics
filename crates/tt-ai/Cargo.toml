@@ -11,4 +11,9 @@ rust-version.workspace = true
 tt-fixed = { workspace = true, features = ["std"] }
 tt-rng = { workspace = true, features = ["std"] }
 tt-proto = { workspace = true, features = ["std"] }
+tt-terrain = { workspace = true, features = ["std"] }
+tt-content = { workspace = true, features = ["std"] }
 tt-sim = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+tt-replay = { path = "../tt-replay" }
