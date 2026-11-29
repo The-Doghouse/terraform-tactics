@@ -1,11 +1,12 @@
 //! `cargo xtask assets [--out DIR] [--check]`: generate placeholder art and pack atlases.
 //!
-//! Writes `<DIR>/{sprites,terrain}.{png,ron}` (default `assets/generated/`). Output is a pure
+//! Writes `<DIR>/{sprites,terrain,font}.{png,ron}` (default `assets/generated/`). Output is a pure
 //! function of this code, so the directory is gitignored and regenerated on demand. `--check`
 //! regenerates in memory and fails if the files on disk are missing or stale.
 
 mod art;
 mod canvas;
+mod font;
 mod pack;
 
 use anyhow::{bail, Context, Result};
@@ -37,6 +38,7 @@ fn build() -> Result<Vec<Output>> {
     let sets = [
         ("sprites", sprites, anims),
         ("terrain", art::terrain_tiles(), Default::default()),
+        ("font", font::glyphs(), Default::default()),
     ];
     let mut outs = Vec::new();
     for (stem, items, anims) in sets {

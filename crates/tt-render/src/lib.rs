@@ -7,6 +7,7 @@
 //! - [`Renderer`] — the frame graph (§10.2): fixed pass order, HDR `Rgba16Float` scene
 //!   target, hue-preserving filmic tonemap to the output, per-pass GPU timings ([`Renderer::timings`]).
 //! - [`background`] — sky gradient, sun and instanced procedural parallax layers per theme.
+//! - [`hud`] — screen-space HUD batcher: rects, icons, SDF text, one draw in the UI pass.
 //! - [`scene`] — entity sprites (instanced, one draw per layer), worm animation, GPU particles.
 //! - [`atlas`] — sprite atlases from `cargo xtask assets`, with a built-in fallback.
 //! - [`terrain`] — the terrain pass: material ids + edge SDF → procedural crust/fill look.
@@ -23,6 +24,7 @@ pub mod camera;
 pub mod capture;
 mod frame;
 mod gpu;
+pub mod hud;
 pub mod scene;
 pub mod terrain;
 pub mod terrain_sdf;

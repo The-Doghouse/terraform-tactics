@@ -363,6 +363,23 @@ fn hud_and_particles(items: &mut Vec<Item>) {
     }
     items.push(tinted(item("hud/crosshair", x, [12, 12])));
 
+    // Solid white for HUD rectangles (bars, panels): sample its centre.
+    let mut white = Canvas::new(8, 8);
+    white.fill(|_, _| -1.0, |_, _| hex(0xffffff));
+    items.push(tinted(item("hud/white", white, [4, 4])));
+    // Right-pointing arrow (wind indicator; flip for left).
+    let mut arrow = Canvas::new(20, 16);
+    arrow.shape(
+        |px, py| {
+            let tri = (py - 8.0).abs() * 0.9 + (px - 17.0);
+            tri.max(3.0 - px)
+        },
+        [0.0, 0.0, 0.0, 0.7],
+        1.2,
+        |_, _| hex(0xffffff),
+    );
+    items.push(tinted(item("hud/arrow", arrow, [10, 8])));
+
     let mut smoke = Canvas::new(32, 32);
     smoke.fill(circle(16.0, 16.0, 15.0), |px, py| {
         let d = (((px - 16.0).powi(2) + (py - 16.0).powi(2)).sqrt() / 15.0).min(1.0);

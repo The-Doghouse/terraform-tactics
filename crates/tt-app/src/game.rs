@@ -42,6 +42,9 @@ pub struct Game {
     pub snapshots: (SceneSnapshot, SceneSnapshot),
     /// Sim events from this frame's ticks, for the renderer and audio.
     pub frame_events: Vec<tt_proto::SimEvent>,
+    /// HUD animation state and this frame's HUD (§11.2).
+    pub hud: (tt_ui::hud::HudState, tt_render::hud::HudBatch),
+    last_dt: f32,
     accumulator: f64,
     pending: Vec<Command>,
     time: f64,
@@ -79,6 +82,8 @@ impl Game {
             input: InputMapper::new(load_settings()),
             snapshots: Default::default(),
             frame_events: Vec::new(),
+            hud: Default::default(),
+            last_dt: 0.0,
             accumulator: 0.0,
             pending: Vec::new(),
             time: 0.0,
@@ -97,6 +102,7 @@ impl Game {
     /// Advance wall-clock time by `dt` seconds: run whole sim ticks, update the camera.
     pub fn update(&mut self, dt: f64) -> FrameStats {
         self.time += dt;
+        self.last_dt = dt as f32;
         self.accumulator = (self.accumulator + dt).min(STEP_S * MAX_STEPS_PER_FRAME as f64);
         let mut stats = FrameStats::default();
         self.frame_events.clear();
@@ -193,6 +199,25 @@ impl Game {
             aim_deg: Some(held.predicted_aim(w.aim_deg, self.alpha(), 1.0, lo, hi)),
             facing: Some(held.predicted_facing(w.facing as i32) as f32),
         }
+    }
+
+    /// Lay out this frame's HUD into `self.hud.1`.
+    pub fn build_hud(&mut self) {
+        let echo = self.echo();
+        let camera = self.camera.render_camera();
+        let (state, batch) = &mut self.hud;
+        let (prev, cur) = &self.snapshots;
+        state.build(
+            batch,
+            prev,
+            cur,
+            (self.accumulator / STEP_S).clamp(0.0, 1.0) as f32,
+            &camera,
+            echo.aim_deg,
+            self.time as f32,
+            self.last_dt,
+            tt_ui::hud::HudStyle::default(),
+        );
     }
 
     /// Time in seconds since start (animation clock).
