@@ -430,8 +430,12 @@ Weapon(
 ```
 
 Numeric fields in content are decimals for authoring ergonomics and are converted to `Fx`
-**once** at load with a documented rounding rule (round-half-to-even on the 32nd fractional
-bit). `tt-content` is the only place a float→fixed conversion is allowed.
+**once** at load with a documented rounding rule: decimal text → nearest `f64` (IEEE,
+correctly rounded), then `f64` → Q32.32 exactly with round-half-to-even on the 32nd fractional
+bit, using integer ops on the bit pattern (`tt_content::fixed::decimal_to_fx`). `tt-content` is
+the only place a float→fixed conversion is allowed. The schema is `tt_content::weapon::Weapon<N>`:
+`Weapon<f64>` is the authoring form (RON/JSON) and `Weapon<Fx>` is the resolved sim form. JSON
+fields are camelCase. RON accepts the snake_case spellings shown above as aliases.
 
 ### 7.2 Behaviour node taxonomy
 

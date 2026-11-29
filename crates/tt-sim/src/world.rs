@@ -256,7 +256,10 @@ mod tests {
     use tt_terrain::{MaterialTable, Terrain};
 
     fn content() -> Content {
-        Content { hash: 0x1234 }
+        Content {
+            hash: 0x1234,
+            ..Default::default()
+        }
     }
 
     fn populated(seed: u64) -> World {
@@ -311,7 +314,14 @@ mod tests {
         let base = populated(1).checksum();
         assert_ne!(populated(2).checksum(), base, "seed");
         assert_ne!(
-            World::new(1, &Content { hash: 1 }).checksum(),
+            World::new(
+                1,
+                &Content {
+                    hash: 1,
+                    ..Default::default()
+                }
+            )
+            .checksum(),
             World::new(1, &content()).checksum(),
             "content"
         );
@@ -425,5 +435,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x0131_9a5c_d11c_2e8a_84bd_437b_2664_6e55;
+    const GOLDEN: u128 = 0x6e68_09a5_8ba4_4ef5_d0d2_623b_4b15_b8ec;
 }

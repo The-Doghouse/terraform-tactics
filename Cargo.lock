@@ -2329,6 +2329,11 @@ dependencies = [
 name = "tt-content"
 version = "0.1.0"
 dependencies = [
+ "postcard",
+ "ron",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
  "tt-fixed",
  "tt-proto",
  "tt-terrain",
@@ -3252,6 +3257,7 @@ dependencies = [
  "png",
  "ron",
  "serde_json",
+ "tt-content",
  "tt-proto",
  "tt-replay",
  "tt-sim",

@@ -591,7 +591,13 @@ mod tests {
     fn rejects_version_and_content_mismatch() {
         let mut r = read(&recorded(10)[..]).unwrap();
         assert!(matches!(
-            verify(&r, &Content { hash: 5 }),
+            verify(
+                &r,
+                &Content {
+                    hash: 5,
+                    ..Default::default()
+                }
+            ),
             Err(VerifyError::Content { .. })
         ));
         r.header.sim_version += 1;
