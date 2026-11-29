@@ -5,6 +5,7 @@
 //! - [`fixed`] — the one float→fixed conversion (round-half-to-even, integer-exact).
 //! - [`validate`] — the single validator shared by loader, editors and API.
 //! - [`scheme`] — schemes (§14): rules, weapon override layers, presets.
+//! - [`env`] — environmental event definitions (§8.2, `content/effects/`).
 //! - [`load`] (feature `std`) — RON parsing and `content/` directory loading.
 //!
 //! [`Content`] is immutable for a match. Its [`Content::hash`] covers every loaded table
@@ -20,6 +21,7 @@
 
 extern crate alloc;
 
+pub mod env;
 pub mod fixed;
 #[cfg(feature = "std")]
 pub mod load;
@@ -107,6 +109,9 @@ pub struct Content {
     pub defs: Vec<WeaponDef>,
     /// Scheme presets by id (`content/schemes/`).
     pub schemes: BTreeMap<String, Scheme>,
+    /// Environmental events, sorted by id (`content/effects/`); the index is the event's id
+    /// in the sim.
+    pub effects: Vec<env::ResolvedEnvEvent>,
     /// The match scheme, set by [`Content::for_match`]; `None` = built-in default rules.
     pub scheme: Option<MatchScheme>,
 }
@@ -140,7 +145,10 @@ impl Content {
         scheme: &Scheme,
         lobby: Option<&OverrideLayer>,
     ) -> Result<Content, BuildError> {
-        let report = scheme::validate_scheme(scheme, &self.defs);
+        let mut report = scheme::validate_scheme(scheme, &self.defs);
+        let ids: alloc::collections::BTreeSet<&str> =
+            self.effects.iter().map(|e| e.id.as_str()).collect();
+        report.merge(scheme_env_refs(scheme, &ids));
         if !report.ok {
             return Err(BuildError::Invalid(report));
         }
@@ -183,6 +191,7 @@ impl Content {
             weapons,
             defs: self.defs.clone(),
             schemes: self.schemes.clone(),
+            effects: self.effects.clone(),
             scheme: Some(MatchScheme {
                 id: scheme.id.clone(),
                 def: scheme.clone(),
@@ -265,6 +274,24 @@ impl Content {
         weapons: &[WeaponDef],
         schemes: &[Scheme],
     ) -> Result<(Content, Report), BuildError> {
+        Content::build_all(weapons, schemes, &[])
+    }
+
+    /// Index of environmental event `id`.
+    pub fn effect_id(&self, id: &str) -> Option<u16> {
+        self.effects
+            .iter()
+            .position(|e| e.id == id)
+            .map(|i| i as u16)
+    }
+
+    /// Weapons, scheme presets and environmental events. Scheme weights must name loaded
+    /// events.
+    pub fn build_all(
+        weapons: &[WeaponDef],
+        schemes: &[Scheme],
+        effects: &[env::EnvEventDef],
+    ) -> Result<(Content, Report), BuildError> {
         if weapons.len() > u16::MAX as usize {
             let mut r = Report::default();
             r.errors.push(validate::Issue {
@@ -274,9 +301,20 @@ impl Content {
             return Err(BuildError::Invalid(r));
         }
         let mut report = validate::validate_weapons(weapons);
+        let mut fx_ids = alloc::collections::BTreeSet::new();
+        for e in effects {
+            report.merge(env::validate_event(e));
+            if !fx_ids.insert(e.id.as_str()) {
+                report.errors.push(validate::Issue {
+                    path: alloc::format!("{}.id", e.id),
+                    message: String::from("duplicate event id"),
+                });
+            }
+        }
         let mut by_id = BTreeMap::new();
         for sc in schemes {
             report.merge(scheme::validate_scheme(sc, weapons));
+            report.merge(scheme_env_refs(sc, &fx_ids));
             if by_id.insert(sc.id.clone(), sc.clone()).is_some() {
                 report.errors.push(validate::Issue {
                     path: alloc::format!("{}.id", sc.id),
@@ -291,18 +329,47 @@ impl Content {
         let mut defs = weapons.to_vec();
         defs.sort_by(|a, b| a.id.cmp(&b.id));
         let weapons = WeaponTable::new(resolve_all(&defs)?);
-        let hash = hash_tables(&weapons, &by_id);
+        let mut fx_defs = effects.to_vec();
+        fx_defs.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut resolved_fx = Vec::with_capacity(fx_defs.len());
+        let mut errors = Vec::new();
+        for e in &fx_defs {
+            match e.resolve() {
+                Ok(r) => resolved_fx.push(r),
+                Err(e) => errors.extend(e),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(BuildError::Resolve(errors));
+        }
+        let hash = hash_tables(&weapons, &by_id, &resolved_fx);
         Ok((
             Content {
                 hash,
                 weapons,
                 defs,
                 schemes: by_id,
+                effects: resolved_fx,
                 scheme: None,
             },
             report,
         ))
     }
+}
+
+/// Scheme `environment.weights` keys must be loaded events.
+fn scheme_env_refs(s: &Scheme, ids: &alloc::collections::BTreeSet<&str>) -> Report {
+    let mut r = Report::default();
+    for k in s.environment.weights.keys() {
+        if !ids.contains(k.as_str()) {
+            r.errors.push(validate::Issue {
+                path: alloc::format!("{}.environment.weights.{k}", s.id),
+                message: alloc::format!("unknown environmental event {k:?}"),
+            });
+        }
+    }
+    r.ok = r.errors.is_empty();
+    r
 }
 
 const FNV128_OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
@@ -318,7 +385,11 @@ fn fnv128(bytes: &[u8]) -> u128 {
 /// scheme presets. Hashing the *resolved* form means formatting, comments and field order in
 /// files do not matter, but every value the sim can see does. Without presets the encoding
 /// is the weapons-only one, so weapon-only content keeps its hash.
-fn hash_tables(weapons: &WeaponTable, schemes: &BTreeMap<String, Scheme>) -> u128 {
+fn hash_tables(
+    weapons: &WeaponTable,
+    schemes: &BTreeMap<String, Scheme>,
+    effects: &[env::ResolvedEnvEvent],
+) -> u128 {
     #[derive(Serialize)]
     struct Canonical<'a> {
         format: u32,
@@ -334,6 +405,11 @@ fn hash_tables(weapons: &WeaponTable, schemes: &BTreeMap<String, Scheme>) -> u12
     if !schemes.is_empty() {
         bytes.extend(
             postcard::to_allocvec(schemes).unwrap_or_else(|_| b"<unencodable schemes>".to_vec()),
+        );
+    }
+    if !effects.is_empty() {
+        bytes.extend(
+            postcard::to_allocvec(effects).unwrap_or_else(|_| b"<unencodable effects>".to_vec()),
         );
     }
     fnv128(&bytes)

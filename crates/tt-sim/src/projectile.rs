@@ -178,7 +178,7 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
     }
     if !(p.stuck || p.resting) {
         // Semi-implicit Euler: forces → velocity → position.
-        let g = world.rules.movement.gravity * sp.gravity_scale;
+        let g = world.rules.movement.gravity * sp.gravity_scale * world.env_gravity();
         p.vel += Vec2Fx::new(wind * sp.wind_factor, g);
         p.vel = p.vel - p.vel * sp.drag;
         if let (Some(h), Some(target)) = (homing(content, p.weapon), p.target) {

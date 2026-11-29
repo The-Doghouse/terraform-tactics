@@ -37,6 +37,8 @@ pub struct Rules {
     pub objects: crate::objects::ObjectRules,
     /// Crate drops (§9.1).
     pub crates: crate::crates::CrateRules,
+    /// Environmental events (§8.3).
+    pub env: crate::environment::EnvRules,
 }
 
 impl Rules {
@@ -60,7 +62,19 @@ impl Rules {
             r.crates.health = s.crate_health;
             r.crates.trap_chance = s.crate_trap_chance;
         }
+        r.env.events = content.effects.clone();
         if let Some(m) = &content.scheme {
+            let e = &m.def.environment;
+            r.env.enabled = e.enabled;
+            r.env.per_match = e.events_per_match;
+            r.env.earliest_turn = e.earliest_turn;
+            r.env.announce = e.announce_turns_ahead;
+            r.env.weights = m
+                .rules
+                .env_weights
+                .iter()
+                .filter_map(|(id, w)| Some((content.effect_id(id)?, *w)))
+                .collect();
             r.crates.weights =
                 crate::crates::CrateRules::from_content(content, &m.def.crates.exclusions);
             r.crates.trap_blast = content.weapons.id_of("crate_trap");
@@ -161,6 +175,8 @@ pub struct World {
     pub crates: Arena<tt_proto::CrateId, crate::crates::CratePickup>,
     /// Burning flames (`Burn`).
     pub fires: Arena<tt_proto::FireId, crate::fires::Flame>,
+    /// Environmental events (§8).
+    pub env: crate::environment::EnvState,
     /// Previous tick's input, for press-edge and double-tap detection (§4.4).
     pub prev_input: TickInput,
     /// The worm being controlled, if any.
@@ -216,6 +232,7 @@ impl World {
             objects: Arena::new(),
             crates: Arena::new(),
             fires: Arena::new(),
+            env: crate::environment::EnvState::default(),
             prev_input: TickInput::default(),
             active: None,
             turn: TurnState::default(),
@@ -316,9 +333,13 @@ impl World {
             };
             (a.worm, i)
         });
-        // Low gravity (a movement tool) applies to the active worm for the rest of its turn.
+        // Low gravity: the movement tool (active worm, this turn) and the environmental
+        // event (everyone).
+        let env_g = self.env_gravity();
+        let mut base = self.rules.movement.clone();
+        base.gravity *= env_g;
         let low = self.turn.low_gravity.map(|g| {
-            let mut p = self.rules.movement.clone();
+            let mut p = base.clone();
             p.gravity *= g;
             p
         });
@@ -326,7 +347,7 @@ impl World {
             let i = intent.as_ref().filter(|(w, _)| *w == id).map(|(_, i)| i);
             let params = match (&low, self.turn.worm) {
                 (Some(p), Some(w)) if w == id => p,
-                _ => &self.rules.movement,
+                _ => &base,
             };
             crate::worm::step(worm, id, &self.terrain, i, params, &mut self.events);
         }
@@ -358,6 +379,9 @@ impl World {
 
         // Fire.
         crate::fires::step_all(self);
+
+        // Environmental events.
+        crate::environment::step(self);
 
         crate::turn::post_step(self);
         self.terrain.finish_tick();
@@ -396,6 +420,7 @@ impl World {
             objects: &'a Arena<tt_proto::ObjectId, crate::objects::MapObject>,
             crates: &'a Arena<tt_proto::CrateId, crate::crates::CratePickup>,
             fires: &'a Arena<tt_proto::FireId, crate::fires::Flame>,
+            env: &'a crate::environment::EnvState,
             prev_input: &'a TickInput,
             active: &'a Option<ActiveWorm>,
             turn: &'a TurnState,
@@ -413,6 +438,7 @@ impl World {
             objects,
             crates,
             fires,
+            env,
             prev_input,
             active,
             turn,
@@ -433,6 +459,7 @@ impl World {
             objects,
             crates,
             fires,
+            env,
             prev_input,
             active,
             turn,
@@ -638,5 +665,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x0616_ff5a_779f_48d2_5cf8_7631_9b0f_4085;
+    const GOLDEN: u128 = 0x28f9_0b47_16e0_dca0_fa09_011f_f416_f33c;
 }

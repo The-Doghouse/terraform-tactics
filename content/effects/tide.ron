@@ -1,0 +1,2 @@
+// The sea swings 40 px up and down every 20 s, for three turns.
+EnvEvent(id: "tide", name: "High Tide", kind: Tide(amplitude_px: 40.0, period_ticks: 1200, turns: 3))

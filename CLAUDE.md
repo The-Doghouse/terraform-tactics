@@ -626,6 +626,25 @@ environment: (
 Events fire in `EnvironmentalTick` between turns, chosen with the sim RNG. Always telegraph
 before they land — surprise global damage is bad game feel and worse netcode UX.
 
+Implemented in `tt_sim::environment` (`World::env`, `Rules::env`). Events are content:
+`content/effects/<id>.ron` holds `EnvEvent { id, name, kind }` (`tt_content::env`), and
+scheme `environment.weights` keys must name loaded events. The scheduler works like this:
+- It rolls the match's event count once, on the `ENVIRONMENT` stream.
+- At each `EnvironmentalTick` there is a 1-in-3 chance to pick a weighted event. It may
+  not start before `earliestTurn`.
+- The pick is telegraphed `announceTurnsAhead` turns early (`EnvAnnounced`, shown on the
+  HUD banner), then `EnvStarted`, and later `EnvEnded`.
+
+Shipped kinds:
+- **Earthquake:** every 6 ticks it jolts grounded worms and emits `Quake` for camera and
+  rumble. It re-checks unsupported terrain one chunk row per tick.
+- **Rain:** puts out fires. With `raisesWater`, the sea rises `intensity` px/s.
+- **Tide:** the sea follows a sine around its level and returns to it at the end.
+- **LowGravity:** worms and projectiles via `World::env_gravity`.
+
+Acid rain, snow, sandstorm, fog, thaw and meteor shower come with #43, and eruption with
+#44. `theme_bias` waits for themes (#41).
+
 ---
 
 ## 9. Crates, vehicles, mines, AI

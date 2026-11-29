@@ -1,0 +1,2 @@
+// Two turns of rain: fires go out and the sea creeps up (≈ 1 px/s).
+EnvEvent(id: "rain", name: "Rain", kind: Rain(intensity: 1.0, turns: 2, raises_water: true))

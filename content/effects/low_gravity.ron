@@ -1,0 +1,2 @@
+// Two turns where everything floats.
+EnvEvent(id: "low_gravity", name: "Low Gravity", kind: LowGravity(scale: 0.5, turns: 2))

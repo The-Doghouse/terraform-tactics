@@ -62,6 +62,21 @@ pub fn read_weapons(root: &Path) -> Result<Vec<WeaponDef>, LoadError> {
     read_all(root, "weapons", parse_weapon, |w: &WeaponDef| w.id.clone())
 }
 
+/// Parse one environmental event from RON text.
+pub fn parse_effect(src: &str) -> Result<crate::env::EnvEventDef, String> {
+    ron::from_str(src).map_err(|e| e.to_string())
+}
+
+/// Read and parse `<root>/effects/*.ron` in file-name order (missing directory = none).
+pub fn read_effects(root: &Path) -> Result<Vec<crate::env::EnvEventDef>, LoadError> {
+    read_all(
+        root,
+        "effects",
+        parse_effect,
+        |e: &crate::env::EnvEventDef| e.id.clone(),
+    )
+}
+
 /// Read and parse `<root>/schemes/*.ron` in file-name order (missing directory = none).
 pub fn read_schemes(root: &Path) -> Result<Vec<Scheme>, LoadError> {
     read_all(root, "schemes", parse_scheme, |s: &Scheme| s.id.clone())
@@ -108,7 +123,8 @@ fn read_all<T>(
 pub fn load_dir(root: &Path) -> Result<(Content, Report), LoadError> {
     let weapons = read_weapons(root)?;
     let schemes = read_schemes(root)?;
-    Content::build_with_schemes(&weapons, &schemes).map_err(LoadError::Build)
+    let effects = read_effects(root)?;
+    Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)
 }
 
 #[cfg(test)]
