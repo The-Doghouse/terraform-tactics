@@ -505,8 +505,11 @@ Grouped by family — ship at least two per family in Phase 3:
   lava bomb.
 - **Supers:** concrete donkey, armageddon, nuclear test, meteor shower, tsunami.
 
-Shipped so far: the ballistic and hitscan/precision families (`content/weapons/`), each
-with a `tests/replays/weapon-<id>.ttrp` fixture. Cluster bomblets are ordinary weapons
+Shipped so far: the ballistic and hitscan/precision families, plus melee (fire punch,
+dragon ball, baseball bat, prod), dynamite, and air/carpet/mail strikes
+(`content/weapons/`). Each has a `tests/replays/weapon-<id>.ttrp` fixture. Mines and
+napalm wait on #33 and #31, and kamikaze waits on #102. `DirectionOnly` and `None` aim
+keep the shot level. Cluster bomblets are ordinary weapons
 tagged `Fragment` (`Limited(0)` ammo, never in crates, hidden by UIs). `WeaponId`s are
 indices into the id-sorted table, so adding a weapon shifts them. Regenerate any fixture
 that records `SelectWeapon` with `new-replay`; don't re-bless it.
@@ -785,7 +788,11 @@ Rebinding lives in `settings.ron`, with a conflict-detecting UI. Gamepad mapping
 Implemented in `tt_ui::input`. Keys use winit `KeyCode` names, and the file is
 `~/.terraform-tactics/settings.ron` (missing fields take defaults). Bindings clash only
 within an action group, so digits can mean fuse seconds while a timed weapon is selected and
-categories otherwise. Quick slots F1–F3 default to bazooka/grenade/shotgun. The mapper emits
+categories otherwise. Quick slots F1–F3 default to bazooka/grenade/shotgun. Cursor weapons
+(`FreeCursor`/`Trajectory`) show a crosshair that starts on the worm. Ctrl + arrows move
+it (Shift for fine steps), and the arrows stop moving the worm while Ctrl is held. Space
+or a left click confirms a `FreeCursor` shot. Releasing Ctrl (or clicking) sets a homing
+target. Only `Command::Target` reaches the sim. The mapper emits
 held `Buttons` plus at most one queued `Command` per tick, and `LocalEcho` is the §12.4
 presentation-only prediction.
 

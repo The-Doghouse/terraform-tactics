@@ -53,7 +53,10 @@ const MUZZLE_GAP: Fx = Fx::from_int(4);
 fn aim_range(w: &ResolvedWeapon) -> (Fx, Fx) {
     match w.aim {
         AimMode::Angular { min_deg, max_deg } => (min_deg, max_deg),
-        _ => (Fx::from_int(-90), Fx::from_int(90)),
+        // Left/right only, or no aiming: the shot is level with the facing direction.
+        AimMode::DirectionOnly | AimMode::None => (Fx::ZERO, Fx::ZERO),
+        // Trajectory aims like a free angle; the cursor only picks the homing target.
+        AimMode::FreeCursor | AimMode::Trajectory => (Fx::from_int(-90), Fx::from_int(90)),
     }
 }
 

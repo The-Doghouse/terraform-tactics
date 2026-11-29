@@ -1,0 +1,34 @@
+// Light letters that float down on the wind: aim upwind.
+Weapon(
+    id: "mail_strike",
+    name: "Mail Strike",
+    category: Air,
+    icon: "weapons/mail_strike",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 1,
+    crate_probability: 0.2,
+    aim: FreeCursor,
+    launch: AirStrike(AirStrikeSpec(
+        projectile: ProjectileSpec(
+            sprite: "proj/pellet",
+            mass: 0.3,
+            drag: 0.02,
+            wind_factor: 2.5,
+            gravity_scale: 0.6,
+            impact: Detonate,
+        ),
+        count: 5,
+        spacing_px: 22.0,
+        speed: 1.5,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 25, radius_px: 30, falloff: Linear, knockback: 0.8,
+            terrain_radius_px: 26, shake: 0.4,
+        )),
+    ],
+    sounds: (fire: "air/plane", impact: "explode/small"),
+    tags: [Standard, WindAffected],
+)

@@ -1,0 +1,34 @@
+// Bouncing bombs dropped across the cursor; each goes off on its third bounce.
+Weapon(
+    id: "carpet_bomb",
+    name: "Carpet Bomb",
+    category: Air,
+    icon: "weapons/carpet_bomb",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 2,
+    crate_probability: 0.2,
+    aim: FreeCursor,
+    launch: AirStrike(AirStrikeSpec(
+        projectile: ProjectileSpec(
+            sprite: "proj/bomblet",
+            mass: 1.0,
+            drag: 0.002,
+            wind_factor: 0.0,
+            gravity_scale: 1.0,
+            impact: Bounce(restitution: 0.6, max_bounces: 3),
+        ),
+        count: 5,
+        spacing_px: 14.0,
+        speed: 3.0,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 30, radius_px: 32, falloff: Linear, knockback: 0.9,
+            terrain_radius_px: 28, shake: 0.5,
+        )),
+    ],
+    sounds: (fire: "air/plane", impact: "explode/medium"),
+    tags: [Standard],
+)

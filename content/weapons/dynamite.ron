@@ -1,0 +1,29 @@
+// Dropped at your feet; five seconds to get clear.
+Weapon(
+    id: "dynamite",
+    name: "Dynamite",
+    category: Placed,
+    icon: "weapons/dynamite",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.5,
+    aim: None,
+    fuse: Some(Fuse(seconds: 5.0, adjustable: false)),
+    launch: Placed(ProjectileSpec(
+        sprite: "proj/dynamite",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Bounce(restitution: 0.1),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 75, radius_px: 75, falloff: Linear, knockback: 1.5,
+            terrain_radius_px: 70, shake: 0.9,
+        )),
+    ],
+    sounds: (fire: "fire/fuse", impact: "explode/large"),
+    tags: [Standard],
+)

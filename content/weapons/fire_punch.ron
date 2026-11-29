@@ -1,0 +1,22 @@
+// An uppercut at arm's length: burns a little terrain and throws the target up and away.
+Weapon(
+    id: "fire_punch",
+    name: "Fire Punch",
+    category: Melee,
+    icon: "weapons/fire_punch",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.3,
+    aim: DirectionOnly,
+    launch: Melee(MeleeSpec(reach_px: 10.0)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 30, radius_px: 12, falloff: None, knockback: 0.0,
+            terrain_radius_px: 8, shake: 0.3,
+        )),
+        Push(PushSpec(radius_px: 12, force: 2.6, falloff: None)),
+    ],
+    sounds: (fire: "melee/fire_punch", impact: "hit/punch"),
+    tags: [Standard, Fire],
+)
