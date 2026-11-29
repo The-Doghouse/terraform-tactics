@@ -124,6 +124,14 @@ pub struct TurnState {
     pub start_health: Fx,
     /// Where Flight's Settle leads (set by [`fired`]).
     pub after_flight: AfterSettle,
+    /// Selected weapon (`SelectWeapon`), if any.
+    pub weapon: Option<tt_proto::WeaponId>,
+    /// Ticks `FIRE` has been held in `Charge` (charge = held / `charge_ticks`).
+    pub charge_held: u32,
+    /// Fuse chosen with `SetFuse`, seconds (0 = the weapon's default).
+    pub fuse_seconds: u8,
+    /// Shots fired this turn.
+    pub shots: u32,
 }
 
 /// One team in [`World::setup_match`].
@@ -180,6 +188,7 @@ impl World {
                 next_worm: 0,
                 surrendered: false,
                 worms: Vec::new(),
+                ammo: Vec::new(),
             });
         }
         // Interleave so no team gets a cluster of adjacent points.
@@ -365,6 +374,10 @@ impl World {
         self.turn.turn_ticks_left = self.rules.turn.turn_ticks;
         self.turn.start_health = self.worms.get(worm).map_or(Fx::ZERO, |w| w.health);
         self.turn.phase = TurnPhase::Aim;
+        self.turn.weapon = None;
+        self.turn.charge_held = 0;
+        self.turn.fuse_seconds = 0;
+        self.turn.shots = 0;
         self.wind.roll(&self.rules.wind);
         self.give_control();
         self.events.push(SimEvent::TurnStarted { team, worm });

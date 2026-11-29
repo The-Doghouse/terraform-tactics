@@ -227,12 +227,16 @@ impl World {
         self.terrain.step_debris(&debris_cfg);
 
         // Worms, in arena index order; only the active worm gets intent.
+        // No walking or jumping while charging a shot.
+        let charging = self.turn.phase == TurnPhase::Charge;
         let intent = self.active.map(|a| {
             let player = |t: &TickInput| t.get(a.player).buttons;
-            (
-                a.worm,
-                Intent::from_buttons(player(input), player(&self.prev_input)),
-            )
+            let i = if charging {
+                Intent::default()
+            } else {
+                Intent::from_buttons(player(input), player(&self.prev_input))
+            };
+            (a.worm, i)
         });
         for (id, worm) in self.worms.iter_mut() {
             let i = intent.as_ref().filter(|(w, _)| *w == id).map(|(_, i)| i);
@@ -245,6 +249,9 @@ impl World {
                 &mut self.events,
             );
         }
+
+        // Aiming and firing (after movement, so the muzzle follows the worm).
+        crate::firing::step(self, input, content);
 
         // Wind drifts only while a turn is being played.
         let drifting = matches!(
@@ -362,6 +369,7 @@ mod tests {
                 next_worm: 0,
                 surrendered: false,
                 worms: Vec::new(),
+                ammo: Vec::new(),
             });
             for i in 0..4 {
                 w.worms.insert(Worm::new(
@@ -531,5 +539,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x333e_3fe1_1e53_9c65_0eee_910b_c6cb_2ffc;
+    const GOLDEN: u128 = 0x79a1_724b_f335_f401_2877_470c_dd11_6805;
 }

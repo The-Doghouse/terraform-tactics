@@ -26,6 +26,8 @@ pub struct Team {
     pub surrendered: bool,
     /// The team's worms, in play order.
     pub worms: Vec<WormId>,
+    /// Ammo per `WeaponId` (`None` = infinite). Sized on first use from content.
+    pub ammo: Vec<Option<u32>>,
 }
 
 /// A worm (§4.4). Movement lives in [`crate::worm`].
@@ -41,6 +43,8 @@ pub struct Worm {
     pub health: Fx,
     /// Movement mode and controller state.
     pub motion: Motion,
+    /// Crosshair angle, degrees: 0 = level with the facing direction, +90 = straight up.
+    pub aim: Fx,
 }
 
 impl Worm {
@@ -55,6 +59,7 @@ impl Worm {
                 peak_y: pos.y,
                 ..Motion::default()
             },
+            aim: Fx::ZERO,
         }
     }
 

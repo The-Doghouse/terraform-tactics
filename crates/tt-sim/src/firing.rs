@@ -1,0 +1,575 @@
+//! Aiming, charging and firing weapons (CLAUDE.md §4.3, §7.1).
+//!
+//! Runs after worm movement each tick, for the active worm only:
+//! - **Select / fuse:** `SelectWeapon` and `SetFuse` from the active player (before the first
+//!   shot of the turn).
+//! - **Aim:** `UP`/`DOWN` (with `FINE` for precision), or `SetAim`, sets [`Worm::aim`] within
+//!   the weapon's angular range. 0° is level with the facing direction, and +90° is up.
+//! - **Fire:** charge weapons move Aim → Charge on the `FIRE` press, build power over
+//!   `charge_ticks`, and fire on release or at full charge. Fixed-power weapons fire on the
+//!   press.
+//! - **Launch:** `Projectile` weapons spawn through [`World::spawn_projectile`]. `Hitscan`
+//!   weapons cast `rays` (spread from the `WEAPON_SPREAD` stream) against terrain and worms
+//!   and apply the weapon's effects at each hit.
+//! - **Ammo / uses:** limited ammo counts down per team. After a shot, [`crate::turn::fired`]
+//!   is told whether the weapon has uses left this turn.
+//!
+//! [`Worm::aim`]: crate::entities::Worm::aim
+
+use crate::projectile::{explode, segment_disk};
+use crate::turn::{self, TurnPhase};
+use crate::worm::MovementMode;
+use crate::World;
+use tt_content::weapon::{AimMode, Ammo, EffectSpec, LaunchKind, ResolvedWeapon};
+use tt_content::Content;
+use tt_fixed::{Fx, Vec2Fx};
+use tt_proto::{Buttons, Command, DamageSource, SimEvent, TickInput, WeaponId, WormId};
+
+/// Launch speed at full power when a weapon does not set `launch_speed`, px/tick.
+pub const STANDARD_LAUNCH_SPEED: Fx = Fx::from_int(12);
+
+/// Aim speed, degrees per tick (`FINE`: a quarter of it).
+pub const AIM_DEG_PER_TICK: Fx = Fx::ONE;
+
+/// Muzzle distance beyond the worm's radius, px.
+const MUZZLE_GAP: Fx = Fx::from_int(4);
+
+fn aim_range(w: &ResolvedWeapon) -> (Fx, Fx) {
+    match w.aim {
+        AimMode::Angular { min_deg, max_deg } => (min_deg, max_deg),
+        _ => (Fx::from_int(-90), Fx::from_int(90)),
+    }
+}
+
+/// Unit launch direction for `aim` degrees and facing sign (y is down).
+pub fn aim_dir(aim_deg: Fx, facing: i32) -> Vec2Fx {
+    let v = Vec2Fx::from_angle(aim_deg.deg_to_rad());
+    Vec2Fx::new(v.x * facing, -v.y)
+}
+
+impl World {
+    /// Ammo left for `team` (`None` = infinite), initialising the team's table on first use.
+    pub fn ammo(
+        &mut self,
+        content: &Content,
+        team: tt_proto::TeamId,
+        weapon: WeaponId,
+    ) -> Option<u32> {
+        let t = self.teams.get_mut(team.0 as usize)?;
+        if t.ammo.len() < content.weapons.len() {
+            t.ammo = content
+                .weapons
+                .iter()
+                .map(|(_, w)| match w.ammo {
+                    Ammo::Infinite => None,
+                    Ammo::Limited(n) => Some(n),
+                })
+                .collect();
+        }
+        t.ammo.get(weapon.0 as usize).copied().flatten()
+    }
+
+    fn weapon_usable(&mut self, content: &Content, weapon: WeaponId) -> bool {
+        let Some(team) = self.turn.team else {
+            return false;
+        };
+        let Some(w) = content.weapons.get(weapon) else {
+            return false;
+        };
+        let rounds = self.turn.turn_number.saturating_sub(1) / self.teams.len().max(1) as u32;
+        rounds >= w.delay_turns && self.ammo(content, team, weapon) != Some(0)
+    }
+}
+
+/// Apply this tick's aiming/firing input for the active worm.
+pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
+    let (Some(active), Some(team)) = (world.active, world.turn.team) else {
+        return;
+    };
+    if !matches!(world.turn.phase, TurnPhase::Aim | TurnPhase::Charge) {
+        return;
+    }
+    let me = input.get(active.player);
+    let prev = world.prev_input.get(active.player).buttons;
+    let pressed = me.buttons & !prev;
+
+    // Commands.
+    match &me.command {
+        Some(Command::SelectWeapon { weapon })
+            if world.turn.shots == 0
+                && world.turn.phase == TurnPhase::Aim
+                && world.weapon_usable(content, *weapon) =>
+        {
+            world.turn.weapon = Some(*weapon);
+            world.turn.fuse_seconds = 0;
+        }
+        Some(Command::SetFuse { seconds }) if (1..=5).contains(seconds) => {
+            let adjustable = world
+                .turn
+                .weapon
+                .and_then(|w| content.weapons.get(w))
+                .and_then(|w| w.fuse.as_ref())
+                .is_some_and(|f| f.adjustable);
+            if adjustable {
+                world.turn.fuse_seconds = *seconds;
+            }
+        }
+        _ => {}
+    }
+
+    let Some(wid) = world.turn.weapon else {
+        return;
+    };
+    let Some(weapon) = content.weapons.get(wid) else {
+        return;
+    };
+    let Some(worm) = world.worms.get_mut(active.worm) else {
+        return;
+    };
+    if !worm.is_alive() {
+        return;
+    }
+
+    // Aim.
+    let (lo, hi) = aim_range(weapon);
+    if let Some(Command::SetAim { angle }) = &me.command {
+        worm.aim = Fx::from_ratio(angle.0 as i64, 100);
+    }
+    let step = if me.buttons.contains(Buttons::FINE) {
+        AIM_DEG_PER_TICK / 4
+    } else {
+        AIM_DEG_PER_TICK
+    };
+    if me.buttons.contains(Buttons::UP) {
+        worm.aim += step;
+    }
+    if me.buttons.contains(Buttons::DOWN) {
+        worm.aim -= step;
+    }
+    worm.aim = worm.aim.clamp(lo, hi);
+
+    // Fire.
+    let grounded = worm.motion.mode == MovementMode::Walk;
+    match (&weapon.charge, world.turn.phase) {
+        (Some(_), TurnPhase::Aim) if pressed.contains(Buttons::FIRE) && grounded => {
+            world.turn.phase = TurnPhase::Charge;
+            world.turn.charge_held = 0;
+        }
+        (Some(c), TurnPhase::Charge) => {
+            let full = c.charge_ticks.max(1);
+            if me.buttons.contains(Buttons::FIRE) && world.turn.charge_held < full {
+                world.turn.charge_held += 1;
+            }
+            if !me.buttons.contains(Buttons::FIRE) || world.turn.charge_held >= full {
+                // Exact: held/full, so a full charge is exactly max_power.
+                let charge = Fx::from_ratio(world.turn.charge_held as i64, full as i64);
+                let power = c.min_power + (c.max_power - c.min_power) * charge;
+                fire(world, content, active.worm, team, wid, power);
+            }
+        }
+        (None, TurnPhase::Aim) if pressed.contains(Buttons::FIRE) && grounded => {
+            fire(world, content, active.worm, team, wid, Fx::ONE);
+        }
+        _ => {}
+    }
+}
+
+fn fire(
+    world: &mut World,
+    content: &Content,
+    worm_id: WormId,
+    team: tt_proto::TeamId,
+    wid: WeaponId,
+    power: Fx,
+) {
+    let Some(weapon) = content.weapons.get(wid) else {
+        return;
+    };
+    let Some(worm) = world.worms.get(worm_id) else {
+        return;
+    };
+    let dir = aim_dir(worm.aim, worm.motion.facing.sign());
+    let muzzle = worm.pos + dir * (world.rules.movement.radius + MUZZLE_GAP);
+    world.events.push(SimEvent::Fired {
+        worm: worm_id,
+        weapon: wid,
+        pos: muzzle,
+        dir: dir * power,
+    });
+
+    match &weapon.launch {
+        LaunchKind::Projectile(p) => {
+            let speed = p.launch_speed.unwrap_or(STANDARD_LAUNCH_SPEED);
+            let fuse = (world.turn.fuse_seconds > 0)
+                .then(|| world.turn.fuse_seconds as u32 * crate::TICKS_PER_SECOND);
+            world.spawn_projectile(
+                content,
+                wid,
+                muzzle,
+                dir * (speed * power),
+                Some(worm_id),
+                fuse,
+            );
+        }
+        LaunchKind::Hitscan(h) => {
+            let mut rng = world.rng.fork(crate::rng_domains::WEAPON_SPREAD);
+            for _ in 0..h.rays.max(1) {
+                let jitter = if h.spread_deg.is_zero() {
+                    Fx::ZERO
+                } else {
+                    rng.triangular(h.spread_deg)
+                };
+                let a = world.worms.get(worm_id).map_or(Fx::ZERO, |w| w.aim) + jitter;
+                let facing = world
+                    .worms
+                    .get(worm_id)
+                    .map_or(1, |w| w.motion.facing.sign());
+                let d = aim_dir(a, facing) * h.range_px;
+                if let Some(at) = ray_hit(world, muzzle, d, worm_id) {
+                    for e in &weapon.effects {
+                        match e {
+                            EffectSpec::Explosion(x) => explode(
+                                world,
+                                at,
+                                x,
+                                DamageSource::Weapon {
+                                    weapon: wid,
+                                    by: Some(worm_id),
+                                },
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Ammo and uses.
+    if let Some(Some(n)) = {
+        let _ = world.ammo(content, team, wid);
+        world.teams[team.0 as usize].ammo.get_mut(wid.0 as usize)
+    } {
+        *n = n.saturating_sub(1);
+    }
+    world.turn.shots += 1;
+    world.turn.charge_held = 0;
+    let ammo_left = world.ammo(content, team, wid) != Some(0);
+    let more = !weapon.ends_turn || (world.turn.shots < weapon.uses_per_turn && ammo_left);
+    turn::fired(world, more);
+}
+
+/// First thing a ray from `from` along `d` hits: terrain or a living worm other than the
+/// shooter. Returns the hit point.
+fn ray_hit(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId) -> Option<Vec2Fx> {
+    let len = d.length();
+    let mut best: Option<Fx> = world.terrain.first_solid_along_fx(from, from + d).map(|h| {
+        let p = Vec2Fx::from_ints(h.before.x, h.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF);
+        if len.is_zero() {
+            Fx::ZERO
+        } else {
+            ((p - from).length() / len).min(Fx::ONE)
+        }
+    });
+    let r = world.rules.movement.radius;
+    for (id, w) in world.worms.iter() {
+        if id == shooter || !w.is_alive() {
+            continue;
+        }
+        if let Some(t) = segment_disk(from, d, w.pos, r) {
+            if best.is_none_or(|b| t < b) {
+                best = Some(t);
+            }
+        }
+    }
+    best.map(|t| from + d * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::turn::{TeamSetup, TurnPhase};
+    use std::path::Path;
+    use tt_proto::{IVec2, PlayerId, PlayerInput};
+    use tt_terrain::{materials as m, MaterialTable, Terrain};
+
+    fn content() -> Content {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        tt_content::load::load_dir(&root).expect("content").0
+    }
+
+    /// Flat ground at y = 300; two teams of one worm, 200 px apart.
+    fn duel(c: &Content) -> World {
+        let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+        for x in 0..1024 {
+            for y in 300..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.finish_tick();
+        let mut w = World::with_terrain(5, c, t);
+        let teams = [
+            TeamSetup {
+                player: PlayerId(0),
+                worms: 1,
+            },
+            TeamSetup {
+                player: PlayerId(1),
+                worms: 1,
+            },
+        ];
+        w.setup_match(
+            &teams,
+            &[IVec2::new(400, 299), IVec2::new(600, 299)],
+            Fx::from_int(100),
+        )
+        .expect("setup");
+        w
+    }
+
+    struct Pad<'a> {
+        w: &'a mut World,
+        c: &'a Content,
+        events: Vec<SimEvent>,
+    }
+
+    impl Pad<'_> {
+        fn me(&self) -> usize {
+            self.w.active.map_or(0, |a| a.player.0 as usize)
+        }
+        fn tick(&mut self, buttons: Buttons, command: Option<Command>) {
+            let mut i = TickInput::empty(self.w.tick, 2);
+            let me = self.me();
+            i.players[me] = PlayerInput { buttons, command };
+            self.w.step(&i, self.c);
+            self.events.extend(self.w.events.drain());
+        }
+        fn idle(&mut self, n: u32) {
+            for _ in 0..n {
+                self.tick(Buttons::empty(), None);
+            }
+        }
+        fn select(&mut self, id: &str) {
+            let wid = self.c.weapons.id_of(id).expect(id);
+            self.tick(
+                Buttons::empty(),
+                Some(Command::SelectWeapon { weapon: wid }),
+            );
+        }
+        /// Face the enemy and aim level.
+        fn face_enemy(&mut self) {
+            let me = self.w.active.expect("active").worm;
+            let x = self.w.worms.get(me).expect("me").pos.x;
+            let toward = if x < Fx::from_int(500) {
+                Buttons::RIGHT
+            } else {
+                Buttons::LEFT
+            };
+            self.tick(toward, None); // one tick turns without moving a whole pixel
+            self.tick(Buttons::empty(), None);
+            let aim = self.w.worms.get(me).expect("me").aim;
+            assert!(aim.abs() < Fx::ONE);
+        }
+        fn count(&self, f: fn(&SimEvent) -> bool) -> usize {
+            self.events.iter().filter(|e| f(e)).count()
+        }
+    }
+
+    #[test]
+    fn bazooka_charge_fire_flight_and_retreat() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select("bazooka");
+        p.face_enemy();
+        // Aim up a bit, charge ~half, release.
+        for _ in 0..20 {
+            p.tick(Buttons::UP, None);
+        }
+        let shooter = p.w.active.expect("active").worm;
+        assert_eq!(p.w.worms.get(shooter).expect("s").aim, Fx::from_int(20));
+        for _ in 0..30 {
+            p.tick(Buttons::FIRE, None);
+        }
+        assert_eq!(p.w.turn.phase, TurnPhase::Charge);
+        p.tick(Buttons::empty(), None);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 1);
+        assert!(matches!(
+            p.w.turn.phase,
+            TurnPhase::Flight | TurnPhase::Settle { .. }
+        ));
+        assert_eq!(p.w.active, None, "no control during flight");
+        p.idle(400);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Explosion { .. })), 1);
+        // Retreat came and went; it is now the other team's turn.
+        assert_ne!(p.w.active.map(|a| a.worm), Some(shooter));
+    }
+
+    #[test]
+    fn full_charge_fires_by_itself() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select("bazooka");
+        for _ in 0..61 {
+            p.tick(Buttons::FIRE, None);
+        }
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 1);
+    }
+
+    #[test]
+    fn grenade_uses_the_selected_fuse() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select("grenade");
+        p.tick(Buttons::empty(), Some(Command::SetFuse { seconds: 1 }));
+        p.tick(Buttons::FIRE, None);
+        p.tick(Buttons::empty(), None);
+        let (_, proj) = p.w.projectiles.iter().next().expect("grenade in flight");
+        assert!(proj.fuse_ticks.expect("fuse") <= 60);
+        p.idle(70);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Explosion { .. })), 1);
+    }
+
+    #[test]
+    fn shotgun_fires_twice_then_ends_the_turn() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select("shotgun");
+        p.face_enemy();
+        let shooter = p.w.active.expect("active").worm;
+        let enemy =
+            p.w.worms
+                .iter()
+                .map(|(id, _)| id)
+                .find(|&id| id != shooter)
+                .expect("enemy");
+        p.tick(Buttons::FIRE, None);
+        // The hit knocks the enemy back; wait for the world to settle.
+        for _ in 0..200 {
+            if p.w.turn.phase == TurnPhase::Aim {
+                break;
+            }
+            p.idle(1);
+        }
+        assert_eq!(p.w.turn.phase, TurnPhase::Aim, "second shot available");
+        assert_eq!(p.w.active.map(|a| a.worm), Some(shooter));
+        p.tick(Buttons::FIRE, None);
+        p.idle(5);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 2);
+        let hp = p.w.worms.get(enemy).expect("enemy").health;
+        assert_eq!(hp, Fx::from_int(50), "two 25-HP hits at range");
+        assert!(matches!(
+            p.w.turn.phase,
+            TurnPhase::Retreat { .. } | TurnPhase::Settle { .. }
+        ));
+    }
+
+    #[test]
+    fn hitscan_stops_at_terrain() {
+        let c = content();
+        let mut w = duel(&c);
+        // Wall between the worms.
+        for x in 495..505 {
+            for y in 200..300 {
+                w.terrain.set(x, y, m::ROCK);
+            }
+        }
+        w.terrain.finish_tick();
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select("shotgun");
+        p.face_enemy();
+        p.tick(Buttons::FIRE, None);
+        p.idle(5);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Damaged { .. })), 0);
+        assert_eq!(
+            p.count(|e| matches!(e, SimEvent::Explosion { .. })),
+            1,
+            "hit the wall"
+        );
+    }
+
+    #[test]
+    fn cannot_fire_without_a_weapon_or_out_of_turn() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.tick(Buttons::FIRE, None);
+        p.idle(2);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 0);
+        // The other player's FIRE is ignored.
+        let other = 1 - p.me();
+        let bz = c.weapons.id_of("bazooka").expect("bz");
+        let mut i = TickInput::empty(p.w.tick, 2);
+        i.players[other] = PlayerInput {
+            buttons: Buttons::FIRE,
+            command: Some(Command::SelectWeapon { weapon: bz }),
+        };
+        p.w.step(&i, &c);
+        assert_eq!(p.w.turn.weapon, None);
+    }
+
+    #[test]
+    fn aim_is_clamped_and_set_aim_works() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select("bazooka");
+        for _ in 0..200 {
+            p.tick(Buttons::UP, None);
+        }
+        let me = p.w.active.expect("a").worm;
+        assert_eq!(p.w.worms.get(me).expect("m").aim, Fx::from_int(90));
+        p.tick(
+            Buttons::empty(),
+            Some(Command::SetAim {
+                angle: tt_proto::AimAngle(-4550),
+            }),
+        );
+        assert_eq!(
+            p.w.worms.get(me).expect("m").aim,
+            Fx::from_ratio(-4550, 100)
+        );
+        p.tick(Buttons::DOWN | Buttons::FINE, None);
+        assert_eq!(
+            p.w.worms.get(me).expect("m").aim,
+            Fx::from_ratio(-4550, 100) - Fx::from_ratio(1, 4)
+        );
+    }
+}

@@ -456,6 +456,13 @@ the only place a float→fixed conversion is allowed. The schema is `tt_content:
 `Weapon<f64>` is the authoring form (RON/JSON) and `Weapon<Fx>` is the resolved sim form. JSON
 fields are camelCase. RON accepts the snake_case spellings shown above as aliases.
 
+Firing is `tt_sim::firing`: `Worm::aim` (degrees, +up) moves with UP/DOWN (FINE = ¼ speed)
+or `SetAim`. Charge weapons go Aim → Charge on the FIRE press and fire on release or full
+charge (power = min + (max − min) × held/charge_ticks, exact). Fixed-power weapons fire on
+the press. Hitscan rays use the `WEAPON_SPREAD` stream. Ammo is per team, and
+`uses_per_turn`/`ends_turn` decide between Aim and Retreat after Settle. Fixtures:
+`new-replay --match --weapon <id>` (`tests/replays/weapon-*.ttrp`).
+
 ### 7.2 Behaviour node taxonomy
 
 - `LaunchKind`: `Projectile`, `Hitscan`, `Melee`, `Placed`, `AirStrike`, `Summon`,
