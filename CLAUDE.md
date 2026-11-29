@@ -478,6 +478,15 @@ the press. Hitscan rays use the `WEAPON_SPREAD` stream. Ammo is per team, and
 A weapon is a list of these; the sim walks the list. Adding `Freeze` adds one enum variant +
 one handler, and *every* weapon can then use it.
 
+Implemented in `tt_content::weapon` (schema) and the sim's `firing::fire` (launch kinds),
+`projectile::step_one` (impacts) and `effects::apply` (effects, via `effects::run` with an
+`EffectCtx`). `Weapon::map` lists every decimal field with its path once; resolve and the
+validator both use it. `FreeCursor` weapons fire on the `Command::Target` confirm.
+`Trajectory` weapons store the target for `Homing`. Stub nodes (`Summon`, `VehicleEntry`,
+`Burn`, `Poison`, `Freeze`, `SpawnEntity`, `Beam`, `SpawnWeather`) load with a validator
+warning and do nothing until their issues land. How to add a node:
+`docs/behaviour-nodes.md`.
+
 ### 7.3 Roster targets (v1 ≈ 60 weapons)
 
 Grouped by family — ship at least two per family in Phase 3:

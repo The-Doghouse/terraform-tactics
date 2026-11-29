@@ -4,22 +4,28 @@
 //!   (`gravity_scale`), wind (`wind_factor`) and drag first, then position. Every move is
 //!   a swept circle against the terrain plus a segment-vs-disk test against worms, so fast
 //!   projectiles cannot tunnel (the sweep samples every ½ px).
-//! - **Impact**: per weapon [`ImpactBehaviour`]. `Detonate`, `Bounce` and `Stick` are
-//!   implemented. `Dig`, `Cluster` and `Pierce` detonate for now; the behaviour-node work
-//!   (#27) owns them.
+//! - **Impact**: per weapon [`ImpactBehaviour`]. `Detonate` runs the effects on contact,
+//!   `Bounce` reflects off surfaces and `Stick` stops dead, both waiting for the fuse.
+//!   `Dig` flies on through terrain, carving a tunnel, until it has dug `depth` px. `Cluster`
+//!   detonates, then scatters bomblets. `Pierce` runs the effects on each of `count` worms
+//!   it passes, then detonates on the next worm or on terrain.
+//! - **Homing**: a weapon with a `Homing` effect steers towards the target recorded at
+//!   launch (the turn's cursor), turning `strength` of its velocity per tick after
+//!   `delay_ticks`.
 //! - **Fuse**: timed weapons detonate when their fuse runs out, wherever they are.
+//! - **Detonation** runs the weapon's effects through [`crate::effects::run`].
 //! - **Explosion** ([`explode`]): crater + island detachment, then for each living worm in
 //!   index order: falloff damage and knockback. It emits `Explosion`, `TerrainCarved`,
 //!   `Damaged` and `Died`.
 //! - Projectiles leaving the world or entering water are removed (`Splash`), and every
 //!   projectile expires after [`MAX_AGE_TICKS`], so Flight always ends.
 
+use crate::effects::{self, EffectCtx};
 use crate::entities::Projectile;
-use crate::worm::{self, MovementMode};
 use crate::World;
 use alloc::vec::Vec;
 use tt_content::weapon::{
-    EffectSpec, ExplosionSpec, Falloff, ImpactBehaviour, LaunchKind, ProjectileSpec,
+    ClusterSpec, EffectSpec, ExplosionSpec, Falloff, HomingSpec, ImpactBehaviour, ProjectileSpec,
 };
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
@@ -41,11 +47,23 @@ pub const KNOCKBACK_SPEED: Fx = Fx::from_int(5);
 /// Below this speed after a bounce, a projectile comes to rest, px/tick.
 const REST_SPEED: Fx = Fx::from_raw(1 << 29); // 0.125
 
+/// Default `Dig` tunnel width, px.
+pub const DIG_WIDTH: Fx = Fx::from_int(12);
+
 fn spec(content: &Content, weapon: WeaponId) -> Option<&ProjectileSpec<Fx>> {
-    match &content.weapons.get(weapon)?.launch {
-        LaunchKind::Projectile(p) => Some(p),
-        LaunchKind::Hitscan(_) => None,
-    }
+    content.weapons.get(weapon)?.launch.projectile_spec()
+}
+
+fn homing(content: &Content, weapon: WeaponId) -> Option<&HomingSpec<Fx>> {
+    content
+        .weapons
+        .get(weapon)?
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            EffectSpec::Homing(h) => Some(h),
+            _ => None,
+        })
 }
 
 /// Fuse seconds → ticks (rounded to nearest).
@@ -82,6 +100,10 @@ impl World {
             bounces: 0,
             stuck: false,
             resting: false,
+            dug: None,
+            pierced: 0,
+            last_hit: None,
+            target: None,
         });
         self.events.push(SimEvent::ProjectileSpawned { id, weapon });
         id
@@ -158,6 +180,14 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
         let g = world.rules.movement.gravity * sp.gravity_scale;
         p.vel += Vec2Fx::new(wind * sp.wind_factor, g);
         p.vel = p.vel - p.vel * sp.drag;
+        if let (Some(h), Some(target)) = (homing(content, p.weapon), p.target) {
+            if p.age_ticks > h.delay_ticks {
+                // Turn `strength` of the velocity towards the target, keeping speed.
+                let speed = p.vel.length();
+                let want = (target - p.pos).normalize_or_zero() * speed;
+                p.vel += (want - p.vel) * h.strength;
+            }
+        }
         let speed = p.vel.length();
         let max = world.rules.movement.max_speed * 2;
         if speed > max {
@@ -165,14 +195,31 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
         }
         let (from, to) = (p.pos, p.pos + p.vel);
 
-        // Earliest contact: terrain or a worm.
-        let mut best: Option<(Fx, Vec2Fx, Contact)> = world
-            .terrain
-            .swept_circle(from, to, RADIUS)
-            .map(|h| (h.t, h.pos, Contact::Terrain(h.normal.map(|n| n.vec))));
+        // Earliest contact: terrain (unless digging through it) or a worm.
+        let mut best: Option<(Fx, Vec2Fx, Contact)> = if p.dug.is_some() {
+            None
+        } else {
+            world
+                .terrain
+                .swept_circle(from, to, RADIUS)
+                .map(|h| (h.t, h.pos, Contact::Terrain(h.normal.map(|n| n.vec))))
+        };
         let reach = world.rules.movement.radius + RADIUS;
+        if let Some(last) = p.last_hit {
+            // Forget a pierced worm once clear of it.
+            if world
+                .worms
+                .get(last)
+                .is_none_or(|w| segment_disk(from, p.vel, w.pos, reach).is_none())
+            {
+                p.last_hit = None;
+            }
+        }
         for (wid, w) in world.worms.iter() {
-            if !w.is_alive() || (p.owner == Some(wid) && p.age_ticks <= OWNER_GRACE_TICKS) {
+            if !w.is_alive()
+                || (p.owner == Some(wid) && p.age_ticks <= OWNER_GRACE_TICKS)
+                || p.last_hit == Some(wid)
+            {
                 continue;
             }
             if let Some(t) = segment_disk(from, p.vel, w.pos, reach) {
@@ -182,6 +229,19 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
             }
         }
 
+        if let (Some(dug), ImpactBehaviour::Dig { depth, width_px }) = (p.dug, &sp.impact) {
+            // Tunnelling: carve this tick's path; a worm in the way still detonates it.
+            let end = best.as_ref().map_or(to, |(_, at, _)| *at);
+            let width = width_px.unwrap_or(DIG_WIDTH);
+            effects::carve_tunnel(world, from, end, width / 2);
+            let dug = dug + (end - from).length();
+            p.dug = Some(dug);
+            if best.is_some() || dug >= *depth {
+                detonate(world, content, id, &p, end);
+                return;
+            }
+            best = None;
+        }
         match best {
             None => p.pos = to,
             Some((_, at, contact)) => {
@@ -224,8 +284,21 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
                             return;
                         }
                     }
-                    // Dig, Cluster and Pierce are owned by the behaviour-node work (#27);
-                    // until then they detonate like Detonate.
+                    ImpactBehaviour::Dig { .. } if matches!(contact, Contact::Terrain(_)) => {
+                        p.dug = Some(Fx::ZERO); // start tunnelling next tick
+                    }
+                    ImpactBehaviour::Pierce { count } if p.pierced < count => {
+                        if let Contact::Worm(w) = contact {
+                            // Hit this worm and keep going.
+                            p.pierced += 1;
+                            p.last_hit = Some(w);
+                            let ctx = ctx_of(&p);
+                            effects::run(world, content, &ctx, at);
+                        } else {
+                            detonate(world, content, id, &p, at);
+                            return;
+                        }
+                    }
                     ImpactBehaviour::Detonate
                     | ImpactBehaviour::Dig { .. }
                     | ImpactBehaviour::Cluster { .. }
@@ -259,24 +332,38 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
     }
 }
 
-/// Remove projectile `id` and apply its weapon's effects at `at`.
+fn ctx_of(p: &Projectile) -> EffectCtx {
+    EffectCtx {
+        weapon: p.weapon,
+        owner: p.owner,
+        dir: p.vel.normalize_or_zero(),
+        immune: None,
+    }
+}
+
+/// Remove projectile `id` and apply its weapon's effects at `at` (then its `Cluster`
+/// impact's bomblets, if any).
 fn detonate(world: &mut World, content: &Content, id: ProjectileId, p: &Projectile, at: Vec2Fx) {
     world.projectiles.remove(id);
-    let source = DamageSource::Weapon {
-        weapon: p.weapon,
-        by: p.owner,
-    };
-    if let Some(weapon) = content.weapons.get(p.weapon) {
-        for effect in &weapon.effects {
-            match effect {
-                EffectSpec::Explosion(x) => explode(world, at, x, source),
-            }
-        }
+    let ctx = ctx_of(p);
+    effects::run(world, content, &ctx, at);
+    if let Some(ProjectileSpec {
+        impact: ImpactBehaviour::Cluster { spawn, count },
+        ..
+    }) = spec(content, p.weapon)
+    {
+        let c = ClusterSpec {
+            spawn: spawn.clone(),
+            count: *count,
+            speed: effects::IMPACT_CLUSTER_SPEED,
+            spread_deg: effects::IMPACT_CLUSTER_SPREAD,
+        };
+        effects::cluster(world, content, &ctx, at, &c);
     }
 }
 
 /// Falloff factor in `[0, 1]` for edge distance `d` within `radius`.
-fn falloff(kind: Falloff, d: Fx, radius: Fx) -> Fx {
+pub(crate) fn falloff(kind: Falloff, d: Fx, radius: Fx) -> Fx {
     if d >= radius {
         return Fx::ZERO;
     }
@@ -288,8 +375,15 @@ fn falloff(kind: Falloff, d: Fx, radius: Fx) -> Fx {
     }
 }
 
-/// An explosion at `at` (§4.5): crater, island detachment, damage and knockback.
-pub fn explode(world: &mut World, at: Vec2Fx, spec: &ExplosionSpec<Fx>, source: DamageSource) {
+/// An explosion at `at` (§4.5): crater, island detachment, damage and knockback. `immune`
+/// is untouched (the attacker of a melee blow).
+pub fn explode(
+    world: &mut World,
+    at: Vec2Fx,
+    spec: &ExplosionSpec<Fx>,
+    source: DamageSource,
+    immune: Option<WormId>,
+) {
     world.events.push(SimEvent::Explosion {
         pos: at,
         radius: spec.radius_px,
@@ -307,47 +401,23 @@ pub fn explode(world: &mut World, at: Vec2Fx, spec: &ExplosionSpec<Fx>, source: 
             radius: crater as u16,
         });
     }
-    let r_worm = world.rules.movement.radius;
-    let ids: Vec<WormId> = world.worms.iter().map(|(id, _)| id).collect();
-    for wid in ids {
-        let Some(w) = world.worms.get_mut(wid) else {
-            continue;
-        };
-        if !w.is_alive() {
-            continue;
-        }
-        let offset = w.pos - at;
-        let d = (offset.length() - r_worm).max(Fx::ZERO);
-        let f = falloff(spec.falloff, d, spec.radius_px);
-        if f.is_zero() {
-            continue;
-        }
-        // Knockback: away from the centre, biased upwards so worms leave the ground.
-        let mut dir = offset.normalize_or_zero();
-        dir.y -= Fx::HALF;
-        let dir = dir.normalize_or_zero();
-        let dir = if dir == Vec2Fx::ZERO {
-            Vec2Fx::new(Fx::ZERO, -Fx::ONE)
-        } else {
-            dir
-        };
-        let kick = KNOCKBACK_SPEED * spec.knockback * f;
-        if kick > Fx::ZERO {
-            w.vel += dir * kick;
-            if w.motion.mode == MovementMode::Walk {
-                w.motion.mode = MovementMode::Air;
-                w.motion.peak_y = w.pos.y;
-                w.motion.can_backflip = false;
-            }
-        }
-        let dmg = (spec.damage * f).round();
-        worm::damage(w, wid, dmg, source, &mut world.events);
-    }
+    effects::blast(
+        world,
+        at,
+        spec.radius_px,
+        spec.falloff,
+        spec.damage,
+        spec.knockback,
+        None,
+        source,
+        immune,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worm::MovementMode;
     use std::path::Path;
     use tt_proto::{TeamId, TickInput};
     use tt_terrain::{materials as m, MaterialTable, Terrain};
@@ -526,7 +596,9 @@ mod tests {
         run(&mut w, &c, 20);
         w.worms.get_mut(v).expect("v").health = Fx::from_int(10);
         let bz = id(&c, "bazooka");
-        let EffectSpec::Explosion(x) = &c.weapons.get(bz).expect("bz").effects[0];
+        let EffectSpec::Explosion(x) = &c.weapons.get(bz).expect("bz").effects[0] else {
+            panic!("bazooka explodes");
+        };
         let at = w.worms.get(v).expect("v").pos;
         explode(
             &mut w,
@@ -536,6 +608,7 @@ mod tests {
                 weapon: bz,
                 by: None,
             },
+            None,
         );
         let ev: Vec<_> = w.events.drain().collect();
         assert!(ev.contains(&SimEvent::Died {

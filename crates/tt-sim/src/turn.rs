@@ -132,6 +132,8 @@ pub struct TurnState {
     pub fuse_seconds: u8,
     /// Shots fired this turn.
     pub shots: u32,
+    /// Cursor target from the `Target` command (air strikes, teleport, homing), px.
+    pub target: Option<tt_proto::IVec2>,
 }
 
 /// One team in [`World::setup_match`].
@@ -378,6 +380,7 @@ impl World {
         self.turn.charge_held = 0;
         self.turn.fuse_seconds = 0;
         self.turn.shots = 0;
+        self.turn.target = None;
         self.wind.roll(&self.rules.wind);
         self.give_control();
         self.events.push(SimEvent::TurnStarted { team, worm });

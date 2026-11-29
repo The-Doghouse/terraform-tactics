@@ -16,7 +16,6 @@ use crate::gpu::Gpu;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 use std::collections::BTreeMap;
-use tt_content::weapon::LaunchKind;
 use tt_content::Content;
 use tt_proto::{ProjectileId, SimEvent, WormId};
 use tt_sim::worm::MovementMode;
@@ -169,9 +168,13 @@ impl SceneSnapshot {
             .projectiles
             .iter()
             .map(|(id, p)| {
-                let (sprite, trail) = match content.weapons.get(p.weapon).map(|w| &w.launch) {
-                    Some(LaunchKind::Projectile(s)) => (s.sprite.clone(), s.trail.is_some()),
-                    _ => (String::new(), false),
+                let (sprite, trail) = match content
+                    .weapons
+                    .get(p.weapon)
+                    .and_then(|w| w.launch.projectile_spec())
+                {
+                    Some(s) => (s.sprite.clone(), s.trail.is_some()),
+                    None => (String::new(), false),
                 };
                 ProjSnap {
                     id,

@@ -7,7 +7,8 @@
 //!
 //! - [`arena::Arena`] — generational entity storage, iterated in index order.
 //! - [`checksum`] — canonical encoding (postcard) streamed into FNV-1a-128.
-//! - [`firing`] — aiming, charging and firing weapons.
+//! - [`firing`] — aiming, charging and firing weapons (one arm per launch kind).
+//! - [`effects`] — the effect walker: one handler per `EffectSpec` (§7.2).
 //! - [`projectile`] — projectiles, impacts and explosions (§4.5).
 //! - [`turn`] — the turn state machine (§4.3) and match setup.
 //! - [`wind`] — per-turn wind with drift (§8.1).
@@ -24,6 +25,7 @@ extern crate alloc;
 
 pub mod arena;
 pub mod checksum;
+pub mod effects;
 pub mod entities;
 pub mod firing;
 pub mod projectile;

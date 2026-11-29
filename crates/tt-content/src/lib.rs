@@ -248,7 +248,7 @@ mod tests {
         assert_ne!(c.hash, 0);
         let drag = match &c.weapons.get(WeaponId(1)).expect("bazooka").launch {
             LaunchKind::Projectile(p) => p.drag,
-            LaunchKind::Hitscan(_) => unreachable!(),
+            _ => unreachable!(),
         };
         assert_eq!(drag.raw(), 8_589_935); // round(0.002 × 2^32)
     }
