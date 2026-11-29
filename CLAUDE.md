@@ -261,6 +261,13 @@ movement is a specific, tuned feel:
   environmental modifiers (§8).
 - Collision response is a per-weapon `ImpactBehaviour`: `Detonate`, `Bounce { restitution,
   max_bounces }`, `Stick`, `Dig { depth }`, `Cluster { spawn }`, `Pierce { count }`.
+- Implemented in `tt_sim::projectile`. Every projectile is a 2-px disk swept against the
+  terrain (½-px sampling, so nothing tunnels) and tested segment-vs-disk against worms. The
+  shooter is immune for 6 ticks. Fuses count down in ticks, and bouncers come to rest on the
+  ground. `explode()` carves the crater and detaches islands, then applies falloff damage
+  (measured from the worm's edge) and upward-biased knockback, in worm index order.
+  Projectiles in water or out of bounds are removed, and all expire after 60 s.
+  `World::spawn_projectile` is the weapon entry point.
 
 ### 4.6 Events
 

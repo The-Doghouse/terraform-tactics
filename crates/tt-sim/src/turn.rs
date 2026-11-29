@@ -414,8 +414,21 @@ mod tests {
     use crate::entities::Projectile;
     use crate::Content;
     use tt_fixed::Vec2Fx;
-    use tt_proto::{PlayerInput, WeaponId};
+    use tt_proto::PlayerInput;
     use tt_terrain::{materials as m, MaterialTable, Terrain};
+
+    fn content() -> Content {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        tt_content::load::load_dir(&root).expect("content").0
+    }
+
+    /// A projectile that never resolves on its own: stuck, no fuse.
+    fn stuck_round() -> Projectile {
+        let bazooka = content().weapons.id_of("bazooka").expect("bazooka");
+        let mut p = Projectile::new(bazooka, Vec2Fx::from_ints(10, 10), Vec2Fx::ZERO);
+        p.stuck = true;
+        p
+    }
 
     fn flat_world() -> (World, Vec<IVec2>) {
         let mut t = Terrain::new(1024, 256, &MaterialTable::standard());
@@ -425,7 +438,7 @@ mod tests {
             }
         }
         t.finish_tick();
-        let mut w = World::with_terrain(9, &Content::default(), t);
+        let mut w = World::with_terrain(9, &content(), t);
         w.rules.turn = TurnRules {
             turn_ticks: 120,
             retreat_ticks: 30,
@@ -455,7 +468,7 @@ mod tests {
     fn tick(w: &mut World, f: impl Fn(&mut TickInput)) -> Vec<SimEvent> {
         let mut i = TickInput::empty(w.tick, 2);
         f(&mut i);
-        w.step(&i, &Content::default());
+        w.step(&i, &content());
         w.events.drain().collect()
     }
 
@@ -545,12 +558,7 @@ mod tests {
         idle(&mut w, 1);
         let team = w.turn.team;
         // A projectile is in flight until #19 removes it; simulate that by hand.
-        let p = w.projectiles.insert(Projectile {
-            weapon: WeaponId(0),
-            pos: Vec2Fx::from_ints(10, 10),
-            vel: Vec2Fx::ZERO,
-            age_ticks: 0,
-        });
+        let p = w.projectiles.insert(stuck_round());
         fired(&mut w, false);
         assert_eq!(w.active, None);
         idle(&mut w, 5);
@@ -585,12 +593,7 @@ mod tests {
         let mut w = two_teams();
         idle(&mut w, 1);
         // A projectile that never resolves keeps the world from going quiet.
-        w.projectiles.insert(Projectile {
-            weapon: WeaponId(0),
-            pos: Vec2Fx::from_ints(10, 10),
-            vel: Vec2Fx::ZERO,
-            age_ticks: 0,
-        });
+        w.projectiles.insert(stuck_round());
         let team = w.turn.team;
         let me = w.teams[team.expect("t").0 as usize].player.0 as usize;
         tick(&mut w, cmd(me, Command::SkipTurn));

@@ -64,7 +64,7 @@ impl Worm {
     }
 }
 
-/// A projectile in flight.
+/// A projectile in flight (§4.5). Simulated by [`crate::projectile`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Projectile {
     /// Weapon that spawned it.
@@ -75,4 +75,31 @@ pub struct Projectile {
     pub vel: Vec2Fx,
     /// Ticks since spawn.
     pub age_ticks: u32,
+    /// Worm that fired it (briefly immune; credited for damage).
+    pub owner: Option<WormId>,
+    /// Ticks until it detonates, for timed weapons.
+    pub fuse_ticks: Option<u32>,
+    /// Terrain/worm bounces so far.
+    pub bounces: u32,
+    /// Stuck to a surface (`Stick`); waits for its fuse.
+    pub stuck: bool,
+    /// Came to rest on the ground after bouncing; waits for its fuse.
+    pub resting: bool,
+}
+
+impl Projectile {
+    /// A fresh projectile with no owner and no fuse.
+    pub fn new(weapon: WeaponId, pos: Vec2Fx, vel: Vec2Fx) -> Projectile {
+        Projectile {
+            weapon,
+            pos,
+            vel,
+            age_ticks: 0,
+            owner: None,
+            fuse_ticks: None,
+            bounces: 0,
+            stuck: false,
+            resting: false,
+        }
+    }
 }

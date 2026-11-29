@@ -7,6 +7,7 @@
 //!
 //! - [`arena::Arena`] — generational entity storage, iterated in index order.
 //! - [`checksum`] — canonical encoding (postcard) streamed into FNV-1a-128.
+//! - [`projectile`] — projectiles, impacts and explosions (§4.5).
 //! - [`turn`] — the turn state machine (§4.3) and match setup.
 //! - [`worm`] — the worm character controller (§4.4).
 //! - [`rng_domains`] — sub-stream domain constants for [`tt_rng::Pcg64::stream`].
@@ -22,6 +23,7 @@ extern crate alloc;
 pub mod arena;
 pub mod checksum;
 pub mod entities;
+pub mod projectile;
 pub mod rng_domains;
 pub mod turn;
 mod world;
