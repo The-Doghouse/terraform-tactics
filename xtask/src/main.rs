@@ -63,7 +63,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     (
         "tt-render",
-        &["tt-fixed", "tt-proto", "tt-terrain", "tt-sim"],
+        &["tt-fixed", "tt-proto", "tt-terrain", "tt-content", "tt-sim"],
     ),
     (
         "tt-ui",

@@ -6,6 +6,7 @@
 use glam::Vec2;
 use tt_proto::{Command, IVec2, MapParams, MapSize, MapTypeId, ThemeId, TickInput};
 use tt_render::camera::{Camera, CameraController};
+use tt_render::scene::{Echo, SceneSnapshot};
 use tt_sim::{Content, MapRequirements, World, TICKS_PER_SECOND};
 use tt_ui::input::{InputMapper, MapContext, Settings, UiAction};
 
@@ -37,6 +38,10 @@ pub struct Game {
     pub map: MapParams,
     /// Local keyboard mapping (§11.3).
     pub input: InputMapper,
+    /// Snapshots before and after the last sim tick (render interpolates between them).
+    pub snapshots: (SceneSnapshot, SceneSnapshot),
+    /// Sim events from this frame's ticks, for the renderer and audio.
+    pub frame_events: Vec<tt_proto::SimEvent>,
     accumulator: f64,
     pending: Vec<Command>,
     time: f64,
@@ -72,6 +77,8 @@ impl Game {
             camera,
             map,
             input: InputMapper::new(load_settings()),
+            snapshots: Default::default(),
+            frame_events: Vec::new(),
             accumulator: 0.0,
             pending: Vec::new(),
             time: 0.0,
@@ -92,6 +99,11 @@ impl Game {
         self.time += dt;
         self.accumulator = (self.accumulator + dt).min(STEP_S * MAX_STEPS_PER_FRAME as f64);
         let mut stats = FrameStats::default();
+        self.frame_events.clear();
+        if self.snapshots.1.tick == 0 && self.snapshots.1.worms.is_empty() {
+            let s = SceneSnapshot::capture(&self.world, &self.content);
+            self.snapshots = (s.clone(), s);
+        }
         while self.accumulator >= STEP_S {
             self.accumulator -= STEP_S;
             // Local input goes to whichever player controls the active worm (hot-seat: the
@@ -119,7 +131,10 @@ impl Game {
                 if let tt_proto::SimEvent::TerrainCarved { radius, .. } = e {
                     self.camera.add_trauma((radius as f32 / 120.0).min(0.6));
                 }
+                self.frame_events.push(e);
             }
+            let next = SceneSnapshot::capture(&self.world, &self.content);
+            self.snapshots.0 = std::mem::replace(&mut self.snapshots.1, next);
         }
         self.camera.update(dt as f32);
         stats
@@ -154,6 +169,35 @@ impl Game {
             }
         }
         actions
+    }
+
+    /// Interpolation factor between the two snapshots (§4.1).
+    pub fn alpha(&self) -> f32 {
+        (self.accumulator / STEP_S).clamp(0.0, 1.0) as f32
+    }
+
+    /// Presentation-only prediction for the local active worm (§12.4).
+    pub fn echo(&self) -> Echo {
+        let held = tt_ui::input::LocalEcho {
+            held: self.input.held_buttons(),
+        };
+        let cur = &self.snapshots.1;
+        let Some(active) = cur.active else {
+            return Echo::default();
+        };
+        let Some(w) = cur.worms.iter().find(|w| w.id == active.worm) else {
+            return Echo::default();
+        };
+        let (lo, hi) = active.aim_range;
+        Echo {
+            aim_deg: Some(held.predicted_aim(w.aim_deg, self.alpha(), 1.0, lo, hi)),
+            facing: Some(held.predicted_facing(w.facing as i32) as f32),
+        }
+    }
+
+    /// Time in seconds since start (animation clock).
+    pub fn time(&self) -> f32 {
+        self.time as f32
     }
 
     /// Frame parameters for the renderer.

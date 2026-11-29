@@ -1,0 +1,1067 @@
+//! Entities and particles (CLAUDE.md §10.2 steps 5–6, §10.3).
+//!
+//! - [`SceneSnapshot`]: plain data captured from `World` once per sim tick. The renderer
+//!   interpolates between the previous and current snapshot by `alpha` (§4.1), so it never
+//!   reads sim state mid-frame and owns zero game logic.
+//! - [`Scene`]: per-entity animation clocks, a **presentation RNG** (never part of the hash,
+//!   §3.3), particle spawning from `SimEvent`s, and the GPU side: one instance buffer and one
+//!   draw per sprite layer, plus a compute-integrated particle pool.
+//!
+//! Worm animation: idle (blinking), walk (driven by distance walked), jump/fall (by vertical
+//! velocity), aim (crosshair at the predicted aim), hurt (flash after `Damaged`) and death
+//! (gravestone).
+
+use crate::atlas::{GpuAtlas, SpriteRegion};
+use crate::gpu::Gpu;
+use bytemuck::{Pod, Zeroable};
+use glam::Vec2;
+use std::collections::BTreeMap;
+use tt_content::weapon::LaunchKind;
+use tt_content::Content;
+use tt_proto::{ProjectileId, SimEvent, WormId};
+use tt_sim::worm::MovementMode;
+use tt_sim::World;
+
+fn fx(v: tt_fixed::Fx) -> f32 {
+    v.raw() as f32 / 4_294_967_296.0
+}
+
+fn v2(v: tt_fixed::Vec2Fx) -> Vec2 {
+    Vec2::new(fx(v.x), fx(v.y))
+}
+
+/// Colour-blind-safe team colours (Okabe–Ito; linear-ish sRGB values, §11.4).
+pub const TEAM_COLORS: [[f32; 3]; 8] = [
+    [0.90, 0.62, 0.00], // orange
+    [0.34, 0.71, 0.91], // sky blue
+    [0.00, 0.62, 0.45], // bluish green
+    [0.94, 0.89, 0.26], // yellow
+    [0.00, 0.45, 0.70], // blue
+    [0.84, 0.37, 0.00], // vermillion
+    [0.80, 0.47, 0.65], // reddish purple
+    [0.85, 0.85, 0.85], // light grey
+];
+
+/// One worm as the renderer sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WormSnap {
+    /// Identity (for interpolation and animation state).
+    pub id: WormId,
+    /// Collision-disk centre, world px.
+    pub pos: Vec2,
+    /// Velocity, px/tick.
+    pub vel: Vec2,
+    /// −1 or +1.
+    pub facing: f32,
+    /// Movement mode.
+    pub mode: MovementMode,
+    /// Aim, degrees (+up).
+    pub aim_deg: f32,
+    /// Team palette index.
+    pub palette: u8,
+}
+
+/// One projectile as the renderer sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjSnap {
+    /// Identity.
+    pub id: ProjectileId,
+    /// Position, world px.
+    pub pos: Vec2,
+    /// Velocity, px/tick.
+    pub vel: Vec2,
+    /// Sprite region name.
+    pub sprite: String,
+    /// Leaves a smoke trail.
+    pub trail: bool,
+}
+
+/// The controlled worm and its aim limits (for the crosshair).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActiveSnap {
+    /// The worm.
+    pub worm: WormId,
+    /// A weapon is selected (show the crosshair).
+    pub aiming: bool,
+    /// Aim range, degrees.
+    pub aim_range: (f32, f32),
+}
+
+/// Everything drawn for one sim tick.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneSnapshot {
+    /// Sim tick.
+    pub tick: u64,
+    /// Worms in arena order.
+    pub worms: Vec<WormSnap>,
+    /// Projectiles in arena order.
+    pub projectiles: Vec<ProjSnap>,
+    /// The controlled worm, if any.
+    pub active: Option<ActiveSnap>,
+    /// Collision radius of worms, px.
+    pub worm_radius: f32,
+    /// Wind strength, −1..1 (for smoke drift).
+    pub wind: f32,
+}
+
+impl SceneSnapshot {
+    /// Capture what the renderer needs from `world` (call after each sim tick).
+    pub fn capture(world: &World, content: &Content) -> SceneSnapshot {
+        let palette = |team: tt_proto::TeamId| {
+            world
+                .teams
+                .get(team.0 as usize)
+                .map_or(team.0, |t| t.palette_index)
+        };
+        let worms = world
+            .worms
+            .iter()
+            .map(|(id, w)| WormSnap {
+                id,
+                pos: v2(w.pos),
+                vel: v2(w.vel),
+                facing: w.motion.facing.sign() as f32,
+                mode: w.motion.mode,
+                aim_deg: fx(w.aim),
+                palette: palette(w.team),
+            })
+            .collect();
+        let projectiles = world
+            .projectiles
+            .iter()
+            .map(|(id, p)| {
+                let (sprite, trail) = match content.weapons.get(p.weapon).map(|w| &w.launch) {
+                    Some(LaunchKind::Projectile(s)) => (s.sprite.clone(), s.trail.is_some()),
+                    _ => (String::new(), false),
+                };
+                ProjSnap {
+                    id,
+                    pos: v2(p.pos),
+                    vel: v2(p.vel),
+                    sprite,
+                    trail,
+                }
+            })
+            .collect();
+        let active = world.active.map(|a| {
+            let weapon = world.turn.weapon.and_then(|w| content.weapons.get(w));
+            let aim_range = match weapon.map(|w| &w.aim) {
+                Some(tt_content::weapon::AimMode::Angular { min_deg, max_deg }) => {
+                    (fx(*min_deg), fx(*max_deg))
+                }
+                _ => (-90.0, 90.0),
+            };
+            ActiveSnap {
+                worm: a.worm,
+                aiming: weapon.is_some(),
+                aim_range,
+            }
+        });
+        SceneSnapshot {
+            tick: world.tick,
+            worms,
+            projectiles,
+            active,
+            worm_radius: fx(world.rules.movement.radius),
+            wind: fx(world.wind.current),
+        }
+    }
+}
+
+/// Presentation-only prediction for the local active worm (§12.4), computed by the UI.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Echo {
+    /// Predicted aim, degrees.
+    pub aim_deg: Option<f32>,
+    /// Predicted facing, ±1.
+    pub facing: Option<f32>,
+}
+
+/// Small xorshift for cosmetic randomness. **Not** the sim RNG and never hashed (§3.3).
+#[derive(Clone, Debug)]
+pub struct PresentationRng(u64);
+
+impl PresentationRng {
+    /// Seeded generator.
+    pub fn new(seed: u64) -> Self {
+        PresentationRng(seed | 1)
+    }
+    /// Uniform in `[0, 1)`.
+    pub fn unit(&mut self) -> f32 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        (x >> 40) as f32 / (1u64 << 24) as f32
+    }
+    /// Uniform in `[lo, hi)`.
+    pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.unit()
+    }
+}
+
+/// Particle kinds understood by `particles.wgsl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ParticleKind {
+    /// Rising, billowing smoke.
+    Smoke = 0,
+    /// Bright sparks (HDR).
+    Spark = 1,
+    /// Terrain chunks.
+    Debris = 2,
+    /// Water droplets.
+    Droplet = 3,
+}
+
+/// GPU particle record (std430: 48 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct Particle {
+    pos: [f32; 2],
+    vel: [f32; 2],
+    life: f32,
+    max_life: f32,
+    size: f32,
+    kind: u32,
+    color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ParticleParams {
+    dt: f32,
+    gravity: f32,
+    wind: f32,
+    count: u32,
+    uv: [[f32; 4]; 4],
+}
+
+/// Sprite instance (vertex buffer, instance step).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SpriteInstance {
+    pos: [f32; 2],
+    size: [f32; 2],
+    uv: [f32; 4],
+    pivot: [f32; 2],
+    rot_flip: [f32; 2],
+    tint: [f32; 4],
+}
+
+impl SpriteInstance {
+    fn new(r: SpriteRegion, at: Vec2, rot: f32, flip: f32, tint: [f32; 4]) -> Self {
+        SpriteInstance {
+            pos: at.to_array(),
+            size: r.size,
+            uv: r.uv,
+            pivot: r.pivot,
+            rot_flip: [rot, flip],
+            tint,
+        }
+    }
+}
+
+/// Sprite layers, drawn back to front, one draw call each (§10.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// Gravestones, things behind worms.
+    Back = 0,
+    /// Worms and projectiles.
+    Main = 1,
+    /// Crosshair and other in-world overlays.
+    Overlay = 2,
+}
+
+const LAYERS: usize = 3;
+
+/// Particle pool size.
+pub const MAX_PARTICLES: u32 = 16_384;
+
+/// Ticks per second of the sim (for converting px/tick to px/s).
+const TPS: f32 = 60.0;
+
+#[derive(Clone, Debug, Default)]
+struct WormAnim {
+    walked: f32,
+    last_pos: Option<Vec2>,
+    hurt_until: f32,
+}
+
+/// CPU-side scene state: animation clocks, presentation RNG, staged instances/particles.
+pub struct SceneState {
+    anims: BTreeMap<WormId, WormAnim>,
+    rng: PresentationRng,
+    spawns: Vec<Particle>,
+    instances: [Vec<SpriteInstance>; LAYERS],
+    trail_accum: f32,
+    time: f32,
+}
+
+impl Default for SceneState {
+    fn default() -> Self {
+        SceneState {
+            anims: BTreeMap::new(),
+            rng: PresentationRng::new(0x9E37_79B9_7F4A_7C15),
+            spawns: Vec::new(),
+            instances: Default::default(),
+            trail_accum: 0.0,
+            time: 0.0,
+        }
+    }
+}
+
+impl SceneState {
+    #[allow(clippy::too_many_arguments)]
+    fn burst(
+        &mut self,
+        kind: ParticleKind,
+        at: Vec2,
+        n: u32,
+        speed: (f32, f32),
+        life: (f32, f32),
+        size: (f32, f32),
+        color: [f32; 4],
+        bias: Vec2,
+    ) {
+        for _ in 0..n {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            let s = self.rng.range(speed.0, speed.1);
+            let vel = Vec2::new(a.cos(), a.sin()) * s + bias;
+            let l = self.rng.range(life.0, life.1);
+            self.spawns.push(Particle {
+                pos: at.to_array(),
+                vel: vel.to_array(),
+                life: l,
+                max_life: l,
+                size: self.rng.range(size.0, size.1),
+                kind: kind as u32,
+                color,
+            });
+        }
+    }
+
+    /// Turn sim events into particles and animation triggers.
+    pub fn on_events<'a>(&mut self, events: impl IntoIterator<Item = &'a SimEvent>) {
+        use ParticleKind::*;
+        for e in events {
+            match e {
+                SimEvent::Explosion { pos, radius, .. } => {
+                    let (p, r) = (v2(*pos), fx(*radius).clamp(4.0, 400.0));
+                    let n = (r / 2.0) as u32;
+                    self.burst(
+                        Smoke,
+                        p,
+                        n.min(48),
+                        (20.0, 90.0),
+                        (0.8, 1.8),
+                        (14.0, 26.0),
+                        [0.55, 0.52, 0.5, 0.85],
+                        Vec2::new(0.0, -20.0),
+                    );
+                    self.burst(
+                        Spark,
+                        p,
+                        (n * 2).min(96),
+                        (60.0, 260.0),
+                        (0.2, 0.6),
+                        (3.0, 6.0),
+                        [4.0, 2.4, 0.8, 1.0],
+                        Vec2::ZERO,
+                    );
+                    self.burst(
+                        Spark,
+                        p,
+                        6,
+                        (0.0, 20.0),
+                        (0.08, 0.16),
+                        (r * 1.2, r * 1.6),
+                        [3.0, 1.6, 0.6, 0.9],
+                        Vec2::ZERO,
+                    );
+                }
+                SimEvent::TerrainCarved { center, radius } => {
+                    let p = Vec2::new(center.x as f32, center.y as f32);
+                    let n = (*radius as u32 / 3).min(40);
+                    self.burst(
+                        Debris,
+                        p,
+                        n,
+                        (80.0, 240.0),
+                        (0.8, 1.6),
+                        (3.0, 6.0),
+                        [0.42, 0.28, 0.16, 1.0],
+                        Vec2::new(0.0, -120.0),
+                    );
+                }
+                SimEvent::Bounced { pos, .. } => {
+                    self.burst(
+                        Smoke,
+                        v2(*pos),
+                        3,
+                        (5.0, 25.0),
+                        (0.3, 0.6),
+                        (5.0, 8.0),
+                        [0.7, 0.65, 0.55, 0.5],
+                        Vec2::ZERO,
+                    );
+                }
+                SimEvent::Splash { pos, strength } => {
+                    let n = (8.0 + 16.0 * fx(*strength)) as u32;
+                    self.burst(
+                        Droplet,
+                        v2(*pos),
+                        n,
+                        (40.0, 140.0),
+                        (0.5, 1.0),
+                        (3.0, 5.0),
+                        [0.5, 0.75, 1.0, 0.9],
+                        Vec2::new(0.0, -160.0),
+                    );
+                }
+                SimEvent::Fired { pos, dir, .. } => {
+                    let d = v2(*dir).normalize_or_zero();
+                    self.burst(
+                        Spark,
+                        v2(*pos),
+                        8,
+                        (20.0, 120.0),
+                        (0.08, 0.2),
+                        (2.0, 4.0),
+                        [3.0, 2.0, 0.8, 1.0],
+                        d * 160.0,
+                    );
+                    self.burst(
+                        Smoke,
+                        v2(*pos),
+                        3,
+                        (5.0, 30.0),
+                        (0.3, 0.7),
+                        (6.0, 10.0),
+                        [0.8, 0.8, 0.8, 0.5],
+                        d * 40.0,
+                    );
+                }
+                SimEvent::Damaged { worm, .. } => {
+                    self.anims.entry(*worm).or_default().hurt_until = self.time + 0.45;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Build this frame's sprite instances and trail particles.
+    pub fn build(
+        &mut self,
+        atlas: &GpuAtlas,
+        prev: &SceneSnapshot,
+        cur: &SceneSnapshot,
+        alpha: f32,
+        echo: Echo,
+        time: f32,
+    ) {
+        let dt = (time - self.time).clamp(0.0, 0.25);
+        self.time = time;
+        for l in &mut self.instances {
+            l.clear();
+        }
+        let lerp = |a: Option<Vec2>, b: Vec2| a.map_or(b, |a| a.lerp(b, alpha));
+
+        // Worms.
+        for w in &cur.worms {
+            let before = prev.worms.iter().find(|p| p.id == w.id).map(|p| p.pos);
+            let pos = lerp(before, w.pos);
+            let feet = pos + Vec2::new(0.0, cur.worm_radius);
+            let anim = self.anims.entry(w.id).or_default();
+            let moved = anim.last_pos.map_or(0.0, |l| (pos - l).length());
+            anim.last_pos = Some(pos);
+            let hurt = anim.hurt_until > time;
+            let is_active = cur.active.is_some_and(|a| a.worm == w.id);
+            let facing = if is_active {
+                echo.facing.unwrap_or(w.facing)
+            } else {
+                w.facing
+            };
+            let region = match w.mode {
+                MovementMode::Dead => {
+                    self.instances[Layer::Back as usize].push(SpriteInstance::new(
+                        atlas.region("obj/gravestone"),
+                        feet,
+                        0.0,
+                        1.0,
+                        [1.0; 4],
+                    ));
+                    continue;
+                }
+                MovementMode::Walk if moved > 0.05 => {
+                    anim.walked += moved;
+                    let frames = ["worm/walk/0", "worm/walk/1", "worm/walk/2", "worm/walk/3"];
+                    atlas.region(frames[(anim.walked / 5.0) as usize % 4])
+                }
+                MovementMode::Walk => atlas.frame(
+                    "worm/idle",
+                    time + w.id.0.index as f32 * 0.37,
+                    "worm/idle/0",
+                ),
+                _ if w.vel.y < 0.0 => atlas.region("worm/jump"),
+                _ => atlas.region("worm/fall"),
+            };
+            let tint = if hurt && (time * 20.0) as i32 % 2 == 0 {
+                [1.6, 0.6, 0.6, 1.0]
+            } else {
+                [1.0; 4]
+            };
+            let tint = if atlas.has("worm/idle/0") {
+                tint
+            } else {
+                // No art loaded: colour the placeholder box by team.
+                let c = TEAM_COLORS[w.palette as usize % 8];
+                [c[0], c[1], c[2], 1.0]
+            };
+            self.instances[Layer::Main as usize]
+                .push(SpriteInstance::new(region, feet, 0.0, facing, tint));
+
+            // Crosshair for the aiming worm.
+            if let Some(a) = cur
+                .active
+                .filter(|a| a.worm == w.id && a.aiming && w.mode == MovementMode::Walk)
+            {
+                let aim = echo
+                    .aim_deg
+                    .unwrap_or(w.aim_deg)
+                    .clamp(a.aim_range.0, a.aim_range.1);
+                let r = aim.to_radians();
+                let at = pos + Vec2::new(r.cos() * facing, -r.sin()) * 42.0;
+                let c = TEAM_COLORS[w.palette as usize % 8];
+                self.instances[Layer::Overlay as usize].push(SpriteInstance::new(
+                    atlas.region("hud/crosshair"),
+                    at,
+                    0.0,
+                    1.0,
+                    [c[0], c[1], c[2], 1.0],
+                ));
+            }
+        }
+        self.anims
+            .retain(|id, _| cur.worms.iter().any(|w| w.id == *id));
+
+        // Projectiles + trails.
+        self.trail_accum += dt;
+        let emit_trail = self.trail_accum >= 1.0 / 90.0;
+        if emit_trail {
+            self.trail_accum = 0.0;
+        }
+        for p in &cur.projectiles {
+            let before = prev
+                .projectiles
+                .iter()
+                .find(|q| q.id == p.id)
+                .map(|q| q.pos);
+            let pos = lerp(before, p.pos);
+            let rot = if p.sprite.contains("rocket") || p.sprite.contains("homing") {
+                p.vel.y.atan2(p.vel.x)
+            } else {
+                time * p.vel.x * 2.0
+            };
+            self.instances[Layer::Main as usize].push(SpriteInstance::new(
+                atlas.region(&p.sprite),
+                pos,
+                rot,
+                1.0,
+                [1.0; 4],
+            ));
+            if p.trail && emit_trail {
+                let back = pos - p.vel.normalize_or_zero() * 10.0;
+                self.burst(
+                    ParticleKind::Smoke,
+                    back,
+                    1,
+                    (0.0, 8.0),
+                    (0.5, 0.9),
+                    (5.0, 8.0),
+                    [0.85, 0.85, 0.85, 0.6],
+                    Vec2::ZERO,
+                );
+            }
+        }
+    }
+
+    /// Staged instances for `layer` (tests and debugging).
+    pub fn instances(&self, layer: Layer) -> &[SpriteInstance] {
+        &self.instances[layer as usize]
+    }
+
+    /// Particles spawned since the last upload.
+    pub fn pending_particles(&self) -> usize {
+        self.spawns.len()
+    }
+}
+
+/// GPU resources for sprites and particles.
+pub struct SceneGpu {
+    atlas: GpuAtlas,
+    atlas_layout: wgpu::BindGroupLayout,
+    atlas_bind: wgpu::BindGroup,
+    sprite_pipeline: wgpu::RenderPipeline,
+    layer_bufs: [Option<(wgpu::Buffer, u32)>; LAYERS],
+    layer_counts: [u32; LAYERS],
+    particles: wgpu::Buffer,
+    params: wgpu::Buffer,
+    particle_bind: wgpu::BindGroup,
+    cs_bind: wgpu::BindGroup,
+    compute: wgpu::ComputePipeline,
+    particle_pipeline: wgpu::RenderPipeline,
+    cursor: u32,
+    sampler: wgpu::Sampler,
+    particles_until: f32,
+    /// CPU-side state.
+    pub state: SceneState,
+    dt: f32,
+    wind: f32,
+}
+
+fn atlas_bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    atlas: &GpuAtlas,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("atlas"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&atlas.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+impl SceneGpu {
+    pub(crate) fn new(
+        gpu: &Gpu,
+        globals_layout: &wgpu::BindGroupLayout,
+        common: &str,
+        format: wgpu::TextureFormat,
+    ) -> SceneGpu {
+        let device = &gpu.device;
+        let atlas = GpuAtlas::fallback(gpu);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("atlas"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("atlas"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let atlas_bind = atlas_bind(device, &atlas_layout, &atlas, &sampler);
+        let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let target = [Some(wgpu::ColorTargetState {
+            format,
+            blend,
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+
+        // Sprites.
+        let sprite_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sprite"),
+            source: wgpu::ShaderSource::Wgsl(
+                [common, include_str!("../shaders/sprite.wgsl")]
+                    .concat()
+                    .into(),
+            ),
+        });
+        let sprite_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sprite"),
+            bind_group_layouts: &[Some(globals_layout), Some(&atlas_layout)],
+            immediate_size: 0,
+        });
+        let attrs = wgpu::vertex_attr_array![
+            0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x2, 4 => Float32x2, 5 => Float32x4
+        ];
+        let sprite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sprite"),
+            layout: Some(&sprite_layout),
+            vertex: wgpu::VertexState {
+                module: &sprite_mod,
+                entry_point: Some("vs_sprite"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<SpriteInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attrs,
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &sprite_mod,
+                entry_point: Some("fs_sprite"),
+                compilation_options: Default::default(),
+                targets: &target,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        // Particles.
+        let particles = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("particles"),
+            size: (MAX_PARTICLES as usize * size_of::<Particle>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue.write_buffer(
+            &particles,
+            0,
+            &vec![0u8; MAX_PARTICLES as usize * size_of::<Particle>()],
+        );
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("particle params"),
+            size: size_of::<ParticleParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Storage is read-write for compute but read-only for the vertex stage (WebGPU), so
+        // the same buffer gets two layouts/bind groups.
+        let particle_layout = |label, stage: wgpu::ShaderStages, read_only| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: stage,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: stage,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            })
+        };
+        let cs_layout = particle_layout("particles rw", wgpu::ShaderStages::COMPUTE, false);
+        let draw_layout = particle_layout("particles ro", wgpu::ShaderStages::VERTEX, true);
+        let bind = |label, layout: &wgpu::BindGroupLayout| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: particles.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: params.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let cs_bind = bind("particles rw", &cs_layout);
+        let particle_bind = bind("particles ro", &draw_layout);
+        let pc = include_str!("../shaders/particles_common.wgsl");
+        let cs_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("particles cs"),
+            source: wgpu::ShaderSource::Wgsl(
+                [pc, include_str!("../shaders/particles_cs.wgsl")]
+                    .concat()
+                    .into(),
+            ),
+        });
+        let part_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("particles draw"),
+            source: wgpu::ShaderSource::Wgsl(
+                [common, pc, include_str!("../shaders/particles_draw.wgsl")]
+                    .concat()
+                    .into(),
+            ),
+        });
+        let cs_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("particles cs"),
+            bind_group_layouts: &[Some(&cs_layout)],
+            immediate_size: 0,
+        });
+        let part_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("particles draw"),
+            bind_group_layouts: &[
+                Some(globals_layout),
+                Some(&atlas_layout),
+                Some(&draw_layout),
+            ],
+            immediate_size: 0,
+        });
+        let compute = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("particles integrate"),
+            layout: Some(&cs_pipeline_layout),
+            module: &cs_mod,
+            entry_point: Some("cs_particles"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let particle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("particles draw"),
+            layout: Some(&part_layout),
+            vertex: wgpu::VertexState {
+                module: &part_mod,
+                entry_point: Some("vs_particle"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &part_mod,
+                entry_point: Some("fs_particle"),
+                compilation_options: Default::default(),
+                targets: &target,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        SceneGpu {
+            atlas,
+            atlas_layout,
+            atlas_bind,
+            sprite_pipeline,
+            layer_bufs: Default::default(),
+            layer_counts: [0; LAYERS],
+            particles,
+            params,
+            particle_bind,
+            cs_bind,
+            compute,
+            particle_pipeline,
+            cursor: 0,
+            sampler,
+            particles_until: 0.0,
+            state: SceneState::default(),
+            dt: 0.0,
+            wind: 0.0,
+        }
+    }
+
+    /// Replace the sprite atlas.
+    pub fn set_atlas(&mut self, gpu: &Gpu, atlas: GpuAtlas) {
+        self.atlas_bind = atlas_bind(&gpu.device, &self.atlas_layout, &atlas, &self.sampler);
+        self.atlas = atlas;
+    }
+
+    /// The current atlas.
+    pub fn atlas(&self) -> &GpuAtlas {
+        &self.atlas
+    }
+
+    /// Build instances for this frame (CPU only).
+    pub fn prepare(
+        &mut self,
+        prev: &SceneSnapshot,
+        cur: &SceneSnapshot,
+        alpha: f32,
+        echo: Echo,
+        time: f32,
+    ) {
+        self.dt = (time - self.state.time).clamp(0.0, 0.25);
+        self.wind = cur.wind;
+        self.state.build(&self.atlas, prev, cur, alpha, echo, time);
+    }
+
+    /// Upload instances, new particles and parameters (§10.2 upload pass).
+    pub(crate) fn upload(&mut self, gpu: &Gpu) {
+        for (i, list) in self.state.instances.iter().enumerate() {
+            self.layer_counts[i] = list.len() as u32;
+            if list.is_empty() {
+                continue;
+            }
+            let need = list.len() as u32;
+            let fits = self.layer_bufs[i]
+                .as_ref()
+                .is_some_and(|(_, cap)| *cap >= need);
+            if !fits {
+                let cap = need.next_power_of_two().max(64);
+                let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("sprite layer"),
+                    size: (cap as usize * size_of::<SpriteInstance>()) as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.layer_bufs[i] = Some((buf, cap));
+            }
+            if let Some((buf, _)) = &self.layer_bufs[i] {
+                gpu.queue.write_buffer(buf, 0, bytemuck::cast_slice(list));
+            }
+        }
+        // New particles go into the ring, overwriting the oldest.
+        let spawns = std::mem::take(&mut self.state.spawns);
+        if let Some(longest) = spawns.iter().map(|p| p.max_life).reduce(f32::max) {
+            self.particles_until = self.particles_until.max(self.state.time + longest);
+        }
+        let stride = size_of::<Particle>() as u64;
+        let mut rest: &[Particle] = &spawns[spawns.len().saturating_sub(MAX_PARTICLES as usize)..];
+        while !rest.is_empty() {
+            let room = (MAX_PARTICLES - self.cursor) as usize;
+            let n = rest.len().min(room);
+            gpu.queue.write_buffer(
+                &self.particles,
+                self.cursor as u64 * stride,
+                bytemuck::cast_slice(&rest[..n]),
+            );
+            self.cursor = (self.cursor + n as u32) % MAX_PARTICLES;
+            rest = &rest[n..];
+        }
+        let uv = |name: &str| self.atlas.region(name).uv;
+        let params = ParticleParams {
+            dt: self.dt,
+            gravity: 0.12 * TPS * TPS,
+            wind: self.wind * 60.0,
+            count: MAX_PARTICLES,
+            uv: [
+                uv("fx/smoke"),
+                uv("fx/spark"),
+                uv("fx/debris"),
+                uv("fx/spark"),
+            ],
+        };
+        gpu.queue
+            .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+    }
+
+    /// Integrate particles (compute).
+    pub(crate) fn simulate(&self, encoder: &mut wgpu::CommandEncoder) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("particles integrate"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.compute);
+        pass.set_bind_group(0, &self.cs_bind, &[]);
+        pass.dispatch_workgroups(MAX_PARTICLES.div_ceil(64), 1, 1);
+    }
+
+    /// `true` while any particle may still be alive (skip the pass otherwise).
+    pub(crate) fn has_particles(&self) -> bool {
+        self.state.time <= self.particles_until
+    }
+
+    /// `true` if any sprite layer has instances.
+    pub(crate) fn has_sprites(&self) -> bool {
+        self.layer_counts.iter().any(|&n| n > 0)
+    }
+
+    /// Draw every sprite layer (one draw each).
+    pub(crate) fn draw_sprites<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        globals: &'a wgpu::BindGroup,
+    ) {
+        pass.set_pipeline(&self.sprite_pipeline);
+        pass.set_bind_group(0, globals, &[]);
+        pass.set_bind_group(1, &self.atlas_bind, &[]);
+        for (i, n) in self.layer_counts.iter().enumerate() {
+            if let (Some((buf, _)), n) = (&self.layer_bufs[i], *n) {
+                if n > 0 {
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..6, 0..n);
+                }
+            }
+        }
+    }
+
+    /// Draw the particle pool (one instanced draw).
+    pub(crate) fn draw_particles<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        globals: &'a wgpu::BindGroup,
+    ) {
+        pass.set_pipeline(&self.particle_pipeline);
+        pass.set_bind_group(0, globals, &[]);
+        pass.set_bind_group(1, &self.atlas_bind, &[]);
+        pass.set_bind_group(2, &self.particle_bind, &[]);
+        pass.draw(0..6, 0..MAX_PARTICLES);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presentation_rng_is_uniformish_and_deterministic() {
+        let mut a = PresentationRng::new(7);
+        let mut b = PresentationRng::new(7);
+        let xs: Vec<f32> = (0..1000).map(|_| a.unit()).collect();
+        assert!(xs.iter().all(|&x| (0.0..1.0).contains(&x)));
+        let mean = xs.iter().sum::<f32>() / 1000.0;
+        assert!((mean - 0.5).abs() < 0.05, "{mean}");
+        assert_eq!(xs[0], b.unit());
+    }
+
+    #[test]
+    fn particle_layouts_match_wgsl() {
+        assert_eq!(size_of::<Particle>(), 48);
+        assert_eq!(size_of::<ParticleParams>(), 80);
+        assert_eq!(size_of::<SpriteInstance>(), 64);
+    }
+
+    #[test]
+    fn events_spawn_particles_and_hurt_flash() {
+        let mut s = SceneState::default();
+        let worm = WormId(tt_proto::EntityId {
+            index: 0,
+            generation: 0,
+        });
+        s.on_events(&[
+            SimEvent::Explosion {
+                pos: tt_fixed::Vec2Fx::from_ints(10, 10),
+                radius: tt_fixed::Fx::from_int(44),
+                shake: tt_fixed::Fx::HALF,
+            },
+            SimEvent::Damaged {
+                worm,
+                amount: 10,
+                source: tt_proto::DamageSource::Fall,
+            },
+        ]);
+        assert!(s.pending_particles() > 40);
+        assert!(s.anims[&worm].hurt_until > 0.0);
+    }
+}

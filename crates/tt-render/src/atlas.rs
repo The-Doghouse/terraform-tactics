@@ -1,0 +1,190 @@
+//! Sprite atlases on the GPU: `tt_proto::atlas::Atlas` metadata + its PNG (CLAUDE.md §21).
+//!
+//! The placeholder atlases come from `cargo xtask assets` (`assets/generated/`, gitignored).
+//! If the files are missing, [`GpuAtlas::fallback`] provides a 1-region white atlas so the game
+//! still renders (every sprite becomes a tinted box) instead of failing.
+
+use crate::gpu::Gpu;
+use std::collections::BTreeMap;
+use std::path::Path;
+use tt_proto::atlas::{Atlas, AtlasRegion, ATLAS_FORMAT};
+
+/// Atlas loading failure.
+#[derive(Debug, thiserror::Error)]
+pub enum AtlasError {
+    /// File system.
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    /// Metadata RON.
+    #[error("metadata: {0}")]
+    Ron(#[from] ron::error::SpannedError),
+    /// PNG decode.
+    #[error("png: {0}")]
+    Png(#[from] png::DecodingError),
+    /// Unsupported content.
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// UV rectangle and pivot of one region, ready for instancing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpriteRegion {
+    /// `(u0, v0, u1, v1)`.
+    pub uv: [f32; 4],
+    /// Size in texels (= world px at scale 1).
+    pub size: [f32; 2],
+    /// Pivot as a fraction of the size, `(0, 0)` = top-left.
+    pub pivot: [f32; 2],
+}
+
+/// A texture atlas uploaded to the GPU.
+pub struct GpuAtlas {
+    /// Sampled view (sRGB, so shaders read linear colour).
+    pub view: wgpu::TextureView,
+    regions: BTreeMap<String, SpriteRegion>,
+    animations: BTreeMap<String, (Vec<String>, f32, bool)>,
+    fallback: SpriteRegion,
+}
+
+fn region_uv(r: &AtlasRegion, w: u32, h: u32) -> SpriteRegion {
+    let (w, h) = (w as f32, h as f32);
+    SpriteRegion {
+        uv: [
+            r.x as f32 / w,
+            r.y as f32 / h,
+            (r.x + r.w) as f32 / w,
+            (r.y + r.h) as f32 / h,
+        ],
+        size: [r.w as f32, r.h as f32],
+        pivot: [
+            r.pivot[0] as f32 / r.w as f32,
+            r.pivot[1] as f32 / r.h as f32,
+        ],
+    }
+}
+
+impl GpuAtlas {
+    /// Load `<dir>/<stem>.ron` and the PNG it names.
+    pub fn load(gpu: &Gpu, dir: &Path, stem: &str) -> Result<GpuAtlas, AtlasError> {
+        let meta: Atlas =
+            ron::from_str(&std::fs::read_to_string(dir.join(format!("{stem}.ron")))?)?;
+        if meta.format != ATLAS_FORMAT {
+            return Err(AtlasError::Invalid(format!(
+                "atlas format {} (expected {ATLAS_FORMAT})",
+                meta.format
+            )));
+        }
+        meta.validate().map_err(AtlasError::Invalid)?;
+        let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(
+            dir.join(&meta.image),
+        )?));
+        let mut reader = decoder.read_info()?;
+        let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        let info = reader.next_frame(&mut buf)?;
+        if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+            return Err(AtlasError::Invalid("atlas PNG must be 8-bit RGBA".into()));
+        }
+        if (info.width, info.height) != (meta.width, meta.height) {
+            return Err(AtlasError::Invalid("PNG size differs from metadata".into()));
+        }
+        Ok(Self::from_rgba(gpu, &meta, &buf[..info.buffer_size()]))
+    }
+
+    /// Build from decoded RGBA8 (straight alpha, sRGB) and metadata.
+    pub fn from_rgba(gpu: &Gpu, meta: &Atlas, rgba: &[u8]) -> GpuAtlas {
+        let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sprite atlas"),
+            size: wgpu::Extent3d {
+                width: meta.width,
+                height: meta.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(meta.width * 4),
+                rows_per_image: Some(meta.height),
+            },
+            wgpu::Extent3d {
+                width: meta.width,
+                height: meta.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let regions = meta
+            .regions
+            .iter()
+            .map(|(k, r)| (k.clone(), region_uv(r, meta.width, meta.height)))
+            .collect();
+        let animations = meta
+            .animations
+            .iter()
+            .map(|(k, a)| {
+                (
+                    k.clone(),
+                    (a.frames.clone(), a.frame_ms as f32 / 1000.0, a.looping),
+                )
+            })
+            .collect();
+        GpuAtlas {
+            view: tex.create_view(&Default::default()),
+            regions,
+            animations,
+            fallback: SpriteRegion {
+                uv: [0.0, 0.0, 1.0 / meta.width as f32, 1.0 / meta.height as f32],
+                size: [12.0, 12.0],
+                pivot: [0.5, 0.5],
+            },
+        }
+    }
+
+    /// A 4×4 white atlas with no regions: every lookup returns a tintable box.
+    pub fn fallback(gpu: &Gpu) -> GpuAtlas {
+        let meta = Atlas {
+            format: ATLAS_FORMAT,
+            image: String::new(),
+            width: 4,
+            height: 4,
+            regions: BTreeMap::new(),
+            animations: BTreeMap::new(),
+        };
+        Self::from_rgba(gpu, &meta, &[255u8; 4 * 4 * 4])
+    }
+
+    /// Region by name, or a small white box if missing.
+    pub fn region(&self, name: &str) -> SpriteRegion {
+        self.regions.get(name).copied().unwrap_or(self.fallback)
+    }
+
+    /// `true` if the region exists (i.e. real art is loaded).
+    pub fn has(&self, name: &str) -> bool {
+        self.regions.contains_key(name)
+    }
+
+    /// Frame of animation `name` at `t` seconds, or `fallback` if there is no such animation.
+    pub fn frame(&self, name: &str, t: f32, fallback: &str) -> SpriteRegion {
+        match self.animations.get(name) {
+            Some((frames, dt, looping)) if !frames.is_empty() && *dt > 0.0 => {
+                let n = frames.len();
+                let i = (t.max(0.0) / dt) as usize;
+                let i = if *looping { i % n } else { i.min(n - 1) };
+                self.region(&frames[i])
+            }
+            _ => self.region(fallback),
+        }
+    }
+}
