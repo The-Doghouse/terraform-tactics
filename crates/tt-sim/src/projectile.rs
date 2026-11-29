@@ -114,6 +114,7 @@ impl World {
 enum Contact {
     Terrain(Option<Vec2Fx>),
     Worm(WormId),
+    Object(tt_proto::ObjectId),
 }
 
 /// Earliest `t ∈ [0, 1]` at which the segment `a → a + d` comes within `r` of `c`.
@@ -229,6 +230,12 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
             }
         }
 
+        // Mines and barrels are solid to projectiles.
+        if let Some((t, oid)) = crate::objects::first_hit(world, from, p.vel, RADIUS) {
+            if best.as_ref().is_none_or(|(bt, _, _)| t < *bt) {
+                best = Some((t, from + p.vel * t, Contact::Object(oid)));
+            }
+        }
         if let (Some(dug), ImpactBehaviour::Dig { depth, width_px }) = (p.dug, &sp.impact) {
             // Tunnelling: carve this tick's path; a worm in the way still detonates it.
             let end = best.as_ref().map_or(to, |(_, at, _)| *at);
@@ -251,6 +258,10 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
                     Contact::Worm(w) => {
                         world.worms.get(w).map(|w| (at - w.pos).normalize_or_zero())
                     }
+                    Contact::Object(o) => world
+                        .objects
+                        .get(o)
+                        .map(|o| (at - o.pos).normalize_or_zero()),
                 };
                 match sp.impact {
                     ImpactBehaviour::Bounce {

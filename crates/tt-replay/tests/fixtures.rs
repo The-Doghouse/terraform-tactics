@@ -88,6 +88,10 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-air-strike.ttrp", "air_strike", 1),
         ("weapon-carpet-bomb.ttrp", "carpet_bomb", 1),
         ("weapon-mail-strike.ttrp", "mail_strike", 1),
+        ("weapon-mine.ttrp", "mine", 1),
+        ("weapon-proximity-charge.ttrp", "proximity_charge", 1),
+        ("weapon-landmine-cluster.ttrp", "landmine_cluster", 1),
+        ("weapon-mine-strike.ttrp", "mine_strike", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
@@ -100,8 +104,23 @@ fn weapon_fixtures_fire_their_weapon() {
             .filter(|e| matches!(e, SimEvent::Explosion { .. }))
             .count();
         assert!(fired >= min_shots, "{name}: fired {fired}");
-        // The prod only pushes; everything else makes explosions.
-        if weapon != "prod" {
+        // Mine weapons place mines (which go off only if someone comes near).
+        let mines = [
+            "mine",
+            "proximity_charge",
+            "landmine_cluster",
+            "mine_strike",
+        ];
+        if mines.contains(&weapon) {
+            let triggered = ev
+                .iter()
+                .filter(|e| matches!(e, SimEvent::MineTriggered { .. }))
+                .count();
+            let placed = world.objects.iter().count() + triggered;
+            assert!(placed >= fired, "{name}: {placed} mines for {fired} uses");
+        }
+        // The prod only pushes and mines wait; everything else makes explosions.
+        if weapon != "prod" && !mines.contains(&weapon) {
             assert!(
                 booms >= fired / 2,
                 "{name}: {booms} explosions for {fired} shots"
@@ -234,4 +253,17 @@ fn a_tampered_scheme_is_refused() {
         tt_replay::match_content(&replay.header, &base),
         Err(tt_replay::VerifyError::SchemeHash { .. })
     ));
+}
+
+#[test]
+fn objects_match_has_mines_and_barrels() {
+    let base = content();
+    let replay = fixture("objects-match.ttrp");
+    let mc = tt_replay::match_content(&replay.header, &base).expect("content");
+    let world = tt_replay::initial_world(&replay.header, &mc);
+    let kinds: std::collections::BTreeSet<_> = world.objects.iter().map(|(_, o)| o.kind).collect();
+    assert!(world.objects.iter().count() >= 5);
+    assert_eq!(kinds.len(), 2, "mines and barrels");
+    let (end, _) = events_of("objects-match.ttrp");
+    assert_eq!(end.diagnostics.saturations, 0);
 }

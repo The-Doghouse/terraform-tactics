@@ -507,8 +507,8 @@ Grouped by family — ship at least two per family in Phase 3:
 
 Shipped so far: the ballistic and hitscan/precision families, plus melee (fire punch,
 dragon ball, baseball bat, prod), dynamite, and air/carpet/mail strikes
-(`content/weapons/`). Each has a `tests/replays/weapon-<id>.ttrp` fixture. Mines and
-napalm wait on #33 and #31, and kamikaze waits on #102. `DirectionOnly` and `None` aim
+(`content/weapons/`). Each has a `tests/replays/weapon-<id>.ttrp` fixture. Mine weapons
+shipped with #33. Napalm waits on #31, and kamikaze waits on #102. `DirectionOnly` and `None` aim
 keep the shot level. Cluster bomblets are ordinary weapons
 tagged `Fragment` (`Limited(0)` ammo, never in crates, hidden by UIs). `WeaponId`s are
 indices into the id-sorted table, so adding a weapon shifts them. Regenerate any fixture
@@ -649,6 +649,16 @@ specs are content files with the same override pipeline as weapons.
 
 Proximity mines with configurable fuse (`0..5s`, `scheme.dud_mine_chance`), oil barrels
 (chain explosions), and destructible scenery placed by mapgen.
+
+Implemented in `tt_sim::objects` (`World::objects`). Mines arm, sense worms within
+`mines.triggerRadiusPx`, burn `mines.fuseSeconds`, and roll `mines.dudChance` on the
+`MINES` stream. Barrels take blast damage and chain after a short delay. Objects fall
+and rest, get flung by blasts, and stop projectiles and rays. Going off runs a **blast
+weapon** (`mine_blast`, `barrel_blast`: `Fragment` content). The `SpawnEntity` effect
+places objects, which is how the mine, proximity charge, landmine cluster and mine strike
+weapons work. Mapgen's `object_points` (`object_density`) drops nearby spawn points, so
+no worm starts beside a mine. `World::generate` places 7:3 mines to barrels. Scenery is
+not done yet.
 
 ### 9.4 AI players (`tt-ai`)
 

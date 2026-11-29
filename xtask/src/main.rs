@@ -164,7 +164,7 @@ fn main() -> Result<()> {
                 "                             generate placeholder art + pack atlases (assets/generated/)"
             );
             eprintln!(
-                "  new-replay <name> [--ticks N] [--seed S] [--players P] [--scheme ID] [--demo | --match [--weapon ID] | --bot]"
+                "  new-replay <name> [--ticks N] [--seed S] [--players P] [--scheme ID] [--objects PCT] [--demo | --match [--weapon ID] | --bot]"
             );
             eprintln!(
                 "                             record an idle-input fixture into tests/replays/"
@@ -401,7 +401,7 @@ fn bless_replays(args: &[String]) -> Result<()> {
 fn new_replay(args: &[String]) -> Result<()> {
     let Some(name) = args.first().filter(|a| !a.starts_with("--")) else {
         bail!(
-            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--scheme ID] [--demo | --match [--weapon ID] | --bot]"
+            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--scheme ID] [--objects PCT] [--demo | --match [--weapon ID] | --bot]"
         );
     };
     let ticks: u64 = flag(args, "--ticks").unwrap_or("600").parse()?;
@@ -426,6 +426,14 @@ fn new_replay(args: &[String]) -> Result<()> {
             .collect(),
     );
     let mut header = header;
+    // `--objects P`: mines and barrels at P% object density (§9.3).
+    let object_density = tt_proto::Fx::from_ratio(
+        flag(args, "--objects")
+            .unwrap_or("0")
+            .parse::<i64>()?
+            .clamp(0, 100),
+        100,
+    );
     let demo = args.iter().any(|a| a == "--demo");
     let full_match = args.iter().any(|a| a == "--match");
     let weapon = match flag(args, "--weapon") {
@@ -447,7 +455,7 @@ fn new_replay(args: &[String]) -> Result<()> {
             seed,
             water_level: tt_proto::Fx::from_ratio(1, 10),
             cavern: false,
-            object_density: tt_proto::Fx::ZERO,
+            object_density,
             bridges: 0,
             custom: Default::default(),
         });
@@ -464,7 +472,7 @@ fn new_replay(args: &[String]) -> Result<()> {
             seed,
             water_level: tt_proto::Fx::from_ratio(1, 10),
             cavern: false,
-            object_density: tt_proto::Fx::ZERO,
+            object_density,
             bridges: 0,
             custom: Default::default(),
         });

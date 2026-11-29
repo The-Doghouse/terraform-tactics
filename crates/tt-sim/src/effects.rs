@@ -5,7 +5,7 @@
 //! effect has one handler. Adding an effect means adding one variant in `tt-content` and one
 //! arm in [`apply`]. See `docs/behaviour-nodes.md`.
 //!
-//! Effects marked as stubs in `tt-content` (Burn, Poison, Freeze, SpawnEntity, Beam,
+//! Effects marked as stubs in `tt-content` (Burn, Poison, Freeze, Beam,
 //! SpawnWeather) are explicit no-ops until their issues land; the validator warns about them.
 //! `Homing` acts during flight (in [`crate::projectile`]) and does nothing on landing.
 
@@ -14,7 +14,8 @@ use crate::worm::{self, MovementMode};
 use crate::World;
 use alloc::vec::Vec;
 use tt_content::weapon::{
-    ClusterSpec, EffectSpec, Falloff, HealSpec, PaintShape, PaintSpec, PushSpec,
+    ClusterSpec, EffectSpec, EntityKind, Falloff, HealSpec, PaintShape, PaintSpec, PushSpec,
+    SpawnEntitySpec,
 };
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
@@ -85,11 +86,11 @@ pub fn apply(
         }
         // Acts during flight (see `projectile`).
         EffectSpec::Homing(_) => {}
-        // Stubs until their issues land (#31, #33, #42); the validator warns.
+        EffectSpec::SpawnEntity(s) => spawn_entities(world, content, ctx, at, s),
+        // Stubs until their issues land (#31, #42); the validator warns.
         EffectSpec::Burn(_)
         | EffectSpec::Poison(_)
         | EffectSpec::Freeze(_)
-        | EffectSpec::SpawnEntity(_)
         | EffectSpec::Beam(_)
         | EffectSpec::SpawnWeather(_) => {}
     }
@@ -205,6 +206,70 @@ pub(crate) fn blast(
         }
         let dmg = (damage * f).round();
         worm::damage(w, wid, dmg, source, &mut world.events);
+    }
+    // Objects: flung like worms; barrels take the damage, mines are set off.
+    let oids: Vec<tt_proto::ObjectId> = world.objects.iter().map(|(id, _)| id).collect();
+    for oid in oids {
+        let Some(o) = world.objects.get_mut(oid) else {
+            continue;
+        };
+        let offset = o.pos - at;
+        let d = (offset.length() - crate::objects::RADIUS).max(Fx::ZERO);
+        let f = falloff(curve, d, radius);
+        if f.is_zero() {
+            continue;
+        }
+        let mut dir = push_dir.unwrap_or_else(|| offset.normalize_or_zero());
+        dir.y -= Fx::HALF;
+        let dir = dir.normalize_or_zero();
+        let kick = KNOCKBACK_SPEED * knockback * f;
+        if kick > Fx::ZERO {
+            o.vel += dir * kick;
+            o.resting = false;
+        }
+        let dmg = damage * f;
+        let set_off = match o.kind {
+            EntityKind::Mine => dmg > Fx::ZERO,
+            EntityKind::Barrel => {
+                o.health -= dmg;
+                o.health <= Fx::ZERO
+            }
+        };
+        if set_off {
+            world.trigger_object(oid);
+        }
+    }
+}
+
+/// Spawn `spec.count` objects at `at`: dropped in place, or thrown in a fan upwards at
+/// `spec.speed` (jittered on the `CLUSTER` stream). Weapon-placed mines arm after a delay.
+pub fn spawn_entities(
+    world: &mut World,
+    content: &Content,
+    _ctx: &EffectCtx,
+    at: Vec2Fx,
+    spec: &SpawnEntitySpec<Fx>,
+) {
+    let Some(blast) = content.weapons.id_of(&spec.blast) else {
+        return;
+    };
+    let fuse = spec.fuse_seconds.map(crate::projectile::fuse_ticks);
+    let n = spec.count.max(1) as i64;
+    let mut rng = world.rng.fork(crate::rng_domains::CLUSTER);
+    let origin = at - Vec2Fx::new(Fx::ZERO, crate::objects::RADIUS);
+    for i in 0..n {
+        let vel = if spec.speed.is_zero() {
+            Vec2Fx::ZERO
+        } else {
+            let t = if n == 1 {
+                Fx::ZERO
+            } else {
+                Fx::from_ratio(2 * i, n - 1) - Fx::ONE
+            };
+            let angle = Fx::from_int(90) + Fx::from_int(50) * t + rng.triangular(Fx::from_int(8));
+            crate::firing::aim_dir(angle, 1) * spec.speed
+        };
+        world.spawn_object(spec.entity, origin, vel, blast, false, fuse);
     }
 }
 

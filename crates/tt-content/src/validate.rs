@@ -197,7 +197,6 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
         let f = |n: &str| format!("effects[{i}].{n}");
         if e.is_stub() {
             let issue = match e {
-                EffectSpec::SpawnEntity(_) => "#33",
                 EffectSpec::SpawnWeather(_) => "#42",
                 _ => "#31",
             };
@@ -254,6 +253,16 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
             EffectSpec::SpawnEntity(s) => {
                 if !(1..=32).contains(&s.count) {
                     v.error(&f("count"), format!("{} is outside 1..=32", s.count));
+                }
+                v.range(&f("speed"), s.speed, 0.0, 64.0);
+                if let Some(x) = s.fuse_seconds {
+                    v.range(&f("fuseSeconds"), x, 0.0, 30.0);
+                }
+                if s.blast == w.id {
+                    v.error(
+                        &f("blast"),
+                        "an object cannot blast with the weapon that spawns it",
+                    );
                 }
             }
             EffectSpec::Homing(h) => {
@@ -429,6 +438,34 @@ pub fn validate_weapons(weapons: &[WeaponDef]) -> Report {
                     format!("{}.{path}", w.id),
                     format!("{spawn:?} does not launch a body"),
                 ),
+                Some(_) => {}
+            }
+        }
+        for (i, e) in w.effects.iter().enumerate() {
+            let EffectSpec::SpawnEntity(sp) = e else {
+                continue;
+            };
+            let path = format!("{}.effects[{i}].blast", w.id);
+            match by_id.get(sp.blast.as_str()) {
+                None => Report::push(
+                    &mut r.errors,
+                    path,
+                    format!("unknown weapon {:?}", sp.blast),
+                ),
+                Some(b)
+                    if b.effects
+                        .iter()
+                        .any(|e| matches!(e, EffectSpec::SpawnEntity(_))) =>
+                {
+                    Report::push(
+                        &mut r.errors,
+                        path,
+                        format!(
+                            "{:?} spawns objects itself (objects would multiply)",
+                            sp.blast
+                        ),
+                    )
+                }
                 Some(_) => {}
             }
         }
@@ -646,8 +683,11 @@ mod tests {
                 material_id: 0,
             }),
             EffectSpec::SpawnEntity(SpawnEntitySpec {
-                entity: "mine".into(),
+                entity: EntityKind::Mine,
                 count: 3,
+                speed: 2.0,
+                blast: "bazooka".into(),
+                fuse_seconds: Some(1.0),
             }),
             EffectSpec::Homing(HomingSpec {
                 strength: 0.1,
@@ -698,7 +738,6 @@ mod tests {
             "Burn",
             "Poison",
             "Freeze",
-            "SpawnEntity",
             "Beam",
             "SpawnWeather",
         ] {

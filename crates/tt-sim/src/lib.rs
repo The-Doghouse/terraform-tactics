@@ -10,6 +10,7 @@
 //! - [`firing`] — aiming, charging and firing weapons (one arm per launch kind).
 //! - [`effects`] — the effect walker: one handler per `EffectSpec` (§7.2).
 //! - [`projectile`] — projectiles, impacts and explosions (§4.5).
+//! - [`objects`] — proximity mines and oil barrels (§9.3).
 //! - [`turn`] — the turn state machine (§4.3) and match setup.
 //! - [`wind`] — per-turn wind with drift (§8.1).
 //! - [`worm`] — the worm character controller (§4.4).
@@ -28,6 +29,7 @@ pub mod checksum;
 pub mod effects;
 pub mod entities;
 pub mod firing;
+pub mod objects;
 pub mod projectile;
 pub mod rng_domains;
 pub mod turn;

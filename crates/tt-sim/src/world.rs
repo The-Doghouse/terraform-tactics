@@ -33,6 +33,8 @@ pub struct Rules {
     pub turn: TurnRules,
     /// Wind range, drift and strength (§8.1).
     pub wind: WindRules,
+    /// Mines and barrels (§9.3).
+    pub objects: crate::objects::ObjectRules,
 }
 
 impl Rules {
@@ -49,6 +51,9 @@ impl Rules {
             r.movement.max_step_px = s.max_step_px;
             r.wind.range = s.wind_range;
             r.wind.drift = s.wind_drift;
+            r.objects.mine_fuse_ticks = s.mine_fuse_ticks;
+            r.objects.dud_chance = s.mine_dud_chance;
+            r.objects.trigger_px = s.mine_trigger_px;
         }
         r
     }
@@ -140,6 +145,8 @@ pub struct World {
     pub worms: Arena<tt_proto::WormId, Worm>,
     /// Projectiles in flight.
     pub projectiles: Arena<ProjectileId, Projectile>,
+    /// Mines and oil barrels (§9.3).
+    pub objects: Arena<tt_proto::ObjectId, crate::objects::MapObject>,
     /// Previous tick's input, for press-edge and double-tap detection (§4.4).
     pub prev_input: TickInput,
     /// The worm being controlled, if any.
@@ -192,6 +199,7 @@ impl World {
             teams: Vec::new(),
             worms: Arena::new(),
             projectiles: Arena::new(),
+            objects: Arena::new(),
             prev_input: TickInput::default(),
             active: None,
             turn: TurnState::default(),
@@ -212,12 +220,39 @@ impl World {
         let GeneratedMap {
             terrain,
             spawn_points,
+            object_points,
             ..
         } = generate_map(&Registry::standard(), map, &MaterialTable::standard(), req)?;
-        Ok((
-            Self::with_terrain(match_seed, content, terrain),
-            spawn_points,
-        ))
+        let mut world = Self::with_terrain(match_seed, content, terrain);
+        world.place_map_objects(content, &object_points);
+        Ok((world, spawn_points))
+    }
+
+    /// Put armed mines and oil barrels on mapgen's object points (§9.3): 7 in 10 are mines,
+    /// chosen on the `MINES` stream. Needs the `mine_blast` / `barrel_blast` weapons in
+    /// content; without them nothing is placed.
+    pub fn place_map_objects(&mut self, content: &Content, points: &[IVec2]) {
+        use tt_content::weapon::EntityKind;
+        let (Some(mine), Some(barrel)) = (
+            content.weapons.id_of("mine_blast"),
+            content.weapons.id_of("barrel_blast"),
+        ) else {
+            return;
+        };
+        let mut rng = self.rng.fork(crate::rng_domains::MINES);
+        let r = crate::objects::RADIUS;
+        for p in points {
+            let pos = tt_fixed::Vec2Fx::new(
+                tt_fixed::Fx::from_int(p.x) + tt_fixed::Fx::HALF,
+                tt_fixed::Fx::from_int(p.y + 1) - r,
+            );
+            let (kind, blast) = if rng.below(10) < 7 {
+                (EntityKind::Mine, mine)
+            } else {
+                (EntityKind::Barrel, barrel)
+            };
+            self.spawn_object(kind, pos, tt_fixed::Vec2Fx::ZERO, blast, true, None);
+        }
     }
 
     /// Advance exactly one tick (§4.1).
@@ -296,6 +331,9 @@ impl World {
         let wind = self.wind.accel(&self.rules.wind);
         crate::projectile::step_all(self, content, wind);
 
+        // Mines and barrels.
+        crate::objects::step_all(self, content);
+
         crate::turn::post_step(self);
         self.terrain.finish_tick();
 
@@ -330,6 +368,7 @@ impl World {
             teams: &'a Vec<Team>,
             worms: &'a Arena<tt_proto::WormId, Worm>,
             projectiles: &'a Arena<ProjectileId, Projectile>,
+            objects: &'a Arena<tt_proto::ObjectId, crate::objects::MapObject>,
             prev_input: &'a TickInput,
             active: &'a Option<ActiveWorm>,
             turn: &'a TurnState,
@@ -344,6 +383,7 @@ impl World {
             teams,
             worms,
             projectiles,
+            objects,
             prev_input,
             active,
             turn,
@@ -361,6 +401,7 @@ impl World {
             teams,
             worms,
             projectiles,
+            objects,
             prev_input,
             active,
             turn,
@@ -566,5 +607,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x8127_2a87_a252_be50_4416_86db_6c40_a004;
+    const GOLDEN: u128 = 0xe44f_528c_7d10_6a05_115d_c7b7_df4b_a394;
 }

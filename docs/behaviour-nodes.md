@@ -19,9 +19,10 @@ the effects skip (`immune`, which melee uses for the attacker).
 - **Launch:** `Projectile`, `Hitscan` (with `pierce`), `Melee`, `Placed`, `AirStrike`, `Utility`.
   `Summon` and `VehicleEntry` are stubs: the shot is spent and nothing happens.
 - **Impact:** `Detonate`, `Bounce`, `Stick`, `Dig`, `Cluster`, `Pierce`.
-- **Effect:** `Explosion`, `Cluster`, `Push`, `Teleport`, `Heal`, `TerrainPaint`, `Drill` and
-  `Homing` (which steers in flight and does nothing on landing). `Burn`, `Poison`, `Freeze`,
-  `SpawnEntity`, `Beam` and `SpawnWeather` are stubs owned by #31, #33 and #42. They load
+- **Effect:** `Explosion`, `Cluster`, `Push`, `Teleport`, `Heal`, `TerrainPaint`, `Drill`,
+  `SpawnEntity` (mines and barrels, with a blast weapon) and `Homing` (which steers in
+  flight and does nothing on landing). `Burn`, `Poison`, `Freeze`, `Beam` and
+  `SpawnWeather` are stubs owned by #31 and #42. They load
   with a validator **warning** and do nothing in the sim.
 - **Aim:** `Angular`, `DirectionOnly`, `None`. `FreeCursor` fires on the `Target` command.
   `Trajectory` records the target for homing, then fires as usual.

@@ -1,0 +1,19 @@
+// What an oil barrel does when it blows. Never selectable.
+Weapon(
+    id: "barrel_blast",
+    name: "Barrel Blast",
+    category: Placed,
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Utility,
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 60, radius_px: 70, falloff: Linear, knockback: 1.4,
+            terrain_radius_px: 50, shake: 0.8,
+        )),
+    ],
+    sounds: (impact: "explode/large"),
+    tags: [Fragment, Fire],
+)

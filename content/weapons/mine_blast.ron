@@ -1,0 +1,19 @@
+// What a mine does when it goes off (map mines and the mine weapons). Never selectable.
+Weapon(
+    id: "mine_blast",
+    name: "Mine Blast",
+    category: Placed,
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Utility,
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 50, radius_px: 50, falloff: Linear, knockback: 1.2,
+            terrain_radius_px: 40, shake: 0.7,
+        )),
+    ],
+    sounds: (impact: "explode/medium"),
+    tags: [Fragment],
+)

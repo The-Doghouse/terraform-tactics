@@ -97,7 +97,12 @@ impl Game {
             seed,
             water_level: tt_proto::Fx::from_ratio(1, 10),
             cavern: false,
-            object_density: tt_proto::Fx::ZERO,
+            // Mines and barrels from the scheme (§9.3).
+            object_density: content
+                .scheme
+                .as_ref()
+                .and_then(|s| tt_content::fixed::decimal_to_fx(s.def.map.object_density).ok())
+                .unwrap_or(tt_proto::Fx::ZERO),
             bridges: 0,
             custom: Default::default(),
         };

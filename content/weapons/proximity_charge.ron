@@ -1,0 +1,18 @@
+// A mine with no fuse: it goes off the instant something comes near.
+Weapon(
+    id: "proximity_charge",
+    name: "Proximity Charge",
+    category: Placed,
+    icon: "weapons/proximity_charge",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.3,
+    aim: None,
+    launch: Utility,
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Mine, count: 1, blast: "mine_blast", fuse_seconds: Some(0.0))),
+    ],
+    sounds: (fire: "place/mine"),
+    tags: [Standard],
+)

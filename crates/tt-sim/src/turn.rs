@@ -227,6 +227,7 @@ impl World {
     pub fn is_quiet(&self) -> bool {
         self.projectiles.is_empty()
             && self.terrain.debris().is_empty()
+            && self.objects.iter().all(|(_, o)| o.is_quiet())
             && self.worms.iter().all(|(_, w)| {
                 matches!(
                     w.motion.mode,

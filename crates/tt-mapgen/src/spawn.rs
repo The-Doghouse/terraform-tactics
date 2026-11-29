@@ -2,6 +2,7 @@
 //! hazard, spaced apart. Full reachability validation is Phase 4 (#40).
 
 use alloc::vec::Vec;
+use tt_fixed::Fx;
 use tt_proto::{IVec2, MaterialId};
 use tt_terrain::{MaterialFlags, Terrain};
 
@@ -115,6 +116,60 @@ pub fn solve_spawn_points(t: &Terrain, rules: &SpawnRules) -> Vec<IVec2> {
             above_solid = solid;
         }
     }
+    out
+}
+
+/// Domain of the object-placement stream (forked from `Pcg64::from_seed(params.seed)`).
+pub const OBJECT_DOMAIN: u64 = 0x6f62_6a65_6374_7321; // "objects!"
+
+/// Keep objects this far from every spawn point, px (no worm starts next to a mine).
+pub const OBJECT_SPAWN_CLEARANCE: i64 = 64;
+
+/// Surface points for map objects (mines, barrels; §9.3). `density` in `[0, 1]` samples that
+/// share of the standable spots, halved, so 1.0 is busy but not wall-to-wall. Each chosen
+/// point **removes the spawn points within [`OBJECT_SPAWN_CLEARANCE`]** of it, so no worm
+/// starts next to a mine, but a point is skipped if that would leave fewer than `min_spawns`.
+/// The choice comes from a stream of `seed`, and the result is sorted by `(x, y)`, so it is
+/// deterministic.
+pub fn object_points(
+    t: &Terrain,
+    spawns: &mut Vec<IVec2>,
+    density: Fx,
+    seed: u64,
+    min_spawns: usize,
+) -> Vec<IVec2> {
+    if density <= Fx::ZERO {
+        return Vec::new();
+    }
+    let rules = SpawnRules {
+        headroom: 12,
+        half_width: 3,
+        spacing: 28,
+        ..SpawnRules::default()
+    };
+    let mut cands = solve_spawn_points(t, &rules);
+    let want = (density.min(Fx::ONE) * (cands.len() as i32) / 2).floor_int() as usize;
+    let mut rng = tt_rng::Pcg64::from_seed(seed).stream(OBJECT_DOMAIN);
+    // Partial Fisher-Yates: the first `want` entries are a uniform sample.
+    for i in 0..want.min(cands.len()) {
+        let j = i + rng.below((cands.len() - i) as u64) as usize;
+        cands.swap(i, j);
+    }
+    cands.truncate(want);
+    let clear = OBJECT_SPAWN_CLEARANCE * OBJECT_SPAWN_CLEARANCE;
+    let near = |p: &IVec2, s: &IVec2| {
+        let (dx, dy) = ((p.x - s.x) as i64, (p.y - s.y) as i64);
+        dx * dx + dy * dy < clear
+    };
+    let mut out = Vec::new();
+    for p in cands {
+        let crowded = spawns.iter().filter(|s| near(&p, s)).count();
+        if spawns.len() - crowded >= min_spawns {
+            spawns.retain(|s| !near(&p, s));
+            out.push(p);
+        }
+    }
+    out.sort_by_key(|p| (p.x, p.y));
     out
 }
 
