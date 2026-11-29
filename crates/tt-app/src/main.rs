@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tt_proto::MapSize;
 use tt_render::{Gpu, Renderer};
+use tt_ui::input::KeyName;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -31,7 +32,6 @@ use tt_mapgen as _;
 use tt_net as _;
 use tt_replay as _;
 use tt_server as _;
-use tt_ui as _;
 
 struct Args {
     headless: bool,
@@ -259,12 +259,15 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed
-                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
-                {
-                    el.exit();
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    let key = key_name(code);
+                    match event.state {
+                        ElementState::Pressed => st.game.input.key_down(key),
+                        ElementState::Released => st.game.input.key_up(&key),
+                    }
                 }
             }
+            WindowEvent::Focused(false) => st.game.input.clear(),
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 st.config.width = size.width;
                 st.config.height = size.height;
@@ -297,6 +300,12 @@ impl ApplicationHandler for App {
                 let now = Instant::now();
                 let dt = (now - st.last).as_secs_f64();
                 st.last = now;
+                for a in st.game.ui_actions() {
+                    // No menu yet: Pause (Esc) quits, as before.
+                    if a == tt_ui::input::UiAction::Pause {
+                        el.exit();
+                    }
+                }
                 let stats = st.game.update(dt);
                 st.renderer.sync_terrain(&st.gpu, &st.game.world.terrain);
                 match st.surface.get_current_texture() {
@@ -334,6 +343,38 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
         if let Some(st) = &self.state {
             st.window.request_redraw();
+        }
+    }
+}
+
+/// winit key code → binding name (`KeyCode` variant spelling, e.g. `"ArrowLeft"`).
+fn key_name(code: KeyCode) -> KeyName {
+    KeyName(format!("{code:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_names_match_default_bindings() {
+        let b = tt_ui::input::Bindings::default();
+        for code in [
+            KeyCode::ArrowLeft,
+            KeyCode::Space,
+            KeyCode::Enter,
+            KeyCode::Backspace,
+            KeyCode::ShiftLeft,
+            KeyCode::Digit1,
+            KeyCode::F1,
+            KeyCode::KeyE,
+            KeyCode::Tab,
+            KeyCode::Escape,
+            KeyCode::Backquote,
+            KeyCode::ControlLeft,
+        ] {
+            let name = key_name(code);
+            assert!(b.actions_for(&name).next().is_some(), "{name:?} unbound");
         }
     }
 }

@@ -2470,6 +2470,9 @@ dependencies = [
 name = "tt-ui"
 version = "0.1.0"
 dependencies = [
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
  "tt-content",
  "tt-proto",
  "tt-render",

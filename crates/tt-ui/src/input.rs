@@ -1,0 +1,560 @@
+//! Keyboard → [`PlayerInput`] mapping with rebindable actions (CLAUDE.md §11.3, §12.4).
+//!
+//! - [`Action`]: everything a key can do, grouped by context.
+//! - [`Bindings`]: action → keys, defaults per §11.3, saved in `settings.ron` ([`Settings`]).
+//!   Keys are named like winit's `KeyCode` variants (`"ArrowLeft"`, `"Space"`, `"KeyE"`,
+//!   `"Digit1"`), so this crate never depends on winit.
+//! - [`InputMapper`]: tracks held keys. Each sim tick it produces one [`PlayerInput`] (held
+//!   actions → [`Buttons`], pressed actions → at most one queued [`Command`]) plus the
+//!   [`UiAction`]s for presentation (camera, menus).
+//! - [`LocalEcho`]: presentation-only prediction of the local player's aim/facing between
+//!   sim ticks (§12.4). **It never touches `World`.**
+//!
+//! Keys can be shared across groups when the contexts never overlap (digits are fuse
+//! seconds while a timed weapon is selected and category hotkeys otherwise; `E` cycles
+//! weapons on foot and toggles a vehicle beside one). [`Bindings::conflicts`] only reports
+//! clashes inside one group.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use tt_proto::{Buttons, Command, PlayerInput};
+
+/// A key name in winit `KeyCode` spelling, e.g. `"ArrowLeft"`, `"Space"`, `"KeyE"`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct KeyName(pub String);
+
+impl From<&str> for KeyName {
+    fn from(s: &str) -> Self {
+        KeyName(s.to_string())
+    }
+}
+
+/// Context group: bindings clash only within a group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[allow(missing_docs)]
+pub enum Group {
+    Movement,
+    Weapons,
+    Firing,
+    Targeting,
+    Vehicles,
+    Utility,
+}
+
+/// Everything a key can do (§11.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub enum Action {
+    // Movement
+    WalkLeft,
+    WalkRight,
+    AimUp,
+    AimDown,
+    Fine,
+    Jump,
+    BackJump,
+    // Weapons
+    WeaponGrid,
+    Category(u8),  // 1–9
+    QuickSlot(u8), // F1–F12 → 0–11
+    PrevWeapon,
+    NextWeapon,
+    CycleVariant,
+    // Firing
+    Fire,
+    Fuse(u8), // 1–5
+    // Targeting
+    Cursor,
+    ConfirmTarget,
+    // Vehicles
+    ToggleVehicle,
+    VehicleUp,
+    VehicleDown,
+    VehicleLeft,
+    VehicleRight,
+    // Utility
+    CenterCamera,
+    CycleOwnWorms,
+    ToggleTrajectory,
+    Pause,
+    Console,
+    Bookmark,
+}
+
+impl Action {
+    /// The action's context group.
+    pub fn group(self) -> Group {
+        use Action::*;
+        match self {
+            WalkLeft | WalkRight | AimUp | AimDown | Fine | Jump | BackJump => Group::Movement,
+            WeaponGrid | Category(_) | QuickSlot(_) | PrevWeapon | NextWeapon | CycleVariant => {
+                Group::Weapons
+            }
+            Fire | Fuse(_) => Group::Firing,
+            Cursor | ConfirmTarget => Group::Targeting,
+            ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
+            CenterCamera | CycleOwnWorms | ToggleTrajectory | Pause | Console | Bookmark => {
+                Group::Utility
+            }
+        }
+    }
+
+    /// Held-button contribution while the key is down.
+    fn button(self) -> Buttons {
+        use Action::*;
+        match self {
+            WalkLeft => Buttons::LEFT,
+            WalkRight => Buttons::RIGHT,
+            AimUp => Buttons::UP,
+            AimDown => Buttons::DOWN,
+            Fine => Buttons::FINE,
+            Jump => Buttons::JUMP,
+            BackJump => Buttons::BACK_JUMP,
+            Fire => Buttons::FIRE,
+            Cursor => Buttons::CURSOR,
+            VehicleUp => Buttons::V_UP,
+            VehicleDown => Buttons::V_DOWN,
+            VehicleLeft => Buttons::V_LEFT,
+            VehicleRight => Buttons::V_RIGHT,
+            _ => Buttons::empty(),
+        }
+    }
+}
+
+/// Presentation-side actions (never sent to the sim).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum UiAction {
+    WeaponGrid,
+    Category(u8),
+    PrevWeapon,
+    NextWeapon,
+    CenterCamera,
+    CycleOwnWorms,
+    ToggleTrajectory,
+    Pause,
+    Console,
+    Bookmark,
+    ConfirmTarget,
+}
+
+/// Action → keys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Bindings(pub BTreeMap<Action, Vec<KeyName>>);
+
+impl Default for Bindings {
+    /// §11.3 defaults.
+    fn default() -> Self {
+        use Action::*;
+        let mut m: BTreeMap<Action, Vec<KeyName>> = BTreeMap::new();
+        let mut bind = |a: Action, keys: &[&str]| {
+            m.insert(a, keys.iter().map(|k| KeyName::from(*k)).collect());
+        };
+        bind(WalkLeft, &["ArrowLeft"]);
+        bind(WalkRight, &["ArrowRight"]);
+        bind(AimUp, &["ArrowUp"]);
+        bind(AimDown, &["ArrowDown"]);
+        bind(Fine, &["ShiftLeft", "ShiftRight"]);
+        bind(Jump, &["Enter", "NumpadEnter"]);
+        bind(BackJump, &["Backspace"]);
+        bind(WeaponGrid, &["Tab"]);
+        for d in 1..=9u8 {
+            bind(Category(d), &[&format!("Digit{d}")]);
+        }
+        for f in 0..12u8 {
+            bind(QuickSlot(f), &[&format!("F{}", f + 1)]);
+        }
+        bind(PrevWeapon, &["KeyQ"]);
+        bind(NextWeapon, &["KeyE"]);
+        bind(CycleVariant, &["KeyR"]);
+        bind(Fire, &["Space"]);
+        for s in 1..=5u8 {
+            bind(Fuse(s), &[&format!("Digit{s}")]);
+        }
+        bind(Cursor, &["ControlLeft", "ControlRight"]);
+        bind(ConfirmTarget, &[]); // left click (mouse), or Space while targeting
+        bind(ToggleVehicle, &["KeyE"]);
+        bind(VehicleUp, &["KeyW"]);
+        bind(VehicleDown, &["KeyS"]);
+        bind(VehicleLeft, &["KeyA"]);
+        bind(VehicleRight, &["KeyD"]);
+        bind(CenterCamera, &["KeyZ"]);
+        bind(CycleOwnWorms, &["KeyX"]);
+        bind(ToggleTrajectory, &["KeyC"]);
+        bind(Pause, &["Escape"]);
+        bind(Console, &["Backquote"]);
+        bind(Bookmark, &["F5"]);
+        Bindings(m)
+    }
+}
+
+impl Bindings {
+    /// Actions bound to `key`.
+    pub fn actions_for<'a>(&'a self, key: &'a KeyName) -> impl Iterator<Item = Action> + 'a {
+        self.0
+            .iter()
+            .filter(move |(_, keys)| keys.contains(key))
+            .map(|(a, _)| *a)
+    }
+
+    /// Keys bound to more than one action **within the same group**. The F5 bookmark and the
+    /// F5 quick slot are a known default overlap across groups and are not reported.
+    pub fn conflicts(&self) -> Vec<(KeyName, Vec<Action>)> {
+        let mut by_key: BTreeMap<(&KeyName, Group), Vec<Action>> = BTreeMap::new();
+        for (a, keys) in &self.0 {
+            for k in keys {
+                by_key.entry((k, a.group())).or_default().push(*a);
+            }
+        }
+        by_key
+            .into_iter()
+            .filter(|(_, v)| v.len() > 1)
+            .map(|((k, _), v)| (k.clone(), v))
+            .collect()
+    }
+}
+
+/// User settings file (`settings.ron`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Key bindings.
+    pub bindings: Bindings,
+    /// Weapon ids on the F1–F12 quick slots.
+    pub quick_slots: Vec<Option<String>>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let mut quick_slots = vec![None; 12];
+        quick_slots[0] = Some("bazooka".into());
+        quick_slots[1] = Some("grenade".into());
+        quick_slots[2] = Some("shotgun".into());
+        Settings {
+            bindings: Bindings::default(),
+            quick_slots,
+        }
+    }
+}
+
+/// Settings I/O failure.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// File system.
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    /// RON syntax.
+    #[error("{0}")]
+    Parse(#[from] ron::error::SpannedError),
+    /// Serialization.
+    #[error("{0}")]
+    Write(#[from] ron::Error),
+}
+
+impl Settings {
+    /// Parse `settings.ron` text. Missing fields take defaults.
+    pub fn from_ron(src: &str) -> Result<Settings, SettingsError> {
+        Ok(ron::from_str(src)?)
+    }
+
+    /// Serialize as pretty RON.
+    pub fn to_ron(&self) -> Result<String, SettingsError> {
+        Ok(ron::ser::to_string_pretty(
+            self,
+            ron::ser::PrettyConfig::default(),
+        )?)
+    }
+
+    /// Load from `path`, or defaults if the file does not exist.
+    pub fn load_or_default(path: &std::path::Path) -> Result<Settings, SettingsError> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => Settings::from_ron(&s),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+/// What the local input produced for one sim tick.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TickOutput {
+    /// For the sim (via the host).
+    pub input: PlayerInput,
+}
+
+/// Context the mapper needs to turn presses into commands.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MapContext<'a> {
+    /// The selected weapon has an adjustable fuse (digits mean fuse seconds).
+    pub timed_weapon: bool,
+    /// Resolves weapon ids for quick slots.
+    pub weapons: Option<&'a tt_content::WeaponTable>,
+}
+
+/// Tracks held keys and turns them into per-tick inputs and UI actions.
+#[derive(Clone, Debug, Default)]
+pub struct InputMapper {
+    /// Active settings.
+    pub settings: Settings,
+    held: BTreeSet<KeyName>,
+    pressed: Vec<Action>,
+    commands: VecDeque<Command>,
+}
+
+impl InputMapper {
+    /// A mapper with `settings`.
+    pub fn new(settings: Settings) -> InputMapper {
+        InputMapper {
+            settings,
+            ..InputMapper::default()
+        }
+    }
+
+    /// A key went down (auto-repeat is ignored).
+    pub fn key_down(&mut self, key: KeyName) {
+        if self.held.insert(key.clone()) {
+            let actions: Vec<Action> = self.settings.bindings.actions_for(&key).collect();
+            self.pressed.extend(actions);
+        }
+    }
+
+    /// A key went up.
+    pub fn key_up(&mut self, key: &KeyName) {
+        self.held.remove(key);
+    }
+
+    /// Release everything (window lost focus).
+    pub fn clear(&mut self) {
+        self.held.clear();
+    }
+
+    /// Queue a command directly (mouse targeting, weapon grid clicks).
+    pub fn push_command(&mut self, c: Command) {
+        self.commands.push_back(c);
+    }
+
+    /// Buttons currently held.
+    pub fn held_buttons(&self) -> Buttons {
+        self.held
+            .iter()
+            .flat_map(|k| self.settings.bindings.actions_for(k))
+            .fold(Buttons::empty(), |b, a| b | a.button())
+    }
+
+    /// Drain presses since the last call into UI actions, queuing sim commands. Call once
+    /// per rendered frame.
+    pub fn take_ui_actions(&mut self, ctx: &MapContext<'_>) -> Vec<UiAction> {
+        let mut ui = Vec::new();
+        for a in std::mem::take(&mut self.pressed) {
+            match a {
+                Action::Fuse(s) if ctx.timed_weapon => {
+                    self.commands.push_back(Command::SetFuse { seconds: s })
+                }
+                Action::Category(d) if !ctx.timed_weapon || d > 5 => ui.push(UiAction::Category(d)),
+                Action::QuickSlot(i) => {
+                    let weapon = self
+                        .settings
+                        .quick_slots
+                        .get(i as usize)
+                        .cloned()
+                        .flatten()
+                        .and_then(|id| ctx.weapons.and_then(|t| t.id_of(&id)));
+                    if let Some(weapon) = weapon {
+                        self.commands.push_back(Command::SelectWeapon { weapon });
+                    }
+                }
+                Action::CycleVariant => self.commands.push_back(Command::CycleVariant),
+                Action::WeaponGrid => ui.push(UiAction::WeaponGrid),
+                Action::PrevWeapon => ui.push(UiAction::PrevWeapon),
+                Action::NextWeapon => ui.push(UiAction::NextWeapon),
+                Action::CenterCamera => ui.push(UiAction::CenterCamera),
+                Action::CycleOwnWorms => ui.push(UiAction::CycleOwnWorms),
+                Action::ToggleTrajectory => ui.push(UiAction::ToggleTrajectory),
+                Action::Pause => ui.push(UiAction::Pause),
+                Action::Console => ui.push(UiAction::Console),
+                Action::Bookmark => ui.push(UiAction::Bookmark),
+                Action::ConfirmTarget => ui.push(UiAction::ConfirmTarget),
+                _ => {}
+            }
+        }
+        ui
+    }
+
+    /// The input for the next sim tick: held buttons plus at most one queued command (the
+    /// rest wait for later ticks, in order).
+    pub fn next_tick(&mut self) -> TickOutput {
+        TickOutput {
+            input: PlayerInput {
+                buttons: self.held_buttons(),
+                command: self.commands.pop_front(),
+            },
+        }
+    }
+}
+
+/// Presentation-only prediction of the local active worm (§12.4): the renderer shows the
+/// predicted aim between sim ticks so key → visible response stays under 2 frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LocalEcho {
+    /// Buttons held right now (not yet simulated).
+    pub held: Buttons,
+}
+
+impl LocalEcho {
+    /// Aim (degrees) to draw: the last simulated aim advanced by the held aim keys over
+    /// `alpha` of a tick, at `deg_per_tick` (FINE: ¼), clamped to `[lo, hi]`.
+    pub fn predicted_aim(
+        &self,
+        sim_aim: f32,
+        alpha: f32,
+        deg_per_tick: f32,
+        lo: f32,
+        hi: f32,
+    ) -> f32 {
+        let rate = if self.held.contains(Buttons::FINE) {
+            deg_per_tick / 4.0
+        } else {
+            deg_per_tick
+        };
+        let dir = self.held.contains(Buttons::UP) as i32 - self.held.contains(Buttons::DOWN) as i32;
+        (sim_aim + dir as f32 * rate * alpha.clamp(0.0, 1.0)).clamp(lo, hi)
+    }
+
+    /// Facing to draw: an arrow key turns the worm immediately, before the sim agrees.
+    pub fn predicted_facing(&self, sim_facing: i32) -> i32 {
+        match (
+            self.held.contains(Buttons::LEFT),
+            self.held.contains(Buttons::RIGHT),
+        ) {
+            (true, false) => -1,
+            (false, true) => 1,
+            _ => sim_facing,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn k(s: &str) -> KeyName {
+        KeyName::from(s)
+    }
+
+    #[test]
+    fn defaults_cover_section_11_3_without_conflicts() {
+        let b = Bindings::default();
+        assert!(b.conflicts().is_empty(), "{:?}", b.conflicts());
+        let find = |key: &str| b.actions_for(&k(key)).collect::<Vec<_>>();
+        assert_eq!(find("Space"), [Action::Fire]);
+        assert_eq!(find("Enter"), [Action::Jump]);
+        assert_eq!(find("Backspace"), [Action::BackJump]);
+        assert!(find("Digit3").contains(&Action::Fuse(3)));
+        assert!(find("Digit3").contains(&Action::Category(3)));
+        assert!(find("KeyE").contains(&Action::ToggleVehicle));
+        assert_eq!(find("Tab"), [Action::WeaponGrid]);
+    }
+
+    #[test]
+    fn conflicts_are_reported_within_a_group() {
+        let mut b = Bindings::default();
+        b.0.insert(Action::Jump, vec![k("Space")]);
+        b.0.insert(Action::AimUp, vec![k("Space")]);
+        let c = b.conflicts();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].0, k("Space"));
+    }
+
+    #[test]
+    fn held_keys_become_buttons() {
+        let mut m = InputMapper::default();
+        m.key_down(k("ArrowLeft"));
+        m.key_down(k("ShiftLeft"));
+        m.key_down(k("Space"));
+        assert_eq!(
+            m.next_tick().input.buttons,
+            Buttons::LEFT | Buttons::FINE | Buttons::FIRE
+        );
+        m.key_up(&k("Space"));
+        assert_eq!(m.next_tick().input.buttons, Buttons::LEFT | Buttons::FINE);
+        m.clear();
+        assert!(m.next_tick().input.buttons.is_empty());
+    }
+
+    #[test]
+    fn digits_are_fuse_for_timed_weapons_and_categories_otherwise() {
+        let mut m = InputMapper::default();
+        m.key_down(k("Digit2"));
+        let ui = m.take_ui_actions(&MapContext {
+            timed_weapon: true,
+            weapons: None,
+        });
+        assert!(ui.is_empty());
+        assert_eq!(
+            m.next_tick().input.command,
+            Some(Command::SetFuse { seconds: 2 })
+        );
+        m.key_up(&k("Digit2"));
+        m.key_down(k("Digit2"));
+        let ui = m.take_ui_actions(&MapContext::default());
+        assert_eq!(ui, [UiAction::Category(2)]);
+        assert_eq!(m.next_tick().input.command, None);
+    }
+
+    #[test]
+    fn commands_queue_one_per_tick_and_repeat_is_ignored() {
+        let mut m = InputMapper::default();
+        m.key_down(k("KeyR"));
+        m.key_down(k("KeyR")); // OS auto-repeat
+        m.key_up(&k("KeyR"));
+        m.key_down(k("KeyR"));
+        m.take_ui_actions(&MapContext::default());
+        assert_eq!(m.next_tick().input.command, Some(Command::CycleVariant));
+        assert_eq!(m.next_tick().input.command, Some(Command::CycleVariant));
+        assert_eq!(m.next_tick().input.command, None);
+    }
+
+    #[test]
+    fn quick_slots_select_weapons_by_id() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let (content, _) = tt_content::load::load_dir(&root).expect("content");
+        let mut m = InputMapper::default();
+        m.key_down(k("F2"));
+        m.take_ui_actions(&MapContext {
+            timed_weapon: false,
+            weapons: Some(&content.weapons),
+        });
+        let grenade = content.weapons.id_of("grenade").expect("grenade");
+        assert_eq!(
+            m.next_tick().input.command,
+            Some(Command::SelectWeapon { weapon: grenade })
+        );
+    }
+
+    #[test]
+    fn settings_roundtrip_and_partial_files_take_defaults() {
+        let s = Settings::default();
+        let text = s.to_ron().expect("ser");
+        assert_eq!(Settings::from_ron(&text).expect("de"), s);
+        let partial = Settings::from_ron("(quick_slots: [Some(\"shotgun\")])").expect("partial");
+        assert_eq!(partial.bindings, Bindings::default());
+        assert_eq!(partial.quick_slots, [Some("shotgun".to_string())]);
+    }
+
+    #[test]
+    fn echo_predicts_aim_and_facing() {
+        let e = LocalEcho {
+            held: Buttons::UP | Buttons::LEFT,
+        };
+        assert_eq!(e.predicted_aim(10.0, 0.5, 1.0, -90.0, 90.0), 10.5);
+        assert_eq!(e.predicted_aim(90.0, 1.0, 1.0, -90.0, 90.0), 90.0);
+        assert_eq!(e.predicted_facing(1), -1);
+        let fine = LocalEcho {
+            held: Buttons::DOWN | Buttons::FINE,
+        };
+        assert_eq!(fine.predicted_aim(0.0, 1.0, 1.0, -90.0, 90.0), -0.25);
+        assert_eq!(fine.predicted_facing(1), 1);
+    }
+}
