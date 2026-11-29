@@ -1,0 +1,652 @@
+//! Procedural placeholder art (CLAUDE.md §21): sprites and per-theme terrain tiles.
+//!
+//! Everything is drawn from code with fixed seeds, so the output is reproducible and can be
+//! regenerated instead of committed. Swap in real art by dropping PNGs with the same region
+//! names into the pipeline later; the metadata format does not change.
+
+use super::canvas::*;
+use super::pack::Item;
+use std::collections::BTreeMap;
+use std::f32::consts::{PI, TAU};
+use tt_proto::atlas::Animation;
+
+const INK: Rgba = hex(0x1c1410);
+
+fn item(name: &str, img: Canvas, pivot: [i32; 2]) -> Item {
+    Item {
+        name: name.into(),
+        img,
+        pivot,
+        tint: false,
+        tile: false,
+    }
+}
+
+fn tinted(mut it: Item) -> Item {
+    it.tint = true;
+    it
+}
+
+/// Left-lit vertical shading between `light` and `dark` across `[x0, x1]`.
+fn lit(light: Rgba, dark: Rgba, x0: f32, x1: f32) -> impl Fn(f32, f32) -> Rgba {
+    move |x, _| mix(light, dark, (x - x0) / (x1 - x0))
+}
+
+// ------------------------------------------------------------------------------ worms
+
+/// Pose parameters for one worm frame (32 × 32, facing right, feet at the bottom).
+#[derive(Clone, Copy)]
+struct Pose {
+    bob: f32,     // body top offset, px (+ = lower)
+    stretch: f32, // extra body length, px
+    tail: f32,    // tail tip x offset
+    blink: bool,
+    lean: f32, // radians, + leans forward
+}
+
+fn worm(p: Pose) -> Canvas {
+    let mut c = Canvas::new(32, 32);
+    let (light, dark) = (hex(0xc8e07a), hex(0x6f9a3a));
+    let base = (15.0, 25.5);
+    let top_y = 12.0 + p.bob - p.stretch;
+    let head = (base.0 + (base.1 - top_y) * p.lean.sin(), top_y);
+    let body = capsule(base.0, base.1, head.0, head.1, 5.5);
+    let tail = capsule(base.0, 27.0, base.0 + 8.0 + p.tail, 28.0, 3.0);
+    let both = move |x: f32, y: f32| body(x, y).min(tail(x, y));
+    c.shape(both, INK, 1.2, lit(light, dark, 9.0, 24.0));
+    // Belly highlight.
+    c.fill(
+        capsule(base.0 - 2.0, base.1 - 1.0, head.0 - 2.0, head.1 + 4.0, 1.4),
+        |_, _| [1.0, 1.0, 0.85, 0.35],
+    );
+    // Eyes (facing right).
+    for ex in [head.0 - 1.0, head.0 + 3.2] {
+        let ey = head.1 - 0.5;
+        if p.blink {
+            c.fill(capsule(ex - 1.8, ey, ex + 1.8, ey, 0.6), |_, _| INK);
+        } else {
+            c.shape(circle(ex, ey, 2.3), INK, 0.7, |_, _| hex(0xffffff));
+            c.fill(circle(ex + 0.9, ey + 0.2, 1.0), |_, _| INK);
+        }
+    }
+    c
+}
+
+fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
+    let feet = [15, 31];
+    let rest = Pose {
+        bob: 0.0,
+        stretch: 0.0,
+        tail: 0.0,
+        blink: false,
+        lean: 0.0,
+    };
+    let mut add = |name: String, pose: Pose| items.push(item(&name, worm(pose), feet));
+    add("worm/idle/0".into(), rest);
+    add(
+        "worm/idle/1".into(),
+        Pose {
+            blink: true,
+            ..rest
+        },
+    );
+    for i in 0..4 {
+        let ph = i as f32 / 4.0 * TAU;
+        add(
+            format!("worm/walk/{i}"),
+            Pose {
+                bob: 1.5 * (1.0 - ph.cos()) * 0.5,
+                tail: -2.5 * ph.sin(),
+                lean: 0.12 + 0.06 * ph.sin(),
+                ..rest
+            },
+        );
+    }
+    add(
+        "worm/jump".into(),
+        Pose {
+            stretch: 3.0,
+            tail: -3.0,
+            lean: 0.2,
+            ..rest
+        },
+    );
+    add(
+        "worm/fall".into(),
+        Pose {
+            bob: 2.0,
+            tail: 2.0,
+            lean: -0.15,
+            ..rest
+        },
+    );
+    let anim = |frames: &[&str], frame_ms, looping| Animation {
+        frames: frames.iter().map(|s| s.to_string()).collect(),
+        frame_ms,
+        looping,
+    };
+    anims.insert(
+        "worm/idle".into(),
+        anim(
+            &["worm/idle/0", "worm/idle/0", "worm/idle/0", "worm/idle/1"],
+            400,
+            true,
+        ),
+    );
+    anims.insert(
+        "worm/walk".into(),
+        anim(
+            &["worm/walk/0", "worm/walk/1", "worm/walk/2", "worm/walk/3"],
+            90,
+            true,
+        ),
+    );
+}
+
+// -------------------------------------------------------------------------- projectiles
+
+fn rocket(body: Rgba, nose: Rgba) -> Canvas {
+    let mut c = Canvas::new(24, 12);
+    // Fins.
+    c.shape(
+        |x, y| rbox(4.5, 6.0, 3.0, 5.0, 1.0)(x, y),
+        INK,
+        0.8,
+        |_, _| hex(0x404850),
+    );
+    c.shape(
+        capsule(4.0, 6.0, 17.0, 6.0, 3.0),
+        INK,
+        0.9,
+        lit(mix(body, hex(0xffffff), 0.3), body, 0.0, 12.0),
+    );
+    c.fill(circle(19.0, 6.0, 2.6), |_, _| nose);
+    c
+}
+
+fn ball(r: f32, size: u32, light: Rgba, dark: Rgba) -> Canvas {
+    let mut c = Canvas::new(size, size);
+    let m = size as f32 / 2.0;
+    c.shape(circle(m, m, r), INK, 0.9, move |x, y| {
+        mix(light, dark, ((x - m + r) + (y - m + r)) / (4.0 * r))
+    });
+    c.fill(circle(m - r * 0.35, m - r * 0.35, r * 0.3), |_, _| {
+        [1.0, 1.0, 1.0, 0.5]
+    });
+    c
+}
+
+fn projectiles(items: &mut Vec<Item>) {
+    items.push(item(
+        "proj/rocket",
+        rocket(hex(0x9aa4ae), hex(0xd23a2a)),
+        [12, 6],
+    ));
+    items.push(item(
+        "proj/homing",
+        rocket(hex(0x5a82c8), hex(0xf0c020)),
+        [12, 6],
+    ));
+    let mut g = ball(5.0, 14, hex(0x7aa04a), hex(0x34502a));
+    g.shape(rbox(7.0, 1.8, 1.6, 1.2, 0.4), INK, 0.6, |_, _| {
+        hex(0xb0b0b0)
+    });
+    items.push(item("proj/grenade", g, [7, 7]));
+    items.push(item(
+        "proj/cluster",
+        ball(6.0, 16, hex(0xd8503a), hex(0x7a2018)),
+        [8, 8],
+    ));
+    items.push(item(
+        "proj/bomblet",
+        ball(3.5, 10, hex(0x606870), hex(0x202428)),
+        [5, 5],
+    ));
+    items.push(item(
+        "proj/pellet",
+        ball(1.6, 6, hex(0xf0e0a0), hex(0xa08040)),
+        [3, 3],
+    ));
+    let mut d = Canvas::new(12, 24);
+    d.shape(
+        rbox(6.0, 14.0, 3.5, 8.0, 1.5),
+        INK,
+        0.9,
+        lit(hex(0xe85a40), hex(0x9a2a1a), 2.0, 10.0),
+    );
+    d.fill(capsule(6.0, 6.0, 8.0, 2.0, 0.7), |_, _| hex(0x3a3028));
+    d.fill(circle(8.3, 1.8, 1.4), |_, _| hex(0xffd040));
+    items.push(item("proj/dynamite", d, [6, 22]));
+}
+
+// ------------------------------------------------------------------------------ objects
+
+fn crate_box(face: Rgba, edge: Rgba, mark: impl Fn(&mut Canvas)) -> Canvas {
+    let mut c = Canvas::new(28, 28);
+    c.shape(rbox(14.0, 14.0, 12.0, 12.0, 2.0), INK, 1.0, move |_, y| {
+        mix(face, edge, (y - 2.0) / 30.0)
+    });
+    // Frame.
+    let ring = |x: f32, y: f32| {
+        let o = rbox(14.0, 14.0, 12.0, 12.0, 2.0)(x, y);
+        (-o - 2.2).max(o)
+    };
+    c.fill(ring, |_, _| edge);
+    mark(&mut c);
+    c
+}
+
+fn objects(items: &mut Vec<Item>) {
+    let wood = (hex(0xc08a50), hex(0x7a5028));
+    items.push(item(
+        "crate/weapon",
+        crate_box(wood.0, wood.1, |c| {
+            for d in [-1.0f32, 1.0] {
+                c.fill(
+                    rotate(rbox(14.0, 14.0, 10.0, 1.4, 0.5), 14.0, 14.0, d * PI / 4.0),
+                    |_, _| hex(0x6a4420),
+                );
+            }
+        }),
+        [14, 27],
+    ));
+    items.push(item(
+        "crate/health",
+        crate_box(hex(0xf4f4f0), hex(0xb8b8b0), |c| {
+            c.fill(rbox(14.0, 14.0, 7.0, 2.4, 0.5), |_, _| hex(0xd82a2a));
+            c.fill(rbox(14.0, 14.0, 2.4, 7.0, 0.5), |_, _| hex(0xd82a2a));
+        }),
+        [14, 27],
+    ));
+    items.push(item(
+        "crate/utility",
+        crate_box(hex(0x4a7ad0), hex(0x26407a), |c| {
+            c.fill(
+                rotate(rbox(14.0, 14.0, 4.5, 4.5, 0.8), 14.0, 14.0, PI / 4.0),
+                |_, _| hex(0xf0d040),
+            );
+        }),
+        [14, 27],
+    ));
+    let mut m = Canvas::new(20, 12);
+    m.shape(
+        |x, y| circle(10.0, 11.0, 7.5)(x, y).max(y - 10.5),
+        INK,
+        1.0,
+        lit(hex(0x6a7078), hex(0x2a2e34), 3.0, 17.0),
+    );
+    m.fill(circle(10.0, 5.0, 1.8), |_, _| hex(0xff3020));
+    items.push(item("obj/mine", m, [10, 11]));
+    let mut b = Canvas::new(20, 26);
+    b.shape(
+        rbox(10.0, 13.0, 8.0, 11.5, 2.0),
+        INK,
+        1.0,
+        lit(hex(0xe04a2a), hex(0x8a2414), 2.0, 18.0),
+    );
+    for y in [6.0, 20.0] {
+        b.fill(rbox(10.0, y, 8.0, 1.0, 0.3), |_, _| hex(0x5a1a10));
+    }
+    b.fill(circle(10.0, 13.0, 3.2), |_, _| hex(0xf0d040));
+    items.push(item("obj/barrel", b, [10, 25]));
+    let mut gs = Canvas::new(20, 26);
+    gs.shape(
+        |x, y| rbox(10.0, 15.0, 7.5, 10.0, 1.0)(x, y).min(circle(10.0, 9.0, 7.5)(x, y)),
+        INK,
+        1.0,
+        lit(hex(0xb0b4b8), hex(0x60646a), 2.0, 18.0),
+    );
+    gs.fill(rbox(10.0, 11.0, 1.0, 5.0, 0.3), |_, _| hex(0x50545a));
+    gs.fill(rbox(10.0, 9.0, 3.5, 1.0, 0.3), |_, _| hex(0x50545a));
+    items.push(item("obj/gravestone", gs, [10, 25]));
+}
+
+// --------------------------------------------------------------------- HUD + particles
+
+/// Team identity glyphs (§11.4: never colour alone). White, tinted at draw time.
+fn glyphs(items: &mut Vec<Item>) {
+    let star = |x: f32, y: f32| {
+        let (dx, dy) = (x - 8.0, y - 8.5);
+        let a = dy.atan2(dx);
+        let r = 6.5 * (0.62 + 0.38 * (2.5 * a + PI / 2.0).cos().abs().powf(2.0));
+        (dx * dx + dy * dy).sqrt() - r
+    };
+    let shapes: [Box<dyn Fn(f32, f32) -> f32>; 8] = [
+        Box::new(circle(8.0, 8.0, 6.0)),
+        Box::new(rbox(8.0, 8.0, 5.5, 5.5, 0.8)),
+        Box::new(|x: f32, y: f32| {
+            // Triangle pointing up.
+            let (px, py) = ((x - 8.0).abs(), y - 9.5);
+            (px * 0.866 + py * 0.5).max(-py - 5.0) - 2.0
+        }),
+        Box::new(rotate(rbox(8.0, 8.0, 5.0, 5.0, 0.6), 8.0, 8.0, PI / 4.0)),
+        Box::new(star),
+        Box::new(|x: f32, y: f32| {
+            rbox(8.0, 8.0, 6.0, 2.0, 0.5)(x, y).min(rbox(8.0, 8.0, 2.0, 6.0, 0.5)(x, y))
+        }),
+        Box::new(|x: f32, y: f32| {
+            // Hexagon.
+            let (px, py) = ((x - 8.0).abs(), (y - 8.0).abs());
+            (px * 0.866 + py * 0.5).max(py) - 5.8
+        }),
+        Box::new(|x: f32, y: f32| {
+            let d = circle(8.0, 8.0, 5.0)(x, y);
+            d.abs() - 1.6
+        }),
+    ];
+    for (i, s) in shapes.iter().enumerate() {
+        let mut c = Canvas::new(16, 16);
+        c.shape(s, [0.0, 0.0, 0.0, 0.8], 1.0, |_, _| hex(0xffffff));
+        items.push(tinted(item(&format!("glyph/{i}"), c, [8, 8])));
+    }
+}
+
+fn hud_and_particles(items: &mut Vec<Item>) {
+    let mut x = Canvas::new(24, 24);
+    let ring = |px: f32, py: f32| circle(12.0, 12.0, 7.0)(px, py).abs() - 1.0;
+    x.shape(ring, [0.0, 0.0, 0.0, 0.6], 1.0, |_, _| hex(0xffffff));
+    for a in 0..4 {
+        let ang = a as f32 * PI / 2.0;
+        let (s, c) = ang.sin_cos();
+        x.shape(
+            capsule(
+                12.0 + c * 6.0,
+                12.0 + s * 6.0,
+                12.0 + c * 10.5,
+                12.0 + s * 10.5,
+                0.9,
+            ),
+            [0.0, 0.0, 0.0, 0.6],
+            1.0,
+            |_, _| hex(0xffffff),
+        );
+    }
+    items.push(tinted(item("hud/crosshair", x, [12, 12])));
+
+    let mut smoke = Canvas::new(32, 32);
+    smoke.fill(circle(16.0, 16.0, 15.0), |px, py| {
+        let d = (((px - 16.0).powi(2) + (py - 16.0).powi(2)).sqrt() / 15.0).min(1.0);
+        let n = tile_fbm(px, py, 32.0, 3, 3, 77);
+        [1.0, 1.0, 1.0, (1.0 - d * d) * (0.55 + 0.45 * n)]
+    });
+    items.push(tinted(item("fx/smoke", smoke, [16, 16])));
+    let mut spark = Canvas::new(8, 8);
+    spark.fill(circle(4.0, 4.0, 3.5), |px, py| {
+        let d = ((px - 4.0).powi(2) + (py - 4.0).powi(2)).sqrt() / 3.5;
+        [1.0, 1.0, 1.0, (1.0 - d).clamp(0.0, 1.0).powf(1.5)]
+    });
+    items.push(tinted(item("fx/spark", spark, [4, 4])));
+    let mut chunk = Canvas::new(8, 8);
+    chunk.shape(
+        rotate(rbox(4.0, 4.0, 2.5, 2.0, 0.6), 4.0, 4.0, 0.4),
+        [0.0, 0.0, 0.0, 0.7],
+        0.7,
+        |_, _| hex(0xffffff),
+    );
+    items.push(tinted(item("fx/debris", chunk, [4, 4])));
+}
+
+/// All sprites plus their animations.
+pub fn sprites() -> (Vec<Item>, BTreeMap<String, Animation>) {
+    let mut items = Vec::new();
+    let mut anims = BTreeMap::new();
+    worm_frames(&mut items, &mut anims);
+    projectiles(&mut items);
+    objects(&mut items);
+    glyphs(&mut items);
+    hud_and_particles(&mut items);
+    (items, anims)
+}
+
+// ---------------------------------------------------------------------- terrain tiles
+
+/// Terrain tile edge, px.
+pub const TILE: u32 = 128;
+
+#[derive(Clone, Copy)]
+enum Crust {
+    Grass,
+    Ripple,
+    Snow,
+    Ash,
+    Brick,
+    Crystal,
+    Coral,
+}
+
+struct ThemeArt {
+    id: &'static str,
+    fill: (u32, u32, u32), // base, dark, speck
+    strata: bool,
+    crust: Crust,
+    crust_colors: (u32, u32),
+}
+
+const THEMES: [ThemeArt; 8] = [
+    ThemeArt {
+        id: "grassland",
+        fill: (0x9a6a3c, 0x5e3b1f, 0xc89a62),
+        strata: false,
+        crust: Crust::Grass,
+        crust_colors: (0x6fbf34, 0x2f6a1a),
+    },
+    ThemeArt {
+        id: "desert",
+        fill: (0xd8b07a, 0xa07848, 0xf0d8a8),
+        strata: true,
+        crust: Crust::Ripple,
+        crust_colors: (0xf0d49a, 0xc09a60),
+    },
+    ThemeArt {
+        id: "arctic",
+        fill: (0x8a9cb0, 0x56657a, 0xc8d8e8),
+        strata: true,
+        crust: Crust::Snow,
+        crust_colors: (0xffffff, 0xb8cce0),
+    },
+    ThemeArt {
+        id: "volcanic",
+        fill: (0x4a3a38, 0x241a1a, 0xe0602a),
+        strata: true,
+        crust: Crust::Ash,
+        crust_colors: (0x5a5250, 0x2a2424),
+    },
+    ThemeArt {
+        id: "urban",
+        fill: (0x8a8680, 0x55524e, 0xb0aca4),
+        strata: false,
+        crust: Crust::Brick,
+        crust_colors: (0xb05a3a, 0x6a3020),
+    },
+    ThemeArt {
+        id: "jungle",
+        fill: (0x6a4a2a, 0x3a2814, 0x8a7040),
+        strata: false,
+        crust: Crust::Grass,
+        crust_colors: (0x3aa040, 0x145a20),
+    },
+    ThemeArt {
+        id: "alien",
+        fill: (0x5a3a7a, 0x2a1a44, 0x60e0b0),
+        strata: false,
+        crust: Crust::Crystal,
+        crust_colors: (0x70f0c0, 0x2a8a8a),
+    },
+    ThemeArt {
+        id: "underwater",
+        fill: (0xc0a878, 0x7a6a48, 0xe8dcc0),
+        strata: true,
+        crust: Crust::Coral,
+        crust_colors: (0xf07a8a, 0x8a3a6a),
+    },
+];
+
+/// Tileable Worley noise: distances to the nearest and second-nearest feature points.
+fn cells(u: f32, v: f32, n: i32, seed: u32) -> (f32, f32) {
+    let k = n as f32 / TILE as f32;
+    let (x, y) = (u * k, v * k);
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let (mut f1, mut f2) = (f32::MAX, f32::MAX);
+    for j in -1..=1 {
+        for i in -1..=1 {
+            let (cx, cy) = (ix + i, iy + j);
+            let (wx, wy) = (cx.rem_euclid(n), cy.rem_euclid(n));
+            let px = cx as f32 + hash(wx, wy, seed);
+            let py = cy as f32 + hash(wx, wy, seed ^ 0x9e37);
+            let d = ((x - px).powi(2) + (y - py).powi(2)).sqrt();
+            if d < f1 {
+                f2 = f1;
+                f1 = d;
+            } else if d < f2 {
+                f2 = d;
+            }
+        }
+    }
+    (f1, f2)
+}
+
+fn tile(f: impl Fn(f32, f32) -> Rgba) -> Canvas {
+    let mut c = Canvas::new(TILE, TILE);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            c.set(x, y, f(x as f32, y as f32));
+        }
+    }
+    c
+}
+
+fn fill_tile(t: &ThemeArt, seed: u32) -> Canvas {
+    let (base, dark, speck) = (hex(t.fill.0), hex(t.fill.1), hex(t.fill.2));
+    let size = TILE as f32;
+    tile(|u, v| {
+        let n = tile_fbm(u, v, size, 4, 4, seed);
+        let mut c = mix(base, dark, (n - 0.35) * 1.6);
+        if t.strata {
+            let band = ((v / size * 6.0 + 0.8 * tile_fbm(u, v, size, 2, 2, seed + 9)) * TAU).sin();
+            c = mix(c, dark, 0.18 * (band * 0.5 + 0.5));
+        }
+        // Pebble cracks.
+        let (f1, f2) = cells(u, v, 8, seed + 3);
+        c = mix(c, dark, (1.0 - ((f2 - f1) * 14.0).clamp(0.0, 1.0)) * 0.35);
+        let h = hash(u as i32, v as i32, seed + 5);
+        if h > 0.985 {
+            c = mix(c, speck, 0.8);
+        } else if h < 0.012 {
+            c = mix(c, dark, 0.7);
+        }
+        c
+    })
+}
+
+fn crust_tile(t: &ThemeArt, seed: u32) -> Canvas {
+    let (hi, lo) = (hex(t.crust_colors.0), hex(t.crust_colors.1));
+    let size = TILE as f32;
+    tile(|u, v| {
+        let n = tile_fbm(u, v, size, 4, 3, seed);
+        match t.crust {
+            Crust::Grass => {
+                // Vertical blades: per-column shade, wobbling with depth.
+                let col = (u + 3.0 * (v / size * TAU * 2.0).sin()).rem_euclid(size) as i32;
+                let blade = hash(col, 0, seed);
+                mix(lo, hi, 0.25 + 0.55 * blade + 0.3 * (n - 0.5))
+            }
+            Crust::Ripple => {
+                let r = ((v / size * 10.0 + 1.2 * n) * TAU).sin() * 0.5 + 0.5;
+                mix(lo, hi, 0.35 + 0.5 * r)
+            }
+            Crust::Snow => {
+                let sparkle = if hash(u as i32, v as i32, seed) > 0.992 {
+                    0.3
+                } else {
+                    0.0
+                };
+                mix(lo, hi, 0.55 + 0.6 * (n - 0.5) + sparkle)
+            }
+            Crust::Ash => {
+                let ember = hash(u as i32, v as i32, seed) > 0.994;
+                if ember {
+                    hex(0xff7a2a)
+                } else {
+                    mix(lo, hi, n)
+                }
+            }
+            Crust::Brick => {
+                let row = (v / 16.0).floor();
+                let off = if row as i32 % 2 == 0 { 0.0 } else { 16.0 };
+                let (bx, by) = ((u + off).rem_euclid(32.0), v.rem_euclid(16.0));
+                if bx < 2.0 || by < 2.0 {
+                    hex(0xa8a098)
+                } else {
+                    let id = hash(((u + off) / 32.0) as i32 % 4, row as i32, seed);
+                    mix(hi, lo, 0.2 + 0.4 * id + 0.3 * (n - 0.5))
+                }
+            }
+            Crust::Crystal => {
+                let (f1, f2) = cells(u, v, 6, seed);
+                let facet = ((f2 - f1) * 3.0).clamp(0.0, 1.0);
+                mix(lo, hi, 0.3 + 0.7 * facet * (1.0 - f1 * 0.5))
+            }
+            Crust::Coral => {
+                let (f1, _) = cells(u, v, 10, seed);
+                let blob = 1.0 - (f1 * 1.6).clamp(0.0, 1.0);
+                mix(lo, hi, 0.25 + 0.75 * blob)
+            }
+        }
+    })
+}
+
+/// One fill and one crust tile per theme.
+pub fn terrain_tiles() -> Vec<Item> {
+    let mut items = Vec::new();
+    for (i, t) in THEMES.iter().enumerate() {
+        let seed = 1000 + i as u32 * 31;
+        for (kind, img) in [
+            ("fill", fill_tile(t, seed)),
+            ("crust", crust_tile(t, seed + 17)),
+        ] {
+            items.push(Item {
+                name: format!("{}/{kind}", t.id),
+                img,
+                pivot: [0, 0],
+                tint: false,
+                tile: true,
+            });
+        }
+    }
+    items
+}
+
+/// Theme ids covered by [`terrain_tiles`] (must match `tt_render::background::BUILTIN_THEMES`).
+#[cfg(test)]
+pub fn theme_ids() -> Vec<&'static str> {
+    THEMES.iter().map(|t| t.id).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terrain_tiles_are_seamless() {
+        let step = |a: Rgba, b: Rgba| (0..3).map(|c| (a[c] - b[c]).abs()).sum::<f32>();
+        for it in terrain_tiles() {
+            let (img, n) = (&it.img, TILE);
+            let mean = |f: &dyn Fn(u32) -> f32| (0..n).map(f).sum::<f32>() / n as f32;
+            // Wrap seams vs. an interior column/row: a seam must look like any other step.
+            let seam_x = mean(&|k| step(img.get(0, k), img.get(n - 1, k)));
+            let mid_x = mean(&|k| step(img.get(n / 2, k), img.get(n / 2 - 1, k)));
+            let seam_y = mean(&|k| step(img.get(k, 0), img.get(k, n - 1)));
+            let mid_y = mean(&|k| step(img.get(k, n / 2), img.get(k, n / 2 - 1)));
+            assert!(
+                seam_x <= mid_x * 2.0 + 0.02 && seam_y <= mid_y * 2.0 + 0.02,
+                "{}: seam {seam_x:.3}/{seam_y:.3} vs interior {mid_x:.3}/{mid_y:.3}",
+                it.name
+            );
+        }
+    }
+
+    #[test]
+    fn eight_themes() {
+        assert_eq!(theme_ids().len(), 8);
+    }
+}

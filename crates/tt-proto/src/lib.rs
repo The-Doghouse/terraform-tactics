@@ -15,6 +15,7 @@
 
 extern crate alloc;
 
+pub mod atlas;
 mod event;
 mod ids;
 mod input;

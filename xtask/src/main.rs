@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
+mod assets;
+
 /// Allowed internal dependency edges, mirroring the CLAUDE.md §2 diagram.
 /// Any `tt-*` dependency not listed here is a violation.
 const ALLOWED: &[(&str, &[&str])] = &[
@@ -137,6 +139,7 @@ fn main() -> Result<()> {
         Some("new-replay") => new_replay(&args[1..]),
         Some("replay-digest") => replay_digest(&args[1..]),
         Some("determinism-i686") => determinism_i686(&args[1..]),
+        Some("assets") => assets::run(&workspace_root(), &args[1..]),
         _ => {
             eprintln!("usage: cargo xtask <command>");
             eprintln!(
@@ -151,6 +154,10 @@ fn main() -> Result<()> {
             eprintln!("  bless-replays <names|--all> --reason <why>");
             eprintln!(
                 "                             re-record checksums after an INTENTIONAL sim change"
+            );
+            eprintln!("  assets [--out DIR] [--check]");
+            eprintln!(
+                "                             generate placeholder art + pack atlases (assets/generated/)"
             );
             eprintln!("  new-replay <name> [--ticks N] [--seed S] [--players P] [--demo]");
             eprintln!(

@@ -1,1 +1,12 @@
 *.ttrp binary
+# Hand-authored binary assets go through git-lfs (CLAUDE.md §2). Generated placeholder
+# atlases (assets/generated/) are gitignored and rebuilt with `cargo xtask assets`.
+assets/**/*.png filter=lfs diff=lfs merge=lfs -text
+assets/**/*.jpg filter=lfs diff=lfs merge=lfs -text
+assets/**/*.ogg filter=lfs diff=lfs merge=lfs -text
+assets/**/*.wav filter=lfs diff=lfs merge=lfs -text
+assets/**/*.flac filter=lfs diff=lfs merge=lfs -text
+assets/**/*.ttf filter=lfs diff=lfs merge=lfs -text
+assets/**/*.otf filter=lfs diff=lfs merge=lfs -text
+assets/**/*.psd filter=lfs diff=lfs merge=lfs -text
+assets/**/*.aseprite filter=lfs diff=lfs merge=lfs -text
