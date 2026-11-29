@@ -464,7 +464,11 @@ impl Game {
         self.content
             .weapons
             .iter()
-            .filter(|(_, w)| !w.tags.contains(&tt_content::weapon::Tag::Fragment))
+            // Fragments are never chosen; vehicle weapons are cycled with R while riding.
+            .filter(|(_, w)| {
+                !w.tags.contains(&tt_content::weapon::Tag::Fragment)
+                    && !w.tags.contains(&tt_content::weapon::Tag::VehicleOnly)
+            })
             .filter_map(|(id, w)| {
                 let st = self.world.weapon_status(&self.content, team, id)?;
                 Some(tt_ui::weapon_grid::GridEntry {

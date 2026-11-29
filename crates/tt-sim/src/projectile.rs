@@ -117,6 +117,7 @@ enum Contact {
     Terrain(Option<Vec2Fx>),
     Worm(WormId),
     Object(tt_proto::ObjectId),
+    Vehicle(tt_proto::VehicleId),
 }
 
 /// Earliest `t ∈ [0, 1]` at which the segment `a → a + d` comes within `r` of `c`.
@@ -219,7 +220,9 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
             }
         }
         for (wid, w) in world.worms.iter() {
+            // Riders are inside their vehicle: the hull is what gets hit.
             if !w.is_alive()
+                || w.motion.mode == crate::worm::MovementMode::Riding
                 || (p.owner == Some(wid) && p.age_ticks <= OWNER_GRACE_TICKS)
                 || p.last_hit == Some(wid)
             {
@@ -236,6 +239,14 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
         if let Some((t, oid)) = crate::objects::first_hit(world, from, p.vel, RADIUS) {
             if best.as_ref().is_none_or(|(bt, _, _)| t < *bt) {
                 best = Some((t, from + p.vel * t, Contact::Object(oid)));
+            }
+        }
+        // So are vehicles (not the one the shooter rides).
+        if let Some((t, vid)) =
+            crate::vehicles::first_hit(world, content, from, p.vel, RADIUS, p.owner)
+        {
+            if best.as_ref().is_none_or(|(bt, _, _)| t < *bt) {
+                best = Some((t, from + p.vel * t, Contact::Vehicle(vid)));
             }
         }
         if let (Some(dug), ImpactBehaviour::Dig { depth, width_px }) = (p.dug, &sp.impact) {
@@ -264,6 +275,10 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
                         .objects
                         .get(o)
                         .map(|o| (at - o.pos).normalize_or_zero()),
+                    Contact::Vehicle(v) => world
+                        .vehicles
+                        .get(v)
+                        .map(|v| (at - v.pos).normalize_or_zero()),
                 };
                 match sp.impact {
                     ImpactBehaviour::Bounce {

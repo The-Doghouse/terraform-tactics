@@ -1,0 +1,17 @@
+// Calls in a tank beside the worm and boards it (CLAUDE.md §9.2). Needs vehicles enabled.
+Weapon(
+    id: "call_tank",
+    name: "Tank",
+    category: Super,
+    icon: "weapons/tank",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    delay_turns: 2,
+    crate_probability: 0.02,
+    aim: None,
+    launch: VehicleEntry(VehicleEntrySpec(vehicle: "tank")),
+    effects: [],
+    sounds: (fire: "fire/fuse"),
+    tags: [Super],
+)

@@ -1,0 +1,23 @@
+// Helicopter rockets: two fast, straight-ish shots a turn.
+Weapon(
+    id: "heli_rockets",
+    name: "Rockets",
+    category: Projectile,
+    icon: "weapons/homing_missile",
+    ammo: Infinite,
+    uses_per_turn: 2,
+    ends_turn: true,
+    aim: Angular(min_deg: -60.0, max_deg: 20.0),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/rocket", mass: 1.0, drag: 0.0, wind_factor: 0.3,
+        gravity_scale: 0.25, launch_speed: Some(10.0), impact: Detonate, trail: Some("smoke"),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 30, radius_px: 36, falloff: Linear, knockback: 0.9,
+            terrain_radius_px: 32, shake: 0.4,
+        )),
+    ],
+    sounds: (fire: "fire/rocket", impact: "explode/medium"),
+    tags: [VehicleOnly],
+)

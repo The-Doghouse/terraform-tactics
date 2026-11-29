@@ -115,6 +115,12 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
     if w.uses_per_turn == 0 {
         v.error("usesPerTurn", "must be at least 1");
     }
+    if w.tags.contains(&Tag::VehicleOnly) && w.crate_probability != 0.0 {
+        v.error(
+            "crateProbability",
+            "a VehicleOnly weapon never comes from crates",
+        );
+    }
     if w.tags.contains(&Tag::Fragment) {
         if w.ammo != Ammo::Limited(0) {
             v.error(
@@ -215,9 +221,14 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
         }
         LaunchKind::Utility => {}
         LaunchKind::Summon(_) => v.warn("launch", "Summon is not simulated yet (#33)"),
-        LaunchKind::VehicleEntry(_) => v.warn("launch", "VehicleEntry is not simulated yet (#55)"),
+        LaunchKind::VehicleEntry(_) => {}
     }
-    if w.effects.is_empty() && !matches!(w.launch, LaunchKind::Utility | LaunchKind::Movement(_)) {
+    if w.effects.is_empty()
+        && !matches!(
+            w.launch,
+            LaunchKind::Utility | LaunchKind::Movement(_) | LaunchKind::VehicleEntry(_)
+        )
+    {
         v.warn(
             "effects",
             "no effects: the weapon does nothing when it lands",
@@ -753,14 +764,13 @@ mod tests {
         let r = validate_weapons(&set);
         assert!(r.ok, "{:?}", r.errors);
         let stubs: Vec<&str> = r.warnings.iter().map(|i| i.message.as_str()).collect();
-        for kind in ["Summon", "VehicleEntry"] {
-            assert!(
-                stubs
-                    .iter()
-                    .any(|m| m.starts_with(kind) && m.contains("not simulated")),
-                "{kind}: {stubs:?}"
-            );
-        }
+        // Summon is the one stub node left (VehicleEntry is simulated since #55).
+        assert!(
+            stubs
+                .iter()
+                .any(|m| m.starts_with("Summon") && m.contains("not simulated")),
+            "{stubs:?}"
+        );
         for w in &set {
             let json = serde_json::to_string(w).expect("json");
             let back: WeaponDef = serde_json::from_str(&json).expect(&json);

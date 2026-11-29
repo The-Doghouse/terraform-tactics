@@ -41,6 +41,21 @@ pub const TEAM_COLORS: [[f32; 3]; 8] = [
     [0.85, 0.85, 0.85], // light grey
 ];
 
+/// One vehicle as the renderer sees it (§9.2).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehSnap {
+    /// Identity (for interpolation).
+    pub id: tt_proto::VehicleId,
+    /// Centre, world px.
+    pub pos: Vec2,
+    /// Collision radius, px.
+    pub radius: f32,
+    /// −1 or +1.
+    pub facing: f32,
+    /// Atlas region of its kind.
+    pub sprite: String,
+}
+
 /// One worm as the renderer sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WormSnap {
@@ -134,6 +149,8 @@ pub struct SceneSnapshot {
     pub projectiles: Vec<ProjSnap>,
     /// Mines and barrels in arena order.
     pub objects: Vec<ObjSnap>,
+    /// Vehicles in arena order.
+    pub vehicles: Vec<VehSnap>,
     /// Object collision radius, px.
     pub object_radius: f32,
     /// Crates in arena order.
@@ -318,6 +335,20 @@ impl SceneSnapshot {
                 })
                 .collect(),
             object_radius: fx(tt_sim::objects::RADIUS),
+            vehicles: world
+                .vehicles
+                .iter()
+                .map(|(id, v)| VehSnap {
+                    id,
+                    pos: v2(v.pos),
+                    radius: fx(v.radius),
+                    facing: f32::from(v.facing.signum()),
+                    sprite: content
+                        .vehicles
+                        .get(v.kind.0 as usize)
+                        .map_or_else(|| "veh/tank".into(), |k| k.sprite.clone()),
+                })
+                .collect(),
             crates: world
                 .crates
                 .iter()
@@ -751,14 +782,18 @@ impl SceneState {
                 let c = TEAM_COLORS[w.palette as usize % 8];
                 [c[0], c[1], c[2], 1.0]
             };
-            self.instances[Layer::Main as usize]
-                .push(SpriteInstance::new(region, feet, 0.0, facing, tint));
+            // A rider is inside its vehicle: only its nameplate and crosshair show.
+            if w.mode != MovementMode::Riding {
+                self.instances[Layer::Main as usize]
+                    .push(SpriteInstance::new(region, feet, 0.0, facing, tint));
+            }
 
             // Crosshair for the aiming worm.
-            if let Some(a) = cur
-                .active
-                .filter(|a| a.worm == w.id && a.aiming && w.mode == MovementMode::Walk)
-            {
+            if let Some(a) = cur.active.filter(|a| {
+                a.worm == w.id
+                    && a.aiming
+                    && matches!(w.mode, MovementMode::Walk | MovementMode::Riding)
+            }) {
                 let aim = echo
                     .aim_deg
                     .unwrap_or(w.aim_deg)
@@ -777,6 +812,24 @@ impl SceneState {
         }
         self.anims
             .retain(|id, _| cur.worms.iter().any(|w| w.id == *id));
+
+        // Vehicles (sprites pivot at their base, drawn facing right).
+        for v in &cur.vehicles {
+            let before = prev.vehicles.iter().find(|q| q.id == v.id).map(|q| q.pos);
+            let base = lerp(before, v.pos) + Vec2::new(0.0, v.radius);
+            let tint = if atlas.has(&v.sprite) {
+                [1.0; 4]
+            } else {
+                [0.45, 0.5, 0.3, 1.0]
+            };
+            self.instances[Layer::Main as usize].push(SpriteInstance::new(
+                atlas.region(&v.sprite),
+                base,
+                0.0,
+                v.facing,
+                tint,
+            ));
+        }
 
         // Mines and barrels (sprites pivot at their base).
         for o in &cur.objects {

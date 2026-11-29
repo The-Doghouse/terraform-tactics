@@ -77,6 +77,21 @@ pub fn read_effects(root: &Path) -> Result<Vec<crate::env::EnvEventDef>, LoadErr
     )
 }
 
+/// Parse one vehicle file.
+pub fn parse_vehicle(src: &str) -> Result<crate::vehicle::VehicleDef, String> {
+    ron::from_str(src).map_err(|e| e.to_string())
+}
+
+/// Read and parse `<root>/vehicles/*.ron` in file-name order (missing directory = none).
+pub fn read_vehicles(root: &Path) -> Result<Vec<crate::vehicle::VehicleDef>, LoadError> {
+    read_all(
+        root,
+        "vehicles",
+        parse_vehicle,
+        |v: &crate::vehicle::VehicleDef| v.id.clone(),
+    )
+}
+
 /// Parse one theme file.
 pub fn parse_theme(src: &str) -> Result<crate::theme::Theme, String> {
     ron::Options::default()
@@ -140,8 +155,10 @@ pub fn load_dir(root: &Path) -> Result<(Content, Report), LoadError> {
     let schemes = read_schemes(root)?;
     let effects = read_effects(root)?;
     let themes = read_themes(root)?;
+    let vehicles = read_vehicles(root)?;
     let (mut content, mut report) =
         Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)?;
+    report.merge(content.add_vehicles(&vehicles).map_err(LoadError::Build)?);
     report.merge(content.add_themes(&themes).map_err(LoadError::Build)?);
     Ok((content, report))
 }

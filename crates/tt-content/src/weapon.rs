@@ -677,6 +677,9 @@ pub enum Tag {
     Ice,
     Movement,
     Terrain,
+    /// Fired only from a vehicle (§9.2): selectable only while riding a vehicle that lists
+    /// it, never in crates. UIs hide it on foot.
+    VehicleOnly,
     /// Spawned by another weapon (cluster bomblets). Never selectable, never in crates:
     /// must have `ammo: Limited(0)` and `crateProbability: 0`. UIs hide it.
     Fragment,

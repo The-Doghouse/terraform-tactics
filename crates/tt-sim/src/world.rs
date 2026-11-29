@@ -37,6 +37,8 @@ pub struct Rules {
     pub objects: crate::objects::ObjectRules,
     /// Crate drops (§9.1).
     pub crates: crate::crates::CrateRules,
+    /// Vehicle settings (§9.2).
+    pub vehicles: crate::vehicles::VehicleRules,
     /// Environmental events (§8.3).
     pub env: crate::environment::EnvRules,
     /// Liquid terrain (§8.2).
@@ -80,6 +82,11 @@ impl Rules {
             r.crates.weights =
                 crate::crates::CrateRules::from_content(content, &m.def.crates.exclusions);
             r.crates.trap_blast = content.weapons.id_of("crate_trap");
+            let v = &m.def.vehicles;
+            r.vehicles.enabled = v.enabled;
+            r.vehicles.persist = v.persist_between_turns;
+            r.vehicles.fuel_scale =
+                tt_content::fixed::decimal_to_fx(v.fuel_scale).unwrap_or(Fx::ONE);
         }
         r
     }
@@ -194,6 +201,8 @@ pub struct World {
     pub objects: Arena<tt_proto::ObjectId, crate::objects::MapObject>,
     /// Crates (§9.1).
     pub crates: Arena<tt_proto::CrateId, crate::crates::CratePickup>,
+    /// Vehicles (§9.2), in index order.
+    pub vehicles: Arena<tt_proto::VehicleId, crate::vehicles::Vehicle>,
     /// Burning flames (`Burn`).
     pub fires: Arena<tt_proto::FireId, crate::fires::Flame>,
     /// Environmental events (§8).
@@ -254,6 +263,7 @@ impl World {
             projectiles: Arena::new(),
             objects: Arena::new(),
             crates: Arena::new(),
+            vehicles: Arena::new(),
             fires: Arena::new(),
             env: crate::environment::EnvState::default(),
             liquid: crate::liquid::LiquidState::default(),
@@ -386,6 +396,18 @@ impl World {
             crate::worm::step(worm, id, &self.terrain, i, params, &mut self.events);
         }
 
+        // Vehicles: the active rider drives (not while charging), then riders follow.
+        let control = self
+            .active
+            .filter(|_| !charging)
+            .filter(|a| {
+                self.worms
+                    .get(a.worm)
+                    .is_some_and(|w| w.motion.mode == crate::worm::MovementMode::Riding)
+            })
+            .map(|a| (a.worm, input.get(a.player).buttons));
+        crate::vehicles::step_all(self, content, control);
+
         // Aiming and firing (after movement, so the muzzle follows the worm).
         crate::firing::step(self, input, content);
 
@@ -458,6 +480,7 @@ impl World {
             projectiles: &'a Arena<ProjectileId, Projectile>,
             objects: &'a Arena<tt_proto::ObjectId, crate::objects::MapObject>,
             crates: &'a Arena<tt_proto::CrateId, crate::crates::CratePickup>,
+            vehicles: &'a Arena<tt_proto::VehicleId, crate::vehicles::Vehicle>,
             fires: &'a Arena<tt_proto::FireId, crate::fires::Flame>,
             env: &'a crate::environment::EnvState,
             liquid: &'a crate::liquid::LiquidState,
@@ -477,6 +500,7 @@ impl World {
             projectiles,
             objects,
             crates,
+            vehicles,
             fires,
             env,
             liquid,
@@ -499,6 +523,7 @@ impl World {
             projectiles,
             objects,
             crates,
+            vehicles,
             fires,
             env,
             liquid,
@@ -707,5 +732,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xd89a_afbc_a032_b196_8244_6452_8d8f_d380;
+    const GOLDEN: u128 = 0x71d0_a775_010c_e9c8_a690_e76b_7a25_97f2;
 }

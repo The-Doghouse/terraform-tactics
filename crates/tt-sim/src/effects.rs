@@ -212,6 +212,28 @@ pub(crate) fn blast(
         let dmg = (damage * f).round();
         worm::damage(w, wid, dmg, source, &mut world.events);
     }
+    // Vehicles: explosive damage scaled by their kind, and a heavier shove (§9.2). A
+    // destroyed one is wrecked on its next step.
+    let vids: Vec<tt_proto::VehicleId> = world.vehicles.iter().map(|(id, _)| id).collect();
+    for vid in vids {
+        let Some(v) = world.vehicles.get_mut(vid) else {
+            continue;
+        };
+        let offset = v.pos - at;
+        let d = (offset.length() - v.radius).max(Fx::ZERO);
+        let f = falloff(curve, d, radius);
+        if f.is_zero() {
+            continue;
+        }
+        v.health = (v.health - (damage * f).round() * v.damage_scale).max(Fx::ZERO);
+        let kick = KNOCKBACK_SPEED * knockback * f / 2;
+        if kick > Fx::ONE {
+            let mut dir = push_dir.unwrap_or_else(|| offset.normalize_or_zero());
+            dir.y -= Fx::HALF;
+            v.vel += dir.normalize_or_zero() * kick;
+            v.grounded = false;
+        }
+    }
     // Crates: knocked out of their parachutes and flung.
     let cids: Vec<tt_proto::CrateId> = world.crates.iter().map(|(id, _)| id).collect();
     for cid in cids {

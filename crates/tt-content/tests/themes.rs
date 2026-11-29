@@ -1,7 +1,9 @@
 //! #41: themes are content (§6.4).
 
 use std::path::Path;
-use tt_content::load::{load_dir, read_effects, read_schemes, read_themes, read_weapons};
+use tt_content::load::{
+    load_dir, read_effects, read_schemes, read_themes, read_vehicles, read_weapons,
+};
 use tt_content::theme::{Color, Theme, SHIPPED};
 use tt_content::Content;
 use tt_fixed::Fx;
@@ -16,7 +18,10 @@ fn base() -> Content {
     let w = read_weapons(root).expect("weapons");
     let s = read_schemes(root).expect("schemes");
     let e = read_effects(root).expect("effects");
-    Content::build_all(&w, &s, &e).expect("build").0
+    let mut c = Content::build_all(&w, &s, &e).expect("build").0;
+    c.add_vehicles(&read_vehicles(root).expect("vehicles"))
+        .expect("vehicles");
+    c
 }
 
 #[test]

@@ -1,0 +1,24 @@
+// The tank's main gun: a heavy, wind-proof shell.
+Weapon(
+    id: "tank_cannon",
+    name: "Tank Cannon",
+    category: Projectile,
+    icon: "weapons/bazooka",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    charge: Some(Charge(min_power: 0.3, max_power: 1.0, charge_ticks: 50)),
+    aim: Angular(min_deg: -20.0, max_deg: 70.0),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/rocket", mass: 2.0, drag: 0.001, wind_factor: 0.0,
+        gravity_scale: 1.0, launch_speed: Some(14.0), impact: Detonate, trail: Some("smoke"),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 50, radius_px: 50, falloff: Linear, knockback: 1.1,
+            terrain_radius_px: 46, shake: 0.7,
+        )),
+    ],
+    sounds: (fire: "fire/rocket", impact: "explode/medium"),
+    tags: [VehicleOnly],
+)
