@@ -1,0 +1,187 @@
+//! `tt-server --headless`: run an all-AI match through the lockstep authority (§12.2, §17).
+//!
+//! ```text
+//! tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]
+//!           [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]
+//!           [--clients one|each] [--loss PER_MILLE] [--replay FILE] [--content DIR]
+//! ```
+//!
+//! Every client simulates its own world over the in-memory transport and must agree with the
+//! others; the exit status is non-zero if they don't. `--replay` saves the authority's input
+//! log as a replay (`cargo xtask verify-replay FILE` re-checks it). Accepting remote players
+//! needs the QUIC transport (#48).
+
+use anyhow::{bail, Context, Result};
+use std::path::{Path, PathBuf};
+use tt_proto::{MapParams, MapSize, MapTypeId, TeamId, ThemeId};
+use tt_replay::{PlayerInfo, ReplayHeader, ReplayWriter};
+use tt_server::soak::{self, Clients, SoakConfig};
+
+struct Args {
+    headless: bool,
+    seed: u64,
+    teams: u8,
+    size: MapSize,
+    scheme: String,
+    map: String,
+    ai_level: u8,
+    ticks: u64,
+    clients: Clients,
+    loss: u32,
+    replay: Option<PathBuf>,
+    content: Option<PathBuf>,
+}
+
+fn parse() -> Result<Args> {
+    let mut a = Args {
+        headless: false,
+        seed: 1,
+        teams: 2,
+        size: MapSize::Small,
+        scheme: "intermediate".into(),
+        map: "classic_hills".into(),
+        ai_level: 3,
+        ticks: 60 * 60 * 10,
+        clients: Clients::PerPlayer,
+        loss: 0,
+        replay: None,
+        content: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut val = |name: &str| it.next().with_context(|| format!("{arg} needs {name}"));
+        match arg.as_str() {
+            "--headless" => a.headless = true,
+            "--seed" => a.seed = val("S")?.parse()?,
+            "--teams" => a.teams = val("N")?.parse()?,
+            "--scheme" => a.scheme = val("ID")?,
+            "--map" => a.map = val("TYPE")?,
+            "--ai-level" => a.ai_level = val("1-5")?.parse()?,
+            "--ticks" => a.ticks = val("N")?.parse()?,
+            "--loss" => a.loss = val("PER_MILLE")?.parse()?,
+            "--replay" => a.replay = Some(val("FILE")?.into()),
+            "--content" => a.content = Some(val("DIR")?.into()),
+            "--clients" => {
+                a.clients = match val("one|each")?.as_str() {
+                    "one" => Clients::One,
+                    "each" => Clients::PerPlayer,
+                    other => bail!("--clients one|each, not {other}"),
+                }
+            }
+            "--size" => {
+                a.size = match val("SIZE")?.as_str() {
+                    "small" => MapSize::Small,
+                    "medium" => MapSize::Medium,
+                    "large" => MapSize::Large,
+                    "huge" => MapSize::Huge,
+                    other => bail!("--size small|medium|large|huge, not {other}"),
+                }
+            }
+            "-h" | "--help" => {
+                println!("tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]");
+                println!("          [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]");
+                println!("          [--clients one|each] [--loss PER_MILLE] [--replay FILE] [--content DIR]");
+                std::process::exit(0);
+            }
+            other => bail!("unknown argument {other} (try --help)"),
+        }
+    }
+    Ok(a)
+}
+
+fn load_content(dir: Option<&Path>) -> Result<tt_sim::Content> {
+    let candidates: Vec<PathBuf> = match dir {
+        Some(d) => vec![d.to_path_buf()],
+        None => vec![
+            PathBuf::from("content"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+        ],
+    };
+    for d in &candidates {
+        if d.join("weapons").is_dir() {
+            return Ok(tt_content::load::load_dir(d)
+                .map_err(|e| anyhow::anyhow!("{}: {e}", d.display()))?
+                .0);
+        }
+    }
+    bail!("could not find content/ (try --content DIR)")
+}
+
+fn main() -> Result<()> {
+    let a = parse()?;
+    if !a.headless {
+        bail!("only --headless is supported until the QUIC transport (#48) lands");
+    }
+    let content = load_content(a.content.as_deref())?
+        .for_preset(&a.scheme)
+        .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", a.scheme))?;
+    let teams = a.teams.clamp(2, 8);
+    let mut header = ReplayHeader::new(
+        &content,
+        a.seed,
+        (0..teams)
+            .map(|t| PlayerInfo {
+                name: format!("AI {}", t + 1),
+                team: TeamId(t),
+            })
+            .collect(),
+    );
+    header.map_params = Some(MapParams {
+        map_type: MapTypeId(a.map.clone()),
+        theme: ThemeId("grassland".into()),
+        size: a.size,
+        seed: a.seed,
+        water_level: tt_proto::Fx::from_ratio(1, 10),
+        cavern: false,
+        object_density: tt_proto::Fx::ZERO,
+        bridges: 0,
+        custom: Default::default(),
+    });
+    let cfg = SoakConfig {
+        header: header.clone(),
+        ai_level: a.ai_level,
+        clients: a.clients,
+        max_ticks: a.ticks,
+        loss_per_mille: a.loss,
+        checksum_interval: tt_sim::CHECKSUM_INTERVAL,
+    };
+    let t0 = std::time::Instant::now();
+    let r = soak::run(&cfg, &content)?;
+    let dt = t0.elapsed().as_secs_f64();
+    println!(
+        "ticks={} ({:.0} s of play) turns={} over={} agree={} checksum={:032x} forced_closes={} in {dt:.2}s ({:.0}x real time)",
+        r.ticks,
+        r.ticks as f64 / 60.0,
+        r.turns,
+        r.over,
+        r.agree,
+        r.checksum,
+        r.stats.forced_closes,
+        r.ticks as f64 / 60.0 / dt.max(1e-9),
+    );
+    if let Some(path) = &a.replay {
+        let mut w = ReplayWriter::new(Vec::new(), &header)?;
+        let mut sums = r.checksums.iter().peekable();
+        if let Some(&&(0, v)) = sums.peek() {
+            w.checksum(0, v)?;
+            sums.next();
+        }
+        for f in &r.log {
+            w.input(f)?;
+            while let Some(&&(t, v)) = sums.peek() {
+                if t > f.tick + 1 {
+                    break;
+                }
+                w.checksum(t, v)?;
+                sums.next();
+            }
+        }
+        let bytes = w.finish(r.ticks, r.checksum)?;
+        std::fs::write(path, bytes).with_context(|| path.display().to_string())?;
+        println!("replay: {}", path.display());
+    }
+    if !r.agree {
+        bail!("clients disagreed: desync");
+    }
+    Ok(())
+}

@@ -1,0 +1,424 @@
+//! The lockstep authority (§12.2): owns the host's transport and a [`LockstepHost`], and
+//! decides **when** ticks close.
+//!
+//! [`Authority::poll`] is the whole loop body, synchronous and clock-injected. [`spawn`] runs
+//! it on a tokio runtime in a background thread: that is host-and-play, and (once the QUIC
+//! transport lands, #48) the dedicated server. Tests and the headless soak pump `poll`
+//! directly. The code path is the same either way; only the caller differs.
+//!
+//! # Closing ticks
+//! A tick closes as soon as every player's input is in ([`LockstepHost::is_ready`]). If some
+//! players are in and others aren't, the tick closes anyway `grace_ms` after the first input
+//! arrived: one slow peer can't stall everyone, and its late input is merged into a later
+//! tick (see `tt_net::host`). If nobody has sent anything (the whole match is paused, e.g. a
+//! single local client whose window stopped rendering), nothing closes, so a pause never
+//! turns into a burst of empty ticks.
+//!
+//! On a desync the authority stops closing ticks and tells every peer (§3.4).
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use tt_net::wire::{decode, encode, ClientMsg, HostMsg};
+use tt_net::{Channel, LockstepHost, PeerId, Transport};
+use tt_proto::PlayerId;
+
+/// Authority settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorityConfig {
+    /// Players in the match.
+    pub players: usize,
+    /// Which player slots each peer sends input for (each player belongs to one peer).
+    pub peers: BTreeMap<PeerId, Vec<PlayerId>>,
+    /// Close a tick this long after the first player's input for it arrived, even if
+    /// others are missing, ms.
+    pub grace_ms: u64,
+    /// Resend frames this often when nothing new closed (loss recovery), ms.
+    pub resend_ms: u64,
+    /// Most ticks closed in one poll (bounds a catch-up burst).
+    pub max_closes_per_poll: u32,
+}
+
+impl AuthorityConfig {
+    /// Defaults: 250 ms grace, 16 ms resend.
+    pub fn new(players: usize, peers: BTreeMap<PeerId, Vec<PlayerId>>) -> Self {
+        AuthorityConfig {
+            players,
+            peers,
+            grace_ms: 250,
+            resend_ms: 16,
+            max_closes_per_poll: 16,
+        }
+    }
+}
+
+/// Counters for the net status overlay and tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AuthorityStats {
+    /// Ticks closed.
+    pub closes: u64,
+    /// Ticks closed at the grace deadline with a player missing.
+    pub forced_closes: u64,
+    /// Messages from unknown peers or that didn't decode.
+    pub bad_messages: u64,
+    /// Sends the transport refused (a peer went away).
+    pub send_errors: u64,
+}
+
+/// Host-side lockstep loop. See the [module docs](self).
+pub struct Authority<T> {
+    transport: T,
+    cfg: AuthorityConfig,
+    host: LockstepHost,
+    waiting_since: Option<u64>,
+    last_frames_ms: Option<u64>,
+    halted_at: Option<u64>,
+    stats: AuthorityStats,
+}
+
+impl<T: Transport> Authority<T> {
+    /// An authority for a match starting at tick 0.
+    pub fn new(transport: T, cfg: AuthorityConfig) -> Self {
+        Authority {
+            transport,
+            host: LockstepHost::new(cfg.players),
+            cfg,
+            waiting_since: None,
+            last_frames_ms: None,
+            halted_at: None,
+            stats: AuthorityStats::default(),
+        }
+    }
+
+    /// The input assembler (its `log()` is the match's input log).
+    pub fn host(&self) -> &LockstepHost {
+        &self.host
+    }
+
+    /// The tick a desync was found at; no tick closes after it.
+    pub fn halted_at(&self) -> Option<u64> {
+        self.halted_at
+    }
+
+    /// Counters.
+    pub fn stats(&self) -> AuthorityStats {
+        self.stats
+    }
+
+    /// One loop iteration at wall time `now_ms`: receive, close ticks, send frames. Returns
+    /// how many ticks closed.
+    pub fn poll(&mut self, now_ms: u64) -> u32 {
+        self.receive();
+        let closed = self.close_ticks(now_ms);
+        for d in self.host.take_desyncs() {
+            if self.halted_at.is_none() {
+                self.halted_at = Some(d.tick);
+                let msg = encode(&HostMsg::Desync { tick: d.tick });
+                self.broadcast(Channel::Reliable, |_| Some(msg.clone()));
+            }
+        }
+        let resend_due = self
+            .last_frames_ms
+            .is_none_or(|t| now_ms >= t + self.cfg.resend_ms);
+        if closed > 0 || resend_due {
+            self.last_frames_ms = Some(now_ms);
+            let host = &self.host;
+            let frames: Vec<(PeerId, Option<Vec<u8>>)> = self
+                .cfg
+                .peers
+                .iter()
+                .map(|(&peer, owned)| (peer, host.frames_for(owned)))
+                .collect();
+            for (peer, bytes) in frames {
+                if let Some(bytes) = bytes {
+                    self.send(peer, Channel::Unreliable, &bytes);
+                }
+            }
+        }
+        closed
+    }
+
+    fn receive(&mut self) {
+        while let Some(pkt) = self.transport.recv() {
+            let (Some(owned), Ok(msg)) = (
+                self.cfg.peers.get(&pkt.from),
+                decode::<ClientMsg>(&pkt.bytes),
+            ) else {
+                self.stats.bad_messages += 1;
+                continue;
+            };
+            if let Some(reply) = self.host.handle(owned, msg) {
+                self.send(pkt.from, Channel::Unreliable, &encode(&reply));
+            }
+        }
+    }
+
+    fn close_ticks(&mut self, now_ms: u64) -> u32 {
+        if self.halted_at.is_some() {
+            return 0;
+        }
+        let mut closed = 0;
+        while closed < self.cfg.max_closes_per_poll && self.host.is_ready() {
+            self.host.close_tick();
+            closed += 1;
+        }
+        if closed > 0 {
+            self.waiting_since = None;
+        } else if self.host.waiting_on().len() < self.cfg.players {
+            // Someone is waiting on someone else.
+            let since = *self.waiting_since.get_or_insert(now_ms);
+            if now_ms >= since + self.cfg.grace_ms {
+                self.host.close_tick();
+                self.stats.forced_closes += 1;
+                self.waiting_since = None;
+                closed = 1;
+            }
+        } else {
+            self.waiting_since = None;
+        }
+        self.stats.closes += closed as u64;
+        closed
+    }
+
+    fn send(&mut self, peer: PeerId, channel: Channel, bytes: &[u8]) {
+        if self.transport.send(peer, channel, bytes).is_err() {
+            self.stats.send_errors += 1;
+        }
+    }
+
+    fn broadcast(&mut self, channel: Channel, msg: impl Fn(PeerId) -> Option<Vec<u8>>) {
+        let peers: Vec<PeerId> = self.cfg.peers.keys().copied().collect();
+        for p in peers {
+            if let Some(bytes) = msg(p) {
+                self.send(p, channel, &bytes);
+            }
+        }
+    }
+}
+
+/// An [`Authority`] running on a tokio runtime in a background thread. Dropping the handle
+/// stops it; [`HostHandle::stop`] also returns the authority (for its input log).
+pub struct HostHandle<T> {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<Authority<T>>>,
+}
+
+/// How often the background authority polls.
+pub const POLL_INTERVAL: Duration = Duration::from_millis(1);
+
+/// Run `authority` on a single-threaded tokio runtime in a new thread (§12.2 host-and-play).
+/// Its clock is wall time since this call.
+pub fn spawn<T: Transport + Send + 'static>(
+    mut authority: Authority<T>,
+) -> std::io::Result<HostHandle<T>> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let thread = std::thread::Builder::new()
+        .name("tt-host".into())
+        .spawn(move || {
+            runtime.block_on(async move {
+                let start = Instant::now();
+                let mut tick = tokio::time::interval(POLL_INTERVAL);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                while !flag.load(Ordering::Relaxed) {
+                    tick.tick().await;
+                    authority.poll(start.elapsed().as_millis() as u64);
+                }
+                authority
+            })
+        })?;
+    Ok(HostHandle {
+        stop,
+        thread: Some(thread),
+    })
+}
+
+impl<T> HostHandle<T> {
+    /// Stop the loop and return the authority (`None` if its thread panicked).
+    pub fn stop(mut self) -> Option<Authority<T>> {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.take()?.join().ok()
+    }
+}
+
+impl<T> Drop for HostHandle<T> {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tt_net::{memory_network, ClientConfig, LockstepClient, LockstepSim};
+    use tt_proto::{Buttons, TickInput};
+
+    /// A sim that folds inputs into a hash.
+    #[derive(Default)]
+    struct Fold {
+        tick: u64,
+        h: u128,
+    }
+
+    impl LockstepSim for Fold {
+        fn tick(&self) -> u64 {
+            self.tick
+        }
+        fn step(&mut self, input: &TickInput) {
+            for p in &input.players {
+                self.h = self
+                    .h
+                    .wrapping_mul(131)
+                    .wrapping_add(p.buttons.bits() as u128 + 1);
+            }
+            self.tick += 1;
+        }
+        fn checksum(&self) -> u128 {
+            self.h
+        }
+    }
+
+    fn peers(map: &[(u16, &[u8])]) -> BTreeMap<PeerId, Vec<PlayerId>> {
+        map.iter()
+            .map(|&(p, ps)| (PeerId(p), ps.iter().map(|&x| PlayerId(x)).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn closes_when_ready_and_forces_after_grace_but_never_when_idle() {
+        let mut net = memory_network(3).into_iter();
+        let host_ep = net.next().unwrap();
+        let mut a_ep = net.next().unwrap();
+        let mut b_ep = net.next().unwrap();
+        let mut auth = Authority::new(
+            host_ep,
+            AuthorityConfig::new(2, peers(&[(1, &[0]), (2, &[1])])),
+        );
+        // Nobody has sent anything: no closes, however long we wait.
+        for t in 0..20 {
+            assert_eq!(auth.poll(t * 100), 0);
+        }
+        // Player 0 sends ticks 0..3; player 1 is silent.
+        let msg = |slot: u8| {
+            encode(&ClientMsg::Inputs {
+                first: 0,
+                slots: vec![PlayerId(slot)],
+                inputs: vec![vec![tt_proto::PlayerInput::EMPTY]; 3],
+                have_frames: 0,
+            })
+        };
+        a_ep.send(PeerId(0), Channel::Unreliable, &msg(0)).unwrap();
+        assert_eq!(auth.poll(10_000), 0, "waiting on player 1");
+        assert_eq!(auth.poll(10_249), 0);
+        assert_eq!(auth.poll(10_250), 1, "grace expired");
+        assert_eq!(auth.stats().forced_closes, 1);
+        // Player 1 catches up: ticks 1 and 2 close at once.
+        b_ep.send(PeerId(0), Channel::Unreliable, &msg(1)).unwrap();
+        assert_eq!(auth.poll(10_260), 2);
+        assert_eq!(auth.host().next_tick(), 3);
+        // Unknown peers and garbage are counted, not fatal.
+        b_ep.send(PeerId(0), Channel::Reliable, b"junk").unwrap();
+        auth.poll(10_270);
+        assert_eq!(auth.stats().bad_messages, 1);
+    }
+
+    #[test]
+    fn host_and_play_on_tokio_runs_a_hot_seat_client_in_real_time() {
+        // One local client owning both slots (hot-seat), the authority on its own runtime.
+        let mut net = memory_network(2).into_iter();
+        let host_ep = net.next().unwrap();
+        let client_ep = net.next().unwrap();
+        let handle = spawn(Authority::new(
+            host_ep,
+            AuthorityConfig::new(2, peers(&[(1, &[0, 1])])),
+        ))
+        .unwrap();
+        let mut client = LockstepClient::new(
+            client_ep,
+            ClientConfig::for_slots(vec![PlayerId(0), PlayerId(1)], 2),
+        );
+        let mut sim = Fold::default();
+        let start = Instant::now();
+        while sim.tick < 120 && start.elapsed() < Duration::from_secs(10) {
+            let now = start.elapsed().as_millis() as u64;
+            client.set_held(
+                PlayerId(0),
+                if sim.tick % 2 == 0 {
+                    Buttons::LEFT
+                } else {
+                    Buttons::RIGHT
+                },
+            );
+            client.poll(now).unwrap();
+            while client.step(&mut sim).unwrap().is_some() {}
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(sim.tick, 120, "stepped in time");
+        let auth = handle.stop().expect("authority");
+        let log = &auth.host().log()[..120];
+        // Replaying the authority's log reproduces the client exactly.
+        let mut again = Fold::default();
+        for f in log {
+            again.step(f);
+        }
+        assert_eq!(again.checksum(), sim.checksum());
+        assert!(log.iter().any(|f| f.players[0].buttons == Buttons::LEFT));
+        assert_eq!(
+            auth.stats().forced_closes,
+            0,
+            "a single local client never waits"
+        );
+        assert_eq!(auth.halted_at(), None);
+    }
+
+    #[test]
+    fn a_desync_halts_closing_and_tells_everyone() {
+        let mut net = memory_network(3).into_iter();
+        let host_ep = net.next().unwrap();
+        let mut a = net.next().unwrap();
+        let mut b = net.next().unwrap();
+        let mut auth = Authority::new(
+            host_ep,
+            AuthorityConfig::new(2, peers(&[(1, &[0]), (2, &[1])])),
+        );
+        a.send(
+            PeerId(0),
+            Channel::Reliable,
+            &encode(&ClientMsg::Checksum { tick: 30, value: 1 }),
+        )
+        .unwrap();
+        b.send(
+            PeerId(0),
+            Channel::Reliable,
+            &encode(&ClientMsg::Checksum { tick: 30, value: 2 }),
+        )
+        .unwrap();
+        auth.poll(0);
+        assert_eq!(auth.halted_at(), Some(30));
+        for ep in [&mut a, &mut b] {
+            let got: Vec<HostMsg> = std::iter::from_fn(|| ep.recv())
+                .filter_map(|p| decode(&p.bytes).ok())
+                .collect();
+            assert!(got.contains(&HostMsg::Desync { tick: 30 }));
+        }
+        // Inputs keep arriving but no tick closes now.
+        for (ep, slot) in [(&mut a, 0u8), (&mut b, 1)] {
+            let m = encode(&ClientMsg::Inputs {
+                first: 0,
+                slots: vec![PlayerId(slot)],
+                inputs: vec![vec![tt_proto::PlayerInput::EMPTY]; 5],
+                have_frames: 0,
+            });
+            ep.send(PeerId(0), Channel::Unreliable, &m).unwrap();
+        }
+        assert_eq!(auth.poll(1000), 0);
+    }
+}

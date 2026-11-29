@@ -2653,6 +2653,8 @@ dependencies = [
 name = "tt-server"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "tokio",
  "tt-ai",
  "tt-content",
  "tt-mapgen",

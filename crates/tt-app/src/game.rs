@@ -4,15 +4,23 @@
 //! A match is defined by a [`ReplayHeader`] and built by `tt_replay::initial_world`, the
 //! same code path that verifies replays, so a saved match always replays exactly. Hot-seat
 //! means one local player per team: the keyboard drives whichever player is active.
-//! With netcode (#46/#47) the same `TickInput`s flow through the in-process host instead;
-//! nothing else changes.
+//!
+//! Every match is host-and-play (§12.2): a `tt_server::Authority` stamps inputs into frames,
+//! and the world only ever steps on its frames, through a `tt_net::LockstepClient` that owns
+//! every local slot (the hot-seat humans and the AI players). The transport is in-memory; a
+//! remote player would just be another peer. There is no singleplayer path that steps the
+//! world directly. Local input takes effect `delay` ticks later (2 here, about 33 ms).
 
 use glam::Vec2;
 use std::path::PathBuf;
-use tt_proto::{Command, IVec2, MapParams, MapSize, MapTypeId, TeamId, ThemeId, TickInput};
+use tt_net::{ClientConfig, LockstepClient, LockstepSim, MemoryEndpoint, PeerId};
+use tt_proto::{
+    Command, IVec2, MapParams, MapSize, MapTypeId, PlayerId, TeamId, ThemeId, TickInput,
+};
 use tt_render::camera::{Camera, CameraController};
 use tt_render::scene::{Echo, SceneSnapshot};
 use tt_replay::{PlayerInfo, ReplayHeader, ReplayWriter};
+use tt_server::{Authority, AuthorityConfig, HostHandle};
 use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
 use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
@@ -54,6 +62,53 @@ pub struct MatchConfig {
     pub ai_teams: u8,
     /// AI difficulty, 1–5.
     pub ai_level: u8,
+    /// Where the match's authority runs.
+    pub host: HostMode,
+}
+
+/// Where the authority runs (§12.2). Either way it is the same `tt_server::Authority`; only
+/// who calls its `poll` differs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HostMode {
+    /// On a tokio runtime in a background thread, on wall time (the windowed game).
+    #[default]
+    Background,
+    /// Pumped from [`Game::update`] on the game's own clock: frame-exact and thread-free
+    /// (tests, the headless renderer).
+    Inline,
+}
+
+/// The running authority.
+enum Host {
+    /// Held for its `Drop`, which stops the host thread with the game.
+    #[allow(dead_code)]
+    Background(HostHandle<MemoryEndpoint>),
+    Inline(Box<Authority<MemoryEndpoint>>),
+}
+
+/// The world plus the live replay recorder, as the lockstep driver's sim: every frame the
+/// authority hands out is recorded as it is stepped.
+struct RecordingSim<'a> {
+    world: &'a mut World,
+    content: &'a Content,
+    recorder: &'a mut Option<ReplayWriter<Vec<u8>>>,
+}
+
+impl LockstepSim for RecordingSim<'_> {
+    fn tick(&self) -> u64 {
+        self.world.tick
+    }
+    fn step(&mut self, input: &TickInput) {
+        if let Some(r) = self.recorder.as_mut() {
+            if r.input(input).is_err() {
+                *self.recorder = None; // in-memory; cannot really fail
+            }
+        }
+        self.world.step(input, self.content);
+    }
+    fn checksum(&self) -> u128 {
+        self.world.checksum()
+    }
 }
 
 /// The running game.
@@ -91,6 +146,11 @@ pub struct Game {
     ai: Vec<(tt_proto::PlayerId, Option<tt_ai::AiPlayer>)>,
     /// The AI planning on a worker thread: its index in `ai`, and where it comes back.
     thinking: Option<(usize, std::sync::mpsc::Receiver<tt_ai::AiPlayer>)>,
+    /// The local lockstep client, owning every player slot.
+    client: LockstepClient<MemoryEndpoint>,
+    host: Host,
+    started: std::time::Instant,
+    desync_reported: bool,
 }
 
 impl Game {
@@ -147,6 +207,24 @@ impl Game {
         }
         let mut recorder = ReplayWriter::new(Vec::new(), &header)?;
         recorder.checksum(0, world.checksum())?;
+        // Host-and-play: an authority and one local client owning every slot.
+        let players = teams as usize;
+        let slots: Vec<PlayerId> = (0..teams).map(PlayerId).collect();
+        let mut eps = tt_net::memory_network(2).into_iter();
+        let (Some(host_ep), Some(client_ep)) = (eps.next(), eps.next()) else {
+            anyhow::bail!("in-memory transport");
+        };
+        let authority = Authority::new(
+            host_ep,
+            AuthorityConfig::new(players, [(PeerId(1), slots.clone())].into()),
+        );
+        let host = match cfg.host {
+            HostMode::Background => Host::Background(tt_server::spawn(authority)?),
+            HostMode::Inline => Host::Inline(Box::new(authority)),
+        };
+        let mut ccfg = ClientConfig::for_slots(slots, players);
+        ccfg.checksum_interval = CHECKSUM_INTERVAL;
+        let client = LockstepClient::new(client_ep, ccfg);
         let (w, h) = (world.terrain.width() as f32, world.terrain.height() as f32);
         let zoom = (viewport.x / w).max(viewport.y / h) * 1.02;
         let mut camera = CameraController::new(Camera::new(Vec2::new(w, h) * 0.5, zoom, viewport));
@@ -182,7 +260,100 @@ impl Game {
                 })
                 .collect(),
             thinking: None,
+            client,
+            host,
+            started: std::time::Instant::now(),
+            desync_reported: false,
         })
+    }
+
+    /// The clock the netcode runs on: wall time for a background host, the game's own
+    /// accumulated time for an inline one (so tests are frame-exact).
+    fn now_ms(&self) -> u64 {
+        match self.host {
+            Host::Background(_) => self.started.elapsed().as_millis() as u64,
+            Host::Inline(_) => (self.time * 1000.0) as u64,
+        }
+    }
+
+    /// Run the inline authority (a background one runs by itself), then receive frames.
+    fn pump(&mut self) {
+        let now = self.now_ms();
+        if let Host::Inline(a) = &mut self.host {
+            a.poll(now);
+        }
+        if let Err(e) = self.client.poll(now) {
+            eprintln!("net: {e}");
+        }
+    }
+
+    /// Hand this tick's local input to the client: the keyboard drives the active player if
+    /// a human plays it, and each AI player answers for itself.
+    fn feed_local_input(&mut self) {
+        let players = self.header.players.len();
+        let active = self.world.active.map(|a| a.player);
+        let mut mine = self.input.next_tick().input;
+        if mine.command.is_none() && !self.pending.is_empty() {
+            mine.command = Some(self.pending.remove(0));
+        }
+        let is_ai = |p: PlayerId, ai: &[(PlayerId, Option<tt_ai::AiPlayer>)]| {
+            ai.iter().any(|(q, _)| *q == p)
+        };
+        for t in 0..players {
+            let p = PlayerId(t as u8);
+            if !is_ai(p, &self.ai) {
+                let held = if active == Some(p) {
+                    mine.buttons
+                } else {
+                    Default::default()
+                };
+                self.client.set_held(p, held);
+            }
+        }
+        // Commands go to the active player (or player 0 before any turn), unless an AI
+        // plays it.
+        let target = active.unwrap_or(PlayerId(0));
+        if let Some(c) = mine.command {
+            if !is_ai(target, &self.ai) {
+                self.client.queue_command(target, c);
+            }
+        }
+        // AI players answer for themselves.
+        self.poll_thinking();
+        for k in 0..self.ai.len() {
+            let p = self.ai[k].0;
+            if p.0 as usize >= players {
+                continue;
+            }
+            // Still thinking, or about to: no input this tick.
+            self.client.set_held(p, Default::default());
+            let Some(ai) = self.ai[k].1.as_mut() else {
+                continue;
+            };
+            if ai.needs_plan(&self.world, p) && self.thinking.is_none() {
+                // Plan on a worker thread so the frame never hitches (§9.4: the AI must
+                // not stall the game). The turn timer keeps running meanwhile, and the
+                // wall-clock deadline (`ai_think_ms`, 400 ms) caps the search.
+                if let Some(ai) = self.ai[k].1.take() {
+                    let (world, content) = (self.world.clone(), self.content.clone());
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let start = std::time::Instant::now();
+                        let deadline = std::time::Duration::from_millis(400);
+                        let mut ai = ai.with_deadline(move || start.elapsed() > deadline);
+                        ai.prepare(&world, &content, p, players);
+                        let _ = tx.send(ai);
+                    });
+                    self.thinking = Some((k, rx));
+                }
+                continue;
+            }
+            let input = ai.input(&self.world, &self.content, p, players);
+            self.client.set_held(p, input.buttons);
+            if let Some(c) = input.command {
+                self.client.queue_command(p, c);
+            }
+        }
     }
 
     /// Queue a crater at a screen position (applied on the next sim tick).
@@ -205,67 +376,27 @@ impl Game {
             let s = SceneSnapshot::capture(&self.world, &self.content);
             self.snapshots = (s.clone(), s);
         }
-        while self.accumulator >= STEP_S {
+        self.pump();
+        while self.accumulator >= STEP_S && self.client.ready() {
+            if let Some(t) = self.client.desync() {
+                if !self.desync_reported {
+                    eprintln!("net: desync at tick {t}; the match is halted");
+                    self.desync_reported = true;
+                }
+                break;
+            }
             self.accumulator -= STEP_S;
-            // Local input goes to whichever player controls the active worm (hot-seat: the
-            // keyboard plays every local team). One command per player per tick; the rest
-            // wait for later ticks.
-            let players = self
-                .world
-                .teams
-                .iter()
-                .map(|t| t.player.0 as usize + 1)
-                .max()
-                .unwrap_or(1);
-            let mut input = TickInput::empty(self.world.tick, players);
-            let slot = self.world.active.map_or(0, |a| a.player.0 as usize);
-            let mut mine = self.input.next_tick().input;
-            if mine.command.is_none() && !self.pending.is_empty() {
-                mine.command = Some(self.pending.remove(0));
-            }
-            // AI players answer for themselves; the keyboard only drives human teams.
-            let mut ai_slot = false;
-            self.poll_thinking();
-            for k in 0..self.ai.len() {
-                let p = self.ai[k].0;
-                let i = p.0 as usize;
-                if i >= players {
-                    continue;
-                }
-                ai_slot |= i == slot;
-                let Some(ai) = self.ai[k].1.as_mut() else {
-                    continue; // still thinking: no input this tick
-                };
-                if ai.needs_plan(&self.world, p) && self.thinking.is_none() {
-                    // Plan on a worker thread so the frame never hitches (§9.4: the AI must
-                    // not stall the game). The turn timer keeps running meanwhile, and the
-                    // wall-clock deadline (`ai_think_ms`, 400 ms) caps the search.
-                    if let Some(ai) = self.ai[k].1.take() {
-                        let (world, content) = (self.world.clone(), self.content.clone());
-                        let (tx, rx) = std::sync::mpsc::channel();
-                        std::thread::spawn(move || {
-                            let start = std::time::Instant::now();
-                            let deadline = std::time::Duration::from_millis(400);
-                            let mut ai = ai.with_deadline(move || start.elapsed() > deadline);
-                            ai.prepare(&world, &content, p, players);
-                            let _ = tx.send(ai);
-                        });
-                        self.thinking = Some((k, rx));
-                    }
-                    continue;
-                }
-                input.players[i] = ai.input(&self.world, &self.content, p, players);
-            }
-            if !ai_slot {
-                input.players[slot] = mine;
-            }
-            if let Some(r) = self.recorder.as_mut() {
-                if r.input(&input).is_err() {
-                    self.recorder = None; // in-memory; cannot really fail
-                }
-            }
+            self.feed_local_input();
             let t0 = std::time::Instant::now();
-            self.world.step(&input, &self.content);
+            let mut sim = RecordingSim {
+                world: &mut self.world,
+                content: &self.content,
+                recorder: &mut self.recorder,
+            };
+            if let Err(e) = self.client.step(&mut sim) {
+                eprintln!("net: {e}");
+                break;
+            }
             if self.world.tick.is_multiple_of(CHECKSUM_INTERVAL) {
                 if let Some(r) = self.recorder.as_mut() {
                     let _ = r.checksum(self.world.tick, self.world.checksum());
@@ -288,6 +419,8 @@ impl Game {
             }
             let next = SceneSnapshot::capture(&self.world, &self.content);
             self.snapshots.0 = std::mem::replace(&mut self.snapshots.1, next);
+            // The input just sent lets the authority close the next tick.
+            self.pump();
         }
         if self.is_over() && self.saved_replay.is_none() {
             if let Err(e) = self.save_replay() {
@@ -642,6 +775,15 @@ mod tests {
             theme: Some("grassland".into()),
             ai_teams: 0,
             ai_level: 3,
+            host: HostMode::Inline,
+        }
+    }
+
+    /// Run past the input delay, so input given so far has reached the sim (§12.1: local
+    /// input lands `delay` ticks after it is given).
+    fn through_delay(g: &mut Game) {
+        for _ in 0..g.client.delay() {
+            g.update(STEP_S);
         }
     }
 
@@ -717,6 +859,7 @@ mod tests {
         let before = g.world.checksum();
         g.click(screen);
         g.update(STEP_S * 1.01);
+        through_delay(&mut g);
         assert!(!g.world.terrain.is_solid(x, y), "carved at the click");
         assert_ne!(g.world.checksum(), before);
     }
@@ -732,6 +875,7 @@ mod tests {
             g.ui_actions();
             g.input.key_up(&k.into());
             g.update(STEP_S * 1.01);
+            through_delay(g);
         };
         // Hotbar 2 = guns: the first usable one.
         press(&mut g, "Digit2");
@@ -815,6 +959,30 @@ mod tests {
             }
         }
         assert!(fired, "the AI never fired");
+    }
+
+    #[test]
+    fn background_host_keeps_pace_with_wall_time_and_records_a_verifiable_replay() {
+        // The windowed game's setup: the authority on tokio, frames arriving asynchronously.
+        let mut c = cfg(false);
+        c.host = HostMode::Background;
+        let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
+        let start = std::time::Instant::now();
+        let mut last = start;
+        while start.elapsed() < std::time::Duration::from_millis(1500) {
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            let now = std::time::Instant::now();
+            g.update(now.duration_since(last).as_secs_f64());
+            last = now;
+        }
+        // ~90 ticks in 1.5 s; allow for a slow CI machine but not for a stalled pipeline.
+        assert!(g.world.tick >= 60, "only {} ticks in 1.5 s", g.world.tick);
+        assert!(g.world.turn.team.is_some(), "a turn started");
+        // Everything stepped came from the authority and was recorded.
+        let rec = g.recorder.take().unwrap();
+        let bytes = rec.finish(g.world.tick, g.world.checksum()).unwrap();
+        let replay = tt_replay::read(&bytes[..]).unwrap();
+        tt_replay::verify(&replay, &g.content).expect("verifies");
     }
 
     #[test]

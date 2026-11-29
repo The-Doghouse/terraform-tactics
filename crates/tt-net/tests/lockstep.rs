@@ -112,7 +112,7 @@ impl Net {
         while let Some(pkt) = self.host_ep.recv() {
             let player = PlayerId(pkt.from.0 as u8 - 1);
             let msg: ClientMsg = decode(&pkt.bytes).expect("client msg");
-            if let Some(reply) = self.host.handle(player, msg) {
+            if let Some(reply) = self.host.handle(&[player], msg) {
                 self.host_ep
                     .send(pkt.from, Channel::Unreliable, &encode(&reply))
                     .unwrap();
@@ -144,7 +144,7 @@ impl Net {
             }
         }
         for p in 0..PLAYERS {
-            let bytes = self.host.frames_for(PlayerId(p as u8)).unwrap();
+            let bytes = self.host.frames_for(&[PlayerId(p as u8)]).unwrap();
             self.host_ep
                 .send(PeerId(p as u16 + 1), Channel::Unreliable, &bytes)
                 .unwrap();
@@ -169,10 +169,11 @@ impl Net {
             } else {
                 Buttons::empty()
             };
-            peer.client.set_held(held);
+            let me = PlayerId(p as u8);
+            peer.client.set_held(me, held);
             if play && mine && t % 97 == 1 {
                 let c = Command::SelectWeapon { weapon: bazooka };
-                peer.client.queue_command(c.clone());
+                peer.client.queue_command(me, c.clone());
                 peer.queued.push(c);
             }
             peer.client.poll(self.now_ms).expect("poll");

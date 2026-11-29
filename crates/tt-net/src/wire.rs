@@ -3,8 +3,9 @@
 //! Messages are `postcard`-encoded behind a one-byte [`PROTOCOL_VERSION`].
 //!
 //! # Inputs (client → host, unreliable)
-//! A client tags each input with the tick it is meant for (its *sequence number*) and keeps
-//! it until the host reports it consumed. Every [`ClientMsg::Inputs`] carries a contiguous run
+//! A client owns one or more player *slots* (hot-seat: every local team, plus local AI). It
+//! tags each tick's inputs with the tick they are meant for (the *sequence number*) and keeps
+//! them until the host reports them consumed. Every [`ClientMsg::Inputs`] carries a contiguous run
 //! starting at the **oldest unconsumed** input, so a lost datagram costs nothing: the next one
 //! repeats it. That covers §12.3's "last 4 ticks" redundancy and goes further, since nothing is
 //! dropped until the host has it. The run is trimmed from the newest end to fit
@@ -21,20 +22,23 @@
 
 use crate::transport::MAX_DATAGRAM;
 use serde::{Deserialize, Serialize};
-use tt_proto::{PlayerInput, TickInput};
+use tt_proto::{PlayerId, PlayerInput, TickInput};
 
-/// Bumped on any change to these types.
-pub const PROTOCOL_VERSION: u8 = 1;
+/// Bumped on any change to these types. 2: multi-slot clients.
+pub const PROTOCOL_VERSION: u8 = 2;
 
 /// Client → host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientMsg {
-    /// Unreliable. Inputs for ticks `first..first + inputs.len()`.
+    /// Unreliable. Inputs for ticks `first..first + inputs.len()`; `inputs[k][s]` is slot
+    /// `slots[s]`'s input for tick `first + k`.
     Inputs {
         /// Tick (sequence number) of `inputs[0]`.
         first: u64,
-        /// Consecutive inputs.
-        inputs: Vec<PlayerInput>,
+        /// The players these inputs are for (each must belong to the sender).
+        slots: Vec<PlayerId>,
+        /// Consecutive ticks, one input per slot each.
+        inputs: Vec<Vec<PlayerInput>>,
         /// Frames `0..have_frames` have all been received.
         have_frames: u64,
     },
@@ -62,7 +66,8 @@ pub enum HostMsg {
         first: u64,
         /// Every player's input, per tick.
         frames: Vec<Vec<PlayerInput>>,
-        /// The recipient's inputs with sequence `< consumed` are in frames; stop resending.
+        /// Every one of the recipient's slots has its inputs with sequence `< consumed` in
+        /// frames; stop resending them.
         consumed: u64,
     },
     /// Unreliable. Reply to [`ClientMsg::Ping`].
@@ -121,12 +126,18 @@ pub fn decode<'a, M: Deserialize<'a>>(bytes: &'a [u8]) -> Result<M, DecodeError>
     postcard::from_bytes(rest).map_err(|_| DecodeError::Malformed)
 }
 
-/// Encode an `Inputs` message with as many of `inputs` (oldest first) as fit a datagram.
-/// Returns the bytes and how many inputs went in (always ≥ 1 if `inputs` is non-empty).
-pub fn encode_inputs(first: u64, inputs: &[PlayerInput], have_frames: u64) -> (Vec<u8>, usize) {
+/// Encode an `Inputs` message with as many ticks of `inputs` (oldest first) as fit a
+/// datagram. Returns the bytes and how many ticks went in (always ≥ 1 if any).
+pub fn encode_inputs(
+    first: u64,
+    slots: &[PlayerId],
+    inputs: &[Vec<PlayerInput>],
+    have_frames: u64,
+) -> (Vec<u8>, usize) {
     fit(inputs.len(), |n| {
         encode(&ClientMsg::Inputs {
             first,
+            slots: slots.to_vec(),
             inputs: inputs[..n].to_vec(),
             have_frames,
         })
@@ -178,7 +189,8 @@ mod tests {
         let msgs = [
             ClientMsg::Inputs {
                 first: 5,
-                inputs: vec![PlayerInput::EMPTY; 3],
+                slots: vec![PlayerId(0), PlayerId(2)],
+                inputs: vec![vec![PlayerInput::EMPTY; 2]; 3],
                 have_frames: 4,
             },
             ClientMsg::Checksum {
@@ -211,13 +223,15 @@ mod tests {
                 at: IVec2::new(-123_456, 987_654),
             }),
         };
-        let inputs = vec![fat; 500];
-        let (bytes, n) = encode_inputs(1_000_000, &inputs, 999_999);
+        let slots = [PlayerId(1)];
+        let inputs = vec![vec![fat]; 500];
+        let (bytes, n) = encode_inputs(1_000_000, &slots, &inputs, 999_999);
         assert!(bytes.len() <= MAX_DATAGRAM, "{}", bytes.len());
         assert!(n > 20 && n < 500, "{n}");
         // One more would not fit (raw encode: `encode_inputs` itself would trim it).
         let more = encode(&ClientMsg::Inputs {
             first: 1_000_000,
+            slots: slots.to_vec(),
             inputs: inputs[..n + 1].to_vec(),
             have_frames: 999_999,
         });

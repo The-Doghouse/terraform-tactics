@@ -15,3 +15,5 @@ tt-sim = { workspace = true, features = ["std"] }
 tt-ai = { workspace = true }
 tt-net = { workspace = true }
 tt-replay = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
