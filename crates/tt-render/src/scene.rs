@@ -158,6 +158,8 @@ pub struct SceneSnapshot {
     pub env_incoming: Option<(String, u32)>,
     /// Names of running environmental events.
     pub env_active: Vec<String>,
+    /// Weather haze over the scene (fog, sandstorm): linear colour and opacity `0..=1`.
+    pub env_haze: Option<([f32; 3], f32)>,
 }
 
 /// One team for the HUD.
@@ -346,6 +348,18 @@ impl SceneSnapshot {
                 let name = world.rules.env.events.get(p.event as usize)?.name.clone();
                 Some((name, p.at_turn.saturating_sub(world.turn.turn_number + 1)))
             }),
+            env_haze: {
+                let vis = fx(world.env_visibility());
+                (vis < 0.999).then(|| {
+                    let sandy = world.env_wind_bias() != tt_fixed::Fx::ZERO;
+                    let c = if sandy {
+                        [0.62, 0.5, 0.3]
+                    } else {
+                        [0.7, 0.72, 0.75]
+                    };
+                    (c, ((1.0 - vis) * 0.85).clamp(0.0, 0.9))
+                })
+            },
             env_active: world
                 .env
                 .active

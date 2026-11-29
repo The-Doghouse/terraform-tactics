@@ -1,0 +1,2 @@
+// Two turns of acid: worms in the open take 3 HP every second; soil and snow dissolve.
+EnvEvent(id: "acid_rain", name: "Acid Rain", kind: AcidRain(damage: 3.0, interval_ticks: 60, turns: 2))

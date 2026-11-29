@@ -368,7 +368,9 @@ impl World {
         self.wind.step(&self.rules.wind, drifting);
 
         // Projectiles.
-        let wind = self.wind.accel(&self.rules.wind);
+        // Sandstorms push the wind one way.
+        let wind =
+            self.wind.accel(&self.rules.wind) + self.env_wind_bias() * self.rules.wind.max_accel;
         crate::projectile::step_all(self, content, wind);
 
         // Mines and barrels.
@@ -665,5 +667,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x6f60_b7d1_538f_ecd2_f5b6_726e_0f40_15f5;
+    const GOLDEN: u128 = 0xbdd9_d3f3_717d_f7bf_8ffd_d22a_6c09_ef4a;
 }
