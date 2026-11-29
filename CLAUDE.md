@@ -169,6 +169,13 @@ This section is law.
   computed every tick in debug and every 30 ticks in release.
 - Lockstep peers exchange checksums; a mismatch halts the match with a desync report
   (both states dumped to `~/.terraform-tactics/desync/`).
+  - Implemented in `tt_replay::desync` (#49). The host's `Desync` carries every player's
+    checksum at that tick.
+  - Each peer has only its own world, so each writes its own dump directory: `report.txt`,
+    `replay.ttrp` (what it stepped) and `state-<label>.txt`.
+  - A state file lists per-part hashes first (rng, worms, terrain, …), so comparing two
+    peers' files shows which part diverged. The parts follow, printed in full.
+  - The headless soak holds every client's world, so it dumps them all.
 - `cargo xtask verify-replays` replays every file in `tests/replays/` and asserts the final
   checksum matches the stored one. **This runs on every PR and must stay green.**
 - `tests/replays/` grows by one case per shipped bug. A desync bug is not fixed until a
@@ -1132,13 +1139,20 @@ Implemented in `tt_server::authority` (#47).
   - If nobody has sent anything, nothing closes, so a paused game never becomes a burst of
     empty ticks.
   - Frames go out after every close and every `resend_ms` (16).
-  - On a desync it stops closing ticks and sends `Desync` to every peer.
-- **`tt_server::spawn`** runs `poll` on a single-threaded tokio runtime in a background
-  thread, on wall time, and `HostHandle` stops it.
+  - On a desync it stops closing ticks and sends `Desync`, with every player's checksum, to
+    every peer.
+  - Clients report `Over` when their match ends. The final checksum is compared like any
+    other, and `Authority::over_at` says when every peer has reported (`PostMatch`). A
+    `Hello` mid-match gets `Reject::InProgress`.
+- **`tt_server::spawn`** runs any `HostLoop` (an `Authority`, or a `Session` that becomes
+  one) on a single-threaded tokio runtime in a background thread, on wall time.
+  `HostHandle` stops it.
 - **`tt-app`:** every match is host-and-play.
-  - `Game` owns an `Authority` and one `LockstepClient` owning all local slots, over
-    `memory_network`. The world steps only on authority frames, which are recorded as they
-    are stepped.
+  - `Game` owns a `Session` host and one client owning all local slots, over
+    `memory_network`. The handshake (§12.5) runs inline in `Game::new`, with no
+    countdown, and the client builds its world from the host's setup. After that, the
+    world steps only on authority frames, which are recorded as they are stepped.
+  - On a desync it writes a dump (§3.4). When the match ends it reports `Over`.
   - The windowed game uses `HostMode::Background` (tokio). Tests and `tt-app --headless`
     use `HostMode::Inline`, which pumps the same `poll` on the game's own clock so they
     stay frame-exact.
@@ -1176,6 +1190,25 @@ InMatch: on peer timeout → Pause(grace 30s) → {resume | drop player → AI t
 - Dropped players are taken over by AI (`scheme.ai_takeover`) so the match continues.
 - Spectators receive the input stream and simulate locally — free spectating, zero extra work.
 - A late-joining spectator receives the input log from tick 0 and fast-forwards.
+
+Implemented in `tt_net::session` (client) and `tt_server::session` (host), #49:
+- **`ContentHandshake`:** the client's `Hello` carries a `tt_net::Manifest`, the per-item
+  hashes of its base content (`weapon/<id>`, `scheme/<id>`, `effect/<id>`,
+  `themeWeather/<id>`) plus `SIM_VERSION`.
+  - A mismatch gets `Reject::Content(ManifestDiff)`, which names what is missing, extra and
+    different. The peer may `rejoin` with fixed content before the start.
+  - A peer on another protocol is told from the version byte.
+- **`MapGenSync`:** `Setup` carries the match setup (postcard, a `ReplayHeader` in
+  practice), the peer's slots and the checksum interval.
+  - Every peer builds its world and reports the tick-0 checksum. The reference is
+    `SessionConfig::expected_checksum`, or else the lowest peer's.
+  - A peer that differs gets `Reject::Map` before any input is played.
+- **`Countdown`:** `countdown_ms` (0 locally), then `Start`. `SessionClient::into_lockstep`
+  returns the `LockstepClient` on the same transport, and the `Session` hands its own to an
+  `Authority`.
+- **`PostMatch`:** every peer reported `Over`.
+- **Not yet:** peer timeouts, pause, drop and AI takeover, and spectators are #51. The wire
+  is `PROTOCOL_VERSION` 3.
 
 ### 12.6 Anti-cheat posture
 
@@ -1380,10 +1413,13 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
 
 A headless `tt-server --sim-only --ai-all` mode exists specifically to run soak tests fast.
 It is `tt-server --headless [--teams N] [--ai-level L] [--clients one|each] [--loss PER_MILLE]
-[--ticks N] [--replay FILE]` (`tt_server::soak`, #47):
-- An all-AI match runs through the real authority and lockstep clients, pumped with a
-  virtual clock, about 140× real time for a Small 4-team match.
-- It exits non-zero if the clients disagree.
+[--ticks N] [--replay FILE] [--desync-dir DIR] [--inject-desync CLIENT@TICK]`
+(`tt_server::soak`, #47):
+- An all-AI match runs through the session handshake, the real authority and the
+  lockstep clients, pumped with a virtual clock. That is about 140× real time for a Small
+  4-team match.
+- It exits non-zero if the clients disagree, after dumping every client's state (§3.4).
+  `--inject-desync` nudges one client's RNG to exercise that path.
 - `--replay` saves the input log, and `cargo xtask verify-replay` re-checks it.
 
 ---

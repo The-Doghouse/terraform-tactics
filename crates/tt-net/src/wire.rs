@@ -19,13 +19,23 @@
 //! # Control (reliable)
 //! Checksums go client → host every `checksum_interval` ticks. The host answers a mismatch
 //! with [`HostMsg::Desync`]. Pings and pongs are unreliable, for RTT.
+//!
+//! # Session (reliable)
+//! Before the match (§12.5): the client says [`ClientMsg::Hello`] with its content
+//! [`Manifest`]; the host answers [`HostMsg::Setup`] (or [`HostMsg::Reject`] with a diff). The
+//! client builds its world from the setup and reports [`ClientMsg::MapReady`] with the tick-0
+//! checksum; when every peer agrees the host sends [`HostMsg::Countdown`], then
+//! [`HostMsg::Start`]. When a client's match ends it sends [`ClientMsg::Over`].
 
+use crate::manifest::Manifest;
+use crate::session::Reject;
 use crate::transport::MAX_DATAGRAM;
 use serde::{Deserialize, Serialize};
 use tt_proto::{PlayerId, PlayerInput, TickInput};
 
-/// Bumped on any change to these types. 2: multi-slot clients.
-pub const PROTOCOL_VERSION: u8 = 2;
+/// Bumped on any change to these types. 2: multi-slot clients. 3: session handshake, desync
+/// values.
+pub const PROTOCOL_VERSION: u8 = 3;
 
 /// Client → host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +64,25 @@ pub enum ClientMsg {
         /// Echoed back.
         nonce: u32,
     },
+    /// Reliable. Join the session: what this peer has loaded (`ContentHandshake`).
+    Hello {
+        /// Display name.
+        name: String,
+        /// The peer's content.
+        manifest: Manifest,
+    },
+    /// Reliable. The world built from [`HostMsg::Setup`] is ready (`MapGenSync`).
+    MapReady {
+        /// `World::checksum` at tick 0.
+        checksum: u128,
+    },
+    /// Reliable. This peer's match ended at `tick` (`PostMatch`).
+    Over {
+        /// The tick the match ended at.
+        tick: u64,
+        /// `World::checksum` there.
+        checksum: u128,
+    },
 }
 
 /// Host → client.
@@ -79,7 +108,31 @@ pub enum HostMsg {
     Desync {
         /// First tick found to disagree.
         tick: u64,
+        /// Every player's checksum at that tick (`None` = not reported).
+        values: Vec<Option<u128>>,
     },
+    /// Reliable. The handshake passed: build the world from `setup` and report
+    /// [`ClientMsg::MapReady`].
+    Setup {
+        /// The match setup, postcard-encoded (the host's and clients' shared type, e.g. a
+        /// replay header).
+        setup: Vec<u8>,
+        /// The player slots this peer sends input for.
+        slots: Vec<PlayerId>,
+        /// Players in the match.
+        players: u32,
+        /// Report a checksum every this many ticks.
+        checksum_interval: u64,
+    },
+    /// Reliable. The peer can't join; the reason says why.
+    Reject(Reject),
+    /// Reliable. Every peer is ready; the match starts in `ms`.
+    Countdown {
+        /// Milliseconds until [`HostMsg::Start`].
+        ms: u64,
+    },
+    /// Reliable. The match starts at tick 0: lockstep from here.
+    Start,
 }
 
 /// A message that could not be decoded.

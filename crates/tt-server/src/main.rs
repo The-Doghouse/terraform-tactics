@@ -4,17 +4,20 @@
 //! tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]
 //!           [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]
 //!           [--clients one|each] [--loss PER_MILLE] [--replay FILE] [--content DIR]
+//!           [--desync-dir DIR] [--inject-desync CLIENT@TICK]
 //! ```
 //!
-//! Every client simulates its own world over the in-memory transport and must agree with the
-//! others; the exit status is non-zero if they don't. `--replay` saves the authority's input
-//! log as a replay (`cargo xtask verify-replay FILE` re-checks it). Accepting remote players
-//! needs the QUIC transport (#48).
+//! Every client joins through the session handshake (§12.5), simulates its own world over
+//! the in-memory transport and must agree with the others; the exit status is non-zero if
+//! they don't. On a desync every client's state is dumped under `--desync-dir` (default
+//! `~/.terraform-tactics/desync`, §3.4); `--inject-desync` forces one to test that path.
+//! `--replay` saves the authority's input log as a replay (`cargo xtask verify-replay FILE`
+//! re-checks it). Accepting remote players needs the QUIC transport (#48).
 
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use tt_proto::{MapParams, MapSize, MapTypeId, TeamId, ThemeId};
-use tt_replay::{PlayerInfo, ReplayHeader, ReplayWriter};
+use tt_replay::{PlayerInfo, ReplayHeader};
 use tt_server::soak::{self, Clients, SoakConfig};
 
 struct Args {
@@ -30,6 +33,8 @@ struct Args {
     loss: u32,
     replay: Option<PathBuf>,
     content: Option<PathBuf>,
+    desync_dir: Option<PathBuf>,
+    inject_desync: Option<(usize, u64)>,
 }
 
 fn parse() -> Result<Args> {
@@ -46,6 +51,8 @@ fn parse() -> Result<Args> {
         loss: 0,
         replay: None,
         content: None,
+        desync_dir: None,
+        inject_desync: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -61,6 +68,12 @@ fn parse() -> Result<Args> {
             "--loss" => a.loss = val("PER_MILLE")?.parse()?,
             "--replay" => a.replay = Some(val("FILE")?.into()),
             "--content" => a.content = Some(val("DIR")?.into()),
+            "--desync-dir" => a.desync_dir = Some(val("DIR")?.into()),
+            "--inject-desync" => {
+                let v = val("CLIENT@TICK")?;
+                let (c, t) = v.split_once('@').context("--inject-desync CLIENT@TICK")?;
+                a.inject_desync = Some((c.parse()?, t.parse()?));
+            }
             "--clients" => {
                 a.clients = match val("one|each")?.as_str() {
                     "one" => Clients::One,
@@ -81,6 +94,7 @@ fn parse() -> Result<Args> {
                 println!("tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]");
                 println!("          [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]");
                 println!("          [--clients one|each] [--loss PER_MILLE] [--replay FILE] [--content DIR]");
+                println!("          [--desync-dir DIR] [--inject-desync CLIENT@TICK]");
                 std::process::exit(0);
             }
             other => bail!("unknown argument {other} (try --help)"),
@@ -137,51 +151,48 @@ fn main() -> Result<()> {
         bridges: 0,
         custom: Default::default(),
     });
+    let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
     let cfg = SoakConfig {
-        header: header.clone(),
         ai_level: a.ai_level,
         clients: a.clients,
         max_ticks: a.ticks,
         loss_per_mille: a.loss,
-        checksum_interval: tt_sim::CHECKSUM_INTERVAL,
+        inject_desync: a.inject_desync,
+        desync_dir: Some(
+            a.desync_dir
+                .clone()
+                .unwrap_or_else(|| home.join(".terraform-tactics/desync")),
+        ),
+        ..SoakConfig::new(header.clone())
     };
     let t0 = std::time::Instant::now();
     let r = soak::run(&cfg, &content)?;
     let dt = t0.elapsed().as_secs_f64();
     println!(
-        "ticks={} ({:.0} s of play) turns={} over={} agree={} checksum={:032x} forced_closes={} in {dt:.2}s ({:.0}x real time)",
+        "ticks={} ({:.0} s of play) turns={} over={} phase={:?} agree={} checksum={:032x} forced_closes={} in {dt:.2}s ({:.0}x real time)",
         r.ticks,
         r.ticks as f64 / 60.0,
         r.turns,
         r.over,
+        r.phase,
         r.agree,
         r.checksum,
         r.stats.forced_closes,
         r.ticks as f64 / 60.0 / dt.max(1e-9),
     );
     if let Some(path) = &a.replay {
-        let mut w = ReplayWriter::new(Vec::new(), &header)?;
-        let mut sums = r.checksums.iter().peekable();
-        if let Some(&&(0, v)) = sums.peek() {
-            w.checksum(0, v)?;
-            sums.next();
-        }
-        for f in &r.log {
-            w.input(f)?;
-            while let Some(&&(t, v)) = sums.peek() {
-                if t > f.tick + 1 {
-                    break;
-                }
-                w.checksum(t, v)?;
-                sums.next();
-            }
-        }
-        let bytes = w.finish(r.ticks, r.checksum)?;
+        let bytes = r.replay(&header)?;
         std::fs::write(path, bytes).with_context(|| path.display().to_string())?;
         println!("replay: {}", path.display());
     }
+    if let Some(dir) = &r.dump {
+        println!("desync dump: {}", dir.display());
+    }
     if !r.agree {
-        bail!("clients disagreed: desync");
+        match &r.desync {
+            Some(d) => bail!("clients disagreed: desync at tick {}", d.tick),
+            None => bail!("clients disagreed: desync"),
+        }
     }
     Ok(())
 }

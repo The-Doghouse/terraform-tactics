@@ -175,8 +175,9 @@ pub struct LockstepClient<T> {
     last_input_send_ms: Option<u64>,
     now_ms: u64,
     rtt_ms: Option<u64>,
-    desync: Option<u64>,
+    desync: Option<crate::checksum::Desync>,
     started: bool,
+    over_sent: bool,
 }
 
 impl<T: Transport> LockstepClient<T> {
@@ -202,6 +203,7 @@ impl<T: Transport> LockstepClient<T> {
             rtt_ms: None,
             desync: None,
             started: false,
+            over_sent: false,
         }
     }
 
@@ -259,10 +261,20 @@ impl<T: Transport> LockstepClient<T> {
         self.frames.len()
     }
 
-    /// The tick the host reported checksums disagreeing at, once it has. The match must
-    /// stop stepping (§3.4); dumping state is #49.
-    pub fn desync(&self) -> Option<u64> {
-        self.desync
+    /// The first disagreement the host reported (the tick and every player's checksum
+    /// there), once it has. The match must stop stepping and dump its state (§3.4).
+    pub fn desync(&self) -> Option<&crate::checksum::Desync> {
+        self.desync.as_ref()
+    }
+
+    /// The match ended for this peer after `tick` ticks with `World::checksum` `checksum`
+    /// (§12.5 `PostMatch`). Sent once; the host compares it like any checksum.
+    pub fn report_over(&mut self, tick: u64, checksum: u128) -> Result<(), NetError> {
+        if self.over_sent {
+            return Ok(());
+        }
+        self.over_sent = true;
+        self.send(Channel::Reliable, &ClientMsg::Over { tick, checksum })
     }
 
     /// The player slots this client owns.
@@ -326,9 +338,16 @@ impl<T: Transport> LockstepClient<T> {
                         self.tuner.sample(rtt * 1000);
                     }
                 }
-                HostMsg::Desync { tick } => {
-                    self.desync = Some(self.desync.map_or(tick, |d| d.min(tick)));
+                HostMsg::Desync { tick, values } => {
+                    if self.desync.as_ref().is_none_or(|d| tick < d.tick) {
+                        self.desync = Some(crate::checksum::Desync { tick, values });
+                    }
                 }
+                // Session messages ([`crate::session`]); a late duplicate is harmless.
+                HostMsg::Setup { .. }
+                | HostMsg::Reject(_)
+                | HostMsg::Countdown { .. }
+                | HostMsg::Start => {}
             }
         }
         if self
@@ -598,7 +617,10 @@ mod tests {
         host.send(
             PeerId(1),
             Channel::Reliable,
-            &encode(&HostMsg::Desync { tick: 90 }),
+            &encode(&HostMsg::Desync {
+                tick: 90,
+                values: vec![Some(1), Some(2)],
+            }),
         )
         .unwrap();
         c.poll(220).unwrap();
@@ -607,7 +629,7 @@ mod tests {
             c.delay() > 3,
             "120 ms RTT needs more than the default delay"
         );
-        assert_eq!(c.desync(), Some(90));
+        assert_eq!(c.desync().map(|d| d.tick), Some(90));
     }
 
     #[test]

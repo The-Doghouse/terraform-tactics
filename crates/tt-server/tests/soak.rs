@@ -7,13 +7,13 @@ use tt_replay::{PlayerInfo, ReplayHeader};
 use tt_server::soak::{run, Clients, SoakConfig};
 use tt_sim::Content;
 
-fn content() -> Content {
+fn base() -> Content {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root)
-        .expect("content")
-        .0
-        .for_preset("intermediate")
-        .expect("preset")
+    tt_content::load::load_dir(&root).expect("content").0
+}
+
+fn content() -> Content {
+    base().for_preset("intermediate").expect("preset")
 }
 
 fn cfg(c: &Content, teams: u8, clients: Clients, loss: u32, ticks: u64) -> SoakConfig {
@@ -39,12 +39,12 @@ fn cfg(c: &Content, teams: u8, clients: Clients, loss: u32, ticks: u64) -> SoakC
         custom: Default::default(),
     });
     SoakConfig {
-        header,
         ai_level: 2,
         clients,
         max_ticks: ticks,
         loss_per_mille: loss,
         checksum_interval: 30,
+        ..SoakConfig::new(header)
     }
 }
 
@@ -67,6 +67,7 @@ fn per_player_clients_agree_and_the_log_replays() {
     assert!(r.turns >= 3, "turns {}", r.turns);
     assert!(r.ticks >= 1500, "ticks {}", r.ticks);
     assert_eq!(r.stats.forced_closes, 0);
+    assert!(r.desync.is_none() && r.dump.is_none());
     replay_matches(&cfg, &c, &r);
 }
 
@@ -89,4 +90,51 @@ fn lossy_network_still_agrees() {
     assert!(r.agree);
     assert!(r.ticks >= 1000, "ticks {}", r.ticks);
     replay_matches(&cfg, &c, &r);
+}
+
+#[test]
+fn a_match_played_to_the_end_reaches_post_match() {
+    let c = content();
+    let mut cfg = cfg(&c, 2, Clients::PerPlayer, 0, 60 * 60 * 20);
+    cfg.ai_level = 4;
+    let r = run(&cfg, &c).expect("run");
+    assert!(r.over, "no winner in {} ticks", r.ticks);
+    assert!(r.agree);
+    assert_eq!(r.phase, tt_net::Phase::PostMatch);
+}
+
+#[test]
+fn an_injected_desync_halts_the_match_and_dumps_every_state() {
+    let c = content();
+    let mut cfg = cfg(&c, 2, Clients::PerPlayer, 0, 3000);
+    cfg.inject_desync = Some((1, 100));
+    let root = std::env::temp_dir().join(format!("tt-soak-desync-{}", std::process::id()));
+    cfg.desync_dir = Some(root.clone());
+    let r = run(&cfg, &c).expect("run");
+    assert!(!r.agree);
+    let d = r.desync.as_ref().expect("the host reported it");
+    // Checksums every 30 ticks: the first after the nudge at 100 is 120.
+    assert_eq!(d.tick, 120);
+    assert_eq!(d.values.len(), 2);
+    assert_ne!(d.values[0], d.values[1]);
+    assert!(r.ticks < 3000, "the match halted ({} ticks)", r.ticks);
+    let dir = r.dump.as_ref().expect("dumped");
+    let report = std::fs::read_to_string(dir.join("report.txt")).unwrap();
+    assert!(report.contains("Desync at tick 120."), "{report}");
+    let state = |i: usize| std::fs::read_to_string(dir.join(format!("state-peer{i}.txt"))).unwrap();
+    let rng = |s: &str| {
+        s.lines()
+            .find(|l| l.starts_with("rng "))
+            .unwrap()
+            .to_string()
+    };
+    assert_ne!(
+        rng(&state(0)),
+        rng(&state(1)),
+        "the dumps show the RNG diverged"
+    );
+    // The replay is client 0's view, which still verifies.
+    let replay = tt_replay::read(&std::fs::read(dir.join("replay.ttrp")).unwrap()[..]).unwrap();
+    tt_replay::verify(&replay, &base()).expect("client 0's replay verifies");
+    std::fs::remove_dir_all(&root).ok();
 }

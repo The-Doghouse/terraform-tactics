@@ -137,7 +137,10 @@ impl Net {
         }
         for d in self.host.take_desyncs() {
             for p in 0..PLAYERS {
-                let msg = encode(&HostMsg::Desync { tick: d.tick });
+                let msg = encode(&HostMsg::Desync {
+                    tick: d.tick,
+                    values: d.values.clone(),
+                });
                 self.host_ep
                     .send(PeerId(p as u16 + 1), Channel::Reliable, &msg)
                     .unwrap();
@@ -326,6 +329,10 @@ fn a_diverging_peer_is_reported_as_a_desync() {
     let bad = net.host.first_desync().expect("desync detected");
     assert!(bad > before, "{bad} vs {before}");
     for p in &net.peers {
-        assert_eq!(p.client.desync(), Some(bad), "every peer told");
+        assert_eq!(
+            p.client.desync().map(|d| d.tick),
+            Some(bad),
+            "every peer told"
+        );
     }
 }

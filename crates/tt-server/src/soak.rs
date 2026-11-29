@@ -8,13 +8,17 @@
 //! every checksum, and carries the authority's input log and client 0's checksums, so the
 //! run can be saved as a replay and re-verified.
 
-use crate::authority::{Authority, AuthorityConfig, AuthorityStats};
+use crate::authority::{AuthorityConfig, AuthorityStats};
+use crate::session::{Session, SessionConfig};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use tt_net::session::{decode_setup, encode_setup};
 use tt_net::{
-    memory_network, ClientConfig, LockstepClient, Lossy, MemoryEndpoint, NetError, PeerId, WorldSim,
+    memory_network, Desync, LockstepClient, Lossy, Manifest, MemoryEndpoint, NetError, PeerId,
+    Phase, SessionClient, SessionEvent, WorldSim,
 };
 use tt_proto::{PlayerId, TickInput};
-use tt_replay::ReplayHeader;
+use tt_replay::{ReplayError, ReplayHeader, ReplayWriter};
 use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World};
 
@@ -42,6 +46,27 @@ pub struct SoakConfig {
     pub loss_per_mille: u32,
     /// Report a checksum every this many ticks (`tt_sim::CHECKSUM_INTERVAL` by default).
     pub checksum_interval: u64,
+    /// Test the desync path: after client `.0` steps to tick `.1`, nudge its RNG.
+    pub inject_desync: Option<(usize, u64)>,
+    /// Write a desync dump (every client's state) under this directory (§3.4).
+    pub desync_dir: Option<PathBuf>,
+}
+
+impl SoakConfig {
+    /// A run of `header` with defaults: AI tier 3, one client per player, 10 minutes, no
+    /// loss, the build's checksum interval.
+    pub fn new(header: ReplayHeader) -> Self {
+        SoakConfig {
+            header,
+            ai_level: 3,
+            clients: Clients::PerPlayer,
+            max_ticks: 60 * 60 * 10,
+            loss_per_mille: 0,
+            checksum_interval: tt_sim::CHECKSUM_INTERVAL,
+            inject_desync: None,
+            desync_dir: None,
+        }
+    }
 }
 
 /// What happened.
@@ -53,16 +78,46 @@ pub struct SoakReport {
     pub turns: u32,
     /// The match ended (rather than hitting `max_ticks`).
     pub over: bool,
+    /// The host's session phase at the end (`PostMatch` once every client reported the end).
+    pub phase: Phase,
     /// Client 0's final checksum.
     pub checksum: u128,
     /// Every client agreed on every checksum both had, and the host saw no desync.
     pub agree: bool,
+    /// The desync the host reported, if any.
+    pub desync: Option<Desync>,
+    /// Where the desync dump went.
+    pub dump: Option<PathBuf>,
     /// Authority counters.
     pub stats: AuthorityStats,
     /// The authority's input log, ticks `0..ticks`.
     pub log: Vec<TickInput>,
     /// Client 0's `(tick, checksum)` at every checksum interval, from tick 0.
     pub checksums: Vec<(u64, u128)>,
+}
+
+impl SoakReport {
+    /// The run as a replay of `header` (client 0's view): `cargo xtask verify-replay` re-checks
+    /// it.
+    pub fn replay(&self, header: &ReplayHeader) -> Result<Vec<u8>, ReplayError> {
+        let mut w = ReplayWriter::new(Vec::new(), header)?;
+        let mut sums = self.checksums.iter().peekable();
+        if let Some(&&(0, v)) = sums.peek() {
+            w.checksum(0, v)?;
+            sums.next();
+        }
+        for f in &self.log {
+            w.input(f)?;
+            while let Some(&&(t, v)) = sums.peek() {
+                if t > f.tick + 1 {
+                    break;
+                }
+                w.checksum(t, v)?;
+                sums.next();
+            }
+        }
+        w.finish(self.ticks, self.checksum)
+    }
 }
 
 struct Peer {
@@ -75,71 +130,148 @@ struct Peer {
 /// Iterations without any client stepping before the run is declared hung.
 const HANG_ITERATIONS: u32 = 10_000;
 
-/// Run a soak match.
-pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, NetError> {
+/// Why a soak run couldn't run (a desync is a result, not an error: see
+/// [`SoakReport::agree`]).
+#[derive(Debug)]
+pub enum SoakError {
+    /// The netcode failed.
+    Net(NetError),
+    /// The host turned a client away.
+    Rejected(tt_net::Reject),
+    /// The handshake didn't finish.
+    Stalled(Phase),
+    /// Writing the replay or the dump failed.
+    Output(String),
+}
+
+impl core::fmt::Display for SoakError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            SoakError::Net(e) => write!(f, "net: {e}"),
+            SoakError::Rejected(r) => write!(f, "rejected: {r}"),
+            SoakError::Stalled(p) => write!(f, "session handshake stalled in {p:?}"),
+            SoakError::Output(e) => write!(f, "output: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SoakError {}
+
+impl From<NetError> for SoakError {
+    fn from(e: NetError) -> Self {
+        SoakError::Net(e)
+    }
+}
+
+/// Run a soak match: the session handshake, then lockstep until the match ends.
+pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError> {
     let players = cfg.header.players.len();
     let groups: Vec<Vec<PlayerId>> = match cfg.clients {
         Clients::One => vec![(0..players).map(|p| PlayerId(p as u8)).collect()],
         Clients::PerPlayer => (0..players).map(|p| vec![PlayerId(p as u8)]).collect(),
     };
     let mut eps = memory_network(groups.len() as u16 + 1).into_iter();
-    let host_ep = eps
-        .next()
-        .ok_or(NetError::Transport(tt_net::TransportError::UnknownPeer(
-            PeerId(0),
-        )))?;
+    let host_ep = eps.next().ok_or(SoakError::Stalled(Phase::Lobby))?;
     let peers_map: BTreeMap<PeerId, Vec<PlayerId>> = groups
         .iter()
         .enumerate()
         .map(|(i, g)| (PeerId(i as u16 + 1), g.clone()))
         .collect();
-    let mut authority = Authority::new(
+    let manifest = Manifest::of(content);
+    let mut session = Session::new(
         Lossy::new(host_ep, cfg.loss_per_mille, cfg.header.seed),
-        AuthorityConfig::new(players, peers_map),
+        SessionConfig {
+            authority: AuthorityConfig::new(players, peers_map),
+            manifest: manifest.clone(),
+            setup: encode_setup(&cfg.header),
+            checksum_interval: cfg.checksum_interval,
+            expected_checksum: None,
+            countdown_ms: 0,
+        },
     );
-    let mut peers: Vec<Peer> = groups
-        .iter()
-        .zip(eps)
+    let mut joining: Vec<Option<SessionClient<_>>> = eps
         .enumerate()
-        .map(|(i, (slots, ep))| {
-            let mut ccfg = ClientConfig::for_slots(slots.clone(), players);
-            ccfg.checksum_interval = cfg.checksum_interval;
-            let world = tt_replay::initial_world(&cfg.header, content);
-            let mut checksums = BTreeMap::new();
-            checksums.insert(0, world.checksum());
-            Peer {
-                client: LockstepClient::new(
-                    Lossy::new(ep, cfg.loss_per_mille, cfg.header.seed ^ (i as u64 + 1)),
-                    ccfg,
-                ),
-                world,
-                ai: slots
-                    .iter()
-                    .map(|&p| {
-                        let profile = tt_ai::Profile::for_difficulty(cfg.ai_level);
-                        (
-                            p,
-                            tt_ai::AiPlayer::new(profile, cfg.header.seed ^ (0xA1 + p.0 as u64)),
-                        )
-                    })
-                    .collect(),
-                checksums,
-            }
+        .map(|(i, ep)| {
+            let ep = Lossy::new(ep, cfg.loss_per_mille, cfg.header.seed ^ (i as u64 + 1));
+            Some(SessionClient::new(
+                ep,
+                PeerId(0),
+                format!("soak {i}"),
+                manifest.clone(),
+            ))
         })
         .collect();
+
+    // The session handshake (§12.5): every client builds its world from the host's setup.
+    let mut worlds: Vec<Option<World>> = vec![None; joining.len()];
+    let mut peers: Vec<Option<Peer>> = (0..joining.len()).map(|_| None).collect();
+    let mut now = 0u64;
+    while peers.iter().any(Option::is_none) {
+        now += 16;
+        if now > 16 * 64 {
+            return Err(SoakError::Stalled(session.phase()));
+        }
+        session.poll(now);
+        for i in 0..joining.len() {
+            let Some(c) = joining[i].as_mut() else {
+                continue; // started
+            };
+            while let Some(e) = c.poll()? {
+                match e {
+                    SessionEvent::Setup(a) => {
+                        let header: ReplayHeader =
+                            decode_setup(&a.setup).map_err(NetError::Decode)?;
+                        let w = tt_replay::initial_world(&header, content);
+                        c.map_ready(w.checksum())?;
+                        worlds[i] = Some(w);
+                    }
+                    SessionEvent::Countdown { .. } => {}
+                    SessionEvent::Start => {
+                        let stalled = SoakError::Stalled(Phase::MapGenSync);
+                        let (Some(c), Some(world)) = (joining[i].take(), worlds[i].take()) else {
+                            return Err(stalled);
+                        };
+                        let Ok(client) = c.into_lockstep(|_| {}) else {
+                            return Err(stalled);
+                        };
+                        let mut checksums = BTreeMap::new();
+                        checksums.insert(0, world.checksum());
+                        let ai = client
+                            .slots()
+                            .iter()
+                            .map(|&p| {
+                                let profile = tt_ai::Profile::for_difficulty(cfg.ai_level);
+                                let seed = cfg.header.seed ^ (0xA1 + p.0 as u64);
+                                (p, tt_ai::AiPlayer::new(profile, seed))
+                            })
+                            .collect();
+                        peers[i] = Some(Peer {
+                            client,
+                            world,
+                            ai,
+                            checksums,
+                        });
+                        break;
+                    }
+                    SessionEvent::Rejected(r) => return Err(SoakError::Rejected(r)),
+                }
+            }
+        }
+    }
+    let mut peers: Vec<Peer> = peers.into_iter().flatten().collect();
 
     let done = |p: &Peer| {
         p.world.tick >= cfg.max_ticks || matches!(p.world.turn.phase, TurnPhase::MatchOver { .. })
     };
-    let (mut now, mut idle) = (0u64, 0u32);
+    let mut idle = 0u32;
     while !peers.iter().all(done) && idle < HANG_ITERATIONS {
         now += 16;
-        authority.poll(now);
+        session.poll(now);
         let mut stepped = false;
-        for p in &mut peers {
+        for (i, p) in peers.iter_mut().enumerate() {
             p.client.poll(now)?;
             for _ in 0..8 {
-                if done(p) || !p.client.ready() {
+                if done(p) || !p.client.ready() || p.client.desync().is_some() {
                     break;
                 }
                 for (slot, ai) in &mut p.ai {
@@ -154,32 +286,87 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, NetError> 
                     content,
                 };
                 p.client.step(&mut sim)?;
+                if cfg.inject_desync == Some((i, p.world.tick)) {
+                    p.world.rng.next_u64();
+                }
                 if cfg.checksum_interval > 0 && p.world.tick.is_multiple_of(cfg.checksum_interval) {
                     p.checksums.insert(p.world.tick, p.world.checksum());
                 }
                 stepped = true;
             }
+            if matches!(p.world.turn.phase, TurnPhase::MatchOver { .. }) {
+                p.client.report_over(p.world.tick, p.world.checksum())?;
+            }
+        }
+        if peers.iter().all(|p| p.client.desync().is_some()) {
+            break; // halted, and everyone knows
         }
         idle = if stepped { 0 } else { idle + 1 };
     }
+    // Let the host see the last reports.
+    for _ in 0..4 {
+        now += 16;
+        session.poll(now);
+        for p in &mut peers {
+            p.client.poll(now)?;
+        }
+    }
 
     let first = &peers[0];
+    let authority = session
+        .authority()
+        .ok_or(SoakError::Stalled(session.phase()))?;
+    let desync = peers.iter().find_map(|p| p.client.desync().cloned());
     let agree = authority.halted_at().is_none()
-        && peers.iter().all(|p| p.client.desync().is_none())
+        && desync.is_none()
         && peers.iter().skip(1).all(|p| {
             p.checksums
                 .iter()
                 .all(|(t, v)| first.checksums.get(t).is_none_or(|w| w == v))
         });
     let ticks = first.world.tick;
-    Ok(SoakReport {
+    let log = authority.host().log();
+    let mut report = SoakReport {
         ticks,
         turns: first.world.turn.turn_number,
         over: matches!(first.world.turn.phase, TurnPhase::MatchOver { .. }),
+        phase: session.phase(),
         checksum: first.world.checksum(),
         agree,
+        desync,
+        dump: None,
         stats: authority.stats(),
-        log: authority.host().log()[..(ticks as usize).min(authority.host().log().len())].to_vec(),
+        log: log[..(ticks as usize).min(log.len())].to_vec(),
         checksums: first.checksums.iter().map(|(&t, &v)| (t, v)).collect(),
-    })
+    };
+    if let (Some(d), Some(root)) = (&report.desync, &cfg.desync_dir) {
+        use tt_replay::desync::{dump_name, write_dump, DesyncInfo};
+        let info = DesyncInfo {
+            tick: d.tick,
+            values: d.values.clone(),
+        };
+        let labels: Vec<String> = (0..peers.len()).map(|i| format!("peer{i}")).collect();
+        let states: Vec<(&str, &World)> = labels
+            .iter()
+            .map(String::as_str)
+            .zip(peers.iter().map(|p| &p.world))
+            .collect();
+        let replay = report
+            .replay(&cfg.header)
+            .map_err(|e| SoakError::Output(e.to_string()))?;
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |t| t.as_secs());
+        let dir = write_dump(
+            root,
+            &dump_name(&info, secs),
+            &cfg.header,
+            &info,
+            &replay,
+            &states,
+        )
+        .map_err(|e| SoakError::Output(e.to_string()))?;
+        report.dump = Some(dir);
+    }
+    Ok(report)
 }

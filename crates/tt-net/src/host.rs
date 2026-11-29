@@ -114,6 +114,16 @@ impl LockstepHost {
                 None
             }
             ClientMsg::Ping { nonce } => Some(HostMsg::Pong { nonce }),
+            // The final checksum counts like any other.
+            ClientMsg::Over { tick, checksum } => self.handle(
+                owned,
+                ClientMsg::Checksum {
+                    tick,
+                    value: checksum,
+                },
+            ),
+            // Session messages are the session host's (`tt_server::session`).
+            ClientMsg::Hello { .. } | ClientMsg::MapReady { .. } => None,
         }
     }
 

@@ -12,6 +12,8 @@
 //!   state machine; the tokio authority loop around it is `tt-server` (#47).
 //! - [`delay`]: input-delay auto-tuning from RTT (2–8 ticks).
 //! - [`checksum`]: per-tick checksum comparison and desync detection (§3.4).
+//! - [`session`]: the session state machine before lockstep (§12.5), client side, and
+//!   [`manifest`]: per-item content hashes, so a content mismatch comes with a diff.
 //!
 //! Neither side reads a clock: callers pass `now_ms`, and the host's caller decides when a
 //! late player's tick is closed anyway. That keeps both halves unit-testable without a
@@ -23,7 +25,9 @@ pub mod checksum;
 pub mod client;
 pub mod delay;
 pub mod host;
+pub mod manifest;
 pub mod memory;
+pub mod session;
 pub mod transport;
 pub mod wire;
 
@@ -31,5 +35,7 @@ pub use checksum::{ChecksumBook, Desync};
 pub use client::{ClientConfig, LockstepClient, LockstepSim, NetError, WorldSim};
 pub use delay::DelayTuner;
 pub use host::LockstepHost;
+pub use manifest::{Manifest, ManifestDiff};
 pub use memory::{memory_network, Lossy, MemoryEndpoint};
+pub use session::{Assigned, Phase, Reject, SessionClient, SessionEvent};
 pub use transport::{Channel, Packet, PeerId, Transport, TransportError, MAX_DATAGRAM};
