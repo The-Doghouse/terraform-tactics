@@ -1,5 +1,6 @@
 //! The frame graph (§10.2): fixed pass order over an HDR scene target.
 
+use crate::background::BackgroundTheme;
 use crate::camera::Camera;
 use crate::gpu::Gpu;
 use crate::terrain::{SyncStats, TerrainPalette, TerrainRenderer};
@@ -78,10 +79,6 @@ pub struct FrameParams {
     pub time: f32,
     /// Exposure multiplier before tonemapping.
     pub exposure: f32,
-    /// Linear sky colour at the top of the screen.
-    pub sky_top: [f32; 3],
-    /// Linear sky colour at the horizon.
-    pub sky_bottom: [f32; 3],
 }
 
 impl Default for FrameParams {
@@ -90,8 +87,6 @@ impl Default for FrameParams {
             camera: Camera::new(glam::Vec2::ZERO, 1.0, glam::Vec2::new(1920.0, 1080.0)),
             time: 0.0,
             exposure: 1.0,
-            sky_top: [0.06, 0.16, 0.42],
-            sky_bottom: [0.62, 0.78, 0.95],
         }
     }
 }
@@ -122,6 +117,12 @@ pub struct Renderer {
     globals_bind: wgpu::BindGroup,
     hdr_layout: wgpu::BindGroupLayout,
     sky: wgpu::RenderPipeline,
+    layers: wgpu::RenderPipeline,
+    bg_buffer: wgpu::Buffer,
+    bg_bind: wgpu::BindGroup,
+    bg_theme: BackgroundTheme,
+    bg_anchor: [f32; 2],
+    bg_dirty: bool,
     tonemap: wgpu::RenderPipeline,
     terrain_layout: wgpu::BindGroupLayout,
     terrain_pipeline: wgpu::RenderPipeline,
@@ -139,10 +140,12 @@ fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
     })
 }
 
-fn fullscreen_pipeline(
+#[allow(clippy::too_many_arguments)]
+fn pipeline(
     device: &wgpu::Device,
     label: &str,
     module: &wgpu::ShaderModule,
+    vs: &str,
     fs: &str,
     layouts: &[Option<&wgpu::BindGroupLayout>],
     format: wgpu::TextureFormat,
@@ -158,7 +161,7 @@ fn fullscreen_pipeline(
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module,
-            entry_point: Some("vs_fullscreen"),
+            entry_point: Some(vs),
             compilation_options: Default::default(),
             buffers: &[],
         },
@@ -225,29 +228,68 @@ impl Renderer {
             }],
         });
         let common = include_str!("../shaders/common.wgsl");
-        let sky_mod = shader(
+        let bg_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("background"),
+            size: size_of::<crate::background::BackgroundUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("background"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let bg_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("background"),
+            layout: &bg_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: bg_buffer.as_entire_binding(),
+            }],
+        });
+        let bg_mod = shader(
             device,
-            "sky",
-            &[common, include_str!("../shaders/sky.wgsl")].concat(),
+            "background",
+            &[common, include_str!("../shaders/background.wgsl")].concat(),
         );
         let tm_mod = shader(
             device,
             "tonemap",
             &[common, include_str!("../shaders/tonemap.wgsl")].concat(),
         );
-        let sky = fullscreen_pipeline(
+        let sky = pipeline(
             device,
             "sky",
-            &sky_mod,
+            &bg_mod,
+            "vs_fullscreen",
             "fs_sky",
-            &[Some(&globals_layout)],
+            &[Some(&globals_layout), Some(&bg_layout)],
             HDR_FORMAT,
             None,
         );
-        let tonemap = fullscreen_pipeline(
+        let layers = pipeline(
+            device,
+            "parallax layers",
+            &bg_mod,
+            "vs_layer",
+            "fs_layer",
+            &[Some(&globals_layout), Some(&bg_layout)],
+            HDR_FORMAT,
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
+        let tonemap = pipeline(
             device,
             "tonemap",
             &tm_mod,
+            "vs_fullscreen",
             "fs_tonemap",
             &[Some(&globals_layout), Some(&hdr_layout)],
             output_format,
@@ -259,10 +301,11 @@ impl Renderer {
             "terrain",
             &[common, include_str!("../shaders/terrain.wgsl")].concat(),
         );
-        let terrain_pipeline = fullscreen_pipeline(
+        let terrain_pipeline = pipeline(
             device,
             "terrain",
             &terrain_mod,
+            "vs_fullscreen",
             "fs_terrain",
             &[Some(&globals_layout), Some(&terrain_layout)],
             HDR_FORMAT,
@@ -278,6 +321,12 @@ impl Renderer {
             globals_bind,
             hdr_layout,
             sky,
+            layers,
+            bg_buffer,
+            bg_bind,
+            bg_theme: BackgroundTheme::grassland(),
+            bg_anchor: [size.0 as f32 * 0.5, size.1 as f32 * 0.5],
+            bg_dirty: true,
             tonemap,
             targets,
             uniforms: UniformRing::new(device, 1 << 20),
@@ -338,13 +387,38 @@ impl Renderer {
         self.output_format
     }
 
-    /// Attach (or replace) the terrain to draw, uploading it fully.
+    /// Set the background theme (sky + parallax layers). Takes effect next frame.
+    /// Layers beyond [`crate::background::MAX_LAYERS`] are dropped; call
+    /// [`BackgroundTheme::validate`] first to catch that.
+    pub fn set_background(&mut self, theme: &BackgroundTheme) {
+        self.bg_theme = theme.clone();
+        self.bg_dirty = true;
+    }
+
+    /// The current background theme.
+    pub fn background(&self) -> &BackgroundTheme {
+        &self.bg_theme
+    }
+
+    /// World point parallax layer heights are measured from. [`Renderer::set_terrain`] sets
+    /// it to the terrain's centre.
+    pub fn set_background_anchor(&mut self, anchor: glam::Vec2) {
+        self.bg_anchor = anchor.to_array();
+        self.bg_dirty = true;
+    }
+
+    /// Attach (or replace) the terrain to draw, uploading it fully. Also re-anchors the
+    /// parallax layers on the terrain's centre.
     pub fn set_terrain(
         &mut self,
         gpu: &Gpu,
         terrain: &Terrain,
         palette: &TerrainPalette,
     ) -> SyncStats {
+        self.set_background_anchor(glam::Vec2::new(
+            terrain.width() as f32 * 0.5,
+            terrain.height() as f32 * 0.5,
+        ));
         let mut tr = TerrainRenderer::new(gpu, &self.terrain_layout, terrain, palette);
         let stats = tr.sync(gpu, terrain);
         self.terrain = Some(tr);
@@ -379,18 +453,22 @@ impl Renderer {
         }
         // --- Upload ---
         let needs_srgb_encode = !self.output_format.is_srgb();
+        if self.bg_dirty {
+            gpu.queue.write_buffer(
+                &self.bg_buffer,
+                0,
+                bytemuck::bytes_of(&self.bg_theme.gpu(self.bg_anchor)),
+            );
+            self.bg_dirty = false;
+        }
+        let (sky_top, sky_bottom) = (self.bg_theme.sky_top, self.bg_theme.sky_bottom);
         let globals = Globals {
             view_proj: frame.camera.view_proj().to_cols_array_2d(),
             viewport: [self.targets.size.0 as f32, self.targets.size.1 as f32],
             time: frame.time,
             exposure: frame.exposure,
-            sky_top: [frame.sky_top[0], frame.sky_top[1], frame.sky_top[2], 1.0],
-            sky_bottom: [
-                frame.sky_bottom[0],
-                frame.sky_bottom[1],
-                frame.sky_bottom[2],
-                1.0,
-            ],
+            sky_top: [sky_top[0], sky_top[1], sky_top[2], 1.0],
+            sky_bottom: [sky_bottom[0], sky_bottom[1], sky_bottom[2], 1.0],
             cam: [
                 frame.camera.center.x,
                 frame.camera.center.y,
@@ -433,7 +511,14 @@ impl Renderer {
             });
             pass.set_pipeline(&self.sky);
             pass.set_bind_group(0, &self.globals_bind, &[]);
+            pass.set_bind_group(1, &self.bg_bind, &[]);
             pass.draw(0..3, 0..1);
+            let n = self.bg_theme.layer_count();
+            if n > 0 {
+                // All parallax layers in one instanced draw (§10.3).
+                pass.set_pipeline(&self.layers);
+                pass.draw(0..6, 0..n);
+            }
         }
         // --- Terrain ---
         if let Some(terrain) = &self.terrain {

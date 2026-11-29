@@ -1,0 +1,424 @@
+//! Background pass (§10.2 step 2): sky gradient, sun glow and N parallax layers.
+//!
+//! A [`BackgroundTheme`] is presentation data (§6.4): sky colours plus up to
+//! [`MAX_LAYERS`] procedural silhouette layers (hills, mountains, skyline, canopy, clouds).
+//! All layers are drawn with **one** instanced draw call: instance `i` is a screen-wide quad
+//! clipped to layer `i`'s vertical band, so empty sky above a layer costs nothing.
+//!
+//! Parallax: a layer with factor `p` scrolls at `p ×` camera speed and zooms by
+//! `mix(viewport_h / 1080, zoom, p)`; `p = 1` is locked to the world, `p = 0` to the screen
+//! (authored in virtual-1080p pixels, §10.2). Layer heights
+//! are in layer pixels relative to an anchor (by default the terrain's centre, set by
+//! [`crate::Renderer::set_terrain`]).
+//!
+//! The built-in themes are placeholders until theme content files land (#41); those files
+//! should convert into this struct rather than add a second background path.
+
+use bytemuck::{Pod, Zeroable};
+
+/// Maximum parallax layers per theme (uniform array size in `background.wgsl`).
+pub const MAX_LAYERS: usize = 8;
+
+/// Procedural silhouette shape for a layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerShape {
+    /// Smooth rolling fBm hills.
+    Hills,
+    /// Ridged, sharp-peaked mountains.
+    Mountains,
+    /// Blocky building skyline.
+    Skyline,
+    /// Bumpy tree canopy.
+    Canopy,
+    /// Soft drifting cloud band (alpha-blended, not a solid silhouette).
+    Clouds,
+}
+
+impl LayerShape {
+    const fn id(self) -> f32 {
+        match self {
+            LayerShape::Hills => 0.0,
+            LayerShape::Mountains => 1.0,
+            LayerShape::Skyline => 2.0,
+            LayerShape::Canopy => 3.0,
+            LayerShape::Clouds => 4.0,
+        }
+    }
+}
+
+/// One parallax layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParallaxLayer {
+    /// Silhouette generator.
+    pub shape: LayerShape,
+    /// Linear RGB fill colour.
+    pub color: [f32; 3],
+    /// Opacity in `[0, 1]`.
+    pub opacity: f32,
+    /// Scroll factor in `[0, 1]`: 0 = fixed to screen, 1 = fixed to world.
+    pub parallax: f32,
+    /// Silhouette base (cloud band centre) in layer px relative to the anchor; +y is down.
+    pub base_y: f32,
+    /// Peak height above the base (cloud band half-thickness), layer px. Must be > 0.
+    pub amplitude: f32,
+    /// Horizontal feature size, layer px. Must be > 0.
+    pub wavelength: f32,
+    /// Noise seed (different seeds give different silhouettes).
+    pub seed: u32,
+    /// Horizontal drift in layer px per second (clouds; 0 for static layers).
+    pub drift: f32,
+}
+
+/// Sky gradient, sun and parallax layers for one theme.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackgroundTheme {
+    /// Theme id, e.g. `"grassland"` (matches `tt_proto::ThemeId`).
+    pub id: &'static str,
+    /// Linear sky colour at the top of the screen.
+    pub sky_top: [f32; 3],
+    /// Linear sky colour at the horizon / bottom of the screen.
+    pub sky_bottom: [f32; 3],
+    /// Sun centre in screen UV (`(0,0)` top-left); fixed to the screen.
+    pub sun_pos: [f32; 2],
+    /// Sun disc radius as a fraction of screen height (0 disables the sun).
+    pub sun_radius: f32,
+    /// Linear sun colour (HDR; > 1 blooms once post lands).
+    pub sun_color: [f32; 3],
+    /// Layers ordered far → near (non-decreasing `parallax`). At most [`MAX_LAYERS`].
+    pub layers: Vec<ParallaxLayer>,
+}
+
+/// Why a [`BackgroundTheme`] is unusable.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum BackgroundError {
+    /// More than [`MAX_LAYERS`] layers.
+    #[error("{0} layers exceeds the maximum of {MAX_LAYERS}")]
+    TooManyLayers(usize),
+    /// Layers must be ordered far → near so nearer layers draw on top.
+    #[error("layer {0} has a smaller parallax than the layer behind it")]
+    Unordered(usize),
+    /// A field is outside its range.
+    #[error("layer {index}: {field} out of range")]
+    OutOfRange {
+        /// Layer index.
+        index: usize,
+        /// Field name.
+        field: &'static str,
+    },
+}
+
+/// Theme ids with a built-in placeholder background (§6.4).
+pub const BUILTIN_THEMES: [&str; 8] = [
+    "grassland",
+    "desert",
+    "arctic",
+    "volcanic",
+    "urban",
+    "jungle",
+    "alien",
+    "underwater",
+];
+
+/// sRGB hex → linear RGB.
+fn lin(c: u32) -> [f32; 3] {
+    let ch = |s: u32| {
+        let v = ((c >> s) & 0xFF) as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [ch(16), ch(8), ch(0)]
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+/// Compact layer constructor for the presets.
+#[allow(clippy::too_many_arguments)]
+fn layer(
+    shape: LayerShape,
+    color: [f32; 3],
+    opacity: f32,
+    parallax: f32,
+    base_y: f32,
+    amplitude: f32,
+    wavelength: f32,
+    seed: u32,
+) -> ParallaxLayer {
+    ParallaxLayer {
+        shape,
+        color,
+        opacity,
+        parallax,
+        base_y,
+        amplitude,
+        wavelength,
+        seed,
+        drift: if shape == LayerShape::Clouds {
+            6.0
+        } else {
+            0.0
+        },
+    }
+}
+
+impl BackgroundTheme {
+    /// The built-in placeholder for `id`, or `None` if there is none.
+    pub fn builtin(id: &str) -> Option<BackgroundTheme> {
+        use LayerShape::*;
+        let (top, bottom, sun, far, mid, near, near_shape) = match id {
+            "grassland" => (
+                0x2a5fa8, 0xbcd9ef, 0xfff2c8, 0x8fa9c4, 0x6d8f7a, 0x4e7a45, Hills,
+            ),
+            "desert" => (
+                0x3c6fb5, 0xf3d9a8, 0xfff0c0, 0xd9b48a, 0xc48f5e, 0xa86f42, Mountains,
+            ),
+            "arctic" => (
+                0x4a6f9c, 0xdfeaf2, 0xf4f8ff, 0xb5c8da, 0x93acc4, 0xe6eef5, Mountains,
+            ),
+            "volcanic" => (
+                0x1a0d12, 0x8a3a1c, 0xffb060, 0x4a2a2a, 0x331c1c, 0x1f1212, Mountains,
+            ),
+            "urban" => (
+                0x26345a, 0xd8a88a, 0xffe0b0, 0x7a7f96, 0x575c72, 0x3a3e50, Skyline,
+            ),
+            "jungle" => (
+                0x3f7d8c, 0xcfe8c0, 0xfff6d0, 0x7fa88a, 0x3f7a4a, 0x24562e, Canopy,
+            ),
+            "alien" => (
+                0x1b0b3a, 0x5fd0a8, 0xd0ffe0, 0x6a4a9a, 0x4a2f7a, 0x2c1a52, Mountains,
+            ),
+            "underwater" => (
+                0x041a33, 0x1f6f8f, 0x9fe0ff, 0x1a5470, 0x13405a, 0x0c2c42, Canopy,
+            ),
+            _ => return None,
+        };
+        let (sky_top, sky_bottom) = (lin(top), lin(bottom));
+        // Aerial perspective: far layers fade towards the horizon colour.
+        let haze = |c: u32, t: f32| mix3(lin(c), sky_bottom, t);
+        let cloud = mix3([1.0, 1.0, 1.0], sky_bottom, 0.35);
+        let (cloud_opacity, sun_radius) = match id {
+            "volcanic" => (0.55, 0.05),
+            "underwater" => (0.0, 0.09),
+            "alien" => (0.4, 0.07),
+            _ => (0.75, 0.045),
+        };
+        let mut layers = Vec::with_capacity(5);
+        if cloud_opacity > 0.0 {
+            layers.push(layer(
+                Clouds,
+                cloud,
+                cloud_opacity,
+                0.05,
+                -420.0,
+                80.0,
+                360.0,
+                11,
+            ));
+        }
+        layers.push(layer(
+            Mountains,
+            haze(far, 0.45),
+            1.0,
+            0.12,
+            -40.0,
+            260.0,
+            520.0,
+            23,
+        ));
+        layers.push(layer(
+            Hills,
+            haze(mid, 0.25),
+            1.0,
+            0.25,
+            80.0,
+            180.0,
+            380.0,
+            37,
+        ));
+        let near_wl = match near_shape {
+            Skyline => 46.0,
+            Canopy => 160.0,
+            _ => 300.0,
+        };
+        layers.push(layer(
+            near_shape,
+            haze(near, 0.1),
+            1.0,
+            0.42,
+            150.0,
+            150.0,
+            near_wl,
+            41,
+        ));
+        Some(BackgroundTheme {
+            id: BUILTIN_THEMES.iter().copied().find(|t| *t == id)?,
+            sky_top,
+            sky_bottom,
+            sun_pos: [0.78, 0.16],
+            sun_radius,
+            sun_color: lin(sun).map(|c| c * 3.0),
+            layers,
+        })
+    }
+
+    /// The built-in for `id`, falling back to `grassland` for unknown ids (presentation
+    /// must never fail a match).
+    pub fn builtin_or_default(id: &str) -> BackgroundTheme {
+        Self::builtin(id).unwrap_or_else(Self::grassland)
+    }
+
+    /// The default placeholder theme.
+    pub fn grassland() -> BackgroundTheme {
+        Self::builtin("grassland").unwrap_or_else(|| BackgroundTheme {
+            id: "grassland",
+            sky_top: [0.06, 0.16, 0.42],
+            sky_bottom: [0.62, 0.78, 0.95],
+            sun_pos: [0.0; 2],
+            sun_radius: 0.0,
+            sun_color: [0.0; 3],
+            layers: Vec::new(),
+        })
+    }
+
+    /// Check layer count, ordering and ranges.
+    pub fn validate(&self) -> Result<(), BackgroundError> {
+        if self.layers.len() > MAX_LAYERS {
+            return Err(BackgroundError::TooManyLayers(self.layers.len()));
+        }
+        let mut prev = 0.0f32;
+        for (index, l) in self.layers.iter().enumerate() {
+            let bad = |field| Err(BackgroundError::OutOfRange { index, field });
+            if !(0.0..=1.0).contains(&l.parallax) {
+                return bad("parallax");
+            }
+            if !(0.0..=1.0).contains(&l.opacity) {
+                return bad("opacity");
+            }
+            if l.amplitude.is_nan() || l.amplitude <= 0.0 {
+                return bad("amplitude");
+            }
+            if l.wavelength.is_nan() || l.wavelength <= 0.0 {
+                return bad("wavelength");
+            }
+            if !l.base_y.is_finite() || !l.drift.is_finite() {
+                return bad("base_y/drift");
+            }
+            if l.parallax < prev {
+                return Err(BackgroundError::Unordered(index));
+            }
+            prev = l.parallax;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn gpu(&self, anchor: [f32; 2]) -> BackgroundUniform {
+        let mut layers = [LayerGpu::zeroed(); MAX_LAYERS];
+        let n = self.layers.len().min(MAX_LAYERS);
+        for (dst, l) in layers.iter_mut().zip(&self.layers) {
+            *dst = LayerGpu {
+                color: [l.color[0], l.color[1], l.color[2], l.opacity],
+                shape: [l.shape.id(), l.parallax, l.base_y, l.amplitude],
+                noise: [l.wavelength, (l.seed % 65_536) as f32, l.drift, 0.0],
+            };
+        }
+        BackgroundUniform {
+            anchor: [anchor[0], anchor[1], n as f32, 0.0],
+            sky_top: [self.sky_top[0], self.sky_top[1], self.sky_top[2], 1.0],
+            sky_bottom: [
+                self.sky_bottom[0],
+                self.sky_bottom[1],
+                self.sky_bottom[2],
+                1.0,
+            ],
+            sun: [self.sun_pos[0], self.sun_pos[1], self.sun_radius, 0.0],
+            sun_color: [self.sun_color[0], self.sun_color[1], self.sun_color[2], 1.0],
+            layers,
+        }
+    }
+
+    /// Number of layers actually drawn.
+    pub fn layer_count(&self) -> u32 {
+        self.layers.len().min(MAX_LAYERS) as u32
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct LayerGpu {
+    color: [f32; 4],
+    shape: [f32; 4],
+    noise: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct BackgroundUniform {
+    anchor: [f32; 4],
+    sky_top: [f32; 4],
+    sky_bottom: [f32; 4],
+    sun: [f32; 4],
+    sun_color: [f32; 4],
+    layers: [LayerGpu; MAX_LAYERS],
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_theme_is_valid() {
+        for id in BUILTIN_THEMES {
+            let t = BackgroundTheme::builtin(id).expect(id);
+            assert_eq!(t.id, id);
+            t.validate().unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert!(t.layer_count() >= 3, "{id}");
+        }
+    }
+
+    #[test]
+    fn unknown_theme_falls_back_to_grassland() {
+        assert!(BackgroundTheme::builtin("nope").is_none());
+        assert_eq!(BackgroundTheme::builtin_or_default("nope").id, "grassland");
+    }
+
+    #[test]
+    fn validation_rejects_bad_layers() {
+        let mut t = BackgroundTheme::grassland();
+        t.layers.swap(0, 2);
+        assert!(matches!(t.validate(), Err(BackgroundError::Unordered(_))));
+
+        let mut t = BackgroundTheme::grassland();
+        t.layers[0].wavelength = 0.0;
+        assert!(matches!(
+            t.validate(),
+            Err(BackgroundError::OutOfRange {
+                field: "wavelength",
+                ..
+            })
+        ));
+
+        let mut t = BackgroundTheme::grassland();
+        let l = t.layers[0];
+        t.layers = vec![l; MAX_LAYERS + 1];
+        assert_eq!(t.validate(), Err(BackgroundError::TooManyLayers(9)));
+    }
+
+    #[test]
+    fn uniform_layout_matches_wgsl() {
+        // 5 vec4 header + 8 layers × 3 vec4, all 16-byte aligned (std140-compatible).
+        assert_eq!(size_of::<BackgroundUniform>(), (5 + MAX_LAYERS * 3) * 16);
+        let u = BackgroundTheme::grassland().gpu([10.0, 20.0]);
+        assert_eq!(
+            u.anchor[2],
+            BackgroundTheme::grassland().layer_count() as f32
+        );
+    }
+}

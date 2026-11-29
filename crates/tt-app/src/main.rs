@@ -109,6 +109,7 @@ fn headless(args: &Args) -> Result<()> {
         args.size,
         Vec2::new(size.0 as f32, size.1 as f32),
     )?;
+    renderer.set_background(&game.background());
     println!("adapter: {}", gpu.describe());
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("headless"),
@@ -214,12 +215,13 @@ impl App {
             wgpu::PresentMode::AutoNoVsync
         };
         surface.configure(&gpu.device, &config);
-        let renderer = Renderer::new(&gpu, config.format, (config.width, config.height));
+        let mut renderer = Renderer::new(&gpu, config.format, (config.width, config.height));
         let game = Game::new(
             self.args.seed,
             self.args.size,
             Vec2::new(config.width as f32, config.height as f32),
         )?;
+        renderer.set_background(&game.background());
         Ok(State {
             window,
             gpu,

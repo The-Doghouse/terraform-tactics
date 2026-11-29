@@ -32,6 +32,8 @@ pub struct Game {
     pub content: Content,
     /// Camera.
     pub camera: CameraController,
+    /// Map parameters the match was generated from (theme drives the background).
+    pub map: MapParams,
     accumulator: f64,
     pending: Vec<Command>,
     time: f64,
@@ -65,6 +67,7 @@ impl Game {
             world,
             content,
             camera,
+            map,
             accumulator: 0.0,
             pending: Vec::new(),
             time: 0.0,
@@ -104,6 +107,11 @@ impl Game {
         }
         self.camera.update(dt as f32);
         stats
+    }
+
+    /// Background for this match's theme (placeholder built-ins until #41).
+    pub fn background(&self) -> tt_render::BackgroundTheme {
+        tt_render::BackgroundTheme::builtin_or_default(&self.map.theme.0)
     }
 
     /// Frame parameters for the renderer.
