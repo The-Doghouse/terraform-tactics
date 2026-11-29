@@ -40,6 +40,11 @@ bitflags   = { version = "2.13", default-features = false, features = ["serde"] 
 thiserror  = "2.0"
 zstd       = "0.14"
 anyhow     = "1.0"
+wgpu       = "30"
+glam       = { version = "0.34", features = ["bytemuck"] }
+bytemuck   = { version = "1.25", features = ["derive"] }
+pollster   = "1.0"
+png        = "0.18"
 serde_json = "1.0"
 # dev
 proptest   = "1.12"
