@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 mod assets;
+mod duel;
 mod sweep;
 
 /// Allowed internal dependency edges, mirroring the CLAUDE.md §2 diagram.
@@ -38,6 +39,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "tt-rng",
             "tt-proto",
             "tt-terrain",
+            "tt-mapgen",
             "tt-content",
             "tt-sim",
         ],
@@ -143,6 +145,7 @@ fn main() -> Result<()> {
         Some("determinism-i686") => determinism_i686(&args[1..]),
         Some("assets") => assets::run(&workspace_root(), &args[1..]),
         Some("mapgen-sweep") => sweep::run(&args[1..]),
+        Some("ai-duel") => duel::run(&args[1..]),
         _ => {
             eprintln!("usage: cargo xtask <command>");
             eprintln!(
@@ -161,6 +164,8 @@ fn main() -> Result<()> {
             eprintln!(
                 "                             re-record checksums after an INTENTIONAL sim change"
             );
+            eprintln!("  ai-duel [--a TIER] [--b TIER] [--games N] [--map TYPE]");
+            eprintln!("                             AI win-rate harness: tier A vs tier B (§9.4)");
             eprintln!("  mapgen-sweep [--seeds N] [--sizes small,…] [--types a,b]");
             eprintln!(
                 "                             every map type × size × seed must validate (§6.3)"

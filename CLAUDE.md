@@ -111,7 +111,7 @@ tt-fixed ─┬─ tt-rng ─┐
 The diagram is a summary; the **authoritative** edge list is `ALLOWED` in `xtask/src/main.rs`
 (e.g. it also permits `tt-server → tt-ai` for AI takeover, `tt-audio → tt-proto` for
 `SimEvent`, and `tt-render → tt-content` for weapon presentation data like sprite, trail and
-aim range). Change both together. `check-deps` also rejects impure external crates (wgpu,
+aim range, and `tt-ai → tt-mapgen` for `ReachField` when choosing where to stand). Change both together. `check-deps` also rejects impure external crates (wgpu,
 tokio, rand, libm, …) in the deterministic crates.
 
 The deterministic chain (`tt-fixed`, `tt-rng`, `tt-proto`, `tt-terrain`, `tt-mapgen`,
@@ -829,7 +829,17 @@ not done yet.
   and the AI's seed. `AiPlayer::with_deadline` adds a wall-clock cut-off.
 - Tier 5 filters about 1,600 candidates, then simulates 10 shots in about 25 ms (release).
 - `tt-app --ai N --ai-level D` makes the last N teams AI.
-- Movement, more launch kinds and threaded planning are #139.
+- **Walking (#54):** on tier 3 and up, `AiPlayer::better_spot` weighs `walk_spots`
+  standing spots within ±160 px in the worm's `ReachField` area. If one's best filtered
+  shot beats staying put by at least 10 HP, the AI walks there (`Step::WalkTo`) and then
+  replans from where it ends up.
+- **Melee and Placed** shots are candidates too.
+- **Win rates:** `cargo xtask ai-duel --a 5 --b 1 --games N` plays tier against tier,
+  switching sides each game. 5 vs 1, 5 vs 3 and 4 vs 2 each win at least 8 in 10, and
+  5 vs 5 is roughly even.
+- **Still to do (#142):** movement tools, utility, dash, fuse choice, threaded planning
+  and retreat. Placed charges can't be fled from yet (#141), so the forward model counts
+  the placer's own damage.
 
 ### 9.5 Reserved extension points
 

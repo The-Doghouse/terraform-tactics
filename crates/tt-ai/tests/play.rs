@@ -123,3 +123,36 @@ fn harder_tiers_search_more() {
         .collect();
     assert!(errors.windows(2).all(|w| w[0] >= w[1]), "{errors:?}");
 }
+
+#[test]
+fn walk_to_gets_there() {
+    use tt_ai::shot::Executor;
+    use tt_ai::Step;
+    let c = content();
+    let mut w = world(&c, 5);
+    while !(matches!(w.turn.phase, TurnPhase::Aim) && w.turn.team == Some(TeamId(0))) {
+        w.step(&TickInput::empty(w.tick, 2), &c);
+    }
+    let me = w.active.expect("active").worm;
+    let start = w.worms.get(me).expect("worm").pos.x.floor_int() as i32;
+    // Find a reachable target 40 px either side (flat enough to walk).
+    let mut best = None;
+    for target in [start + 40, start - 40] {
+        let mut sim = w.clone();
+        let mut exec = Executor::new([Step::WalkTo(target)]);
+        let mut ticks = 0;
+        while !exec.is_done() && ticks < 400 {
+            let mut input = TickInput::empty(sim.tick, 2);
+            input.players[0] = exec.next(&sim, me);
+            sim.step(&input, &c);
+            ticks += 1;
+        }
+        let x = sim.worms.get(me).expect("worm").pos.x.floor_int() as i32;
+        let gained = (x - start).abs();
+        best = best.max(Some(gained));
+        if (x - target).abs() <= 3 {
+            return;
+        }
+    }
+    panic!("never reached a spot 40 px away (best progress {best:?} px)");
+}

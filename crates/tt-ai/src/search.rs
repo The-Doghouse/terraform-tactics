@@ -68,7 +68,8 @@ pub fn candidates(world: &World, content: &Content, team: TeamId) -> Vec<Shot> {
         }
         let (lo, hi) = match w.aim {
             AimMode::Angular { min_deg, max_deg } => (min_deg, max_deg),
-            AimMode::FreeCursor => (Fx::ZERO, Fx::ZERO),
+            // Level shots only: the angle is ignored, so one is enough.
+            AimMode::FreeCursor | AimMode::DirectionOnly | AimMode::None => (Fx::ZERO, Fx::ZERO),
             _ => continue,
         };
         match &w.launch {
@@ -96,6 +97,17 @@ pub fn candidates(world: &World, content: &Content, team: TeamId) -> Vec<Shot> {
                             });
                         }
                     }
+                }
+            }
+            LaunchKind::Melee(_) | LaunchKind::Placed(_) => {
+                for facing in [-1, 1] {
+                    out.push(Shot {
+                        weapon: id,
+                        facing,
+                        aim_cdeg: 0,
+                        hold: 0,
+                        target: None,
+                    });
                 }
             }
             LaunchKind::AirStrike(_) if matches!(w.aim, AimMode::FreeCursor) => {
@@ -139,6 +151,21 @@ fn blast_value(world: &World, team: TeamId, at: Vec2Fx, damage: Fx, radius: Fx) 
 /// until it hits terrain, a worm, water or leaves the map; the blast is valued there.
 /// Hitscan rays are cast instead. Cursor strikes are valued at their target.
 pub fn estimate(world: &World, content: &Content, me: WormId, shot: &Shot, wind_aware: bool) -> Fx {
+    match world.worms.get(me) {
+        Some(w) => estimate_from(world, content, me, w.pos, shot, wind_aware),
+        None => Fx::ZERO,
+    }
+}
+
+/// [`estimate`] as if the worm `me` stood at `from` (its centre): how good a spot is.
+pub fn estimate_from(
+    world: &World,
+    content: &Content,
+    me: WormId,
+    from: Vec2Fx,
+    shot: &Shot,
+    wind_aware: bool,
+) -> Fx {
     let Some(worm) = world.worms.get(me) else {
         return Fx::ZERO;
     };
@@ -154,7 +181,7 @@ pub fn estimate(world: &World, content: &Content, me: WormId, shot: &Shot, wind_
     }
     let aim = Fx::from_ratio(shot.aim_cdeg as i64, 100);
     let dir = tt_sim::firing::aim_dir(aim, shot.facing);
-    let start = worm.pos + dir * (world.rules.movement.radius + Fx::from_int(4));
+    let start = from + dir * (world.rules.movement.radius + Fx::from_int(4));
     let terrain = &world.terrain;
     match &w.launch {
         LaunchKind::Hitscan(h) => {
@@ -231,6 +258,26 @@ pub fn estimate(world: &World, content: &Content, me: WormId, shot: &Shot, wind_
             }
             Fx::ZERO
         }
+        LaunchKind::Melee(m) => {
+            // The first worm within reach in front, roughly level with the shooter.
+            let r = world.rules.movement.radius * 3;
+            let hit = world.worms.iter().find(|(id, o)| {
+                let rel = o.pos - from;
+                *id != me
+                    && o.is_alive()
+                    && rel.x * Fx::from_int(shot.facing) > Fx::ZERO
+                    && rel.x.abs() <= m.reach_px + r
+                    && rel.y.abs() <= r
+            });
+            match hit {
+                Some((_, o)) if o.team == team => -damage * 2,
+                Some(_) => damage.max(Fx::from_int(20)),
+                None => Fx::ZERO,
+            }
+        }
+        // A charge at the feet: the blast there (the placer cannot leave before it goes off,
+        // so its own damage counts).
+        LaunchKind::Placed(_) => blast_value(world, team, from, damage, radius),
         _ => Fx::ZERO,
     }
 }
