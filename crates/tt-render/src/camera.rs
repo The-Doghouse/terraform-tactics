@@ -1,0 +1,251 @@
+//! Camera data and controller (§10.4). Plain data: no GPU types.
+//!
+//! World space is the terrain's pixel space (+x right, +y down). The camera maps a world point
+//! to the screen with `screen = (world - center) * zoom + viewport / 2`.
+
+use glam::{Mat4, Vec2};
+
+/// What the GPU needs to draw a view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    /// World point at the centre of the screen.
+    pub center: Vec2,
+    /// Screen pixels per world pixel.
+    pub zoom: f32,
+    /// Output size in physical pixels.
+    pub viewport: Vec2,
+}
+
+impl Camera {
+    /// A camera centred on `center`.
+    pub fn new(center: Vec2, zoom: f32, viewport: Vec2) -> Camera {
+        Camera {
+            center,
+            zoom,
+            viewport,
+        }
+    }
+
+    /// World → clip-space matrix (orthographic, y down in world maps to y up in clip).
+    pub fn view_proj(&self) -> Mat4 {
+        // clip.x = (x - cx) * 2z / vw ;  clip.y = -(y - cy) * 2z / vh  (world y-down → clip y-up)
+        let sx = 2.0 * self.zoom / self.viewport.x;
+        let sy = -2.0 * self.zoom / self.viewport.y;
+        Mat4::from_cols(
+            glam::Vec4::new(sx, 0.0, 0.0, 0.0),
+            glam::Vec4::new(0.0, sy, 0.0, 0.0),
+            glam::Vec4::new(0.0, 0.0, 1.0, 0.0),
+            glam::Vec4::new(-self.center.x * sx, -self.center.y * sy, 0.0, 1.0),
+        )
+    }
+
+    /// World point → screen pixel.
+    pub fn world_to_screen(&self, w: Vec2) -> Vec2 {
+        (w - self.center) * self.zoom + self.viewport * 0.5
+    }
+
+    /// Screen pixel → world point.
+    pub fn screen_to_world(&self, s: Vec2) -> Vec2 {
+        (s - self.viewport * 0.5) / self.zoom + self.center
+    }
+
+    /// Visible world rectangle `(min, max)`, expanded by `margin` world pixels (for culling
+    /// terrain chunks and sprites).
+    pub fn visible_rect(&self, margin: f32) -> (Vec2, Vec2) {
+        let half = self.viewport / (2.0 * self.zoom) + Vec2::splat(margin);
+        (self.center - half, self.center + half)
+    }
+}
+
+/// Smooth follow with lookahead, zoom easing, explosion auto-zoom and trauma-based shake.
+///
+/// All smoothing is frame-rate independent (`1 - exp(-k·dt)`), so behaviour is identical at
+/// 60 and 144 fps.
+#[derive(Clone, Debug)]
+pub struct CameraController {
+    /// Current (unshaken) camera.
+    pub camera: Camera,
+    /// What to follow (world px), e.g. the active worm or a projectile in flight.
+    pub target: Option<Vec2>,
+    /// Target velocity (world px/s) for lookahead.
+    pub target_velocity: Vec2,
+    /// Seconds of lookahead along `target_velocity`.
+    pub lookahead_s: f32,
+    /// Follow stiffness (1/s). Higher is snappier.
+    pub follow_rate: f32,
+    /// Zoom the controller eases towards.
+    pub target_zoom: f32,
+    /// Zoom easing rate (1/s).
+    pub zoom_rate: f32,
+    /// Allowed zoom range.
+    pub zoom_limits: (f32, f32),
+    /// Shake amount in `[0, 1]`; the offset scales with trauma².
+    pub trauma: f32,
+    /// Trauma lost per second.
+    pub trauma_decay: f32,
+    /// Maximum shake offset in screen pixels at trauma 1.
+    pub max_shake_px: f32,
+    /// Cinematic auto-zoom on explosions (toggleable, §10.4).
+    pub auto_zoom: bool,
+    /// Bounds the centre is clamped to (world px), typically the map rectangle.
+    pub bounds: Option<(Vec2, Vec2)>,
+    shake_offset: Vec2,
+    rng: u64,
+    time: f32,
+}
+
+impl CameraController {
+    /// A controller around an initial camera.
+    pub fn new(camera: Camera) -> CameraController {
+        CameraController {
+            camera,
+            target: None,
+            target_velocity: Vec2::ZERO,
+            lookahead_s: 0.35,
+            follow_rate: 6.0,
+            target_zoom: camera.zoom,
+            zoom_rate: 4.0,
+            zoom_limits: (0.25, 4.0),
+            trauma: 0.0,
+            trauma_decay: 1.6,
+            max_shake_px: 18.0,
+            auto_zoom: true,
+            bounds: None,
+            shake_offset: Vec2::ZERO,
+            rng: 0x9E37_79B9_7F4A_7C15,
+            time: 0.0,
+        }
+    }
+
+    /// Add shake (e.g. from a `SimEvent::Explosion`'s `shake`), clamped to 1.
+    pub fn add_trauma(&mut self, amount: f32) {
+        self.trauma = (self.trauma + amount).clamp(0.0, 1.0);
+    }
+
+    /// Free pan by a screen-space delta (middle-drag). Clears the follow target.
+    pub fn pan_screen(&mut self, delta_px: Vec2) {
+        self.target = None;
+        self.camera.center -= delta_px / self.camera.zoom;
+    }
+
+    /// Zoom by `factor` keeping the world point under `anchor_px` fixed (mouse wheel).
+    pub fn zoom_at(&mut self, factor: f32, anchor_px: Vec2) {
+        let before = self.camera.screen_to_world(anchor_px);
+        let z = (self.camera.zoom * factor).clamp(self.zoom_limits.0, self.zoom_limits.1);
+        self.camera.zoom = z;
+        self.target_zoom = z;
+        let after = self.camera.screen_to_world(anchor_px);
+        self.camera.center += before - after;
+    }
+
+    /// Advance by `dt` seconds of wall-clock time.
+    pub fn update(&mut self, dt: f32) {
+        self.time += dt;
+        let ease = |rate: f32| 1.0 - (-rate * dt).exp();
+        if let Some(t) = self.target {
+            let goal = t + self.target_velocity * self.lookahead_s;
+            self.camera.center += (goal - self.camera.center) * ease(self.follow_rate);
+        }
+        let tz = self
+            .target_zoom
+            .clamp(self.zoom_limits.0, self.zoom_limits.1);
+        // Ease zoom in log space so in/out feel symmetric.
+        let lz = self.camera.zoom.ln() + (tz.ln() - self.camera.zoom.ln()) * ease(self.zoom_rate);
+        self.camera.zoom = lz.exp();
+        if let Some((min, max)) = self.bounds {
+            let half = self.camera.viewport / (2.0 * self.camera.zoom);
+            let lo = min + half;
+            let hi = (max - half).max(lo);
+            self.camera.center = self.camera.center.clamp(lo, hi);
+        }
+        // Shake: smooth noise (two detuned sines per axis with random phase jumps).
+        self.trauma = (self.trauma - self.trauma_decay * dt).max(0.0);
+        let s = self.trauma * self.trauma * self.max_shake_px;
+        if s > 0.0 {
+            let n = |rng: &mut u64| {
+                *rng ^= *rng << 13;
+                *rng ^= *rng >> 7;
+                *rng ^= *rng << 17;
+                (*rng >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
+            };
+            let jitter = Vec2::new(n(&mut self.rng), n(&mut self.rng)) * 0.35;
+            let t = self.time * 37.0;
+            let base = Vec2::new(
+                (t).sin() + (t * 1.7 + 1.3).sin(),
+                (t * 1.3 + 0.7).cos() + (t * 2.1).sin(),
+            ) * 0.5;
+            self.shake_offset = (base + jitter) * s;
+        } else {
+            self.shake_offset = Vec2::ZERO;
+        }
+    }
+
+    /// The camera to render this frame (shake applied). The HUD uses the unshaken camera.
+    pub fn render_camera(&self) -> Camera {
+        Camera {
+            center: self.camera.center + self.shake_offset / self.camera.zoom,
+            ..self.camera
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cam() -> Camera {
+        Camera::new(Vec2::new(1000.0, 500.0), 2.0, Vec2::new(1920.0, 1080.0))
+    }
+
+    #[test]
+    fn roundtrip_and_center() {
+        let c = cam();
+        assert_eq!(c.world_to_screen(c.center), Vec2::new(960.0, 540.0));
+        let p = Vec2::new(1234.5, 321.0);
+        assert!((c.screen_to_world(c.world_to_screen(p)) - p).length() < 1e-3);
+        // view_proj maps the centre to clip origin and top-left world to (-1, +1).
+        let vp = c.view_proj();
+        let o = vp.project_point3(c.center.extend(0.0));
+        assert!(o.truncate().length() < 1e-5);
+        let (min, _) = c.visible_rect(0.0);
+        let tl = vp.project_point3(min.extend(0.0));
+        assert!(
+            (tl.x + 1.0).abs() < 1e-5 && (tl.y - 1.0).abs() < 1e-5,
+            "{tl}"
+        );
+    }
+
+    #[test]
+    fn zoom_at_keeps_anchor_fixed() {
+        let mut k = CameraController::new(cam());
+        let anchor = Vec2::new(300.0, 200.0);
+        let before = k.camera.screen_to_world(anchor);
+        k.zoom_at(1.5, anchor);
+        assert!((k.camera.screen_to_world(anchor) - before).length() < 1e-3);
+    }
+
+    #[test]
+    fn follow_is_frame_rate_independent() {
+        let run = |steps: u32| {
+            let mut k = CameraController::new(cam());
+            k.target = Some(Vec2::new(2000.0, 800.0));
+            for _ in 0..steps {
+                k.update(1.0 / steps as f32);
+            }
+            k.camera.center
+        };
+        assert!((run(60) - run(144)).length() < 0.5);
+    }
+
+    #[test]
+    fn shake_decays_to_zero() {
+        let mut k = CameraController::new(cam());
+        k.add_trauma(1.0);
+        k.update(1.0 / 60.0);
+        assert!(k.render_camera().center != k.camera.center);
+        for _ in 0..120 {
+            k.update(1.0 / 60.0);
+        }
+        assert_eq!(k.render_camera().center, k.camera.center);
+    }
+}

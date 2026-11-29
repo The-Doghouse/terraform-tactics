@@ -1,8 +1,29 @@
-//! wgpu renderer: passes, pipelines, sprite and particle batching.
+//! wgpu renderer (CLAUDE.md §10).
+//!
+//! `tt-render` owns zero game logic (§10.3): it draws snapshots and reacts to `SimEvent`s.
+//! Cosmetic randomness (shake, particles) uses its own presentation RNG, never the sim's.
+//!
+//! - [`Gpu`] — instance/adapter/device/queue with backend fallback.
+//! - [`Renderer`] — the frame graph (§10.2): fixed pass order, HDR `Rgba16Float` scene
+//!   target, hue-preserving filmic tonemap to the output, per-pass GPU timings ([`Renderer::timings`]).
+//! - [`camera`] — camera data and the follow/zoom/shake controller (§10.4).
+//! - [`capture`] — headless render-to-PNG for visual checks without a window.
 //!
 //! See CLAUDE.md §2 for this crate's place in the dependency graph.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+
+pub mod camera;
+pub mod capture;
+mod frame;
+mod gpu;
+mod timing;
+mod uniforms;
+
+pub use frame::{FrameParams, PassId, Renderer, HDR_FORMAT};
+pub use gpu::{Gpu, GpuError};
+pub use timing::PassTiming;
+pub use uniforms::UniformRing;
 
 // Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
 use tt_fixed as _;

@@ -12,3 +12,11 @@ tt-fixed = { workspace = true, features = ["std"] }
 tt-proto = { workspace = true, features = ["std"] }
 tt-terrain = { workspace = true, features = ["std"] }
 tt-sim = { workspace = true, features = ["std"] }
+wgpu = { workspace = true }
+glam = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+png = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]

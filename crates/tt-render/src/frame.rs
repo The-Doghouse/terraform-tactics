@@ -1,0 +1,413 @@
+//! The frame graph (§10.2): fixed pass order over an HDR scene target.
+
+use crate::camera::Camera;
+use crate::gpu::Gpu;
+use crate::timing::{GpuTimer, PassTiming};
+use crate::uniforms::UniformRing;
+use bytemuck::{Pod, Zeroable};
+
+/// Scene target format: linear HDR.
+pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// Passes in execution order (§10.2). Passes without work this frame are skipped entirely
+/// (no empty render passes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PassId {
+    /// Dirty terrain chunks, instance buffers, uniforms (CPU→GPU copies only).
+    Upload,
+    /// Sky gradient + parallax layers.
+    Background,
+    /// Terrain chunks: material + edge distance → theme atlas.
+    Terrain,
+    /// Water and lava surfaces.
+    Water,
+    /// Worms, vehicles, crates, projectiles.
+    Entities,
+    /// GPU particles.
+    Particles,
+    /// Additive point lights.
+    Lighting,
+    /// Bloom, chromatic aberration.
+    Post,
+    /// HDR → output.
+    Tonemap,
+    /// HUD and egui (sRGB, unaffected by shake).
+    Ui,
+}
+
+impl PassId {
+    /// All passes in order.
+    pub const ORDER: [PassId; 10] = [
+        PassId::Upload,
+        PassId::Background,
+        PassId::Terrain,
+        PassId::Water,
+        PassId::Entities,
+        PassId::Particles,
+        PassId::Lighting,
+        PassId::Post,
+        PassId::Tonemap,
+        PassId::Ui,
+    ];
+
+    /// Stable name (timings, GPU debug labels).
+    pub const fn name(self) -> &'static str {
+        match self {
+            PassId::Upload => "upload",
+            PassId::Background => "background",
+            PassId::Terrain => "terrain",
+            PassId::Water => "water",
+            PassId::Entities => "entities",
+            PassId::Particles => "particles",
+            PassId::Lighting => "lighting",
+            PassId::Post => "post",
+            PassId::Tonemap => "tonemap",
+            PassId::Ui => "ui",
+        }
+    }
+}
+
+/// Everything a frame needs from the app (presentation state only).
+#[derive(Clone, Copy, Debug)]
+pub struct FrameParams {
+    /// View (shake already applied).
+    pub camera: Camera,
+    /// Seconds since start (animation).
+    pub time: f32,
+    /// Exposure multiplier before tonemapping.
+    pub exposure: f32,
+    /// Linear sky colour at the top of the screen.
+    pub sky_top: [f32; 3],
+    /// Linear sky colour at the horizon.
+    pub sky_bottom: [f32; 3],
+}
+
+impl Default for FrameParams {
+    fn default() -> Self {
+        FrameParams {
+            camera: Camera::new(glam::Vec2::ZERO, 1.0, glam::Vec2::new(1920.0, 1080.0)),
+            time: 0.0,
+            exposure: 1.0,
+            sky_top: [0.06, 0.16, 0.42],
+            sky_bottom: [0.62, 0.78, 0.95],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Globals {
+    view_proj: [[f32; 4]; 4],
+    viewport: [f32; 2],
+    time: f32,
+    exposure: f32,
+    sky_top: [f32; 4],
+    sky_bottom: [f32; 4],
+    flags: [u32; 4],
+}
+
+struct Targets {
+    size: (u32, u32),
+    hdr_view: wgpu::TextureView,
+    tonemap_bind: wgpu::BindGroup,
+}
+
+/// The renderer: owns pipelines, targets and per-frame resources.
+pub struct Renderer {
+    output_format: wgpu::TextureFormat,
+    globals: wgpu::Buffer,
+    globals_bind: wgpu::BindGroup,
+    hdr_layout: wgpu::BindGroupLayout,
+    sky: wgpu::RenderPipeline,
+    tonemap: wgpu::RenderPipeline,
+    targets: Targets,
+    /// Per-draw uniform ring for passes as they land.
+    pub uniforms: UniformRing,
+    timer: Option<GpuTimer>,
+}
+
+fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(src.into()),
+    })
+}
+
+fn fullscreen_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    module: &wgpu::ShaderModule,
+    fs: &str,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: layouts,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_fullscreen"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+impl Renderer {
+    /// Create a renderer drawing into `output_format` targets of `size` pixels.
+    pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat, size: (u32, u32)) -> Renderer {
+        let device = &gpu.device;
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame globals"),
+            size: size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let globals_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
+        });
+        let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hdr input"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let common = include_str!("../shaders/common.wgsl");
+        let sky_mod = shader(
+            device,
+            "sky",
+            &[common, include_str!("../shaders/sky.wgsl")].concat(),
+        );
+        let tm_mod = shader(
+            device,
+            "tonemap",
+            &[common, include_str!("../shaders/tonemap.wgsl")].concat(),
+        );
+        let sky = fullscreen_pipeline(
+            device,
+            "sky",
+            &sky_mod,
+            "fs_sky",
+            &[Some(&globals_layout)],
+            HDR_FORMAT,
+        );
+        let tonemap = fullscreen_pipeline(
+            device,
+            "tonemap",
+            &tm_mod,
+            "fs_tonemap",
+            &[Some(&globals_layout), Some(&hdr_layout)],
+            output_format,
+        );
+        let targets = Self::make_targets(device, &hdr_layout, size);
+        Renderer {
+            output_format,
+            globals,
+            globals_bind,
+            hdr_layout,
+            sky,
+            tonemap,
+            targets,
+            uniforms: UniformRing::new(device, 1 << 20),
+            timer: gpu.timestamps.then(|| GpuTimer::new(device, &gpu.queue)),
+        }
+    }
+
+    fn make_targets(
+        device: &wgpu::Device,
+        hdr_layout: &wgpu::BindGroupLayout,
+        size: (u32, u32),
+    ) -> Targets {
+        let size = (size.0.max(1), size.1.max(1));
+        let hdr = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hdr scene"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let hdr_view = hdr.create_view(&Default::default());
+        let tonemap_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tonemap input"),
+            layout: hdr_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&hdr_view),
+            }],
+        });
+        Targets {
+            size,
+            hdr_view,
+            tonemap_bind,
+        }
+    }
+
+    /// Resize internal targets (window resize).
+    pub fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) {
+        if size != self.targets.size {
+            self.targets = Self::make_targets(&gpu.device, &self.hdr_layout, size);
+        }
+    }
+
+    /// Current target size.
+    pub fn size(&self) -> (u32, u32) {
+        self.targets.size
+    }
+
+    /// Output format this renderer was built for.
+    pub fn output_format(&self) -> wgpu::TextureFormat {
+        self.output_format
+    }
+
+    /// Latest per-pass GPU timings (lag 1–3 frames; empty without timestamp support).
+    pub fn timings(&self) -> &[PassTiming] {
+        self.timer.as_ref().map_or(&[], |t| t.latest())
+    }
+
+    /// Render one frame into `output` (a swapchain view or an offscreen texture of the
+    /// renderer's size and output format).
+    pub fn render(&mut self, gpu: &Gpu, output: &wgpu::TextureView, frame: &FrameParams) {
+        if let Some(t) = &mut self.timer {
+            t.collect(&gpu.device);
+            t.begin_frame();
+        }
+        // --- Upload ---
+        let needs_srgb_encode = !self.output_format.is_srgb();
+        let globals = Globals {
+            view_proj: frame.camera.view_proj().to_cols_array_2d(),
+            viewport: [self.targets.size.0 as f32, self.targets.size.1 as f32],
+            time: frame.time,
+            exposure: frame.exposure,
+            sky_top: [frame.sky_top[0], frame.sky_top[1], frame.sky_top[2], 1.0],
+            sky_bottom: [
+                frame.sky_bottom[0],
+                frame.sky_bottom[1],
+                frame.sky_bottom[2],
+                1.0,
+            ],
+            flags: [needs_srgb_encode as u32, 0, 0, 0],
+        };
+        gpu.queue
+            .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        self.uniforms.flush(&gpu.queue);
+        self.uniforms.begin_frame();
+
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        // --- Background (clears the HDR target) ---
+        {
+            let ts = self
+                .timer
+                .as_mut()
+                .and_then(|t| t.pass(PassId::Background.name()));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(PassId::Background.name()),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.sky);
+            pass.set_bind_group(0, &self.globals_bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        // --- Terrain, Water, Entities, Particles, Lighting, Post: land in later issues ---
+        // --- Tonemap ---
+        {
+            let ts = self
+                .timer
+                .as_mut()
+                .and_then(|t| t.pass(PassId::Tonemap.name()));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(PassId::Tonemap.name()),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: output,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.tonemap);
+            pass.set_bind_group(0, &self.globals_bind, &[]);
+            pass.set_bind_group(1, &self.targets.tonemap_bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        // --- UI: lands with #25 / egui ---
+        let used = self.timer.as_mut().and_then(|t| t.resolve(&mut encoder));
+        gpu.queue.submit([encoder.finish()]);
+        if let Some(t) = &mut self.timer {
+            t.after_submit(used);
+        }
+    }
+}

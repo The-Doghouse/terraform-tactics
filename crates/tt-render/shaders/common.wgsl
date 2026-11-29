@@ -1,0 +1,34 @@
+// Shared by every pass. Bind group 0 = frame globals.
+
+struct Globals {
+    view_proj: mat4x4<f32>,
+    viewport: vec2<f32>,
+    time: f32,
+    exposure: f32,
+    sky_top: vec4<f32>,
+    sky_bottom: vec4<f32>,
+    // x: 1 = output needs manual sRGB encoding (non-sRGB swapchain format)
+    flags: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> g: Globals;
+
+struct FullscreenOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>, // (0,0) top-left
+};
+
+// One oversized triangle covering the screen: no vertex buffer, no seam.
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) i: u32) -> FullscreenOut {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: FullscreenOut;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    return o;
+}
+
+// Interleaved gradient noise (Jimenez): cheap, stable per-pixel dither.
+fn ign(p: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
