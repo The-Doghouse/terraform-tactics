@@ -1,0 +1,2 @@
+// Two turns of a hard westerly gale and blowing sand.
+EnvEvent(id: "sandstorm", name: "Sandstorm", kind: Sandstorm(wind_bias: 0.6, visibility: 0.55, turns: 2))

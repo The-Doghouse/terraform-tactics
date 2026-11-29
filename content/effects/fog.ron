@@ -1,0 +1,2 @@
+// Three turns of thick fog.
+EnvEvent(id: "fog", name: "Fog", kind: Fog(visibility: 0.4, turns: 3))

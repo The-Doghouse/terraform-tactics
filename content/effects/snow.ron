@@ -1,0 +1,2 @@
+// Three turns of snowfall: a crust builds on every surface.
+EnvEvent(id: "snow", name: "Snowfall", kind: Snow(interval_ticks: 4, turns: 3))

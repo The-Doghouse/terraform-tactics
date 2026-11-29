@@ -21,6 +21,15 @@
 //! - **MeteorShower**: every `intervalTicks`, a body of `weapon` falls from above a random
 //!   x (`ENVIRONMENT` stream): armageddon, meteor shower.
 //!
+//! - **AcidRain**: every `intervalTicks`, worms with open sky above take `damage`, and soil
+//!   or snow at the top of [`SURFACE_COLUMNS`] random columns dissolves (2 px).
+//! - **Snow**: every `intervalTicks`, a 1-px snow crust settles on [`SURFACE_COLUMNS`] random
+//!   columns' surfaces.
+//! - **Thaw**: every `intervalTicks`, surface ice on [`SURFACE_COLUMNS`] random columns melts.
+//! - **Sandstorm**: `windBias` is added to the wind's strength (projectiles feel it), and
+//!   visibility drops. **Fog**: visibility only. Visibility is presentation, read by the
+//!   renderer from the snapshot, never by the sim.
+//!
 //! The `SpawnWeather` weapon effect starts an event at once ([`start_now`]): supers are
 //! player actions, so they are not telegraphed.
 //!
@@ -33,7 +42,10 @@ use tt_content::env::{EnvKind, ResolvedEnvEvent};
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::SimEvent;
-use tt_terrain::{AffectedRegion, DebrisConfig, IVec2, CHUNK};
+use tt_terrain::{materials as mat, AffectedRegion, DebrisConfig, IVec2, CHUNK};
+
+/// Random columns per surface pass (acid, snow, thaw): bounded cost per interval.
+pub const SURFACE_COLUMNS: u32 = 16;
 
 /// Scheduler settings (state; from the scheme's `environment` section and the content).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -90,6 +102,28 @@ pub struct EnvState {
 }
 
 impl World {
+    /// Wind strength added by running sandstorms.
+    pub fn env_wind_bias(&self) -> Fx {
+        self.env.active.iter().fold(Fx::ZERO, |b, a| {
+            match self.rules.env.events.get(a.event as usize).map(|e| &e.kind) {
+                Some(EnvKind::Sandstorm { wind_bias, .. }) => b + *wind_bias,
+                _ => b,
+            }
+        })
+    }
+
+    /// Visibility `0..=1` from running fog and sandstorms (presentation reads this).
+    pub fn env_visibility(&self) -> Fx {
+        self.env.active.iter().fold(Fx::ONE, |v, a| {
+            match self.rules.env.events.get(a.event as usize).map(|e| &e.kind) {
+                Some(EnvKind::Sandstorm { visibility, .. } | EnvKind::Fog { visibility, .. }) => {
+                    v.min(*visibility)
+                }
+                _ => v,
+            }
+        })
+    }
+
     /// Gravity multiplier from running `LowGravity` events.
     pub fn env_gravity(&self) -> Fx {
         self.env.active.iter().fold(Fx::ONE, |g, a| {
@@ -111,6 +145,11 @@ fn start(world: &mut World, event: u16, next_turn: u32) {
         EnvKind::Rain { turns, .. }
         | EnvKind::Tide { turns, .. }
         | EnvKind::MeteorShower { turns, .. }
+        | EnvKind::AcidRain { turns, .. }
+        | EnvKind::Snow { turns, .. }
+        | EnvKind::Thaw { turns, .. }
+        | EnvKind::Sandstorm { turns, .. }
+        | EnvKind::Fog { turns, .. }
         | EnvKind::LowGravity { turns, .. } => (None, Some(next_turn + turns.max(1) - 1)),
     };
     world.env.active.push(Active {
@@ -245,6 +284,35 @@ pub(crate) fn step(world: &mut World, content: &Content) {
                 world.terrain.water_level = a.base_water - amplitude_px * angle.sin();
             }
             EnvKind::LowGravity { .. } => {} // read through `World::env_gravity`
+            // Read through `World::env_wind_bias` / `env_visibility`.
+            EnvKind::Sandstorm { .. } | EnvKind::Fog { .. } => {}
+            EnvKind::AcidRain {
+                damage,
+                interval_ticks,
+                ..
+            } => {
+                if due(world, &a, interval_ticks) {
+                    acid(world, damage);
+                }
+            }
+            EnvKind::Snow { interval_ticks, .. } => {
+                if due(world, &a, interval_ticks) {
+                    surface_pass(world, |t, x, top| {
+                        if top > 0 {
+                            t.set(x, top - 1, mat::SNOW);
+                        }
+                    });
+                }
+            }
+            EnvKind::Thaw { interval_ticks, .. } => {
+                if due(world, &a, interval_ticks) {
+                    surface_pass(world, |t, x, top| {
+                        if t.material_at(x, top) == mat::ICE {
+                            t.set(x, top, mat::AIR);
+                        }
+                    });
+                }
+            }
             EnvKind::WaterRise { px, ticks } => {
                 let rise = px / ticks.max(1) as i32;
                 world.terrain.water_level = (world.terrain.water_level - rise).max(Fx::ZERO);
@@ -283,6 +351,63 @@ pub(crate) fn step(world: &mut World, content: &Content) {
         }
     }
     world.env.active = keep;
+}
+
+fn due(world: &World, a: &Active, every: u32) -> bool {
+    (world.tick - a.started).is_multiple_of(every.max(1) as u64)
+}
+
+/// The topmost solid pixel of column `x`, if any.
+fn top_solid(t: &tt_terrain::Terrain, x: i32) -> Option<i32> {
+    (0..t.height() as i32).find(|&y| t.is_solid(x, y))
+}
+
+/// Run `f(terrain, x, top)` on [`SURFACE_COLUMNS`] random columns' topmost solid pixels.
+fn surface_pass(world: &mut World, mut f: impl FnMut(&mut tt_terrain::Terrain, i32, i32)) {
+    let mut rng = world.rng.fork(crate::rng_domains::ENVIRONMENT);
+    let w = world.terrain.width().max(1) as u64;
+    for _ in 0..SURFACE_COLUMNS {
+        let x = rng.below(w) as i32;
+        if let Some(top) = top_solid(&world.terrain, x) {
+            f(&mut world.terrain, x, top);
+        }
+    }
+}
+
+/// Acid: hurt every worm open to the sky, and dissolve soft surface pixels.
+fn acid(world: &mut World, damage: Fx) {
+    let r = world.rules.movement.radius;
+    let ids: Vec<tt_proto::WormId> = world.worms.iter().map(|(id, _)| id).collect();
+    for id in ids {
+        let Some(w) = world.worms.get(id) else {
+            continue;
+        };
+        let head = w.pos - Vec2Fx::new(Fx::ZERO, r + Fx::ONE);
+        let open = w.is_alive()
+            && world
+                .terrain
+                .first_solid_along_fx(head, Vec2Fx::new(head.x, -Fx::ONE))
+                .is_none();
+        if open {
+            if let Some(w) = world.worms.get_mut(id) {
+                crate::worm::damage(
+                    w,
+                    id,
+                    damage,
+                    tt_proto::DamageSource::Environment,
+                    &mut world.events,
+                );
+            }
+        }
+    }
+    surface_pass(world, |t, x, top| {
+        for y in top..top + 2 {
+            let m = t.material_at(x, y);
+            if m == mat::SOIL || m == mat::SNOW {
+                t.set(x, y, mat::AIR);
+            }
+        }
+    });
 }
 
 /// One earthquake tick: jolt grounded worms (every 6 ticks), re-check one chunk row.
@@ -392,14 +517,19 @@ mod tests {
                 let p = w.active.map_or(0, |a| a.player.0 as usize);
                 i.players[p].command = Some(Command::SkipTurn);
                 w.step(&i, &c);
-                let mut evs: Vec<SimEvent> = w.events.drain().collect();
-                evs.extend(run(&mut w, &c, 500));
-                for e in evs {
-                    match e {
-                        SimEvent::EnvAnnounced { .. } | SimEvent::EnvStarted { .. } => {
-                            log.push((w.turn.turn_number, e))
+                // Log each event with the turns played at the tick it fired.
+                for t in 0..=500 {
+                    if t > 0 {
+                        w.step(&TickInput::empty(w.tick, 2), &c);
+                    }
+                    let played = w.turn.turn_number;
+                    for e in w.events.drain() {
+                        if matches!(
+                            e,
+                            SimEvent::EnvAnnounced { .. } | SimEvent::EnvStarted { .. }
+                        ) {
+                            log.push((played, e));
                         }
-                        _ => {}
                     }
                 }
             }
@@ -514,5 +644,77 @@ mod tests {
         assert_eq!(w.env_gravity(), Fx::ONE);
         start(&mut w, ev(&c, "low_gravity"), 1);
         assert_eq!(w.env_gravity(), Fx::HALF);
+    }
+
+    #[test]
+    fn acid_rain_hurts_worms_in_the_open_and_dissolves_soil() {
+        let c = content("blast_zone");
+        let mut w = world(&c);
+        let open = w.spawn_worm(TeamId(0), IVec2::new(300, 299), Fx::from_int(100));
+        let sheltered = w.spawn_worm(TeamId(0), IVec2::new(700, 299), Fx::from_int(100));
+        for x in 680..720 {
+            for y in 260..270 {
+                w.terrain.set(x, y, m::BEDROCK);
+            }
+        }
+        w.terrain.finish_tick();
+        run(&mut w, &c, 20);
+        let soil0: usize = (0..1024).filter(|&x| w.terrain.is_solid(x, 300)).count();
+        start(&mut w, ev(&c, "acid_rain"), 1);
+        run(&mut w, &c, 600);
+        assert_eq!(
+            w.worms.get(open).expect("o").health,
+            Fx::from_int(70),
+            "10 hits of 3"
+        );
+        assert_eq!(
+            w.worms.get(sheltered).expect("s").health,
+            Fx::from_int(100),
+            "under cover"
+        );
+        let soil1: usize = (0..1024).filter(|&x| w.terrain.is_solid(x, 300)).count();
+        assert!(soil1 < soil0, "the surface dissolved");
+    }
+
+    #[test]
+    fn snow_builds_a_crust_and_thaw_melts_ice() {
+        let c = content("blast_zone");
+        let mut w = world(&c);
+        start(&mut w, ev(&c, "snow"), 1);
+        run(&mut w, &c, 600);
+        let snowy = (0..1024)
+            .filter(|&x| w.terrain.material_at(x, 299) == m::SNOW)
+            .count();
+        assert!(snowy > 200, "{snowy} columns snowed on");
+        let mut w = world(&c);
+        for x in 0..1024 {
+            w.terrain.set(x, 300, m::ICE);
+        }
+        w.terrain.finish_tick();
+        start(&mut w, ev(&c, "thaw"), 1);
+        run(&mut w, &c, 600);
+        let ice = (0..1024)
+            .filter(|&x| w.terrain.material_at(x, 300) == m::ICE)
+            .count();
+        assert!(ice < 200, "{ice} ice pixels left");
+    }
+
+    #[test]
+    fn sandstorms_push_projectiles_and_fog_only_hides() {
+        let c = content("blast_zone");
+        let mut w = world(&c);
+        assert_eq!((w.env_wind_bias(), w.env_visibility()), (Fx::ZERO, Fx::ONE));
+        start(&mut w, ev(&c, "sandstorm"), 1);
+        let fx = |v| tt_content::fixed::decimal_to_fx(v).expect("fx");
+        assert_eq!(w.env_wind_bias(), fx(0.6));
+        start(&mut w, ev(&c, "fog"), 1);
+        assert_eq!(w.env_visibility(), fx(0.4), "the thickest wins");
+        // A wind-affected shot drifts downwind.
+        let bz = c.weapons.id_of("bazooka").expect("bz");
+        w.wind.current = Fx::ZERO;
+        w.spawn_projectile(&c, bz, Vec2Fx::from_ints(500, 50), Vec2Fx::ZERO, None, None);
+        run(&mut w, &c, 40);
+        let (_, p) = w.projectiles.iter().next().expect("flying");
+        assert!(p.pos.x > Fx::from_int(505), "{:?}", p.pos.x);
     }
 }

@@ -109,6 +109,10 @@ impl HudState {
         style: HudStyle,
     ) {
         batch.clear();
+        // Weather haze first, so every HUD element stays on top and legible.
+        if let Some((c, a)) = cur.env_haze {
+            batch.rect(Vec2::ZERO, camera.viewport, [c[0], c[1], c[2], a]);
+        }
         let vp = camera.viewport;
         let u = (vp.y / 1080.0).max(0.5) * style.scale; // 1 unit = 1 px at 1080p
         let text = 18.0 * u;
@@ -588,5 +592,31 @@ mod tests {
             HudStyle::default(),
         );
         assert!(texts(&b).contains(&"High Tide in 2 turns".to_string()));
+    }
+
+    #[test]
+    fn weather_haze_is_drawn_first_under_the_hud() {
+        let mut st = HudState::default();
+        let mut b = HudBatch::default();
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
+        let s = SceneSnapshot {
+            env_haze: Some(([0.7, 0.72, 0.75], 0.5)),
+            ..snap()
+        };
+        st.build(
+            &mut b,
+            &s,
+            &s,
+            1.0,
+            &cam,
+            None,
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        assert!(matches!(
+            b.items.first(),
+            Some(HudItem::Rect { size, color, .. }) if *size == Vec2::new(1920.0, 1080.0) && color[3] == 0.5
+        ));
     }
 }

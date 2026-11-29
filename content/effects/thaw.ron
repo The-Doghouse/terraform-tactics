@@ -1,0 +1,2 @@
+// Two turns of warmth: surface ice melts.
+EnvEvent(id: "thaw", name: "Thaw", kind: Thaw(interval_ticks: 2, turns: 2))

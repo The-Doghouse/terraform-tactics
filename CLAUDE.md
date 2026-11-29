@@ -650,8 +650,13 @@ Shipped kinds:
 - **Tide:** the sea follows a sine around its level and returns to it at the end.
 - **LowGravity:** worms and projectiles via `World::env_gravity`.
 
-`WaterRise` and `MeteorShower` (#110) are also kinds. Acid rain, snow, sandstorm, fog
-and thaw come with #43, and eruption with
+`WaterRise` and `MeteorShower` (#110) are also kinds. #43 added the rest:
+- **AcidRain:** hurts worms open to the sky, and soil and snow dissolve.
+- **Snow:** a crust settles on surfaces. **Thaw:** surface ice melts.
+- **Sandstorm:** a wind bias that projectiles feel, plus haze. **Fog:** haze only.
+
+Surface passes sample 16 random columns per interval. Haze is presentation only
+(`SceneSnapshot::env_haze`, drawn under the HUD). Eruption comes with #44, and eruption with
 #44. `theme_bias` waits for themes (#41).
 
 ---

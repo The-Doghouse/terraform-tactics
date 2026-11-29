@@ -84,6 +84,50 @@ pub enum EnvKind<N> {
         /// Turns it lasts.
         turns: u32,
     },
+    /// Acid rain: every `intervalTicks`, worms open to the sky take `damage`, and soft
+    /// surface pixels (soil, snow) dissolve.
+    AcidRain {
+        /// HP per hit.
+        damage: N,
+        /// Ticks between hits.
+        #[serde(alias = "interval_ticks")]
+        interval_ticks: u32,
+        /// Turns it lasts.
+        turns: u32,
+    },
+    /// Snow: every `intervalTicks`, a snow crust settles on surfaces.
+    Snow {
+        /// Ticks between snowfalls.
+        #[serde(alias = "interval_ticks")]
+        interval_ticks: u32,
+        /// Turns it lasts.
+        turns: u32,
+    },
+    /// Thaw: every `intervalTicks`, surface ice melts away.
+    Thaw {
+        /// Ticks between melts.
+        #[serde(alias = "interval_ticks")]
+        interval_ticks: u32,
+        /// Turns it lasts.
+        turns: u32,
+    },
+    /// Sandstorm: the wind is pushed one way and visibility drops.
+    Sandstorm {
+        /// Added to the wind strength (−1..=1).
+        #[serde(alias = "wind_bias")]
+        wind_bias: N,
+        /// How much of the scene stays visible, `0..=1` (presentation).
+        visibility: N,
+        /// Turns it lasts.
+        turns: u32,
+    },
+    /// Fog: visibility drops (presentation only).
+    Fog {
+        /// How much of the scene stays visible, `0..=1`.
+        visibility: N,
+        /// Turns it lasts.
+        turns: u32,
+    },
     /// Everything falls slower.
     LowGravity {
         /// Gravity multiplier.
@@ -139,6 +183,42 @@ impl EnvEventDef {
             EnvKind::WaterRise { px, ticks } => EnvKind::WaterRise {
                 px: fx("px", *px),
                 ticks: *ticks,
+            },
+            EnvKind::AcidRain {
+                damage,
+                interval_ticks,
+                turns,
+            } => EnvKind::AcidRain {
+                damage: fx("damage", *damage),
+                interval_ticks: *interval_ticks,
+                turns: *turns,
+            },
+            EnvKind::Snow {
+                interval_ticks,
+                turns,
+            } => EnvKind::Snow {
+                interval_ticks: *interval_ticks,
+                turns: *turns,
+            },
+            EnvKind::Thaw {
+                interval_ticks,
+                turns,
+            } => EnvKind::Thaw {
+                interval_ticks: *interval_ticks,
+                turns: *turns,
+            },
+            EnvKind::Sandstorm {
+                wind_bias,
+                visibility,
+                turns,
+            } => EnvKind::Sandstorm {
+                wind_bias: fx("windBias", *wind_bias),
+                visibility: fx("visibility", *visibility),
+                turns: *turns,
+            },
+            EnvKind::Fog { visibility, turns } => EnvKind::Fog {
+                visibility: fx("visibility", *visibility),
+                turns: *turns,
             },
             EnvKind::MeteorShower {
                 weapon,
@@ -223,6 +303,39 @@ pub fn validate_event(e: &EnvEventDef) -> Report {
         EnvKind::WaterRise { px, ticks } => {
             range("px", *px, 0.0, 1024.0);
             range("ticks", *ticks as f64, 1.0, 3600.0);
+        }
+        EnvKind::AcidRain {
+            damage,
+            interval_ticks,
+            turns,
+        } => {
+            range("damage", *damage, 0.0, 100.0);
+            range("intervalTicks", *interval_ticks as f64, 1.0, 600.0);
+            range("turns", *turns as f64, 1.0, 20.0);
+        }
+        EnvKind::Snow {
+            interval_ticks,
+            turns,
+        }
+        | EnvKind::Thaw {
+            interval_ticks,
+            turns,
+        } => {
+            range("intervalTicks", *interval_ticks as f64, 1.0, 600.0);
+            range("turns", *turns as f64, 1.0, 20.0);
+        }
+        EnvKind::Sandstorm {
+            wind_bias,
+            visibility,
+            turns,
+        } => {
+            range("windBias", *wind_bias, -1.0, 1.0);
+            range("visibility", *visibility, 0.0, 1.0);
+            range("turns", *turns as f64, 1.0, 20.0);
+        }
+        EnvKind::Fog { visibility, turns } => {
+            range("visibility", *visibility, 0.0, 1.0);
+            range("turns", *turns as f64, 1.0, 20.0);
         }
         EnvKind::MeteorShower {
             interval_ticks,
