@@ -48,6 +48,58 @@ impl PointLight {
     }
 }
 
+/// Lava glow: sample the visible terrain on a 16-px grid, bucket lava into 96-px cells,
+/// and make a warm light per cell scaled by how much lava it holds (at most `max`, the
+/// fullest first). `view` is the visible world rectangle.
+pub fn lava_lights(
+    terrain: &tt_terrain::Terrain,
+    view: (Vec2, Vec2),
+    max: usize,
+) -> Vec<PointLight> {
+    const STEP: i32 = 16;
+    const CELL: i32 = 96;
+    let lava = tt_terrain::materials::LAVA;
+    let (w, h) = (terrain.width() as i32, terrain.height() as i32);
+    let (x0, y0) = (
+        (view.0.x as i32).max(0) / CELL * CELL,
+        (view.0.y as i32).max(0) / CELL * CELL,
+    );
+    let (x1, y1) = ((view.1.x as i32).min(w), (view.1.y as i32).min(h));
+    let mut out = Vec::new();
+    let per_cell = (CELL / STEP) * (CELL / STEP);
+    let mut cy = y0;
+    while cy < y1 {
+        let mut cx = x0;
+        while cx < x1 {
+            let (mut n, mut sx, mut sy) = (0, 0i64, 0i64);
+            for y in (cy..(cy + CELL).min(h)).step_by(STEP as usize) {
+                for x in (cx..(cx + CELL).min(w)).step_by(STEP as usize) {
+                    if terrain.material_at(x, y) == lava {
+                        n += 1;
+                        sx += x as i64;
+                        sy += y as i64;
+                    }
+                }
+            }
+            if n > 0 {
+                let k = n as f32 / per_cell as f32;
+                out.push(PointLight {
+                    pos: Vec2::new(sx as f32 / n as f32, sy as f32 / n as f32),
+                    radius: 70.0 + 90.0 * k,
+                    color: [1.8 * (0.4 + k), 0.7 * (0.4 + k), 0.15],
+                    born: 0.0,
+                    life: f32::INFINITY,
+                });
+            }
+            cx += CELL;
+        }
+        cy += CELL;
+    }
+    out.sort_by(|a, b| b.radius.total_cmp(&a.radius));
+    out.truncate(max);
+    out
+}
+
 /// Per-light GPU record (32 bytes, `std140`-compatible).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -68,6 +120,8 @@ struct LightBlock {
 #[derive(Clone, Debug, Default)]
 pub struct LightState {
     lights: Vec<PointLight>,
+    /// Lights recomputed every frame (lava glow), drawn at full strength.
+    steady: Vec<PointLight>,
     /// `(born, amount)` of the strongest recent aberration pulse.
     pulse: (f32, f32),
 }
@@ -117,6 +171,11 @@ impl LightState {
         }
     }
 
+    /// Replace the steady lights (call each frame, e.g. with [`lava_lights`]).
+    pub fn set_steady(&mut self, lights: Vec<PointLight>) {
+        self.steady = lights;
+    }
+
     /// Add a light (lava glow, flares, …).
     pub fn push(&mut self, light: PointLight) {
         self.lights.push(light);
@@ -155,6 +214,7 @@ impl LightState {
             .lights
             .iter()
             .map(|l| (l.strength(now), l))
+            .chain(self.steady.iter().map(|l| (1.0, l)))
             .filter(|(s, _)| *s > 0.0)
             .collect();
         if lit.len() > MAX_LIGHTS {
@@ -317,6 +377,26 @@ mod tests {
         let g = s.gather(0.5);
         assert_eq!(g.len(), MAX_LIGHTS);
         assert!(g.iter().all(|l| l.pos_radius[2] >= 20.0), "dimmest dropped");
+    }
+
+    #[test]
+    fn lava_pools_glow_and_steady_lights_are_drawn() {
+        use tt_terrain::{materials as m, MaterialTable, Terrain};
+        let mut t = Terrain::new(512, 256, &MaterialTable::standard());
+        for x in 100..200 {
+            for y in 200..220 {
+                t.set(x, y, m::LAVA);
+            }
+        }
+        t.finish_tick();
+        let view = (Vec2::ZERO, Vec2::new(512.0, 256.0));
+        let ls = lava_lights(&t, view, 24);
+        assert!(!ls.is_empty() && ls.len() <= 24);
+        assert!(ls.iter().all(|l| (100.0..200.0).contains(&l.pos.x)));
+        assert!(lava_lights(&t, (Vec2::new(300.0, 0.0), Vec2::new(512.0, 256.0)), 24).is_empty());
+        let mut s = LightState::default();
+        s.set_steady(ls.clone());
+        assert_eq!(s.gather(5.0).len(), ls.len(), "steady lights never fade");
     }
 
     #[test]

@@ -476,9 +476,11 @@ impl Game {
 
     /// Frame parameters for the renderer.
     pub fn frame_params(&self) -> tt_render::FrameParams {
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
         tt_render::FrameParams {
             camera: self.camera.render_camera(),
             time: self.time as f32,
+            water_level: Some(f(self.world.terrain.water_level)),
             ..Default::default()
         }
     }

@@ -85,6 +85,8 @@ pub struct FrameParams {
     pub exposure: f32,
     /// Bloom and aberration settings.
     pub post: PostParams,
+    /// Sea level (world y) for the water pass; `None` = no sea.
+    pub water_level: Option<f32>,
 }
 
 impl Default for FrameParams {
@@ -94,6 +96,7 @@ impl Default for FrameParams {
             time: 0.0,
             exposure: 1.0,
             post: PostParams::default(),
+            water_level: None,
         }
     }
 }
@@ -117,6 +120,10 @@ const ABERRATION_PX: f32 = 6.0;
 
 struct Targets {
     size: (u32, u32),
+    hdr: wgpu::Texture,
+    /// A copy of the scene before the water pass (what the water refracts).
+    scene_copy: wgpu::Texture,
+    water_bind: wgpu::BindGroup,
     hdr_view: wgpu::TextureView,
     tonemap_bind: wgpu::BindGroup,
     bloom: BloomTargets,
@@ -144,6 +151,7 @@ pub struct Renderer {
     lights: LightGpuPass,
     lighting: LightState,
     bloom: Bloom,
+    water: WaterGpu,
     targets: Targets,
     /// Per-draw uniform ring for passes as they land.
     pub uniforms: UniformRing,
@@ -348,7 +356,8 @@ impl Renderer {
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         let bloom = Bloom::new(device, &globals_layout, common, HDR_FORMAT);
-        let targets = Self::make_targets(device, &hdr_layout, &bloom, size);
+        let water = WaterGpu::new(device, &globals_layout, common);
+        let targets = Self::make_targets(device, &hdr_layout, &bloom, &water, size);
         let lights = LightGpuPass::new(gpu, &globals_layout, common, HDR_FORMAT);
         let scene = SceneGpu::new(gpu, &globals_layout, common, HDR_FORMAT);
         let hud = HudGpu::new(gpu, &globals_layout, common, output_format);
@@ -358,6 +367,7 @@ impl Renderer {
             lights,
             lighting: LightState::default(),
             bloom,
+            water,
             terrain_layout,
             terrain_pipeline,
             terrain: None,
@@ -383,6 +393,7 @@ impl Renderer {
         device: &wgpu::Device,
         hdr_layout: &wgpu::BindGroupLayout,
         bloom: &Bloom,
+        water: &WaterGpu,
         size: (u32, u32),
     ) -> Targets {
         let size = (size.0.max(1), size.1.max(1));
@@ -397,10 +408,31 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: HDR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let hdr_view = hdr.create_view(&Default::default());
+        let scene_copy = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene copy (water refraction)"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let water_bind = water.bind(
+            device,
+            &scene_copy.create_view(&Default::default()),
+            &bloom.sampler,
+        );
         let bloom_targets = bloom.targets(device, &hdr_view, size, HDR_FORMAT);
         let tonemap_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tonemap input"),
@@ -422,6 +454,9 @@ impl Renderer {
         });
         Targets {
             size,
+            hdr,
+            scene_copy,
+            water_bind,
             hdr_view,
             tonemap_bind,
             bloom: bloom_targets,
@@ -431,7 +466,13 @@ impl Renderer {
     /// Resize internal targets (window resize).
     pub fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) {
         if size != self.targets.size {
-            self.targets = Self::make_targets(&gpu.device, &self.hdr_layout, &self.bloom, size);
+            self.targets = Self::make_targets(
+                &gpu.device,
+                &self.hdr_layout,
+                &self.bloom,
+                &self.water,
+                size,
+            );
         }
     }
 
@@ -653,7 +694,50 @@ impl Renderer {
             pass.set_bind_group(1, &terrain.bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        // --- Water: lands with #45 ---
+        // --- Water: refract a copy of the scene below the waving surface ---
+        if let Some(level) = frame.water_level {
+            let (_, max) = frame.camera.visible_rect(8.0);
+            if level < max.y {
+                gpu.queue.write_buffer(
+                    &self.water.params,
+                    0,
+                    bytemuck::bytes_of(&[level, 2.0f32, 0.0, 0.0]),
+                );
+                encoder.copy_texture_to_texture(
+                    self.targets.hdr.as_image_copy(),
+                    self.targets.scene_copy.as_image_copy(),
+                    wgpu::Extent3d {
+                        width: self.targets.size.0,
+                        height: self.targets.size.1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                let ts = self
+                    .timer
+                    .as_mut()
+                    .and_then(|t| t.pass(PassId::Water.name()));
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(PassId::Water.name()),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.targets.hdr_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: ts,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.water.pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.targets.water_bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
         // --- Entities (one draw per sprite layer) ---
         if self.scene.has_sprites() {
             let ts = self
@@ -788,5 +872,100 @@ impl Renderer {
         if let Some(t) = &mut self.timer {
             t.after_submit(used);
         }
+    }
+}
+
+/// The water pass's pipeline and parameters (§10.2 pass 4).
+struct WaterGpu {
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::RenderPipeline,
+    params: wgpu::Buffer,
+}
+
+impl WaterGpu {
+    fn new(device: &wgpu::Device, globals: &wgpu::BindGroupLayout, common: &str) -> WaterGpu {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("water"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("water params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let module = shader(
+            device,
+            "water",
+            &[common, include_str!("../shaders/water.wgsl")].concat(),
+        );
+        let pipeline = pipeline(
+            device,
+            "water",
+            &module,
+            "vs_fullscreen",
+            "fs_water",
+            &[Some(globals), Some(&layout)],
+            HDR_FORMAT,
+            None,
+        );
+        WaterGpu {
+            layout,
+            pipeline,
+            params,
+        }
+    }
+
+    fn bind(
+        &self,
+        device: &wgpu::Device,
+        scene: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("water"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(scene),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.params.as_entire_binding(),
+                },
+            ],
+        })
     }
 }

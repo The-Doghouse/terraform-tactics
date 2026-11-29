@@ -798,7 +798,11 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
   a field to `SimEvent` or the interpolated snapshot, not a back-channel.
 - Entities are drawn from `tt_render::scene::SceneSnapshot`, captured once per sim tick and
   interpolated by alpha. There are three sprite layers (Back/Main/Overlay), each with one
-  instance buffer and one draw. Particles are a 16k GPU pool: CPU spawns come from
+  instance buffer and one draw. The sea is the water pass (`FrameParams::water_level`).
+  It copies the HDR scene, then below a waving surface it refracts that copy with a
+  scrolling wobble and adds depth tint, warped caustics and a foam line. Lava glow comes
+  from emissive terrain (bloom) plus `lighting::lava_lights`, which turns lava cells on
+  screen into steady point lights (`LightState::set_steady`). Particles are a 16k GPU pool: CPU spawns come from
   `SimEvent`s through the presentation RNG, and a compute pass integrates them. The sprite
   atlas is `assets/generated/sprites.*`, with a built-in fallback that draws tinted boxes.
 - Lighting and post: `tt_render::lighting::LightState` turns `SimEvent`s into point lights
