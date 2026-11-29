@@ -733,7 +733,10 @@ cellular automaton:
 
 - Types: `Weapon`, `Health`, `Utility`, `Trap` (explodes), `Fuel`, `Vehicle`.
 - Drop at `EndTurn` with `scheme.crate_rate`; position sampled on a reachable surface
-  (reuses mapgen's reachability field), parachuted down.
+  (reuses mapgen's reachability field), parachuted down. The field is built only when the
+  drop roll passes (≤ ~17 ms on Huge maps); the landing column's top surface must be in the
+  area holding most living, grounded worms, falling back to the plain top-surface rule
+  after `REACH_TRIES` misses or when no worm stands on reachable ground.
 - Weapon crate contents are weighted by each weapon's `crate_probability`, with the scheme's
   `crate_exclusions` removed.
 - `CrateShower` is an EnvEvent-adjacent effect for chaotic schemes.
