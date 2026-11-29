@@ -9,9 +9,20 @@ rust-version.workspace = true
 
 [dependencies]
 tt-fixed = { workspace = true, default-features = false }
-tt-rng = { workspace = true, default-features = false }
 tt-proto = { workspace = true, default-features = false }
+serde = { workspace = true }
+bitflags = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+criterion = { workspace = true }
+postcard = { workspace = true }
+tt-rng = { workspace = true, features = ["std"] }
+
+[[bench]]
+name = "terrain"
+harness = false
 
 [features]
 default = ["std"]
-std = ["tt-fixed/std", "tt-rng/std", "tt-proto/std"]
+std = ["tt-fixed/std", "tt-proto/std"]

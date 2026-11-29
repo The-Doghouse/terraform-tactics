@@ -881,6 +881,11 @@ dependencies = [
 name = "tt-terrain"
 version = "0.1.0"
 dependencies = [
+ "bitflags",
+ "criterion",
+ "postcard",
+ "proptest",
+ "serde",
  "tt-fixed",
  "tt-proto",
  "tt-rng",
