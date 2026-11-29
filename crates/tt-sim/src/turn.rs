@@ -365,6 +365,7 @@ impl World {
         self.turn.turn_ticks_left = self.rules.turn.turn_ticks;
         self.turn.start_health = self.worms.get(worm).map_or(Fx::ZERO, |w| w.health);
         self.turn.phase = TurnPhase::Aim;
+        self.wind.roll(&self.rules.wind);
         self.give_control();
         self.events.push(SimEvent::TurnStarted { team, worm });
     }

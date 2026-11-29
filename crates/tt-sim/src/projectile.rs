@@ -570,3 +570,45 @@ mod tests {
         .is_none());
     }
 }
+
+#[cfg(test)]
+mod wind_tests {
+    use super::*;
+    use std::path::Path;
+    use tt_proto::TickInput;
+    use tt_terrain::{MaterialTable, Terrain};
+
+    fn landing_x(weapon: &str, wind: Fx) -> Fx {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let c = tt_content::load::load_dir(&root).expect("content").0;
+        let mut w =
+            World::with_terrain(1, &c, Terrain::new(2048, 1024, &MaterialTable::standard()));
+        w.wind.current = wind;
+        w.wind.target = wind;
+        let id = c.weapons.id_of(weapon).expect("weapon");
+        let p = w.spawn_projectile(
+            &c,
+            id,
+            Vec2Fx::from_ints(1000, 100),
+            Vec2Fx::from_ints(0, -4),
+            None,
+            Some(10_000),
+        );
+        for _ in 0..90 {
+            w.step(&TickInput::empty(w.tick, 0), &c);
+        }
+        w.projectiles.get(p).expect("still flying").pos.x
+    }
+
+    #[test]
+    fn wind_pushes_wind_affected_weapons_only() {
+        let calm = landing_x("bazooka", Fx::ZERO);
+        assert!(landing_x("bazooka", Fx::ONE) > calm + Fx::from_int(50));
+        assert!(landing_x("bazooka", -Fx::ONE) < calm - Fx::from_int(50));
+        // Grenades have wind_factor 0.
+        assert_eq!(
+            landing_x("grenade", Fx::ONE),
+            landing_x("grenade", Fx::ZERO)
+        );
+    }
+}
