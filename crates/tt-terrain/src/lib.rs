@@ -10,6 +10,11 @@
 //! non-air pixel count for empty/full early-outs, and a coarse occupancy mask (one bit per
 //! 8×8 cell) that lets queries skip empty space 64 pixels at a time.
 //!
+//! # Debris
+//! [`Terrain::detach_islands`] turns components that lost support after an edit into
+//! [`FallingDebris`] bodies; [`Terrain::step_debris`] drops them and merges them back on
+//! landing. See the `debris` module docs for the anchoring rules and cost bounds.
+//!
 //! # Determinism
 //! Everything is integer-exact. Positions passed as [`Fx`] are converted with `floor`.
 //! [`Terrain::state_hash`] folds per-chunk hashes, refreshed once per tick in
@@ -26,11 +31,13 @@
 extern crate alloc;
 
 mod carve;
+mod debris;
 mod grid;
 mod material;
 mod query;
 
 pub use carve::{AffectedRegion, Mask, PaintMode};
+pub use debris::{DebrisConfig, DebrisStepReport, DetachReport, FallingDebris};
 pub use grid::{BorderFlags, ChunkMeta, Terrain, CHUNK, CHUNK_PIXELS};
 pub use material::{materials, Material, MaterialFlags, MaterialTable};
 pub use query::{Normal, RayHit, SweepHit, NORMAL_DIRECTIONS};

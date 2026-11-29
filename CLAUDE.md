@@ -287,6 +287,15 @@ pub struct Terrain {
   `FallingDebris` bodies (a small blob with its own material bitmap) that fall and re-merge
   on landing. Cap the number of simultaneous debris bodies (`scheme.max_debris`) and merge
   the rest instantly to bound worst-case cost.
+  Implemented as `Terrain::detach_islands(region, &DebrisConfig)` + `Terrain::step_debris`
+  (once per tick, before `finish_tick`). Components are 8-connected solid pixels (liquids are
+  not mass). Anchors: a flagged border, the map's bottom row (sea bed), any indestructible
+  pixel, or the halo edge (support beyond the window is assumed). Debris falls straight down,
+  lands exactly (concave shapes included), merges into air only, sinks below an open bottom,
+  and does not collide with other debris. Over the cap, the largest pieces fall and the rest
+  drop instantly, lowest first. In-flight debris is part of `Terrain::state_hash`.
+  Generators for intentionally floating terrain (`floating_platforms`, `sky_arena`) must
+  anchor it (e.g. an indestructible core), or carving near it will drop it.
 - Deposition (girders, concrete-donkey rubble, bridge weapons) uses `paint_mask`.
 - All destruction is integer-exact; the GPU never writes back to terrain state.
 

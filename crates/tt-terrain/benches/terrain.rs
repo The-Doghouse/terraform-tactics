@@ -3,7 +3,29 @@ use criterion::{criterion_group, criterion_main, Criterion};
 use std::hint::black_box;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::IVec2;
-use tt_terrain::{materials as m, MaterialTable, Terrain};
+use tt_terrain::{materials as m, DebrisConfig, MaterialTable, Terrain};
+
+/// Large map, 64 blocks (40×20) each hanging from a 3-px thread under a bedrock beam, all
+/// severed by one carve: the worst case for one detachment pass (64 components, cap 16).
+fn hanging_blocks() -> Terrain {
+    let mut t = Terrain::new(4096, 1536, &MaterialTable::standard());
+    t.fill_with(|x, y| {
+        let (i, bx) = (x / 60, x % 60);
+        if y >= 700 {
+            m::SOIL
+        } else if (200..210).contains(&y) && x < 64 * 60 {
+            m::BEDROCK
+        } else if i < 64
+            && (((210..300).contains(&y) && (28..31).contains(&bx))
+                || ((300..320).contains(&y) && (10..50).contains(&bx)))
+        {
+            m::SOIL // thread, block
+        } else {
+            m::AIR
+        }
+    });
+    t
+}
 
 /// Large map (4096×1536), solid below y=700.
 fn big() -> Terrain {
@@ -35,6 +57,50 @@ fn bench(c: &mut Criterion) {
             criterion::BatchSize::LargeInput,
         )
     });
+    let cfg = DebrisConfig::default();
+    c.bench_function("detach_after_bazooka_r44 (nothing falls)", |b| {
+        b.iter_batched_ref(
+            || base.clone(),
+            |t| {
+                let r = t.carve_circle(IVec2::new(2000, 720), 44);
+                t.detach_islands(r, &cfg)
+            },
+            criterion::BatchSize::LargeInput,
+        )
+    });
+    c.bench_function("detach_after_nuke_r150 (nothing falls)", |b| {
+        b.iter_batched_ref(
+            || base.clone(),
+            |t| {
+                let r = t.carve_circle(IVec2::new(2000, 720), 150);
+                t.detach_islands(r, &cfg)
+            },
+            criterion::BatchSize::LargeInput,
+        )
+    });
+    let blocks = hanging_blocks();
+    c.bench_function("detach_worst_64_islands_cap16 (cut + detach)", |b| {
+        b.iter_batched_ref(
+            || blocks.clone(),
+            |t| {
+                let r = t.carve_capsule(IVec2::new(0, 250), IVec2::new(3840, 250), 4);
+                t.detach_islands(r, &cfg)
+            },
+            criterion::BatchSize::LargeInput,
+        )
+    });
+    let mut falling = blocks.clone();
+    let r = falling.carve_capsule(IVec2::new(0, 250), IVec2::new(3840, 250), 4);
+    falling.detach_islands(r, &cfg);
+    assert_eq!(falling.debris().len(), 16);
+    c.bench_function("step_debris_16_bodies", |b| {
+        b.iter_batched_ref(
+            || falling.clone(),
+            |t| t.step_debris(&cfg),
+            criterion::BatchSize::LargeInput,
+        )
+    });
+
     let mut t = base.clone();
     for i in 0..64 {
         t.carve_circle(IVec2::new(64 * i, 700), 30);
