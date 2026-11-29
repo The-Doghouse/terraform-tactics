@@ -582,7 +582,9 @@ boost, flamethrower, freeze ray, acid flask, lightning rod, lava bomb and napalm
 Terrain tools and teleport shipped with #30: girder and bridge kit (`TerrainPaint` bars
 at the cursor), drill missile (`Dig`), blowtorch (`Drill` plus `Beam`), pneumatic drill
 (`Drill { down: true }`) and teleport. Movement tools (ninja rope, bungee, jetpack, parachute, low gravity) shipped with
-#112. Kamikaze shipped with #102 (`LaunchKind::Dash`: the worm dies, and its body flies as
+#112. Placed charges, and any fused charge at rest, don't hold Flight (`Projectile::placed`,
+#141): the shooter retreats while the fuse burns, and the final Settle waits for the
+blast. Kamikaze shipped with #102 (`LaunchKind::Dash`: the worm dies, and its body flies as
 the projectile, fused to its range). The supers shipped with #110:
 - **Tsunami** and **nuclear test** use `WaterRise`. The nuke also poisons everyone.
 - **Armageddon** and **meteor shower** use `MeteorShower`, which drops `meteor` bodies.
@@ -838,8 +840,7 @@ not done yet.
   switching sides each game. 5 vs 1, 5 vs 3 and 4 vs 2 each win at least 8 in 10, and
   5 vs 5 is roughly even.
 - **Still to do (#142):** movement tools, utility, dash, fuse choice, threaded planning
-  and retreat. Placed charges can't be fled from yet (#141), so the forward model counts
-  the placer's own damage.
+  and retreat. Until the AI retreats, the forward model counts a placer's own damage.
 
 ### 9.5 Reserved extension points
 

@@ -275,8 +275,8 @@ pub fn estimate_from(
                 None => Fx::ZERO,
             }
         }
-        // A charge at the feet: the blast there (the placer cannot leave before it goes off,
-        // so its own damage counts).
+        // A charge at the feet: the blast there. The AI does not retreat yet (#142), so its
+        // own damage counts.
         LaunchKind::Placed(_) => blast_value(world, team, from, damage, radius),
         _ => Fx::ZERO,
     }
