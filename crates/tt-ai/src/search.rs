@@ -73,13 +73,18 @@ pub fn candidates(world: &World, content: &Content, team: TeamId) -> Vec<Shot> {
             _ => continue,
         };
         match &w.launch {
-            LaunchKind::Projectile(_) | LaunchKind::Hitscan(_) => {
+            LaunchKind::Projectile(_) | LaunchKind::Hitscan(_) | LaunchKind::Dash(_) => {
                 let holds: Vec<u32> = match &w.charge {
                     Some(c) => CHARGES
                         .iter()
                         .map(|p| ((c.charge_ticks as i64 * p + 99) / 100).max(1) as u32)
                         .collect(),
                     None => vec![0],
+                };
+                // Adjustable fuses: a few settings, so bouncers can be timed (§11.3 1–5).
+                let fuses: Vec<Option<u8>> = match &w.fuse {
+                    Some(f) if f.adjustable => vec![Some(1), Some(2), Some(3), Some(5)],
+                    _ => vec![None],
                 };
                 for facing in [-1, 1] {
                     for &a in &ANGLES {
@@ -88,16 +93,30 @@ pub fn candidates(world: &World, content: &Content, team: TeamId) -> Vec<Shot> {
                             continue;
                         }
                         for &hold in &holds {
-                            out.push(Shot {
-                                weapon: id,
-                                facing,
-                                aim_cdeg: (a * 100).floor_int() as i16,
-                                hold,
-                                target: None,
-                            });
+                            for &fuse in &fuses {
+                                out.push(Shot {
+                                    weapon: id,
+                                    facing,
+                                    aim_cdeg: (a * 100).floor_int() as i16,
+                                    hold,
+                                    target: None,
+                                    fuse,
+                                });
+                            }
                         }
                     }
                 }
+            }
+            // Utility: only healing is understood (skip go is the fallback anyway).
+            LaunchKind::Utility if w.effects.iter().any(|e| matches!(e, EffectSpec::Heal(_))) => {
+                out.push(Shot {
+                    weapon: id,
+                    facing: 1,
+                    aim_cdeg: 0,
+                    hold: 0,
+                    target: None,
+                    fuse: None,
+                });
             }
             LaunchKind::Melee(_) | LaunchKind::Placed(_) => {
                 for facing in [-1, 1] {
@@ -107,6 +126,7 @@ pub fn candidates(world: &World, content: &Content, team: TeamId) -> Vec<Shot> {
                         aim_cdeg: 0,
                         hold: 0,
                         target: None,
+                        fuse: None,
                     });
                 }
             }
@@ -118,6 +138,7 @@ pub fn candidates(world: &World, content: &Content, team: TeamId) -> Vec<Shot> {
                         aim_cdeg: 0,
                         hold: 0,
                         target: Some(IVec2::new(e.x.floor_int() as i32, e.y.floor_int() as i32)),
+                        fuse: None,
                     });
                 }
             }
@@ -238,7 +259,20 @@ pub fn estimate_from(
                 Fx::from_int(terrain.height() as i32),
             );
             let r = world.rules.movement.radius + Fx::from_int(2);
+            // A fused body goes off when its fuse runs out, or (approximately) where it
+            // first lands, whichever is first.
+            let fuse_ticks = shot
+                .fuse
+                .map(|s| s as u32 * tt_sim::TICKS_PER_SECOND)
+                .or_else(|| {
+                    w.fuse
+                        .as_ref()
+                        .map(|f| (f.seconds * Fx::from_int(60)).ceil_int().max(1) as u32)
+                });
             for tick in 0..FLIGHT_TICKS {
+                if fuse_ticks.is_some_and(|f| tick >= f) {
+                    return blast_value(world, team, pos, damage, radius);
+                }
                 vel += Vec2Fx::new(wind, g);
                 vel = vel - vel * p.drag;
                 pos += vel;
@@ -257,6 +291,46 @@ pub fn estimate_from(
                 }
             }
             Fx::ZERO
+        }
+        LaunchKind::Dash(d) => {
+            // The worm flies along its aim and blows up on the first worm or wall (or at
+            // the end of its range); it dies doing it.
+            let end = start + dir * d.range_px;
+            let wall = terrain
+                .first_solid_along_fx(start, end)
+                .map(|hit| Vec2Fx::from_ints(hit.pixel.x, hit.pixel.y));
+            let mut at = wall.unwrap_or(end);
+            let mut nearest = (at - start).length();
+            let r = world.rules.movement.radius * 2;
+            for (id, o) in world.worms.iter() {
+                let rel = o.pos - start;
+                let along = rel.dot(dir);
+                if id == me || !o.is_alive() || along <= Fx::ZERO || along >= nearest {
+                    continue;
+                }
+                if (rel - dir * along).length() <= r {
+                    nearest = along;
+                    at = o.pos;
+                }
+            }
+            blast_value(world, team, at, damage, radius) - worm.health - Fx::from_int(60)
+        }
+        LaunchKind::Utility => {
+            // Healing: what it would restore, worth more the more hurt the worm is.
+            let heal = w
+                .effects
+                .iter()
+                .find_map(|e| match e {
+                    EffectSpec::Heal(h) => Some(h.amount),
+                    _ => None,
+                })
+                .unwrap_or(Fx::ZERO);
+            let missing = (Fx::from_int(100) - worm.health).max(Fx::ZERO);
+            if worm.health < Fx::from_int(50) {
+                heal.min(missing)
+            } else {
+                Fx::ZERO
+            }
         }
         LaunchKind::Melee(m) => {
             // The first worm within reach in front, roughly level with the shooter.
@@ -313,9 +387,12 @@ pub fn simulate(
     let mut ticks = 0;
     while ticks < SIM_TICKS {
         let mut input = TickInput::empty(sim.tick, players);
-        if !exec.is_done() {
-            if let Some(slot) = input.players.get_mut(player.0 as usize) {
+        if let Some(slot) = input.players.get_mut(player.0 as usize) {
+            if !exec.is_done() {
                 *slot = exec.next(&sim, me);
+            } else if matches!(sim.turn.phase, TurnPhase::Retreat { .. }) {
+                // The same retreat the live AI does.
+                *slot = retreat_input(&sim, me);
             }
         }
         sim.step(&input, content);
@@ -328,7 +405,9 @@ pub fn simulate(
         ) {
             fired = true;
         }
+        // Settled: out of the shot's phases, and any charge it left behind has gone off.
         let settled = fired
+            && sim.projectiles.iter().next().is_none()
             && !matches!(
                 phase,
                 TurnPhase::Charge | TurnPhase::Fire | TurnPhase::Flight | TurnPhase::Settle { .. }
@@ -347,12 +426,35 @@ pub fn simulate(
         let lost = (*h0 - *h1).max(Fx::ZERO);
         let died = *h0 > Fx::ZERO && *h1 <= Fx::ZERO;
         if *t == team {
-            score -= lost + lost / 2 + if died { Fx::from_int(60) } else { Fx::ZERO };
+            let gained = (*h1 - *h0).max(Fx::ZERO);
+            score += gained - lost - lost / 2 - if died { Fx::from_int(60) } else { Fx::ZERO };
         } else {
             score += lost + if died { Fx::from_int(30) } else { Fx::ZERO };
         }
     }
     (score, ticks)
+}
+
+/// Retreat (§4.3): walk away from the nearest live charge within 160 px; otherwise stay.
+pub fn retreat_input(world: &World, me: WormId) -> tt_proto::PlayerInput {
+    let mut out = tt_proto::PlayerInput::EMPTY;
+    let Some(worm) = world.worms.get(me) else {
+        return out;
+    };
+    let near = world
+        .projectiles
+        .iter()
+        .map(|(_, p)| p.pos)
+        .filter(|p| (*p - worm.pos).length() < Fx::from_int(160))
+        .min_by_key(|p| (*p - worm.pos).length());
+    if let Some(p) = near {
+        out.buttons = if p.x <= worm.pos.x {
+            tt_proto::Buttons::RIGHT
+        } else {
+            tt_proto::Buttons::LEFT
+        };
+    }
+    out
 }
 
 /// `e^{-x}` for `x ≥ 0` in fixed point: `(1 − x/256)^256` by repeated squaring (relative

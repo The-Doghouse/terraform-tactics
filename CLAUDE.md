@@ -839,8 +839,16 @@ not done yet.
 - **Win rates:** `cargo xtask ai-duel --a 5 --b 1 --games N` plays tier against tier,
   switching sides each game. 5 vs 1, 5 vs 3 and 4 vs 2 each win at least 8 in 10, and
   5 vs 5 is roughly even.
-- **Still to do (#142):** movement tools, utility, dash, fuse choice, threaded planning
-  and retreat. Until the AI retreats, the forward model counts a placer's own damage.
+- **#142 additions:**
+  - **Fuse choice:** adjustable fuses are tried at 1, 2, 3 and 5 s. The filter detonates
+    at the fuse or first impact, whichever comes first.
+  - **Healing** when hurt, and **Dash** (kamikaze, where the forward model counts the
+    suicide).
+  - **Retreat:** walk away from a live charge within 160 px. The forward model plays
+    through Retreat until charges resolve.
+  - **Off-thread planning:** `AiPlayer::needs_plan` and `prepare` let hosts plan on a
+    worker thread. `tt-app` does, with a 400 ms wall-clock deadline (`with_deadline`).
+- Movement tools are #145.
 
 ### 9.5 Reserved extension points
 

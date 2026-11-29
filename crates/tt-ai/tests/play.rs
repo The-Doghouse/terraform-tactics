@@ -156,3 +156,29 @@ fn walk_to_gets_there() {
     }
     panic!("never reached a spot 40 px away (best progress {best:?} px)");
 }
+
+#[test]
+fn retreat_walks_away_from_a_live_charge() {
+    let c = content();
+    let mut w = world(&c, 5);
+    while !(matches!(w.turn.phase, TurnPhase::Aim) && w.turn.team == Some(TeamId(0))) {
+        w.step(&TickInput::empty(w.tick, 2), &c);
+    }
+    let me = w.active.expect("active").worm;
+    let at = w.worms.get(me).expect("worm").pos;
+    let dynamite = c.weapons.id_of("dynamite").expect("dynamite");
+    let left = at - tt_fixed::Vec2Fx::new(Fx::from_int(20), Fx::ZERO);
+    w.spawn_projectile(&c, dynamite, left, tt_fixed::Vec2Fx::ZERO, None, Some(300));
+    let run = tt_ai::search::retreat_input(&w, me);
+    assert_eq!(
+        run.buttons,
+        tt_proto::Buttons::RIGHT,
+        "a charge on the left: go right"
+    );
+    // Nothing nearby: stay put.
+    w.projectiles = Default::default();
+    assert_eq!(
+        tt_ai::search::retreat_input(&w, me).buttons,
+        tt_proto::Buttons::empty()
+    );
+}
