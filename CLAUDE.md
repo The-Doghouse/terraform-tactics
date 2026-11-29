@@ -404,7 +404,15 @@ Shipped so far: `classic_hills`, plus three from #37:
   0.42–0.50 because percolation is sharp.
 - **`tunnels`:** random-walk diggers, biased horizontal so floors are walkable.
 
-All three keep every terrain pixel anchored.
+#38 added four more:
+- **`floating_platforms`:** a jittered grid of slabs.
+- **`sky_arena`:** a few thin, wide platforms.
+- **`canyon`:** two masses either side of a chasm, with girder bridges set into both faces.
+- **`maze`:** a recursive backtracker, braided by `braidPct`. Lone pillars are dropped, and
+  water stays below the maze floor.
+
+Each slab or platform has a small bedrock core as its anchor. Slab sizes scale with map
+height.
 
 ### 6.2 Generation pipeline
 
@@ -420,7 +428,8 @@ seed → base field → type-specific carve → erosion pass → material assign
   (default 70%) of spawn points, or the generator retries with a derived seed (max 8 tries,
   then falls back to `classic_hills`).
 - No worm spawns inside lava/water or under an unavoidable instant-death condition.
-- Solid fraction within `[0.12, 0.75]`.
+- Solid fraction within `[0.12, 0.75]`. A sparse-by-design type may lower the floor with
+  `MapGenerator::min_solid_fraction`: `floating_platforms` uses 0.03 and `sky_arena` 0.005.
 
 Validation lives in `tt-mapgen::validate` and is shared by the HTTP API, so `POST /maps/validate`
 gives the exact same verdict as the game.

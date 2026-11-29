@@ -45,12 +45,16 @@
 
 extern crate alloc;
 
+pub mod canyon;
 pub mod cavern;
 pub mod classic_hills;
 mod error;
+pub mod floating_platforms;
+pub mod maze;
 pub mod multi_island;
 pub mod noise;
 mod params;
+pub mod sky_arena;
 mod spawn;
 pub mod tunnels;
 
@@ -112,6 +116,12 @@ pub trait MapGenerator: Send + Sync {
     /// Produce terrain. Must be a pure function of `ctx` and the draws from `rng`, and must
     /// size the terrain to `ctx.params.size.dims()`. Validation happens in the pipeline.
     fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain;
+    /// A lower solid-fraction floor than [`Requirements::solid_fraction`], for map types
+    /// that are sparse by design (floating platforms, sky arenas). `None` (the default)
+    /// keeps the requirement's floor. The ceiling and every other check still apply.
+    fn min_solid_fraction(&self) -> Option<Fx> {
+        None
+    }
 }
 
 /// The set of available generators, ordered by id.
@@ -140,6 +150,10 @@ impl Registry {
         r.register(Box::new(multi_island::MultiIsland));
         r.register(Box::new(cavern::Cavern));
         r.register(Box::new(tunnels::Tunnels));
+        r.register(Box::new(floating_platforms::FloatingPlatforms));
+        r.register(Box::new(sky_arena::SkyArena));
+        r.register(Box::new(canyon::Canyon));
+        r.register(Box::new(maze::Maze));
         r
     }
 
@@ -279,7 +293,10 @@ fn attempts(
         let terrain = gen.generate(&ctx, &mut rng);
         debug_assert_eq!((terrain.width(), terrain.height()), params.size.dims());
         let frac = solid_fraction(&terrain);
-        if frac < req.solid_fraction.0 || frac > req.solid_fraction.1 {
+        let floor = gen
+            .min_solid_fraction()
+            .map_or(req.solid_fraction.0, |f| f.min(req.solid_fraction.0));
+        if frac < floor || frac > req.solid_fraction.1 {
             last = Rejection::SolidFraction(frac);
             continue;
         }

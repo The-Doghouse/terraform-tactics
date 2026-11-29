@@ -1,10 +1,20 @@
-//! #37: multi_island, cavern and tunnels generate valid maps without falling back, across
+//! #37/#38: the non-classic generators produce valid maps without falling back, across
 //! sizes and seeds, deterministically. (The full 200-seed sweep is #40.)
 
 use tt_fixed::Fx;
 use tt_mapgen::{generate_map, Registry, Requirements};
 use tt_proto::{MapParams, MapSize, MapTypeId, ThemeId};
 use tt_terrain::MaterialTable;
+
+const TYPES: [&str; 7] = [
+    "multi_island",
+    "cavern",
+    "tunnels",
+    "floating_platforms",
+    "sky_arena",
+    "canyon",
+    "maze",
+];
 
 fn params(map_type: &str, size: MapSize, seed: u64) -> MapParams {
     MapParams {
@@ -25,7 +35,7 @@ fn new_generators_produce_playable_maps() {
     let reg = Registry::standard();
     let mats = MaterialTable::standard();
     let req = Requirements::for_match(2, 4);
-    for ty in ["multi_island", "cavern", "tunnels"] {
+    for ty in TYPES {
         let mut fell_back = 0;
         for size in [MapSize::Small, MapSize::Medium, MapSize::Large] {
             for seed in 0..12 {
@@ -51,7 +61,7 @@ fn new_generators_are_deterministic() {
     let reg = Registry::standard();
     let mats = MaterialTable::standard();
     let req = Requirements::for_match(2, 4);
-    for ty in ["multi_island", "cavern", "tunnels"] {
+    for ty in TYPES {
         let a = generate_map(&reg, &params(ty, MapSize::Small, 7), &mats, &req).expect("a");
         let b = generate_map(&reg, &params(ty, MapSize::Small, 7), &mats, &req).expect("b");
         assert_eq!(a.terrain.state_hash(), b.terrain.state_hash(), "{ty}");
