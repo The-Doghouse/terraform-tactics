@@ -17,6 +17,12 @@
 //! - **Tide**: the sea swings `amplitude` px around its level on a sine of `period` ticks,
 //!   and returns to its level when it ends.
 //! - **LowGravity**: worms and projectiles fall at `scale` × gravity.
+//! - **WaterRise**: the sea rises `px` over `ticks` (tsunami, nuclear test).
+//! - **MeteorShower**: every `intervalTicks`, a body of `weapon` falls from above a random
+//!   x (`ENVIRONMENT` stream): armageddon, meteor shower.
+//!
+//! The `SpawnWeather` weapon effect starts an event at once ([`start_now`]): supers are
+//! player actions, so they are not telegraphed.
 //!
 //! Turn-based events end in the `EnvironmentalTick` after their last turn (`EnvEnded`).
 
@@ -24,6 +30,7 @@ use crate::World;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 use tt_content::env::{EnvKind, ResolvedEnvEvent};
+use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::SimEvent;
 use tt_terrain::{AffectedRegion, DebrisConfig, IVec2, CHUNK};
@@ -100,8 +107,10 @@ fn start(world: &mut World, event: u16, next_turn: u32) {
     };
     let (ticks_left, until_turn) = match def.kind {
         EnvKind::Earthquake { duration_ticks, .. } => (Some(duration_ticks), None),
+        EnvKind::WaterRise { ticks, .. } => (Some(ticks), None),
         EnvKind::Rain { turns, .. }
         | EnvKind::Tide { turns, .. }
+        | EnvKind::MeteorShower { turns, .. }
         | EnvKind::LowGravity { turns, .. } => (None, Some(next_turn + turns.max(1) - 1)),
     };
     world.env.active.push(Active {
@@ -112,6 +121,12 @@ fn start(world: &mut World, event: u16, next_turn: u32) {
         base_water: world.terrain.water_level,
     });
     world.events.push(SimEvent::EnvStarted { event });
+}
+
+/// Start event `event` now, during the current turn (the `SpawnWeather` effect).
+pub fn start_now(world: &mut World, event: u16) {
+    let current = world.turn.turn_number.max(1);
+    start(world, event, current);
 }
 
 fn end(world: &mut World, a: &Active) {
@@ -191,7 +206,7 @@ pub(crate) fn tick_phase(world: &mut World) {
 }
 
 /// Per-tick effects of running events.
-pub(crate) fn step(world: &mut World) {
+pub(crate) fn step(world: &mut World, content: &Content) {
     if world.env.active.is_empty() {
         return;
     }
@@ -230,6 +245,33 @@ pub(crate) fn step(world: &mut World) {
                 world.terrain.water_level = a.base_water - amplitude_px * angle.sin();
             }
             EnvKind::LowGravity { .. } => {} // read through `World::env_gravity`
+            EnvKind::WaterRise { px, ticks } => {
+                let rise = px / ticks.max(1) as i32;
+                world.terrain.water_level = (world.terrain.water_level - rise).max(Fx::ZERO);
+            }
+            EnvKind::MeteorShower {
+                weapon,
+                interval_ticks,
+                ..
+            } => {
+                let every = interval_ticks.max(1) as u64;
+                if (world.tick - a.started).is_multiple_of(every) {
+                    if let Some(wid) = content.weapons.id_of(&weapon) {
+                        let mut rng = world.rng.fork(crate::rng_domains::ENVIRONMENT);
+                        let w = world.terrain.width().max(1) as u64;
+                        let x = Fx::from_int(rng.below(w) as i32) + Fx::HALF;
+                        let drift = rng.triangular(Fx::ONE);
+                        world.spawn_projectile(
+                            content,
+                            wid,
+                            Vec2Fx::new(x, -Fx::from_int(32)),
+                            Vec2Fx::new(drift, Fx::from_int(3)),
+                            None,
+                            None,
+                        );
+                    }
+                }
+            }
         }
         match a.ticks_left {
             Some(1) | Some(0) => end(world, &a),

@@ -311,6 +311,7 @@ impl Content {
                 });
             }
         }
+        report.merge(env_refs(weapons, effects));
         let mut by_id = BTreeMap::new();
         for sc in schemes {
             report.merge(scheme::validate_scheme(sc, weapons));
@@ -355,6 +356,40 @@ impl Content {
             report,
         ))
     }
+}
+
+/// Weapons' `SpawnWeather` must name loaded events, and meteor showers must name weapons
+/// that launch a body.
+fn env_refs(weapons: &[WeaponDef], effects: &[env::EnvEventDef]) -> Report {
+    let mut r = Report::default();
+    for w in weapons {
+        for (i, e) in w.effects.iter().enumerate() {
+            if let weapon::EffectSpec::SpawnWeather(s) = e {
+                if !effects.iter().any(|x| x.id == s.event) {
+                    r.errors.push(validate::Issue {
+                        path: alloc::format!("{}.effects[{i}].event", w.id),
+                        message: alloc::format!("unknown environmental event {:?}", s.event),
+                    });
+                }
+            }
+        }
+    }
+    for e in effects {
+        if let env::EnvKind::MeteorShower { weapon, .. } = &e.kind {
+            let ok = weapons
+                .iter()
+                .find(|w| &w.id == weapon)
+                .is_some_and(|w| w.launch.projectile_spec().is_some());
+            if !ok {
+                r.errors.push(validate::Issue {
+                    path: alloc::format!("{}.kind.weapon", e.id),
+                    message: alloc::format!("{weapon:?} is not a weapon that launches a body"),
+                });
+            }
+        }
+    }
+    r.ok = r.errors.is_empty();
+    r
 }
 
 /// Scheme `environment.weights` keys must be loaded events.

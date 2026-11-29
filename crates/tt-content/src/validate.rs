@@ -225,13 +225,6 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
     }
     for (i, e) in w.effects.iter().enumerate() {
         let f = |n: &str| format!("effects[{i}].{n}");
-        if e.is_stub() {
-            let issue = "#42";
-            v.warn(
-                &format!("effects[{i}]"),
-                format!("{} is not simulated yet ({issue})", e.kind()),
-            );
-        }
         match e {
             EffectSpec::Explosion(x) => {
                 v.range(&f("damage"), x.damage, 0.0, 10_000.0);
@@ -376,7 +369,7 @@ fn projectile(v: &mut V<'_>, p: &str, s: &ProjectileSpec<f64>, id: &str, fused: 
             }
         }
         ImpactBehaviour::Cluster { spawn, count } => cluster(v, &f("impact"), spawn, *count, id),
-        ImpactBehaviour::Pierce { count } => {
+        ImpactBehaviour::Pierce { count } | ImpactBehaviour::Smash { count } => {
             if *count == 0 {
                 v.error(&f("impact.count"), "must be at least 1");
             }
@@ -760,7 +753,7 @@ mod tests {
         let r = validate_weapons(&set);
         assert!(r.ok, "{:?}", r.errors);
         let stubs: Vec<&str> = r.warnings.iter().map(|i| i.message.as_str()).collect();
-        for kind in ["Summon", "VehicleEntry", "SpawnWeather"] {
+        for kind in ["Summon", "VehicleEntry"] {
             assert!(
                 stubs
                     .iter()

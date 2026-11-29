@@ -1,0 +1,17 @@
+// Everyone is poisoned (5 HP a turn until healed) and the sea rises 40 px.
+Weapon(
+    id: "nuclear_test",
+    name: "Nuclear Test",
+    category: Super,
+    icon: "weapons/nuclear_test",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 5,
+    crate_probability: 0.05,
+    aim: None,
+    launch: Utility,
+    effects: [Poison(StatusSpec(radius_px: 4096, amount: 5)), SpawnWeather(SpawnWeatherSpec(event: "fallout"))],
+    sounds: (fire: "fire/super"),
+    tags: [Super],
+)

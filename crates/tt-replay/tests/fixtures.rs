@@ -111,6 +111,12 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-jetpack.ttrp", "jetpack", 1),
         ("weapon-parachute.ttrp", "parachute", 1),
         ("weapon-low-gravity.ttrp", "low_gravity", 1),
+        ("weapon-tsunami.ttrp", "tsunami", 1),
+        ("weapon-armageddon.ttrp", "armageddon", 1),
+        ("weapon-meteor-shower.ttrp", "meteor_shower", 1),
+        ("weapon-nuclear-test.ttrp", "nuclear_test", 1),
+        ("weapon-earthquake-in-a-can.ttrp", "earthquake_in_a_can", 1),
+        ("weapon-concrete-donkey.ttrp", "concrete_donkey", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
@@ -154,6 +160,9 @@ fn weapon_fixtures_fire_their_weapon() {
             "jetpack",
             "parachute",
             "low_gravity",
+            "tsunami",
+            "nuclear_test",
+            "earthquake_in_a_can",
         ];
         if !no_blast.contains(&weapon) && !mines.contains(&weapon) {
             assert!(

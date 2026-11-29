@@ -1,0 +1,34 @@
+// A concrete statue dropped on the cursor: it smashes its way down, exploding five times.
+Weapon(
+    id: "concrete_donkey",
+    name: "Concrete Donkey",
+    category: Super,
+    icon: "weapons/concrete_donkey",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 5,
+    crate_probability: 0.05,
+    aim: FreeCursor,
+    launch: AirStrike(AirStrikeSpec(
+        projectile: ProjectileSpec(
+            sprite: "obj/gravestone",
+            mass: 10.0,
+            drag: 0.0,
+            wind_factor: 0.0,
+            gravity_scale: 1.0,
+            impact: Smash(count: 5),
+        ),
+        count: 1,
+        spacing_px: 0.0,
+        speed: 4.0,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 40, radius_px: 50, falloff: Linear, knockback: 1.5,
+            terrain_radius_px: 46, shake: 0.9,
+        )),
+    ],
+    sounds: (fire: "air/plane", impact: "explode/large"),
+    tags: [Super],
+)

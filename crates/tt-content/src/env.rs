@@ -67,6 +67,23 @@ pub enum EnvKind<N> {
         /// Turns it lasts.
         turns: u32,
     },
+    /// The sea rises `px` over `ticks` (tsunami, nuclear test, sudden death).
+    WaterRise {
+        /// Total rise, px.
+        px: N,
+        /// Over this many ticks.
+        ticks: u32,
+    },
+    /// Bodies of weapon `weapon` fall from the sky at random x every `intervalTicks`.
+    MeteorShower {
+        /// Weapon id of the falling body (must launch a body).
+        weapon: String,
+        /// Ticks between meteors.
+        #[serde(alias = "interval_ticks")]
+        interval_ticks: u32,
+        /// Turns it lasts.
+        turns: u32,
+    },
     /// Everything falls slower.
     LowGravity {
         /// Gravity multiplier.
@@ -117,6 +134,19 @@ impl EnvEventDef {
             },
             EnvKind::LowGravity { scale, turns } => EnvKind::LowGravity {
                 scale: fx("scale", *scale),
+                turns: *turns,
+            },
+            EnvKind::WaterRise { px, ticks } => EnvKind::WaterRise {
+                px: fx("px", *px),
+                ticks: *ticks,
+            },
+            EnvKind::MeteorShower {
+                weapon,
+                interval_ticks,
+                turns,
+            } => EnvKind::MeteorShower {
+                weapon: weapon.clone(),
+                interval_ticks: *interval_ticks,
                 turns: *turns,
             },
         };
@@ -188,6 +218,18 @@ pub fn validate_event(e: &EnvEventDef) -> Report {
         }
         EnvKind::LowGravity { scale, turns } => {
             range("scale", *scale, 0.05, 1.0);
+            range("turns", *turns as f64, 1.0, 20.0);
+        }
+        EnvKind::WaterRise { px, ticks } => {
+            range("px", *px, 0.0, 1024.0);
+            range("ticks", *ticks as f64, 1.0, 3600.0);
+        }
+        EnvKind::MeteorShower {
+            interval_ticks,
+            turns,
+            ..
+        } => {
+            range("intervalTicks", *interval_ticks as f64, 1.0, 600.0);
             range("turns", *turns as f64, 1.0, 20.0);
         }
     }

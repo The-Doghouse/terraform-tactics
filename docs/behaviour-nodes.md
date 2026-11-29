@@ -19,12 +19,12 @@ the effects skip (`immune`, which melee uses for the attacker).
 - **Launch:** `Projectile`, `Hitscan` (with `pierce`), `Melee`, `Placed`, `AirStrike`, `Utility`,
   `Dash` (self-sacrificing worm body).
   `Summon` and `VehicleEntry` are stubs: the shot is spent and nothing happens.
-- **Impact:** `Detonate`, `Bounce`, `Stick`, `Dig`, `Cluster`, `Pierce`.
+- **Impact:** `Detonate`, `Bounce`, `Stick`, `Dig`, `Cluster`, `Pierce`, `Smash`.
 - **Effect:** `Explosion`, `Cluster`, `Push`, `Teleport`, `Heal` (also cures poison),
   `TerrainPaint`, `Drill`, `SpawnEntity` (mines and barrels, with a blast weapon), `Burn`
-  (flames, `tt_sim::fires`), `Poison`, `Freeze`, `Beam` (instant line damage) and `Homing`
-  (which steers in flight and does nothing on landing). `SpawnWeather` is a stub owned by
-  #42. They load
+  (flames, `tt_sim::fires`), `Poison`, `Freeze`, `Beam` (instant line damage),
+  `SpawnWeather` (starts a `content/effects` event at once) and `Homing` (which steers in
+  flight and does nothing on landing). They load
   with a validator **warning** and do nothing in the sim.
 - **Aim:** `Angular`, `DirectionOnly`, `None`. `FreeCursor` fires on the `Target` command.
   `Trajectory` records the target for homing, then fires as usual.

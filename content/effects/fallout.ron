@@ -1,0 +1,2 @@
+// The nuclear test's aftermath: the sea rises 40 px.
+EnvEvent(id: "fallout", name: "Fallout", kind: WaterRise(px: 40.0, ticks: 240))

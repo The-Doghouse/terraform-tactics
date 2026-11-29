@@ -376,6 +376,12 @@ pub enum ImpactBehaviour<N> {
         /// How many.
         count: u32,
     },
+    /// Run the effects at every contact and keep going (a falling statue): stops after
+    /// `count` smashes.
+    Smash {
+        /// Contacts before it is spent.
+        count: u32,
+    },
     /// Pass through `count` worms, running the effects on each, then detonate on the next
     /// worm or on terrain.
     Pierce {
@@ -417,16 +423,11 @@ pub enum EffectSpec<N> {
     /// A ray from the effect point along the shot: every worm on it up to terrain takes
     /// `damagePerTick × durationTicks`.
     Beam(BeamSpec<N>),
-    /// Start an environmental event. **Not simulated yet** (#42).
+    /// Start an environmental event (content `effects/<event>`) at once (supers).
     SpawnWeather(SpawnWeatherSpec),
 }
 
 impl<N> EffectSpec<N> {
-    /// Effects the sim does not run yet (warned about by the validator).
-    pub fn is_stub(&self) -> bool {
-        matches!(self, EffectSpec::SpawnWeather(_))
-    }
-
     /// Variant name (paths and messages).
     pub fn kind(&self) -> &'static str {
         match self {
@@ -718,6 +719,7 @@ impl<N: Copy> ProjectileSpec<N> {
                     count: *count,
                 },
                 ImpactBehaviour::Pierce { count } => ImpactBehaviour::Pierce { count: *count },
+                ImpactBehaviour::Smash { count } => ImpactBehaviour::Smash { count: *count },
             },
             trail: self.trail.clone(),
         }

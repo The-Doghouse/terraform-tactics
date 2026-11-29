@@ -1,0 +1,2 @@
+// A lighter rain of rocks over two turns.
+EnvEvent(id: "meteor_shower", name: "Meteor Shower", kind: MeteorShower(weapon: "meteor", interval_ticks: 45, turns: 2))

@@ -1,0 +1,17 @@
+// The sea rises 80 px: everyone near the water had better climb.
+Weapon(
+    id: "tsunami",
+    name: "Tsunami",
+    category: Super,
+    icon: "weapons/tsunami",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 4,
+    crate_probability: 0.05,
+    aim: None,
+    launch: Utility,
+    effects: [SpawnWeather(SpawnWeatherSpec(event: "tsunami"))],
+    sounds: (fire: "fire/super"),
+    tags: [Super],
+)

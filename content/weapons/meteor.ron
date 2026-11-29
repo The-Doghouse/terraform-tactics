@@ -1,0 +1,27 @@
+// A falling rock (armageddon, meteor shower). Never selectable.
+Weapon(
+    id: "meteor",
+    name: "Meteor",
+    category: Super,
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/cluster",
+        mass: 2.0,
+        drag: 0.0,
+        wind_factor: 0.3,
+        gravity_scale: 1.0,
+        impact: Detonate,
+        trail: Some("smoke"),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 30, radius_px: 40, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 36, shake: 0.5,
+        )),
+    ],
+    sounds: (impact: "explode/medium"),
+    tags: [Fragment],
+)
