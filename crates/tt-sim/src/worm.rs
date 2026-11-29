@@ -251,11 +251,12 @@ pub enum ToolUse {
     Parachute(Fx),
 }
 
-/// Put `worm` into a movement tool's mode.
-pub fn enter_tool(worm: &mut crate::entities::Worm, tool: ToolUse) {
+/// Put `worm` into a movement tool's mode. Returns `false` when the tool can't engage (a
+/// rope that hit nothing, a parachute on the ground), so the caller spends nothing.
+pub fn enter_tool(worm: &mut crate::entities::Worm, tool: ToolUse) -> bool {
     let m = &mut worm.motion;
     match tool {
-        ToolUse::Rope { anchor: None, .. } => {} // missed: nothing to hang on
+        ToolUse::Rope { anchor: None, .. } => false, // missed: nothing to hang on
         ToolUse::Rope {
             anchor: Some(anchor),
             max,
@@ -271,20 +272,26 @@ pub fn enter_tool(worm: &mut crate::entities::Worm, tool: ToolUse) {
             };
             m.mode = MovementMode::Rope;
             m.peak_y = worm.pos.y;
+            true
         }
-        ToolUse::Bungee(rest) => m.bungee = Some(rest),
+        ToolUse::Bungee(rest) => {
+            m.bungee = Some(rest);
+            true
+        }
         ToolUse::Jetpack { fuel, thrust } => {
             m.tool = Tool::Jetpack { fuel, thrust };
             m.mode = MovementMode::Jetpack;
             m.peak_y = worm.pos.y;
+            true
         }
-        ToolUse::Parachute(fall) => {
-            if m.mode != MovementMode::Walk {
-                m.tool = Tool::Parachute { fall };
-                m.mode = MovementMode::Parachute;
-                m.peak_y = worm.pos.y;
-            }
+        // A parachute opens only in the air.
+        ToolUse::Parachute(fall) if m.mode != MovementMode::Walk => {
+            m.tool = Tool::Parachute { fall };
+            m.mode = MovementMode::Parachute;
+            m.peak_y = worm.pos.y;
+            true
         }
+        ToolUse::Parachute(_) => false,
     }
 }
 

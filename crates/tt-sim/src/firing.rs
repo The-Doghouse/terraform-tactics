@@ -214,6 +214,16 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     let Some(weapon) = content.weapons.get(wid) else {
         return;
     };
+    // Re-checked at every use, not only at selection (#170): ammo runs out mid-turn, and a
+    // weapon has `uses_per_turn` shots. Tools and call-ins aren't shots, so only ammo counts.
+    let not_a_shot = matches!(
+        weapon.launch,
+        LaunchKind::Movement(_) | LaunchKind::VehicleEntry(_)
+    );
+    let usable = world
+        .weapon_status(content, team, wid)
+        .is_some_and(|s| s.usable())
+        && (not_a_shot || world.turn.shots < weapon.uses_per_turn);
     let Some(worm) = world.worms.get_mut(active.worm) else {
         return;
     };
@@ -244,7 +254,11 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     // Vehicle call-in: on the press, on the ground; like a tool, it is not a shot.
     if let LaunchKind::VehicleEntry(spec) = &weapon.launch {
         let on_foot = worm.motion.mode == MovementMode::Walk;
-        if pressed.contains(Buttons::FIRE) && world.turn.phase == TurnPhase::Aim && on_foot {
+        if pressed.contains(Buttons::FIRE)
+            && world.turn.phase == TurnPhase::Aim
+            && on_foot
+            && usable
+        {
             call_in(world, content, active.worm, team, wid, &spec.vehicle);
         }
         return;
@@ -252,7 +266,7 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
 
     // Movement tools: used on the press, also mid-air, and never count as a shot.
     if let LaunchKind::Movement(m) = &weapon.launch {
-        if pressed.contains(Buttons::FIRE) && world.turn.phase == TurnPhase::Aim {
+        if pressed.contains(Buttons::FIRE) && world.turn.phase == TurnPhase::Aim && usable {
             use_tool(world, content, active.worm, team, wid, m);
         }
         return;
@@ -264,6 +278,7 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     if cursor {
         // Cursor weapons fire when the target is confirmed.
         if grounded
+            && usable
             && world.turn.phase == TurnPhase::Aim
             && matches!(me.command, Some(Command::Target { .. }))
         {
@@ -272,7 +287,7 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
         return;
     }
     match (&weapon.charge, world.turn.phase) {
-        (Some(_), TurnPhase::Aim) if pressed.contains(Buttons::FIRE) && grounded => {
+        (Some(_), TurnPhase::Aim) if pressed.contains(Buttons::FIRE) && grounded && usable => {
             world.turn.phase = TurnPhase::Charge;
             world.turn.charge_held = 0;
         }
@@ -288,7 +303,7 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
                 fire(world, content, active.worm, team, wid, power);
             }
         }
-        (None, TurnPhase::Aim) if pressed.contains(Buttons::FIRE) && grounded => {
+        (None, TurnPhase::Aim) if pressed.contains(Buttons::FIRE) && grounded && usable => {
             fire(world, content, active.worm, team, wid, Fx::ONE);
         }
         _ => {}
@@ -457,17 +472,29 @@ fn fire(
     }
 
     // Ammo and uses.
-    if let Some(Some(n)) = {
-        let _ = world.ammo(content, team, wid);
-        world.teams[team.0 as usize].ammo.get_mut(wid.0 as usize)
-    } {
-        *n = n.saturating_sub(1);
-    }
+    spend(world, content, team, wid);
     world.turn.shots += 1;
     world.turn.charge_held = 0;
     let ammo_left = world.ammo(content, team, wid) != Some(0);
+    // Back to Aim if this weapon has shots left this turn, or doesn't end the turn (the worm
+    // keeps control). `step` still refuses a shot past `uses_per_turn` or with no ammo, so
+    // `endsTurn: false` doesn't mean unlimited shots (#170).
     let more = !weapon.ends_turn || (world.turn.shots < weapon.uses_per_turn && ammo_left);
     turn::fired(world, more);
+}
+
+/// Spend one of `team`'s `wid`. At zero, deselect it if it is still selected (a call-in
+/// selects its vehicle's weapon), so the HUD and the next press don't offer it.
+fn spend(world: &mut World, content: &Content, team: tt_proto::TeamId, wid: WeaponId) {
+    let _ = world.ammo(content, team, wid);
+    let mut empty = false;
+    if let Some(Some(n)) = world.teams[team.0 as usize].ammo.get_mut(wid.0 as usize) {
+        *n = n.saturating_sub(1);
+        empty = *n == 0;
+    }
+    if empty && world.turn.weapon == Some(wid) {
+        world.turn.weapon = None;
+    }
 }
 
 /// Call in a vehicle (§9.2): drop one of `vehicle` at the worm's feet, board it and spend
@@ -499,14 +526,13 @@ fn call_in(
         return;
     };
     world.board(content, worm_id, id);
-    let _ = world.ammo(content, team, wid);
-    if let Some(Some(n)) = world.teams[team.0 as usize].ammo.get_mut(wid.0 as usize) {
-        *n = n.saturating_sub(1);
-    }
+    spend(world, content, team, wid);
 }
 
 /// Use a movement tool (§7.3): enter its mode and spend one ammo. The turn stays in Aim with
-/// the worm under control, so a weapon can still be chosen and fired afterwards.
+/// the worm under control, so a weapon can still be chosen and fired afterwards. A tool that
+/// can't engage (a rope that hits nothing, a parachute on the ground) costs nothing and
+/// emits nothing (#170).
 fn use_tool(
     world: &mut World,
     content: &Content,
@@ -545,12 +571,20 @@ fn use_tool(
         }),
         M::Parachute { fall_speed } => Some(ToolUse::Parachute(*fall_speed)),
         M::LowGravity { scale } => {
+            if world.turn.low_gravity.is_some() {
+                return; // already on this turn
+            }
             world.turn.low_gravity = Some(*scale);
             None
         }
     };
-    if let (Some(t), Some(w)) = (tool, world.worms.get_mut(worm_id)) {
-        crate::worm::enter_tool(w, t);
+    let engaged = match (tool, world.worms.get_mut(worm_id)) {
+        (Some(t), Some(w)) => crate::worm::enter_tool(w, t),
+        (Some(_), None) => false,
+        (None, _) => true, // low gravity: a turn-wide effect, already applied
+    };
+    if !engaged {
+        return;
     }
     world.events.push(SimEvent::Fired {
         worm: worm_id,
@@ -558,10 +592,7 @@ fn use_tool(
         pos,
         dir,
     });
-    let _ = world.ammo(content, team, wid);
-    if let Some(Some(n)) = world.teams[team.0 as usize].ammo.get_mut(wid.0 as usize) {
-        *n = n.saturating_sub(1);
-    }
+    spend(world, content, team, wid);
 }
 
 /// Where a ray from `from` along `d` hits: each living worm other than the shooter it passes

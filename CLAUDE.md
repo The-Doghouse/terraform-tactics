@@ -541,7 +541,13 @@ Firing is `tt_sim::firing`: `Worm::aim` (degrees, +up) moves with UP/DOWN (FINE 
 or `SetAim`. Charge weapons go Aim → Charge on the FIRE press and fire on release or full
 charge (power = min + (max − min) × held/charge_ticks, exact). Fixed-power weapons fire on
 the press. Hitscan rays use the `WEAPON_SPREAD` stream. Ammo is per team, and
-`uses_per_turn`/`ends_turn` decide between Aim and Retreat after Settle. Fixtures:
+`uses_per_turn`/`ends_turn` decide between Aim and Retreat after Settle.
+- **Every use is checked (#170):** shots, tools and call-ins need ammo, and shots also need
+  `turn.shots < uses_per_turn`, so `endsTurn: false` keeps the worm in control without
+  giving unlimited shots.
+- **Ammo at 0** deselects the weapon.
+- **A tool that can't engage** (a rope that hits nothing, a parachute on the ground, low
+  gravity already on) emits no `Fired` and costs nothing. Fixtures:
 `new-replay --match --weapon <id>` (`tests/replays/weapon-*.ttrp`).
 
 ### 7.2 Behaviour node taxonomy
