@@ -1,0 +1,15 @@
+SpeechBank(
+    name: "Classic",
+    pitch: 1.0,
+    lines: {
+        turnStart: ["Let's go!", "My turn!", "Watch this"],
+        fire: ["Fire in the hole!", "Take that"],
+        hurt: ["Ow!", "That hurt", "Oof"],
+        hit: ["Gotcha!", "Bullseye"],
+        friendlyFire: ["Sorry!", "Oops"],
+        miss: ["Missed", "Bah"],
+        death: ["Bye bye", "I'll be back"],
+        victory: ["We win!", "Too easy"],
+        hurry: ["Hurry up!"],
+    },
+)

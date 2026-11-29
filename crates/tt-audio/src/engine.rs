@@ -1,0 +1,285 @@
+//! The kira mixer: four buses, a synthesized sound bank, and playback of [`plan`] requests.
+//!
+//! Without an audio device (CI, headless runs, a machine with no output) [`AudioEngine::new`]
+//! still succeeds and the engine is silent: [`AudioEngine::is_live`] reports which.
+
+use crate::plan::{plan, Bus, Context, Listener, PlayRequest};
+use crate::speech::SpeechBank;
+use crate::synth;
+use kira::sound::static_sound::{StaticSoundData, StaticSoundSettings};
+use kira::track::{TrackBuilder, TrackHandle};
+use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Frame, Panning, Tween};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use tt_proto::{SimEvent, SpeechCue};
+
+/// Linear volumes `0..=1` per bus (from `settings.ron`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volumes {
+    /// Everything.
+    pub master: f32,
+    /// Weapons, explosions, pickups.
+    pub sfx: f32,
+    /// Speech.
+    pub voice: f32,
+    /// Music.
+    pub music: f32,
+    /// Ambient beds.
+    pub ambience: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Volumes {
+            master: 0.8,
+            sfx: 1.0,
+            voice: 0.8,
+            music: 0.6,
+            ambience: 0.5,
+        }
+    }
+}
+
+/// Linear 0..=1 → dB (−60 = silent).
+pub fn to_db(v: f32) -> f32 {
+    if v <= 0.001 {
+        -60.0
+    } else {
+        (20.0 * v.log10()).max(-60.0)
+    }
+}
+
+fn data(samples: Vec<f32>) -> StaticSoundData {
+    let frames: Arc<[Frame]> = samples.into_iter().map(Frame::from_mono).collect();
+    StaticSoundData {
+        sample_rate: synth::RATE,
+        frames,
+        settings: StaticSoundSettings::default(),
+        slice: None,
+    }
+}
+
+/// Placeholder bank: cue → variations.
+fn bank() -> BTreeMap<&'static str, Vec<StaticSoundData>> {
+    let mut b: BTreeMap<&'static str, Vec<StaticSoundData>> = BTreeMap::new();
+    let mut add = |cue, v: Vec<Vec<f32>>| {
+        b.insert(cue, v.into_iter().map(data).collect());
+    };
+    for (i, cue) in [
+        "explode/small",
+        "explode/medium",
+        "explode/large",
+        "explode/huge",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        add(
+            cue,
+            (0..3)
+                .map(|k| synth::explosion(i as u8, 11 + k + 7 * i as u32))
+                .collect(),
+        );
+    }
+    add("fire/generic", vec![synth::shot(3), synth::shot(4)]);
+    add("fire/rocket", vec![synth::launch(5), synth::launch(6)]);
+    add("fire/throw", vec![synth::throw()]);
+    add("bounce", vec![synth::bounce()]);
+    add("splash", vec![synth::splash(8), synth::splash(9)]);
+    add("pickup", vec![synth::chime()]);
+    add("mine/beep", vec![synth::beep(1200.0)]);
+    add("mine/fizzle", vec![synth::fizzle(10)]);
+    add("teleport", vec![synth::zap()]);
+    b
+}
+
+/// Cue → bank key: exact, else by family (`fire/*` → generic shot, `explode/*` → medium,
+/// launches and planes → rocket, placing and melee → throw).
+fn resolve(bank: &BTreeMap<&'static str, Vec<StaticSoundData>>, cue: &str) -> &'static str {
+    if let Some(k) = bank.keys().find(|k| **k == cue) {
+        return k;
+    }
+    match cue {
+        c if c.starts_with("explode/") => "explode/medium",
+        "fire/mortar" | "air/plane" => "fire/rocket",
+        c if c.starts_with("place/") || c.starts_with("melee/") => "fire/throw",
+        _ => "fire/generic",
+    }
+}
+
+struct Live {
+    /// Kept alive: dropping the manager stops all sound.
+    _manager: AudioManager,
+    buses: [TrackHandle; 4],
+}
+
+/// Plays sim events. Presentation only: never in the determinism path (§16).
+pub struct AudioEngine {
+    live: Option<Live>,
+    bank: BTreeMap<&'static str, Vec<StaticSoundData>>,
+    speech: Vec<SpeechBank>,
+    /// Pre-rendered babble per (bank, cue, line).
+    voice: BTreeMap<(usize, SpeechCue, usize), StaticSoundData>,
+    rng: u64,
+    volumes: Volumes,
+}
+
+fn bus_index(b: Bus) -> usize {
+    match b {
+        Bus::Sfx => 0,
+        Bus::Voice => 1,
+        Bus::Music => 2,
+        Bus::Ambience => 3,
+    }
+}
+
+impl AudioEngine {
+    /// Open the default output (silent if there is none) and start the ambience bed.
+    pub fn new(speech: Vec<SpeechBank>, volumes: Volumes) -> AudioEngine {
+        let live = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
+            .ok()
+            .and_then(|mut manager| {
+                let mut mk = || manager.add_sub_track(TrackBuilder::new()).ok();
+                let buses = [mk()?, mk()?, mk()?, mk()?];
+                Some(Live {
+                    _manager: manager,
+                    buses,
+                })
+            });
+        let mut voice = BTreeMap::new();
+        for (bi, b) in speech.iter().enumerate() {
+            for (cue, lines) in &b.lines {
+                for (li, line) in lines.iter().enumerate() {
+                    let seed = (bi as u32) << 16 ^ (li as u32) << 8 ^ line.len() as u32;
+                    let s = synth::babble(SpeechBank::syllables(line), 180.0 * b.pitch, seed);
+                    voice.insert((bi, *cue, li), data(s));
+                }
+            }
+        }
+        let mut e = AudioEngine {
+            live,
+            bank: bank(),
+            speech,
+            voice,
+            rng: 0x2545_F491_4F6C_DD1D,
+            volumes,
+        };
+        e.set_volumes(volumes);
+        if let Some(l) = &mut e.live {
+            let mut wind = data(synth::wind_loop(6.0, 99));
+            wind.settings = StaticSoundSettings::new().loop_region(..);
+            let _ = l.buses[bus_index(Bus::Ambience)].play(wind);
+        }
+        e
+    }
+
+    /// Whether an output device is playing.
+    pub fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Current volumes.
+    pub fn volumes(&self) -> Volumes {
+        self.volumes
+    }
+
+    /// Apply per-bus volumes (master multiplies each).
+    pub fn set_volumes(&mut self, v: Volumes) {
+        self.volumes = v;
+        if let Some(l) = &mut self.live {
+            for (i, bus) in [v.sfx, v.voice, v.music, v.ambience]
+                .into_iter()
+                .enumerate()
+            {
+                l.buses[i].set_volume(Decibels(to_db(bus * v.master)), Tween::default());
+            }
+        }
+    }
+
+    fn rand(&mut self, n: usize) -> usize {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng % n.max(1) as u64) as usize
+    }
+
+    /// Play everything this frame's events call for. Returns what was requested (for tests
+    /// and debug overlays), whether or not a device is live.
+    pub fn on_events(
+        &mut self,
+        events: &[SimEvent],
+        listener: &Listener,
+        ctx: &Context,
+    ) -> Vec<PlayRequest> {
+        let reqs = plan(events, listener, ctx);
+        for r in &reqs {
+            let sound = if let Some(rest) = r.cue.strip_prefix("speech:") {
+                self.speech_line(rest)
+            } else {
+                let key = resolve(&self.bank, &r.cue);
+                let n = self.bank.get(key).map_or(0, Vec::len);
+                let k = self.rand(n);
+                self.bank.get(key).and_then(|v| v.get(k)).cloned()
+            };
+            let (Some(sound), Some(l)) = (sound, &mut self.live) else {
+                continue;
+            };
+            let s = sound.volume(Decibels(r.gain_db)).panning(Panning(r.pan));
+            let _ = l.buses[bus_index(r.bus)].play(s);
+        }
+        reqs
+    }
+
+    /// `"<team>:<Cue>"` → a babbled line from that team's bank (banks assigned round-robin).
+    fn speech_line(&mut self, rest: &str) -> Option<StaticSoundData> {
+        if self.speech.is_empty() {
+            return None;
+        }
+        let (team, cue) = rest.split_once(':')?;
+        let bank = team.parse::<usize>().ok()? % self.speech.len();
+        let (cue, lines) = self.speech[bank]
+            .lines
+            .iter()
+            .find(|(c, _)| format!("{c:?}") == cue)
+            .map(|(c, l)| (*c, l.len()))?;
+        let li = self.rand(lines);
+        self.voice.get(&(bank, cue, li)).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cue_family_resolves_into_the_bank() {
+        let b = bank();
+        for cue in [
+            "explode/small",
+            "explode/huge",
+            "explode/weird",
+            "fire/rocket",
+            "fire/shotgun",
+            "fire/mortar",
+            "air/plane",
+            "place/mine",
+            "melee/swing",
+            "bounce",
+            "splash",
+            "pickup",
+            "mine/beep",
+            "mine/fizzle",
+            "teleport",
+            "anything",
+        ] {
+            assert!(b.contains_key(resolve(&b, cue)), "{cue}");
+        }
+    }
+
+    #[test]
+    fn volumes_map_to_decibels() {
+        assert_eq!(to_db(1.0), 0.0);
+        assert_eq!(to_db(0.0), -60.0);
+        assert!((to_db(0.5) + 6.02).abs() < 0.01);
+    }
+}

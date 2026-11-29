@@ -1,0 +1,15 @@
+SpeechBank(
+    name: "Robot",
+    pitch: 1.4,
+    lines: {
+        turnStart: ["Initiating turn", "Executing"],
+        fire: ["Launching payload", "Weapon discharged"],
+        hurt: ["Damage detected", "Error"],
+        hit: ["Target acquired", "Direct hit confirmed"],
+        friendlyFire: ["Recalculating loyalty"],
+        miss: ["Trajectory error"],
+        death: ["Shutting down", "System failure"],
+        victory: ["Mission complete", "Humans defeated"],
+        hurry: ["Time limit approaching"],
+    },
+)

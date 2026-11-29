@@ -30,7 +30,7 @@ pub enum DamageSource {
 }
 
 /// Category of a speech line; speech banks (`content/teams/*/speech.ron`) map cues to clips.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub enum SpeechCue {

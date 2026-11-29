@@ -372,6 +372,34 @@ impl Game {
             .collect()
     }
 
+    /// What audio needs from this match: weapon fire cues (by `WeaponId`) and worm → team.
+    pub fn audio_context(&self) -> tt_audio::Context {
+        tt_audio::Context {
+            fire_cues: self
+                .content
+                .weapons
+                .iter()
+                .map(|(_, w)| w.sounds.fire.clone())
+                .collect(),
+            team_of: self
+                .world
+                .worms
+                .iter()
+                .map(|(id, w)| (id, w.team.0))
+                .collect(),
+        }
+    }
+
+    /// The camera as audio's listener.
+    pub fn listener(&self) -> tt_audio::Listener {
+        let c = self.camera.camera;
+        let half = c.viewport / (2.0 * c.zoom);
+        tt_audio::Listener {
+            center: c.center.to_array(),
+            half_extent: half.to_array(),
+        }
+    }
+
     /// Interpolation factor between the two snapshots (§4.1).
     pub fn alpha(&self) -> f32 {
         (self.accumulator / STEP_S).clamp(0.0, 1.0) as f32
@@ -642,5 +670,17 @@ mod tests {
             .unwrap()
             .tags
             .contains(&tt_content::weapon::Tag::Fragment)));
+    }
+
+    #[test]
+    fn audio_context_maps_weapons_and_worms() {
+        let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let ctx = g.audio_context();
+        assert_eq!(ctx.fire_cues.len(), g.content.weapons.len());
+        let bz = g.content.weapons.id_of("bazooka").unwrap();
+        assert_eq!(ctx.fire_cues[bz.0 as usize], "fire/rocket");
+        assert_eq!(ctx.team_of.len(), g.world.worms.iter().count());
+        let l = g.listener();
+        assert!(l.half_extent[0] > 0.0 && l.half_extent[1] > 0.0);
     }
 }

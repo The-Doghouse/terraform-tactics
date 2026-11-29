@@ -1068,6 +1068,16 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
 - Positional panning/attenuation from camera-relative position.
 - Team speech banks are content (`content/teams/*/speech.ron`) so users can add their own.
 - Audio is *never* in the determinism path.
+- Implemented in `tt-audio`. `plan` is a pure function: `SimEvent`s plus a camera
+  `Listener` produce play requests (bus, cue, pan, distance gain), and speech is limited
+  to one line per team per frame. `AudioEngine` runs kira with four sub-track buses, a
+  looping wind ambience, and per-bus volumes from `settings.ron` (`audio`). It runs
+  silent without an output device. Placeholder sounds are synthesized at startup
+  (`synth`); cue names match `Weapon::sounds`, with family fallbacks. `tt-app` supplies
+  `Context` (fire cue per `WeaponId`, worm → team) because `tt-audio` only sees
+  `tt-proto`. Speech banks are `content/teams/{classic,pirate,robot}/speech.ron`,
+  assigned to teams round-robin and spoken as babble until recorded clips exist.
+  Audition with `cargo run -p tt-audio --example sound_check`.
 
 ---
 

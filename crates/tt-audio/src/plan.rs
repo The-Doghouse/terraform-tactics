@@ -1,0 +1,261 @@
+//! `SimEvent`s → what to play: pure, device-free and unit-tested.
+
+use std::collections::BTreeMap;
+use tt_proto::{SimEvent, SpeechCue, Vec2Fx, WeaponId, WormId};
+
+/// Mixer bus (§16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Bus {
+    /// Weapons, explosions, pickups.
+    Sfx,
+    /// Team speech.
+    Voice,
+    /// Music.
+    Music,
+    /// Ambient beds.
+    Ambience,
+}
+
+/// One sound to start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayRequest {
+    /// Bus it plays on.
+    pub bus: Bus,
+    /// Cue name (`"explode/large"`, `"fire/rocket"`, …), or `speech:<team>:<cue>`.
+    pub cue: String,
+    /// Stereo position, −1 (left) ..= 1 (right).
+    pub pan: f32,
+    /// Gain, dB (0 = as recorded).
+    pub gain_db: f32,
+}
+
+/// Where the ears are: the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Listener {
+    /// Camera centre, world px.
+    pub center: [f32; 2],
+    /// Half the visible world extent, px (x, y).
+    pub half_extent: [f32; 2],
+}
+
+/// Per-match lookups the app supplies (tt-audio cannot see content or the world).
+#[derive(Clone, Debug, Default)]
+pub struct Context {
+    /// Fire cue per weapon (`Weapon::sounds.fire`), indexed by `WeaponId`.
+    pub fire_cues: Vec<String>,
+    /// Team index of each worm (for speech).
+    pub team_of: BTreeMap<WormId, u8>,
+}
+
+fn fx(v: tt_proto::Fx) -> f32 {
+    v.raw() as f32 / 4_294_967_296.0
+}
+
+/// Explosion size tier from its damage radius.
+pub fn explosion_cue(radius_px: f32) -> &'static str {
+    match radius_px {
+        r if r < 22.0 => "explode/small",
+        r if r < 55.0 => "explode/medium",
+        r if r < 95.0 => "explode/large",
+        _ => "explode/huge",
+    }
+}
+
+/// Pan and gain for a sound at `pos`; `None` when too far off screen to hear.
+pub fn spatial(l: &Listener, pos: [f32; 2]) -> Option<(f32, f32)> {
+    let dx = (pos[0] - l.center[0]) / l.half_extent[0].max(1.0);
+    let dy = (pos[1] - l.center[1]) / l.half_extent[1].max(1.0);
+    let d = (dx * dx + dy * dy).sqrt();
+    if d > 4.0 {
+        return None;
+    }
+    let pan = (dx * 0.8).clamp(-1.0, 1.0);
+    // Full volume on screen, then −8 dB per screen-width of distance.
+    let gain = -8.0 * (d - 1.0).max(0.0);
+    Some((pan, gain))
+}
+
+/// Everything `events` should make heard.
+pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest> {
+    let mut out = Vec::new();
+    let sfx = |out: &mut Vec<PlayRequest>, cue: &str, pos: Vec2Fx, extra_db: f32| {
+        if let Some((pan, gain)) = spatial(l, [fx(pos.x), fx(pos.y)]) {
+            out.push(PlayRequest {
+                bus: Bus::Sfx,
+                cue: cue.to_string(),
+                pan,
+                gain_db: gain + extra_db,
+            });
+        }
+    };
+    let mut speech: Vec<(u8, SpeechCue)> = Vec::new();
+    for e in events {
+        match e {
+            SimEvent::Fired { weapon, pos, .. } => {
+                let cue = fire_cue(ctx, *weapon);
+                sfx(&mut out, cue, *pos, 0.0);
+            }
+            SimEvent::Explosion { pos, radius, .. } => {
+                sfx(&mut out, explosion_cue(fx(*radius)), *pos, 0.0)
+            }
+            SimEvent::Bounced { pos, speed, .. } => {
+                let s = fx(*speed);
+                if s > 0.5 {
+                    sfx(
+                        &mut out,
+                        "bounce",
+                        *pos,
+                        (s / 6.0).clamp(0.0, 1.0) * 6.0 - 6.0,
+                    );
+                }
+            }
+            SimEvent::Splash { pos, .. } => sfx(&mut out, "splash", *pos, 0.0),
+            SimEvent::MineTriggered { pos, .. } => sfx(&mut out, "mine/beep", *pos, 0.0),
+            SimEvent::MineDud { pos, .. } => sfx(&mut out, "mine/fizzle", *pos, 0.0),
+            SimEvent::Teleported { to, .. } => sfx(&mut out, "teleport", *to, 0.0),
+            SimEvent::CrateCollected { .. } | SimEvent::Healed { .. } => out.push(PlayRequest {
+                bus: Bus::Sfx,
+                cue: "pickup".into(),
+                pan: 0.0,
+                gain_db: -2.0,
+            }),
+            SimEvent::TurnStarted { team, .. } => speech.push((team.0, SpeechCue::TurnStart)),
+            SimEvent::Damaged { worm, .. } => {
+                if let Some(t) = ctx.team_of.get(worm) {
+                    speech.push((*t, SpeechCue::Hurt));
+                }
+            }
+            SimEvent::Died { worm, .. } => {
+                if let Some(t) = ctx.team_of.get(worm) {
+                    speech.push((*t, SpeechCue::Death));
+                }
+            }
+            SimEvent::MatchEnded { winner: Some(t) } => speech.push((t.0, SpeechCue::Victory)),
+            SimEvent::Speech { worm, cue } => {
+                if let Some(t) = ctx.team_of.get(worm) {
+                    speech.push((*t, *cue));
+                }
+            }
+            _ => {}
+        }
+    }
+    // One line per team per frame (the most important: death > victory > hurt > rest).
+    speech.sort_by_key(|(t, c)| (*t, priority(*c)));
+    speech.dedup_by_key(|(t, _)| *t);
+    for (team, cue) in speech {
+        out.push(PlayRequest {
+            bus: Bus::Voice,
+            cue: format!("speech:{team}:{cue:?}"),
+            pan: 0.0,
+            gain_db: 0.0,
+        });
+    }
+    out
+}
+
+fn priority(c: SpeechCue) -> u8 {
+    match c {
+        SpeechCue::Death => 0,
+        SpeechCue::Victory => 1,
+        SpeechCue::Hurt => 2,
+        _ => 3,
+    }
+}
+
+fn fire_cue(ctx: &Context, w: WeaponId) -> &str {
+    ctx.fire_cues
+        .get(w.0 as usize)
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("fire/generic")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tt_proto::{DamageSource, EntityId, Fx, TeamId};
+
+    fn l() -> Listener {
+        Listener {
+            center: [500.0, 300.0],
+            half_extent: [400.0, 220.0],
+        }
+    }
+
+    fn worm(i: u32) -> WormId {
+        WormId(EntityId {
+            index: i,
+            generation: 0,
+        })
+    }
+
+    #[test]
+    fn explosions_scale_and_pan_with_position() {
+        let ev = [
+            SimEvent::Explosion {
+                pos: Vec2Fx::from_ints(100, 300),
+                radius: Fx::from_int(20),
+                shake: Fx::ZERO,
+            },
+            SimEvent::Explosion {
+                pos: Vec2Fx::from_ints(900, 300),
+                radius: Fx::from_int(110),
+                shake: Fx::ZERO,
+            },
+            SimEvent::Explosion {
+                pos: Vec2Fx::from_ints(9000, 300),
+                radius: Fx::from_int(44),
+                shake: Fx::ZERO,
+            },
+        ];
+        let p = plan(&ev, &l(), &Context::default());
+        assert_eq!(p.len(), 2, "the far-off one is inaudible");
+        assert_eq!(p[0].cue, "explode/small");
+        assert!(p[0].pan < -0.5 && p[1].pan > 0.5);
+        assert_eq!(p[1].cue, "explode/huge");
+        assert_eq!(p[0].gain_db, 0.0, "on screen: full volume");
+    }
+
+    #[test]
+    fn weapons_use_their_fire_cue_with_a_fallback() {
+        let ctx = Context {
+            fire_cues: vec!["fire/rocket".into(), String::new()],
+            ..Default::default()
+        };
+        let fired = |w: u16| SimEvent::Fired {
+            worm: worm(0),
+            weapon: WeaponId(w),
+            pos: Vec2Fx::from_ints(500, 300),
+            dir: Vec2Fx::ZERO,
+        };
+        let p = plan(&[fired(0), fired(1), fired(9)], &l(), &ctx);
+        let cues: Vec<&str> = p.iter().map(|r| r.cue.as_str()).collect();
+        assert_eq!(cues, ["fire/rocket", "fire/generic", "fire/generic"]);
+    }
+
+    #[test]
+    fn speech_picks_one_line_per_team_by_priority() {
+        let mut ctx = Context::default();
+        ctx.team_of.insert(worm(1), 1);
+        let hurt = SimEvent::Damaged {
+            worm: worm(1),
+            amount: 10,
+            source: DamageSource::Fall,
+        };
+        let died = SimEvent::Died {
+            worm: worm(1),
+            source: DamageSource::Fall,
+        };
+        let start = SimEvent::TurnStarted {
+            team: TeamId(0),
+            worm: worm(0),
+        };
+        let p = plan(&[hurt, died, start], &l(), &ctx);
+        let voice: Vec<&str> = p
+            .iter()
+            .filter(|r| r.bus == Bus::Voice)
+            .map(|r| r.cue.as_str())
+            .collect();
+        assert_eq!(voice, ["speech:0:TurnStart", "speech:1:Death"]);
+    }
+}
