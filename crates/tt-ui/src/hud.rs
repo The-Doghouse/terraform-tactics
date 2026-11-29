@@ -1,0 +1,493 @@
+//! In-match HUD layout (CLAUDE.md §11.2), drawn through `tt_render::hud`.
+//!
+//! Phase 2 overlays:
+//! - **Team bar** (top centre): per-team health bar, colour, shape glyph and name. Bars ease
+//!   towards the real value when a team takes damage.
+//! - **Worm nameplates**: name and health in team colour with the team glyph, above each
+//!   living worm. They fade when zoomed far out and hide while projectiles fly.
+//! - **Wind** (bottom centre): arrow plus magnitude bar. It turns orange, then red, near the
+//!   extremes.
+//! - **Turn timer** (top right): whole seconds, retreat time, and a red pulse under 5 s.
+//! - **Weapon/aim panel** (bottom left): weapon, aim angle, fuse, and the power bar while
+//!   charging.
+//! - **Match over** banner.
+//!
+//! Team identity is always colour **and** glyph (§11.4). Text never drops below 14 px at 1080p
+//! (`HudStyle::scale` multiplies everything for the accessibility text-size option).
+
+use glam::Vec2;
+use tt_render::camera::Camera;
+use tt_render::hud::{HudBatch, Rgba};
+use tt_render::scene::{SceneSnapshot, TEAM_COLORS};
+
+/// Global HUD sizing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudStyle {
+    /// Text-size multiplier (accessibility option, ≥ 1).
+    pub scale: f32,
+}
+
+impl Default for HudStyle {
+    fn default() -> Self {
+        HudStyle { scale: 1.0 }
+    }
+}
+
+/// Placeholder worm names until team content (`content/teams`) supplies them.
+const NAMES: [&str; 16] = [
+    "Ada", "Boris", "Cleo", "Dax", "Edda", "Finn", "Gus", "Hana", "Ivo", "Juno", "Kai", "Lux",
+    "Mo", "Nell", "Otis", "Pip",
+];
+
+/// Display name of team `palette` (placeholder until lobby config names teams).
+pub fn team_name(palette: u8) -> String {
+    format!("Team {}", palette + 1)
+}
+
+/// Animation state that survives between frames.
+#[derive(Clone, Debug, Default)]
+pub struct HudState {
+    shown_health: Vec<f32>,
+    max_health: Vec<f32>,
+}
+
+fn team_color(palette: u8, alpha: f32) -> Rgba {
+    let c = TEAM_COLORS[palette as usize % TEAM_COLORS.len()];
+    [c[0], c[1], c[2], alpha]
+}
+
+const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
+const PANEL: Rgba = [0.0, 0.0, 0.0, 0.45];
+
+impl HudState {
+    /// Lay out this frame's HUD.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(
+        &mut self,
+        batch: &mut HudBatch,
+        prev: &SceneSnapshot,
+        cur: &SceneSnapshot,
+        alpha: f32,
+        camera: &Camera,
+        aim_deg: Option<f32>,
+        time: f32,
+        dt: f32,
+        style: HudStyle,
+    ) {
+        batch.clear();
+        let vp = camera.viewport;
+        let u = (vp.y / 1080.0).max(0.5) * style.scale; // 1 unit = 1 px at 1080p
+        let text = 18.0 * u;
+        let small = (14.0 * u).max(14.0 * vp.y / 1080.0);
+
+        // --- Team bar ---
+        if self.shown_health.len() != cur.teams.len() {
+            self.shown_health = cur.teams.iter().map(|t| t.health).collect();
+            self.max_health = self.shown_health.clone();
+        }
+        let bar_w = 220.0 * u;
+        let row_h = 22.0 * u;
+        let x0 = vp.x / 2.0 - bar_w / 2.0;
+        let y0 = 12.0 * u;
+        let max_all = self.max_health.iter().cloned().fold(1.0, f32::max);
+        for (i, t) in cur.teams.iter().enumerate() {
+            self.max_health[i] = self.max_health[i].max(t.health);
+            let shown = &mut self.shown_health[i];
+            let k = (dt * 3.0).clamp(0.0, 1.0);
+            *shown += (t.health - *shown) * k;
+            if (t.health - *shown).abs() < 0.5 {
+                *shown = t.health;
+            }
+            let y = y0 + i as f32 * (row_h + 4.0 * u);
+            let a = if t.alive { 1.0 } else { 0.35 };
+            let name = team_name(t.palette);
+            let name_w = HudBatch::text_width(&name, small);
+            batch.text(
+                &name,
+                Vec2::new(x0 - name_w - 30.0 * u, y + 4.0 * u),
+                small,
+                [1.0, 1.0, 1.0, a],
+            );
+            batch.icon(
+                &format!("glyph/{}", t.palette % 8),
+                Vec2::new(x0 - 14.0 * u, y + row_h / 2.0),
+                Vec2::splat(row_h * 0.85),
+                false,
+                team_color(t.palette, a),
+            );
+            batch.rect(Vec2::new(x0, y), Vec2::new(bar_w, row_h), PANEL);
+            let frac = (*shown / max_all).clamp(0.0, 1.0);
+            batch.rect(
+                Vec2::new(x0 + 2.0 * u, y + 2.0 * u),
+                Vec2::new((bar_w - 4.0 * u) * frac, row_h - 4.0 * u),
+                team_color(t.palette, a),
+            );
+            if cur.turn.team == Some(t.palette) {
+                // Active-team marker, left of the name.
+                batch.text(
+                    ">",
+                    Vec2::new(x0 - name_w - 46.0 * u, y + 4.0 * u),
+                    small,
+                    [1.0, 0.85, 0.3, 1.0],
+                );
+            }
+            let hp = format!("{}", t.health.round() as i32);
+            batch.text(
+                &hp,
+                Vec2::new(x0 + bar_w + 10.0 * u, y + 4.0 * u),
+                small,
+                [1.0, 1.0, 1.0, a],
+            );
+        }
+
+        // --- Nameplates ---
+        let flying = !cur.projectiles.is_empty();
+        let fade = ((camera.zoom - 0.35) / 0.25).clamp(0.0, 1.0);
+        if !flying && fade > 0.0 {
+            for (i, w) in cur.worms.iter().enumerate() {
+                if w.mode == tt_sim::worm::MovementMode::Dead {
+                    continue;
+                }
+                let before = prev
+                    .worms
+                    .iter()
+                    .find(|p| p.id == w.id)
+                    .map_or(w.pos, |p| p.pos);
+                let pos = before.lerp(w.pos, alpha);
+                // Above the sprite's head (sprite top ≈ 3.8 radii above the disk centre).
+                let head = camera.world_to_screen(pos - Vec2::new(0.0, cur.worm_radius * 3.8))
+                    - Vec2::new(0.0, small * 1.2);
+                let c = team_color(w.palette, fade);
+                let hp = format!("{}", w.health.ceil() as i32);
+                let name = NAMES[i % NAMES.len()];
+                batch.text_centered(&hp, head.x, head.y - small * 0.2, small, c);
+                let nw = HudBatch::text_width(name, small);
+                batch.text(
+                    name,
+                    Vec2::new(head.x - nw / 2.0 + small * 0.5, head.y - small * 1.5),
+                    small,
+                    [1.0, 1.0, 1.0, fade],
+                );
+                batch.icon(
+                    &format!("glyph/{}", w.palette % 8),
+                    Vec2::new(head.x - nw / 2.0 - small * 0.3, head.y - small),
+                    Vec2::splat(small * 0.95),
+                    false,
+                    c,
+                );
+            }
+        }
+
+        // --- Wind ---
+        let ww = 260.0 * u;
+        let wh = 18.0 * u;
+        let wc = Vec2::new(vp.x / 2.0, vp.y - 34.0 * u);
+        batch.rect(
+            wc - Vec2::new(ww / 2.0 + 4.0 * u, wh / 2.0 + 4.0 * u),
+            Vec2::new(ww + 8.0 * u, wh + 8.0 * u),
+            PANEL,
+        );
+        let mag = (cur.wind.abs() / cur.wind_range.max(1e-3)).clamp(0.0, 1.0);
+        let wcol: Rgba = if mag > 0.85 {
+            [0.95, 0.25, 0.2, 1.0]
+        } else if mag > 0.6 {
+            [0.95, 0.6, 0.15, 1.0]
+        } else {
+            [0.55, 0.8, 1.0, 1.0]
+        };
+        let len = ww / 2.0 * mag;
+        let right = cur.wind >= 0.0;
+        let start = if right { wc.x } else { wc.x - len };
+        batch.rect(Vec2::new(start, wc.y - wh / 2.0), Vec2::new(len, wh), wcol);
+        batch.rect(
+            Vec2::new(wc.x - u, wc.y - wh / 2.0 - 3.0 * u),
+            Vec2::new(2.0 * u, wh + 6.0 * u),
+            WHITE,
+        );
+        if mag > 0.02 {
+            let tip = if right { wc.x + len } else { wc.x - len };
+            batch.icon(
+                "hud/arrow",
+                Vec2::new(tip, wc.y),
+                Vec2::new(20.0 * u, 16.0 * u),
+                !right,
+                wcol,
+            );
+        }
+        batch.text_centered(
+            "WIND",
+            wc.x,
+            wc.y - wh / 2.0 - small - 8.0 * u,
+            small,
+            WHITE,
+        );
+
+        // --- Turn timer ---
+        let tx = vp.x - 24.0 * u;
+        if let Some(s) = cur.turn.seconds_left {
+            let n = s.ceil() as i32;
+            let urgent = s < 5.0;
+            let pulse = if urgent {
+                0.5 + 0.5 * (time * 8.0).sin().abs()
+            } else {
+                1.0
+            };
+            let col = if urgent {
+                [1.0, 0.3 * pulse, 0.25 * pulse, 1.0]
+            } else {
+                WHITE
+            };
+            let label = format!("{n}");
+            let big = text * 2.2 * if urgent { 1.0 + 0.08 * pulse } else { 1.0 };
+            let w = HudBatch::text_width(&label, big);
+            batch.rect(
+                Vec2::new(tx - w - 16.0 * u, 10.0 * u),
+                Vec2::new(w + 16.0 * u, big + 14.0 * u),
+                PANEL,
+            );
+            batch.text(&label, Vec2::new(tx - w - 8.0 * u, 17.0 * u), big, col);
+        }
+        if let Some(r) = cur.turn.retreat_left {
+            let label = format!("RETREAT {}", r.ceil() as i32);
+            let w = HudBatch::text_width(&label, text);
+            batch.text(
+                &label,
+                Vec2::new(tx - w, 20.0 * u),
+                text,
+                [1.0, 0.85, 0.3, 1.0],
+            );
+        }
+
+        // --- Weapon / aim panel ---
+        if let Some(name) = &cur.turn.weapon {
+            let x = 20.0 * u;
+            let y = vp.y - 96.0 * u;
+            let aim = aim_deg.or_else(|| {
+                let active = cur.active?;
+                cur.worms
+                    .iter()
+                    .find(|w| w.id == active.worm)
+                    .map(|w| w.aim_deg)
+            });
+            let mut lines = vec![name.clone()];
+            if let Some(a) = aim {
+                lines.push(format!("AIM {:+.0}", a));
+            }
+            if let Some(f) = cur.turn.fuse {
+                lines.push(format!("FUSE {f}s"));
+            }
+            let w = lines
+                .iter()
+                .map(|l| HudBatch::text_width(l, small))
+                .fold(0.0, f32::max)
+                .max(160.0 * u);
+            batch.rect(
+                Vec2::new(x - 8.0 * u, y - 8.0 * u),
+                Vec2::new(
+                    w + 16.0 * u,
+                    lines.len() as f32 * (small + 6.0 * u) + 30.0 * u,
+                ),
+                PANEL,
+            );
+            for (k, l) in lines.iter().enumerate() {
+                batch.text(
+                    l,
+                    Vec2::new(x, y + k as f32 * (small + 6.0 * u)),
+                    small,
+                    if k == 0 {
+                        WHITE
+                    } else {
+                        [0.85, 0.85, 0.85, 1.0]
+                    },
+                );
+            }
+            let py = y + lines.len() as f32 * (small + 6.0 * u) + 4.0 * u;
+            batch.rect(
+                Vec2::new(x, py),
+                Vec2::new(w, 10.0 * u),
+                [1.0, 1.0, 1.0, 0.15],
+            );
+            if let Some(c) = cur.turn.charge {
+                let c = c.clamp(0.0, 1.0);
+                batch.rect(
+                    Vec2::new(x, py),
+                    Vec2::new(w * c, 10.0 * u),
+                    [1.0, 0.35 + 0.5 * (1.0 - c), 0.1, 1.0],
+                );
+            }
+        }
+
+        // --- Match over ---
+        if let Some(winner) = cur.turn.match_over {
+            let (label, col) = match winner {
+                Some(p) => (
+                    format!("{} WINS!", team_name(p).to_uppercase()),
+                    team_color(p, 1.0),
+                ),
+                None => ("DRAW".to_string(), WHITE),
+            };
+            let big = text * 3.0;
+            let w = HudBatch::text_width(&label, big);
+            batch.rect(
+                Vec2::new(vp.x / 2.0 - w / 2.0 - 24.0 * u, vp.y * 0.4 - 18.0 * u),
+                Vec2::new(w + 48.0 * u, big + 36.0 * u),
+                [0.0, 0.0, 0.0, 0.6],
+            );
+            batch.text(
+                &label,
+                Vec2::new(vp.x / 2.0 - w / 2.0, vp.y * 0.4),
+                big,
+                col,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tt_render::hud::HudItem;
+    use tt_render::scene::{TeamSnap, TurnSnap};
+
+    fn snap() -> SceneSnapshot {
+        SceneSnapshot {
+            teams: vec![
+                TeamSnap {
+                    palette: 0,
+                    health: 400.0,
+                    alive: true,
+                },
+                TeamSnap {
+                    palette: 1,
+                    health: 250.0,
+                    alive: true,
+                },
+            ],
+            turn: TurnSnap {
+                team: Some(1),
+                seconds_left: Some(3.2),
+                weapon: Some("Bazooka".into()),
+                charge: Some(0.5),
+                ..TurnSnap::default()
+            },
+            wind: 0.9,
+            wind_range: 1.0,
+            ..SceneSnapshot::default()
+        }
+    }
+
+    fn texts(b: &HudBatch) -> Vec<String> {
+        b.items
+            .iter()
+            .filter_map(|i| match i {
+                HudItem::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn overlays_present_with_glyphs_and_timer() {
+        let mut st = HudState::default();
+        let mut b = HudBatch::default();
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
+        let s = snap();
+        st.build(
+            &mut b,
+            &s,
+            &s,
+            1.0,
+            &cam,
+            Some(30.0),
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        let t = texts(&b);
+        assert!(t.contains(&"Team 1".to_string()) && t.contains(&"Team 2".to_string()));
+        assert!(t.contains(&"4".to_string()), "timer rounds up: {t:?}");
+        assert!(t.contains(&"Bazooka".to_string()) && t.contains(&"AIM +30".to_string()));
+        assert!(t.contains(&"WIND".to_string()));
+        let glyphs = b
+            .items
+            .iter()
+            .filter(|i| matches!(i, HudItem::Icon { region, .. } if region.starts_with("glyph/")))
+            .count();
+        assert_eq!(glyphs, 2, "every team shows its glyph, not just colour");
+    }
+
+    #[test]
+    fn text_never_below_14px_at_1080p() {
+        let mut st = HudState::default();
+        let mut b = HudBatch::default();
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
+        let s = snap();
+        st.build(
+            &mut b,
+            &s,
+            &s,
+            1.0,
+            &cam,
+            None,
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        for i in &b.items {
+            if let HudItem::Text { size, .. } = i {
+                assert!(*size >= 14.0, "{size}");
+            }
+        }
+    }
+
+    #[test]
+    fn health_bars_ease_after_damage() {
+        let mut st = HudState::default();
+        let mut b = HudBatch::default();
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
+        let s = snap();
+        st.build(
+            &mut b,
+            &s,
+            &s,
+            1.0,
+            &cam,
+            None,
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        let mut hurt = s.clone();
+        hurt.teams[0].health = 100.0;
+        st.build(
+            &mut b,
+            &hurt,
+            &hurt,
+            1.0,
+            &cam,
+            None,
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        assert!(
+            st.shown_health[0] < 400.0 && st.shown_health[0] > 100.0,
+            "{}",
+            st.shown_health[0]
+        );
+        for _ in 0..200 {
+            st.build(
+                &mut b,
+                &hurt,
+                &hurt,
+                1.0,
+                &cam,
+                None,
+                0.0,
+                0.016,
+                HudStyle::default(),
+            );
+        }
+        assert_eq!(st.shown_health[0], 100.0);
+    }
+}

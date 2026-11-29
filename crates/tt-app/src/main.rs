@@ -146,7 +146,7 @@ fn headless(args: &Args) -> Result<()> {
         let dt = ts.elapsed().as_secs_f64() * 1e3;
         sync_ms += dt;
         worst_sync = worst_sync.max(dt);
-        prepare_scene(&mut renderer, &game);
+        prepare_scene(&mut renderer, &mut game);
         renderer.render(&gpu, &view, &game.frame_params());
     }
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
@@ -311,7 +311,7 @@ impl ApplicationHandler for App {
                 }
                 let stats = st.game.update(dt);
                 st.renderer.sync_terrain(&st.gpu, &st.game.world.terrain);
-                prepare_scene(&mut st.renderer, &st.game);
+                prepare_scene(&mut st.renderer, &mut st.game);
                 match st.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -351,12 +351,14 @@ impl ApplicationHandler for App {
     }
 }
 
-/// Feed this frame's events and interpolated snapshots to the renderer.
-fn prepare_scene(renderer: &mut Renderer, game: &Game) {
+/// Feed this frame's events, interpolated snapshots and HUD to the renderer.
+fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     let scene = renderer.scene();
     scene.state.on_events(&game.frame_events);
     let (prev, cur) = &game.snapshots;
     scene.prepare(prev, cur, game.alpha(), game.echo(), game.time());
+    game.build_hud();
+    renderer.hud().prepare(&game.hud.1);
 }
 
 /// Load the sprite atlas from `assets/generated` (cwd or the workspace), reporting failure.

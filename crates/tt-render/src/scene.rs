@@ -59,6 +59,8 @@ pub struct WormSnap {
     pub aim_deg: f32,
     /// Team palette index.
     pub palette: u8,
+    /// Hit points.
+    pub health: f32,
 }
 
 /// One projectile as the renderer sees it.
@@ -100,8 +102,44 @@ pub struct SceneSnapshot {
     pub active: Option<ActiveSnap>,
     /// Collision radius of worms, px.
     pub worm_radius: f32,
-    /// Wind strength, −1..1 (for smoke drift).
+    /// Wind strength, −1..1 (for smoke drift and the HUD).
     pub wind: f32,
+    /// Largest wind the scheme allows (HUD "extreme" colour).
+    pub wind_range: f32,
+    /// Teams in id order.
+    pub teams: Vec<TeamSnap>,
+    /// Turn state for the HUD.
+    pub turn: TurnSnap,
+}
+
+/// One team for the HUD.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TeamSnap {
+    /// Palette index (colour + glyph).
+    pub palette: u8,
+    /// Sum of living worms' health.
+    pub health: f32,
+    /// Still in the game.
+    pub alive: bool,
+}
+
+/// Turn state for the HUD.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TurnSnap {
+    /// Palette index of the team whose turn it is.
+    pub team: Option<u8>,
+    /// Aiming seconds left (Aim/Charge).
+    pub seconds_left: Option<f32>,
+    /// Retreat seconds left.
+    pub retreat_left: Option<f32>,
+    /// Selected weapon's display name.
+    pub weapon: Option<String>,
+    /// Fuse seconds chosen (0 = default) and whether the weapon is timed.
+    pub fuse: Option<u8>,
+    /// Charge fraction while charging.
+    pub charge: Option<f32>,
+    /// `Some(winner palette)` once the match is over (`Some(None)` = draw).
+    pub match_over: Option<Option<u8>>,
 }
 
 impl SceneSnapshot {
@@ -124,6 +162,7 @@ impl SceneSnapshot {
                 mode: w.motion.mode,
                 aim_deg: fx(w.aim),
                 palette: palette(w.team),
+                health: fx(w.health),
             })
             .collect();
         let projectiles = world
@@ -157,6 +196,52 @@ impl SceneSnapshot {
                 aim_range,
             }
         });
+        let teams = world
+            .teams
+            .iter()
+            .map(|t| {
+                let living: Vec<_> = t
+                    .worms
+                    .iter()
+                    .filter_map(|&id| world.worms.get(id))
+                    .filter(|w| w.is_alive())
+                    .collect();
+                TeamSnap {
+                    palette: t.palette_index,
+                    health: living.iter().map(|w| fx(w.health)).sum(),
+                    alive: !t.surrendered && !living.is_empty(),
+                }
+            })
+            .collect();
+        use tt_sim::turn::TurnPhase;
+        let tps = tt_sim::TICKS_PER_SECOND as f32;
+        let weapon = world.turn.weapon.and_then(|w| content.weapons.get(w));
+        let turn = TurnSnap {
+            team: world.turn.team.map(palette),
+            seconds_left: matches!(world.turn.phase, TurnPhase::Aim | TurnPhase::Charge)
+                .then(|| world.turn.turn_ticks_left as f32 / tps),
+            retreat_left: match world.turn.phase {
+                TurnPhase::Retreat { ticks_left } => Some(ticks_left as f32 / tps),
+                _ => None,
+            },
+            weapon: weapon.map(|w| w.name.clone()),
+            fuse: weapon
+                .and_then(|w| w.fuse.as_ref())
+                .map(|f| match world.turn.fuse_seconds {
+                    0 => fx(f.seconds).round() as u8,
+                    s => s,
+                }),
+            charge: match (world.turn.phase, weapon.and_then(|w| w.charge.as_ref())) {
+                (TurnPhase::Charge, Some(c)) => {
+                    Some(world.turn.charge_held as f32 / c.charge_ticks.max(1) as f32)
+                }
+                _ => None,
+            },
+            match_over: match world.turn.phase {
+                TurnPhase::MatchOver { winner } => Some(winner.map(palette)),
+                _ => None,
+            },
+        };
         SceneSnapshot {
             tick: world.tick,
             worms,
@@ -164,6 +249,9 @@ impl SceneSnapshot {
             active,
             worm_radius: fx(world.rules.movement.radius),
             wind: fx(world.wind.current),
+            wind_range: fx(world.rules.wind.range),
+            teams,
+            turn,
         }
     }
 }

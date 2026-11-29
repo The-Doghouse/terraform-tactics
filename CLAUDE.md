@@ -724,6 +724,11 @@ pan/zoom with middle-drag and wheel; cinematic auto-zoom on explosions (toggleab
 | Chat / emotes | bottom-left, per-match | |
 | Net status | ping, tick drift, desync warning | only when relevant |
 
+Implemented in `tt_ui::hud` (layout) and `tt_render::hud` (one-draw batcher: rects, atlas
+icons, SDF text). It is drawn in the UI pass after tonemap. Text comes from the generated SDF
+font (`assets/generated/font.*`). Team identity is the Okabe–Ito colour plus the `glyph/<n>`
+shape. Sizes scale with `HudStyle::scale` and never go below 14 px at 1080p.
+
 ### 11.3 Keyboard controls (defaults — fully rebindable)
 
 ```

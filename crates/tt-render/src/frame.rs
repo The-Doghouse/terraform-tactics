@@ -3,6 +3,7 @@
 use crate::background::BackgroundTheme;
 use crate::camera::Camera;
 use crate::gpu::Gpu;
+use crate::hud::HudGpu;
 use crate::scene::SceneGpu;
 use crate::terrain::{SyncStats, TerrainPalette, TerrainRenderer};
 use crate::timing::{GpuTimer, PassTiming};
@@ -129,6 +130,7 @@ pub struct Renderer {
     terrain_pipeline: wgpu::RenderPipeline,
     terrain: Option<TerrainRenderer>,
     scene: SceneGpu,
+    hud: HudGpu,
     targets: Targets,
     /// Per-draw uniform ring for passes as they land.
     pub uniforms: UniformRing,
@@ -315,8 +317,10 @@ impl Renderer {
         );
         let targets = Self::make_targets(device, &hdr_layout, size);
         let scene = SceneGpu::new(gpu, &globals_layout, common, HDR_FORMAT);
+        let hud = HudGpu::new(gpu, &globals_layout, common, output_format);
         Renderer {
             scene,
+            hud,
             terrain_layout,
             terrain_pipeline,
             terrain: None,
@@ -457,7 +461,12 @@ impl Renderer {
     ) -> Result<(), crate::atlas::AtlasError> {
         let atlas = crate::atlas::GpuAtlas::load(gpu, dir, "sprites")?;
         self.scene.set_atlas(gpu, atlas);
-        Ok(())
+        self.hud.load(gpu, dir)
+    }
+
+    /// The HUD batcher (fill a [`crate::hud::HudBatch`] and call `prepare` each frame).
+    pub fn hud(&mut self) -> &mut HudGpu {
+        &mut self.hud
     }
 
     /// Latest per-pass GPU timings (lag 1–3 frames; empty without timestamp support).
@@ -503,6 +512,7 @@ impl Renderer {
         self.uniforms.flush(&gpu.queue);
         self.uniforms.begin_frame();
         self.scene.upload(gpu);
+        self.hud.upload(gpu);
 
         let mut encoder = gpu
             .device
@@ -650,7 +660,27 @@ impl Renderer {
             pass.set_bind_group(1, &self.targets.tonemap_bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        // --- UI: lands with #25 / egui ---
+        // --- UI: HUD (sRGB output, after tonemap: shake and exposure never touch it) ---
+        if self.hud.has_quads() {
+            let ts = self.timer.as_mut().and_then(|t| t.pass(PassId::Ui.name()));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(PassId::Ui.name()),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: output,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.hud.draw(&mut pass, &self.globals_bind);
+        }
         let used = self.timer.as_mut().and_then(|t| t.resolve(&mut encoder));
         gpu.queue.submit([encoder.finish()]);
         if let Some(t) = &mut self.timer {
