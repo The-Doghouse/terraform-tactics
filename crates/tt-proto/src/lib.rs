@@ -39,7 +39,7 @@ pub const SIM_VERSION: u32 = 3;
 
 /// Version of the network/replay wire format of the types in this crate. Bump when a
 /// serialized type changes shape (field added/removed/reordered, enum variant inserted).
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Integer pixel coordinate on the terrain grid (+y down).
 #[derive(

@@ -152,7 +152,7 @@ fn main() -> Result<()> {
             eprintln!(
                 "                             re-record checksums after an INTENTIONAL sim change"
             );
-            eprintln!("  new-replay <name> [--ticks N] [--seed S] [--players P]");
+            eprintln!("  new-replay <name> [--ticks N] [--seed S] [--players P] [--demo]");
             eprintln!(
                 "                             record an idle-input fixture into tests/replays/"
             );
@@ -371,7 +371,7 @@ fn bless_replays(args: &[String]) -> Result<()> {
 
 fn new_replay(args: &[String]) -> Result<()> {
     let Some(name) = args.first().filter(|a| !a.starts_with("--")) else {
-        bail!("usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P]");
+        bail!("usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--demo]");
     };
     let ticks: u64 = flag(args, "--ticks").unwrap_or("600").parse()?;
     let seed: u64 = flag(args, "--seed").unwrap_or("1").parse()?;
@@ -387,8 +387,42 @@ fn new_replay(args: &[String]) -> Result<()> {
             })
             .collect(),
     );
+    let mut header = header;
+    let demo = args.iter().any(|a| a == "--demo");
+    if demo {
+        // Generated map + periodic debug carves: exercises mapgen, carving, island
+        // detachment and debris under the replay gate.
+        header.map_params = Some(tt_proto::MapParams {
+            map_type: tt_proto::MapTypeId("classic_hills".into()),
+            theme: tt_proto::ThemeId("grassland".into()),
+            size: tt_proto::MapSize::Small,
+            seed,
+            water_level: tt_proto::Fx::from_ratio(1, 10),
+            cavern: false,
+            object_density: tt_proto::Fx::ZERO,
+            bridges: 0,
+            custom: Default::default(),
+        });
+        header.debug_input = true;
+    }
+    let mut lcg = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     let inputs: Vec<_> = (0..ticks)
-        .map(|t| tt_proto::TickInput::empty(t, players as usize))
+        .map(|t| {
+            let mut input = tt_proto::TickInput::empty(t, players as usize);
+            if demo && t.is_multiple_of(20) {
+                lcg = lcg
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let x = (lcg >> 33) % 2048;
+                let y = 200 + (lcg >> 13) % 500;
+                let r = 15 + (lcg >> 5) % 60;
+                input.players[0].command = Some(tt_proto::Command::DebugCarve {
+                    at: tt_proto::IVec2::new(x as i32, y as i32),
+                    radius: r as u16,
+                });
+            }
+            input
+        })
         .collect();
     let path = workspace_root()
         .join(REPLAY_DIR)

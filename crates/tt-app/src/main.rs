@@ -1,21 +1,337 @@
-//! The game binary: winit loop, wiring, host-and-play.
+//! Terraform Tactics — the game binary (CLAUDE.md §2, §4.1, §10).
 //!
-//! See CLAUDE.md §2 for this crate's place in the dependency graph.
+//! Phase 1 demo: a generated `classic_hills` map; left-click carves a crater through the
+//! deterministic sim; right/middle-drag pans, wheel zooms, Esc quits. FPS, sim and GPU
+//! timings are shown in the title bar.
+//!
+//! `--headless [--frames N] [--out FILE]` runs the same game offscreen with scripted clicks
+//! and writes a PNG (for machines without a display, and for CI smoke tests).
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
+
+mod game;
+
+use anyhow::{Context, Result};
+use game::Game;
+use glam::Vec2;
+use std::sync::Arc;
+use std::time::Instant;
+use tt_proto::MapSize;
+use tt_render::{Gpu, Renderer};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
 
 // Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
 use tt_audio as _;
 use tt_content as _;
+use tt_fixed as _;
 use tt_mapgen as _;
 use tt_net as _;
-use tt_proto as _;
-use tt_render as _;
 use tt_replay as _;
 use tt_server as _;
-use tt_sim as _;
 use tt_ui as _;
 
-fn main() {
-    println!("Terraform Tactics — scaffold build");
+struct Args {
+    headless: bool,
+    frames: u32,
+    out: std::path::PathBuf,
+    seed: u64,
+    size: MapSize,
+    vsync: bool,
+}
+
+fn parse_args() -> Result<Args> {
+    let mut a = Args {
+        headless: false,
+        frames: 600,
+        out: "target/screenshots/app.png".into(),
+        seed: 1,
+        size: MapSize::Medium,
+        vsync: true,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--headless" => a.headless = true,
+            "--no-vsync" => a.vsync = false,
+            "--frames" => a.frames = it.next().context("--frames N")?.parse()?,
+            "--out" => a.out = it.next().context("--out FILE")?.into(),
+            "--seed" => a.seed = it.next().context("--seed S")?.parse()?,
+            "--size" => {
+                a.size = match it
+                    .next()
+                    .context("--size small|medium|large|huge")?
+                    .as_str()
+                {
+                    "small" => MapSize::Small,
+                    "medium" => MapSize::Medium,
+                    "large" => MapSize::Large,
+                    "huge" => MapSize::Huge,
+                    s => anyhow::bail!("unknown size {s}"),
+                }
+            }
+            "-h" | "--help" => {
+                println!(
+                    "terraform-tactics [--seed S] [--size small|medium|large|huge] [--no-vsync]"
+                );
+                println!("                  [--headless [--frames N] [--out FILE]]");
+                std::process::exit(0);
+            }
+            other => anyhow::bail!("unknown argument {other} (try --help)"),
+        }
+    }
+    Ok(a)
+}
+
+fn main() -> Result<()> {
+    let args = parse_args()?;
+    if args.headless {
+        return headless(&args);
+    }
+    let event_loop = EventLoop::new()?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App { args, state: None };
+    event_loop.run_app(&mut app)?;
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------- headless
+
+fn headless(args: &Args) -> Result<()> {
+    use tt_render::capture::{render_png, CAPTURE_FORMAT};
+    let gpu = Gpu::new_headless()?;
+    let size = (1920u32, 1080u32);
+    let mut renderer = Renderer::new(&gpu, CAPTURE_FORMAT, size);
+    let mut game = Game::new(
+        args.seed,
+        args.size,
+        Vec2::new(size.0 as f32, size.1 as f32),
+    )?;
+    println!("adapter: {}", gpu.describe());
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("headless"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: CAPTURE_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let (mut sim_ms, mut ticks, mut sync_ms, mut worst_sync) = (0.0, 0u32, 0.0, 0.0f64);
+    let t0 = Instant::now();
+    for f in 0..args.frames {
+        // Scripted clicks sweeping across the screen.
+        if f % 24 == 0 && f < args.frames * 3 / 4 {
+            let k = (f / 24) as f32;
+            game.click(Vec2::new(
+                200.0 + (k * 233.0) % 1500.0,
+                520.0 + (k * 97.0) % 300.0,
+            ));
+        }
+        let s = game.update(1.0 / 144.0);
+        sim_ms += s.sim_ms;
+        ticks += s.ticks;
+        let ts = Instant::now();
+        renderer.sync_terrain(&gpu, &game.world.terrain);
+        let dt = ts.elapsed().as_secs_f64() * 1e3;
+        sync_ms += dt;
+        worst_sync = worst_sync.max(dt);
+        renderer.render(&gpu, &view, &game.frame_params());
+    }
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let wall = t0.elapsed().as_secs_f64() * 1e3;
+    println!(
+        "{} frames in {:.1} ms ({:.0} fps uncapped) | sim {:.4} ms/tick over {ticks} ticks | terrain sync avg {:.3} ms, worst {:.3} ms",
+        args.frames,
+        wall,
+        args.frames as f64 / wall * 1e3,
+        sim_ms / ticks.max(1) as f64,
+        sync_ms / args.frames as f64,
+        worst_sync
+    );
+    for t in renderer.timings() {
+        println!("gpu pass {:<12} {:.4} ms", t.name, t.ms);
+    }
+    println!(
+        "world tick {} checksum {:#034x}",
+        game.world.tick,
+        game.world.checksum()
+    );
+    render_png(&gpu, &mut renderer, &game.frame_params(), &args.out)?;
+    println!("wrote {}", args.out.display());
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------- windowed
+
+struct State {
+    window: Arc<Window>,
+    gpu: Gpu,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    renderer: Renderer,
+    game: Game,
+    last: Instant,
+    cursor: Vec2,
+    dragging: bool,
+    stat_frames: u32,
+    stat_time: f64,
+    stat_sim: f64,
+}
+
+struct App {
+    args: Args,
+    state: Option<State>,
+}
+
+impl App {
+    fn init(&mut self, el: &ActiveEventLoop) -> Result<State> {
+        let attrs = Window::default_attributes()
+            .with_title("Terraform Tactics")
+            .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 900.0));
+        let window = Arc::new(el.create_window(attrs)?);
+        let (gpu, surface) = Gpu::new(|inst| inst.create_surface(window.clone()).ok())?;
+        let surface = surface.context("could not create a window surface")?;
+        let size = window.inner_size();
+        let mut config = surface
+            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
+            .context("surface is not supported by the adapter")?;
+        let caps = surface.get_capabilities(&gpu.adapter);
+        if let Some(f) = caps.formats.iter().find(|f| f.is_srgb()) {
+            config.format = *f;
+        }
+        config.present_mode = if self.args.vsync {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        surface.configure(&gpu.device, &config);
+        let renderer = Renderer::new(&gpu, config.format, (config.width, config.height));
+        let game = Game::new(
+            self.args.seed,
+            self.args.size,
+            Vec2::new(config.width as f32, config.height as f32),
+        )?;
+        Ok(State {
+            window,
+            gpu,
+            surface,
+            config,
+            renderer,
+            game,
+            last: Instant::now(),
+            cursor: Vec2::ZERO,
+            dragging: false,
+            stat_frames: 0,
+            stat_time: 0.0,
+            stat_sim: 0.0,
+        })
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.state.is_none() {
+            match self.init(el) {
+                Ok(s) => self.state = Some(s),
+                Err(e) => {
+                    eprintln!("startup failed: {e:#}");
+                    el.exit();
+                }
+            }
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let Some(st) = self.state.as_mut() else {
+            return;
+        };
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed
+                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
+                {
+                    el.exit();
+                }
+            }
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                st.config.width = size.width;
+                st.config.height = size.height;
+                st.surface.configure(&st.gpu.device, &st.config);
+                st.renderer.resize(&st.gpu, (size.width, size.height));
+                st.game.camera.camera.viewport = Vec2::new(size.width as f32, size.height as f32);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = Vec2::new(position.x as f32, position.y as f32);
+                if st.dragging {
+                    st.game.camera.pan_screen(p - st.cursor);
+                }
+                st.cursor = p;
+            }
+            WindowEvent::MouseInput { state, button, .. } => match (button, state) {
+                (MouseButton::Left, ElementState::Pressed) => st.game.click(st.cursor),
+                (MouseButton::Right | MouseButton::Middle, s) => {
+                    st.dragging = s == ElementState::Pressed
+                }
+                _ => {}
+            },
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                };
+                st.game.camera.zoom_at(1.15f32.powf(lines), st.cursor);
+            }
+            WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                let dt = (now - st.last).as_secs_f64();
+                st.last = now;
+                let stats = st.game.update(dt);
+                st.renderer.sync_terrain(&st.gpu, &st.game.world.terrain);
+                match st.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(frame)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                        let view = frame.texture.create_view(&Default::default());
+                        st.renderer.render(&st.gpu, &view, &st.game.frame_params());
+                        st.window.pre_present_notify();
+                        st.gpu.queue.present(frame);
+                    }
+                    wgpu::CurrentSurfaceTexture::Timeout
+                    | wgpu::CurrentSurfaceTexture::Occluded => {}
+                    _ => st.surface.configure(&st.gpu.device, &st.config),
+                }
+                st.stat_frames += 1;
+                st.stat_time += dt;
+                st.stat_sim += stats.sim_ms;
+                if st.stat_time >= 0.5 {
+                    let gpu_ms: f32 = st.renderer.timings().iter().map(|t| t.ms).sum();
+                    st.window.set_title(&format!(
+                        "Terraform Tactics — {:.0} fps | frame {:.2} ms | sim {:.3} ms/frame | gpu {:.3} ms | tick {}",
+                        st.stat_frames as f64 / st.stat_time,
+                        st.stat_time * 1e3 / st.stat_frames as f64,
+                        st.stat_sim / st.stat_frames as f64,
+                        gpu_ms,
+                        st.game.world.tick
+                    ));
+                    (st.stat_frames, st.stat_time, st.stat_sim) = (0, 0.0, 0.0);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+        if let Some(st) = &self.state {
+            st.window.request_redraw();
+        }
+    }
 }
