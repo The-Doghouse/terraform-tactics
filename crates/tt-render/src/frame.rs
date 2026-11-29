@@ -3,6 +3,7 @@
 use crate::background::BackgroundTheme;
 use crate::camera::Camera;
 use crate::gpu::Gpu;
+use crate::scene::SceneGpu;
 use crate::terrain::{SyncStats, TerrainPalette, TerrainRenderer};
 use crate::timing::{GpuTimer, PassTiming};
 use crate::uniforms::UniformRing;
@@ -127,6 +128,7 @@ pub struct Renderer {
     terrain_layout: wgpu::BindGroupLayout,
     terrain_pipeline: wgpu::RenderPipeline,
     terrain: Option<TerrainRenderer>,
+    scene: SceneGpu,
     targets: Targets,
     /// Per-draw uniform ring for passes as they land.
     pub uniforms: UniformRing,
@@ -312,7 +314,9 @@ impl Renderer {
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         let targets = Self::make_targets(device, &hdr_layout, size);
+        let scene = SceneGpu::new(gpu, &globals_layout, common, HDR_FORMAT);
         Renderer {
+            scene,
             terrain_layout,
             terrain_pipeline,
             terrain: None,
@@ -439,6 +443,23 @@ impl Renderer {
         self.terrain.as_ref()
     }
 
+    /// Sprites, animation state and particles.
+    pub fn scene(&mut self) -> &mut SceneGpu {
+        &mut self.scene
+    }
+
+    /// Load the sprite atlas `<dir>/sprites.{ron,png}` (from `cargo xtask assets`). On error
+    /// the built-in fallback stays (tinted boxes) and the error is returned for reporting.
+    pub fn load_sprites(
+        &mut self,
+        gpu: &Gpu,
+        dir: &std::path::Path,
+    ) -> Result<(), crate::atlas::AtlasError> {
+        let atlas = crate::atlas::GpuAtlas::load(gpu, dir, "sprites")?;
+        self.scene.set_atlas(gpu, atlas);
+        Ok(())
+    }
+
     /// Latest per-pass GPU timings (lag 1–3 frames; empty without timestamp support).
     pub fn timings(&self) -> &[PassTiming] {
         self.timer.as_ref().map_or(&[], |t| t.latest())
@@ -481,12 +502,17 @@ impl Renderer {
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         self.uniforms.flush(&gpu.queue);
         self.uniforms.begin_frame();
+        self.scene.upload(gpu);
 
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        let particles = self.scene.has_particles();
+        if particles {
+            self.scene.simulate(&mut encoder);
+        }
         // --- Background (clears the HDR target) ---
         {
             let ts = self
@@ -547,7 +573,56 @@ impl Renderer {
             pass.set_bind_group(1, &terrain.bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        // --- Water, Entities, Particles, Lighting, Post: land in later issues ---
+        // --- Water: lands with #45 ---
+        // --- Entities (one draw per sprite layer) ---
+        if self.scene.has_sprites() {
+            let ts = self
+                .timer
+                .as_mut()
+                .and_then(|t| t.pass(PassId::Entities.name()));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(PassId::Entities.name()),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.scene.draw_sprites(&mut pass, &self.globals_bind);
+        }
+        // --- Particles ---
+        if particles {
+            let ts = self
+                .timer
+                .as_mut()
+                .and_then(|t| t.pass(PassId::Particles.name()));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(PassId::Particles.name()),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.scene.draw_particles(&mut pass, &self.globals_bind);
+        }
+        // --- Lighting, Post: land with #24 ---
         // --- Tonemap ---
         {
             let ts = self

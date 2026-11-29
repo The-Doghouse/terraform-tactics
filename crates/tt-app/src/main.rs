@@ -110,6 +110,7 @@ fn headless(args: &Args) -> Result<()> {
         Vec2::new(size.0 as f32, size.1 as f32),
     )?;
     renderer.set_background(&game.background());
+    load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("headless"),
@@ -145,6 +146,7 @@ fn headless(args: &Args) -> Result<()> {
         let dt = ts.elapsed().as_secs_f64() * 1e3;
         sync_ms += dt;
         worst_sync = worst_sync.max(dt);
+        prepare_scene(&mut renderer, &game);
         renderer.render(&gpu, &view, &game.frame_params());
     }
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
@@ -222,6 +224,7 @@ impl App {
             Vec2::new(config.width as f32, config.height as f32),
         )?;
         renderer.set_background(&game.background());
+        load_sprites(&mut renderer, &gpu);
         Ok(State {
             window,
             gpu,
@@ -308,6 +311,7 @@ impl ApplicationHandler for App {
                 }
                 let stats = st.game.update(dt);
                 st.renderer.sync_terrain(&st.gpu, &st.game.world.terrain);
+                prepare_scene(&mut st.renderer, &st.game);
                 match st.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -344,6 +348,32 @@ impl ApplicationHandler for App {
         if let Some(st) = &self.state {
             st.window.request_redraw();
         }
+    }
+}
+
+/// Feed this frame's events and interpolated snapshots to the renderer.
+fn prepare_scene(renderer: &mut Renderer, game: &Game) {
+    let scene = renderer.scene();
+    scene.state.on_events(&game.frame_events);
+    let (prev, cur) = &game.snapshots;
+    scene.prepare(prev, cur, game.alpha(), game.echo(), game.time());
+}
+
+/// Load the sprite atlas from `assets/generated` (cwd or the workspace), reporting failure.
+fn load_sprites(renderer: &mut Renderer, gpu: &Gpu) {
+    let candidates = [
+        std::path::PathBuf::from("assets/generated"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/generated"),
+    ];
+    let mut last = None;
+    for dir in &candidates {
+        match renderer.load_sprites(gpu, dir) {
+            Ok(()) => return,
+            Err(e) => last = Some(e),
+        }
+    }
+    if let Some(e) = last {
+        eprintln!("sprites: {e} — drawing placeholder boxes (run `cargo xtask assets`)");
     }
 }
 

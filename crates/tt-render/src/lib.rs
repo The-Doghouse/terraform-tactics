@@ -7,6 +7,8 @@
 //! - [`Renderer`] — the frame graph (§10.2): fixed pass order, HDR `Rgba16Float` scene
 //!   target, hue-preserving filmic tonemap to the output, per-pass GPU timings ([`Renderer::timings`]).
 //! - [`background`] — sky gradient, sun and instanced procedural parallax layers per theme.
+//! - [`scene`] — entity sprites (instanced, one draw per layer), worm animation, GPU particles.
+//! - [`atlas`] — sprite atlases from `cargo xtask assets`, with a built-in fallback.
 //! - [`terrain`] — the terrain pass: material ids + edge SDF → procedural crust/fill look.
 //! - [`camera`] — camera data and the follow/zoom/shake controller (§10.4).
 //! - [`capture`] — headless render-to-PNG for visual checks without a window.
@@ -15,11 +17,13 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod atlas;
 pub mod background;
 pub mod camera;
 pub mod capture;
 mod frame;
 mod gpu;
+pub mod scene;
 pub mod terrain;
 pub mod terrain_sdf;
 mod timing;
@@ -33,5 +37,3 @@ pub use uniforms::UniformRing;
 
 // Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
 use tt_fixed as _;
-use tt_proto as _;
-use tt_sim as _;

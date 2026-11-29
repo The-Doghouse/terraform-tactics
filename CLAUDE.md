@@ -106,8 +106,9 @@ tt-fixed ─┬─ tt-rng ─┐
 `wasm32-unknown-unknown` purely as a purity test.
 
 The diagram is a summary; the **authoritative** edge list is `ALLOWED` in `xtask/src/main.rs`
-(e.g. it also permits `tt-server → tt-ai` for AI takeover and `tt-audio → tt-proto` for
-`SimEvent`). Change both together. `check-deps` also rejects impure external crates (wgpu,
+(e.g. it also permits `tt-server → tt-ai` for AI takeover, `tt-audio → tt-proto` for
+`SimEvent`, and `tt-render → tt-content` for weapon presentation data like sprite, trail and
+aim range). Change both together. `check-deps` also rejects impure external crates (wgpu,
 tokio, rand, libm, …) in the deterministic crates.
 
 The deterministic chain (`tt-fixed`, `tt-rng`, `tt-proto`, `tt-terrain`, `tt-mapgen`,
@@ -687,6 +688,11 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
 - Target: 144 fps at 1440p on a mid-range 2020 GPU, 60 fps on integrated graphics at 1080p.
 - `tt-render` owns zero game logic. If a renderer change needs sim data it doesn't have, add
   a field to `SimEvent` or the interpolated snapshot, not a back-channel.
+- Entities are drawn from `tt_render::scene::SceneSnapshot`, captured once per sim tick and
+  interpolated by alpha. There are three sprite layers (Back/Main/Overlay), each with one
+  instance buffer and one draw. Particles are a 16k GPU pool: CPU spawns come from
+  `SimEvent`s through the presentation RNG, and a compute pass integrates them. The sprite
+  atlas is `assets/generated/sprites.*`, with a built-in fallback that draws tinted boxes.
 
 ### 10.4 Camera
 
