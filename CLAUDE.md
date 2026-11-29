@@ -86,7 +86,7 @@ terraform-tactics/
 │   └── tt-replay/              # replay container read/write, verification harness
 ├── content/                    # shipped game data (RON)
 │   ├── weapons/ · vehicles/ · schemes/ · maps/ · effects/ · teams/ · themes/
-├── assets/                     # textures, atlases, audio, fonts (git-lfs)
+├── assets/                     # textures, atlases, audio, fonts (git-lfs); placeholders: `cargo xtask assets`
 ├── xtask/                      # build tooling, codegen, asset pipeline, fuzz drivers
 └── docs/                       # ADRs, openapi.json (generated), protocol spec
 ```

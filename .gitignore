@@ -2,3 +2,5 @@
 **/*.rs.bk
 *.pdb
 /.terraform-tactics/
+# Reproducible output of `cargo xtask assets`
+/assets/generated/
