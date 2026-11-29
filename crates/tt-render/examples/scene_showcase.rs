@@ -84,6 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let cur = SceneSnapshot::capture(&world, &content);
         r.sync_terrain(&gpu, &world.terrain);
         let time = t as f32 / 60.0;
+        r.lighting().on_events(&events, time);
         let focus = cur
             .projectiles
             .first()
@@ -120,13 +121,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(n) = name {
             render_png(&gpu, &mut r, &frame, &out.join(n))?;
         } else if boom_frame {
-            // A few frames after the explosion so particles have spread.
+            // A few frames after the explosion so particles have spread; the flash frame
+            // shows lights + bloom + aberration at their peak.
             for k in 0..8 {
                 let f = FrameParams {
                     time: time + k as f32 / 60.0,
                     ..frame
                 };
                 r.scene().prepare(&prev, &cur, 1.0, Echo::default(), f.time);
+                if k == 2 {
+                    render_png(&gpu, &mut r, &f, &out.join("scene_flash.png"))?;
+                    let off = FrameParams {
+                        post: tt_render::post::PostParams::OFF,
+                        ..f
+                    };
+                    render_png(&gpu, &mut r, &off, &out.join("scene_flash_nopost.png"))?;
+                }
                 render_png(&gpu, &mut r, &f, &out.join("scene_boom.png"))?;
             }
             shots = 3;
@@ -153,6 +163,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for t in r.timings() {
         println!("gpu pass {:<12} {:.4} ms", t.name, t.ms);
     }
-    println!("wrote {}/scene_{{aim,flight,boom}}.png", out.display());
+    println!(
+        "wrote {}/scene_{{aim,flight,flash,flash_nopost,boom}}.png",
+        out.display()
+    );
     Ok(())
 }

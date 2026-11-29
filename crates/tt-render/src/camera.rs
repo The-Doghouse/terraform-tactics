@@ -87,9 +87,15 @@ pub struct CameraController {
     pub max_shake_px: f32,
     /// Cinematic auto-zoom on explosions (toggleable, §10.4).
     pub auto_zoom: bool,
+    /// Peak extra zoom of an explosion punch at full shake (0.12 = 12% closer).
+    pub punch_zoom: f32,
+    /// Punch decay rate (1/s).
+    pub punch_rate: f32,
     /// Bounds the centre is clamped to (world px), typically the map rectangle.
     pub bounds: Option<(Vec2, Vec2)>,
     shake_offset: Vec2,
+    /// Current punch (extra zoom fraction) and the world point it zooms about.
+    punch: (f32, Vec2),
     rng: u64,
     time: f32,
 }
@@ -110,8 +116,11 @@ impl CameraController {
             trauma_decay: 1.6,
             max_shake_px: 18.0,
             auto_zoom: true,
+            punch_zoom: 0.12,
+            punch_rate: 5.0,
             bounds: None,
             shake_offset: Vec2::ZERO,
+            punch: (0.0, Vec2::ZERO),
             rng: 0x9E37_79B9_7F4A_7C15,
             time: 0.0,
         }
@@ -120,6 +129,20 @@ impl CameraController {
     /// Add shake (e.g. from a `SimEvent::Explosion`'s `shake`), clamped to 1.
     pub fn add_trauma(&mut self, amount: f32) {
         self.trauma = (self.trauma + amount).clamp(0.0, 1.0);
+    }
+
+    /// React to a `SimEvent::Explosion` at `pos` (world px) with strength `shake` in
+    /// `[0, 1]`: add trauma and, when [`CameraController::auto_zoom`] is on and the blast is
+    /// on screen, a brief zoom punch about the blast point.
+    pub fn on_explosion(&mut self, pos: Vec2, shake: f32) {
+        let shake = shake.clamp(0.0, 1.0);
+        self.add_trauma(shake);
+        let (min, max) = self.camera.visible_rect(0.0);
+        let on_screen = pos.cmpge(min).all() && pos.cmple(max).all();
+        let amount = self.punch_zoom * shake;
+        if self.auto_zoom && on_screen && amount > self.punch.0 {
+            self.punch = (amount, pos);
+        }
     }
 
     /// Free pan by a screen-space delta (middle-drag). Clears the follow target.
@@ -158,6 +181,10 @@ impl CameraController {
             let hi = (max - half).max(lo);
             self.camera.center = self.camera.center.clamp(lo, hi);
         }
+        self.punch.0 *= (-self.punch_rate * dt).exp();
+        if self.punch.0 < 1e-4 {
+            self.punch.0 = 0.0;
+        }
         // Shake: smooth noise (two detuned sines per axis with random phase jumps).
         self.trauma = (self.trauma - self.trauma_decay * dt).max(0.0);
         let s = self.trauma * self.trauma * self.max_shake_px;
@@ -180,10 +207,17 @@ impl CameraController {
         }
     }
 
-    /// The camera to render this frame (shake applied). The HUD uses the unshaken camera.
+    /// The camera to render this frame: shake and explosion punch applied. World-anchored
+    /// HUD (nameplates) uses this too so it tracks what is drawn; screen-space HUD ignores
+    /// cameras entirely, so it never shakes.
     pub fn render_camera(&self) -> Camera {
+        let (p, at) = self.punch;
+        let zoom = self.camera.zoom * (1.0 + p);
+        // Zoom about `at`: it stays at the same screen position as without the punch.
+        let center = at + (self.camera.center - at) / (1.0 + p);
         Camera {
-            center: self.camera.center + self.shake_offset / self.camera.zoom,
+            center: center + self.shake_offset / zoom,
+            zoom,
             ..self.camera
         }
     }
@@ -235,6 +269,30 @@ mod tests {
             k.camera.center
         };
         assert!((run(60) - run(144)).length() < 0.5);
+    }
+
+    #[test]
+    fn explosion_punch_keeps_blast_fixed_and_decays() {
+        let mut k = CameraController::new(cam());
+        k.max_shake_px = 0.0; // isolate the punch
+        let blast = Vec2::new(1100.0, 550.0);
+        let screen_before = k.camera.world_to_screen(blast);
+        k.on_explosion(blast, 1.0);
+        let r = k.render_camera();
+        assert!(r.zoom > k.camera.zoom);
+        assert!((r.world_to_screen(blast) - screen_before).length() < 1e-2);
+        for _ in 0..120 {
+            k.update(1.0 / 60.0);
+        }
+        assert_eq!(k.render_camera(), k.camera);
+        // Toggled off or off-screen: shake only.
+        k.auto_zoom = false;
+        k.on_explosion(blast, 1.0);
+        assert_eq!(k.render_camera().zoom, k.camera.zoom);
+        k.auto_zoom = true;
+        k.on_explosion(Vec2::new(-5000.0, 0.0), 1.0);
+        assert_eq!(k.render_camera().zoom, k.camera.zoom);
+        assert!(k.trauma > 0.0);
     }
 
     #[test]

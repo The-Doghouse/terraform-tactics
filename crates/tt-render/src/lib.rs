@@ -8,6 +8,8 @@
 //!   target, hue-preserving filmic tonemap to the output, per-pass GPU timings ([`Renderer::timings`]).
 //! - [`background`] — sky gradient, sun and instanced procedural parallax layers per theme.
 //! - [`hud`] — screen-space HUD batcher: rects, icons, SDF text, one draw in the UI pass.
+//! - [`lighting`] — explosion/muzzle point lights from `SimEvent`s, one additive draw.
+//! - [`post`] — dual-filter bloom + chromatic-aberration pulse ([`post::PostParams`]).
 //! - [`scene`] — entity sprites (instanced, one draw per layer), worm animation, GPU particles.
 //! - [`atlas`] — sprite atlases from `cargo xtask assets`, with a built-in fallback.
 //! - [`terrain`] — the terrain pass: material ids + edge SDF → procedural crust/fill look.
@@ -25,6 +27,8 @@ pub mod capture;
 mod frame;
 mod gpu;
 pub mod hud;
+pub mod lighting;
+pub mod post;
 pub mod scene;
 pub mod terrain;
 pub mod terrain_sdf;

@@ -1,6 +1,9 @@
-// HDR scene -> output. Exposure, hue-preserving shoulder, optional sRGB encode, dither.
+// HDR scene -> output. Bloom composite, aberration pulse, exposure, hue-preserving
+// shoulder, optional sRGB encode, dither.
 
 @group(1) @binding(0) var hdr: texture_2d<f32>;
+@group(1) @binding(1) var bloom: texture_2d<f32>;
+@group(1) @binding(2) var lin: sampler;
 
 // Stylized-game tonemap: authored colours (<= KNEE) pass through unchanged so art looks
 // exactly as painted; brighter values roll off smoothly on the max channel (hue preserved),
@@ -29,7 +32,18 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
-    let hdr_c = textureLoad(hdr, vec2<i32>(in.pos.xy), 0).rgb;
+    var hdr_c = textureLoad(hdr, vec2<i32>(in.pos.xy), 0).rgb;
+    // Chromatic aberration (explosion pulse): red and blue split radially, growing towards
+    // the edges; the centre of the screen stays sharp.
+    if (g.post.w > 0.0) {
+        let d = in.uv - 0.5;
+        let off = d * (g.post.w * 2.0 / g.viewport);
+        hdr_c.r = textureSampleLevel(hdr, lin, in.uv + off, 0.0).r;
+        hdr_c.b = textureSampleLevel(hdr, lin, in.uv - off, 0.0).b;
+    }
+    if (g.post.x > 0.0) {
+        hdr_c = hdr_c + textureSampleLevel(bloom, lin, in.uv, 0.0).rgb * g.post.x;
+    }
     var c = tonemap(hdr_c * g.exposure);
     // Dither in output space (±0.5 LSB of 8-bit) to kill gradient banding.
     let n = (ign(in.pos.xy) - 0.5) / 255.0;

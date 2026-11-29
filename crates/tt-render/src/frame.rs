@@ -4,6 +4,8 @@ use crate::background::BackgroundTheme;
 use crate::camera::Camera;
 use crate::gpu::Gpu;
 use crate::hud::HudGpu;
+use crate::lighting::{LightGpuPass, LightState};
+use crate::post::{Bloom, BloomTargets, PostParams};
 use crate::scene::SceneGpu;
 use crate::terrain::{SyncStats, TerrainPalette, TerrainRenderer};
 use crate::timing::{GpuTimer, PassTiming};
@@ -81,6 +83,8 @@ pub struct FrameParams {
     pub time: f32,
     /// Exposure multiplier before tonemapping.
     pub exposure: f32,
+    /// Bloom and aberration settings.
+    pub post: PostParams,
 }
 
 impl Default for FrameParams {
@@ -89,6 +93,7 @@ impl Default for FrameParams {
             camera: Camera::new(glam::Vec2::ZERO, 1.0, glam::Vec2::new(1920.0, 1080.0)),
             time: 0.0,
             exposure: 1.0,
+            post: PostParams::default(),
         }
     }
 }
@@ -104,12 +109,17 @@ struct Globals {
     sky_bottom: [f32; 4],
     cam: [f32; 4],
     flags: [u32; 4],
+    post: [f32; 4],
 }
+
+/// Aberration split at full pulse, in screen pixels at 1080p (scaled with the viewport).
+const ABERRATION_PX: f32 = 6.0;
 
 struct Targets {
     size: (u32, u32),
     hdr_view: wgpu::TextureView,
     tonemap_bind: wgpu::BindGroup,
+    bloom: BloomTargets,
 }
 
 /// The renderer: owns pipelines, targets and per-frame resources.
@@ -131,6 +141,9 @@ pub struct Renderer {
     terrain: Option<TerrainRenderer>,
     scene: SceneGpu,
     hud: HudGpu,
+    lights: LightGpuPass,
+    lighting: LightState,
+    bloom: Bloom,
     targets: Targets,
     /// Per-draw uniform ring for passes as they land.
     pub uniforms: UniformRing,
@@ -145,7 +158,7 @@ fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pipeline(
+pub(crate) fn pipeline(
     device: &wgpu::Device,
     label: &str,
     module: &wgpu::ShaderModule,
@@ -219,17 +232,36 @@ impl Renderer {
             }],
         });
         let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("hdr input"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
+            label: Some("tonemap input"),
+            entries: &[
+                // 0: HDR scene, 1: bloom level 0, 2: linear sampler.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let common = include_str!("../shaders/common.wgsl");
         let bg_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -315,12 +347,17 @@ impl Renderer {
             HDR_FORMAT,
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
-        let targets = Self::make_targets(device, &hdr_layout, size);
+        let bloom = Bloom::new(device, &globals_layout, common, HDR_FORMAT);
+        let targets = Self::make_targets(device, &hdr_layout, &bloom, size);
+        let lights = LightGpuPass::new(gpu, &globals_layout, common, HDR_FORMAT);
         let scene = SceneGpu::new(gpu, &globals_layout, common, HDR_FORMAT);
         let hud = HudGpu::new(gpu, &globals_layout, common, output_format);
         Renderer {
             scene,
             hud,
+            lights,
+            lighting: LightState::default(),
+            bloom,
             terrain_layout,
             terrain_pipeline,
             terrain: None,
@@ -345,6 +382,7 @@ impl Renderer {
     fn make_targets(
         device: &wgpu::Device,
         hdr_layout: &wgpu::BindGroupLayout,
+        bloom: &Bloom,
         size: (u32, u32),
     ) -> Targets {
         let size = (size.0.max(1), size.1.max(1));
@@ -363,25 +401,37 @@ impl Renderer {
             view_formats: &[],
         });
         let hdr_view = hdr.create_view(&Default::default());
+        let bloom_targets = bloom.targets(device, &hdr_view, size, HDR_FORMAT);
         let tonemap_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tonemap input"),
             layout: hdr_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&hdr_view),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&bloom_targets.levels[0].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&bloom.sampler),
+                },
+            ],
         });
         Targets {
             size,
             hdr_view,
             tonemap_bind,
+            bloom: bloom_targets,
         }
     }
 
     /// Resize internal targets (window resize).
     pub fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) {
         if size != self.targets.size {
-            self.targets = Self::make_targets(&gpu.device, &self.hdr_layout, size);
+            self.targets = Self::make_targets(&gpu.device, &self.hdr_layout, &self.bloom, size);
         }
     }
 
@@ -464,6 +514,12 @@ impl Renderer {
         self.hud.load(gpu, dir)
     }
 
+    /// Point lights and the aberration pulse: feed it `SimEvent`s each frame
+    /// ([`LightState::on_events`]) stamped with the same clock as [`FrameParams::time`].
+    pub fn lighting(&mut self) -> &mut LightState {
+        &mut self.lighting
+    }
+
     /// The HUD batcher (fill a [`crate::hud::HudBatch`] and call `prepare` each frame).
     pub fn hud(&mut self) -> &mut HudGpu {
         &mut self.hud
@@ -492,6 +548,14 @@ impl Renderer {
             self.bg_dirty = false;
         }
         let (sky_top, sky_bottom) = (self.bg_theme.sky_top, self.bg_theme.sky_bottom);
+        let lights = self.lighting.gather(frame.time);
+        self.lights.upload(gpu, &lights);
+        let post = frame.post;
+        let aberration = self.lighting.aberration(frame.time)
+            * post.aberration_scale.max(0.0)
+            * ABERRATION_PX
+            * (self.targets.size.1 as f32 / 1080.0);
+        let bloom_on = post.bloom_intensity > 0.0;
         let globals = Globals {
             view_proj: frame.camera.view_proj().to_cols_array_2d(),
             viewport: [self.targets.size.0 as f32, self.targets.size.1 as f32],
@@ -506,6 +570,12 @@ impl Renderer {
                 0.0,
             ],
             flags: [needs_srgb_encode as u32, 0, 0, 0],
+            post: [
+                if bloom_on { post.bloom_intensity } else { 0.0 },
+                post.bloom_threshold,
+                post.bloom_knee,
+                aberration,
+            ],
         };
         gpu.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -632,7 +702,39 @@ impl Renderer {
             });
             self.scene.draw_particles(&mut pass, &self.globals_bind);
         }
-        // --- Lighting, Post: land with #24 ---
+        // --- Lighting (one instanced draw, scene × (1 + light)) ---
+        if self.lights.has_lights() {
+            let ts = self
+                .timer
+                .as_mut()
+                .and_then(|t| t.pass(PassId::Lighting.name()));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(PassId::Lighting.name()),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.lights.draw(&mut pass, &self.globals_bind);
+        }
+        // --- Post: bloom pyramid (aberration and composite happen in tonemap) ---
+        if bloom_on {
+            let ts = self
+                .timer
+                .as_mut()
+                .and_then(|t| t.reserve(PassId::Post.name()));
+            self.bloom
+                .encode(&mut encoder, &self.globals_bind, &self.targets.bloom, ts);
+        }
         // --- Tonemap ---
         {
             let ts = self
