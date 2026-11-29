@@ -7,8 +7,20 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 use tt_content::Content;
 use tt_fixed::Fx;
-use tt_proto::{ProjectileId, SimEvent, TickInput, SIM_VERSION};
+use tt_mapgen::{generate_map, GeneratedMap, MapGenError, Registry, Requirements};
+use tt_proto::{Command, IVec2, MapParams, ProjectileId, SimEvent, TickInput, SIM_VERSION};
 use tt_rng::Pcg64;
+use tt_terrain::{AffectedRegion, DebrisConfig, MaterialTable, Terrain};
+
+/// Largest radius a debug carve may request (keeps a hostile peer from stalling the sim).
+pub const MAX_DEBUG_CARVE_RADIUS: u16 = 200;
+
+/// Match-wide rules that are state (until the scheme system, #33, replaces this).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Rules {
+    /// Honour `Command::DebugCarve` (Phase 1 demo, dev builds). Off in real matches.
+    pub debug_input: bool,
+}
 
 /// Simulation rate.
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -86,6 +98,10 @@ pub struct World {
     pub projectiles: Arena<ProjectileId, Projectile>,
     /// Previous tick's input, for press-edge and double-tap detection (§4.4).
     pub prev_input: TickInput,
+    /// The destructible map (§5). Contributes `Terrain::state_hash()` to the checksum.
+    pub terrain: Terrain,
+    /// Match rules.
+    pub rules: Rules,
     /// Sim → presentation events for this tick.
     #[serde(skip)]
     pub events: EventQueue,
@@ -100,6 +116,16 @@ impl World {
     /// The content hash is folded into the root RNG seed, so two peers with different content
     /// diverge on the very first random draw instead of subtly later (§4.2).
     pub fn new(match_seed: u64, content: &Content) -> World {
+        // A minimal all-air terrain: worlds without a map (unit tests, legacy replays).
+        Self::with_terrain(
+            match_seed,
+            content,
+            Terrain::new(128, 128, &MaterialTable::standard()),
+        )
+    }
+
+    /// A new world on an existing terrain.
+    pub fn with_terrain(match_seed: u64, content: &Content, terrain: Terrain) -> World {
         let h = content.hash;
         let folded = match_seed ^ (h as u64) ^ ((h >> 64) as u64).rotate_left(17);
         World {
@@ -110,9 +136,29 @@ impl World {
             worms: Arena::new(),
             projectiles: Arena::new(),
             prev_input: TickInput::default(),
+            terrain,
+            rules: Rules::default(),
             events: EventQueue::default(),
             diagnostics: Diagnostics::default(),
         }
+    }
+
+    /// A new world with a generated, validated map (§6). Returns the spawn points too.
+    pub fn generate(
+        match_seed: u64,
+        content: &Content,
+        map: &MapParams,
+        req: &Requirements,
+    ) -> Result<(World, Vec<IVec2>), MapGenError> {
+        let GeneratedMap {
+            terrain,
+            spawn_points,
+            ..
+        } = generate_map(&Registry::standard(), map, &MaterialTable::standard(), req)?;
+        Ok((
+            Self::with_terrain(match_seed, content, terrain),
+            spawn_points,
+        ))
     }
 
     /// Advance exactly one tick (§4.1).
@@ -125,6 +171,29 @@ impl World {
 
         // --- systems run here, in a fixed order (turn → input → movement → projectiles →
         //     terrain → damage → cleanup). Each issue adds its pass. ---
+        let debris_cfg = DebrisConfig::default();
+
+        // Debug commands, in player order.
+        if self.rules.debug_input {
+            let mut edited = AffectedRegion::default();
+            for p in &input.players {
+                if let Some(Command::DebugCarve { at, radius }) = &p.command {
+                    let radius = (*radius).min(MAX_DEBUG_CARVE_RADIUS);
+                    edited = edited.union(self.terrain.carve_circle(*at, radius as u32));
+                    self.events.push(SimEvent::TerrainCarved {
+                        center: *at,
+                        radius,
+                    });
+                }
+            }
+            if !edited.is_empty() {
+                self.terrain.detach_islands(edited, &debris_cfg);
+            }
+        }
+
+        // Terrain: falling debris, then end-of-tick hashing.
+        self.terrain.step_debris(&debris_cfg);
+        self.terrain.finish_tick();
 
         self.prev_input.clone_from(input);
         self.tick += 1;
@@ -134,8 +203,46 @@ impl World {
 
     /// FNV-1a-128 over the canonical encoding of all state (§3.4).
     pub fn checksum(&self) -> u128 {
+        /// Borrowed view of every state field. Terrain contributes its cached hash instead of
+        /// ~20 MB of pixels. **Add new `World` fields here too** (the `checksum_covers_*`
+        /// tests catch omissions for the fields they know about).
+        #[derive(Serialize)]
+        struct View<'a> {
+            sim_version: u32,
+            tick: u64,
+            rng: &'a Pcg64,
+            teams: &'a Vec<Team>,
+            worms: &'a Arena<tt_proto::WormId, Worm>,
+            projectiles: &'a Arena<ProjectileId, Projectile>,
+            prev_input: &'a TickInput,
+            terrain: u128,
+            rules: &'a Rules,
+        }
+        let World {
+            sim_version,
+            tick,
+            rng,
+            teams,
+            worms,
+            projectiles,
+            prev_input,
+            terrain,
+            rules,
+            events: _,
+            diagnostics: _,
+        } = self; // exhaustive: adding a field without deciding its checksum role won't compile
         let mut h = Fnv128::new();
-        h.write_value(self);
+        h.write_value(&View {
+            sim_version: *sim_version,
+            tick: *tick,
+            rng,
+            teams,
+            worms,
+            projectiles,
+            prev_input,
+            terrain: terrain.state_hash(),
+            rules,
+        });
         h.finish()
     }
 }
@@ -146,6 +253,7 @@ mod tests {
     use crate::entities::Worm;
     use tt_fixed::Vec2Fx;
     use tt_proto::{Buttons, PlayerInput, TeamId};
+    use tt_terrain::{MaterialTable, Terrain};
 
     fn content() -> Content {
         Content { hash: 0x1234 }
@@ -240,6 +348,49 @@ mod tests {
     }
 
     #[test]
+    fn debug_carve_is_gated_and_deterministic() {
+        use tt_proto::{Command, IVec2, PlayerInput};
+        let mut terrain = Terrain::new(256, 256, &MaterialTable::standard());
+        terrain.fill_with(|_, y| {
+            if y >= 128 {
+                tt_terrain::materials::SOIL
+            } else {
+                tt_terrain::materials::AIR
+            }
+        });
+        let carve = |tick| {
+            let mut t = TickInput::empty(tick, 1);
+            t.players[0] = PlayerInput {
+                buttons: Default::default(),
+                command: Some(Command::DebugCarve {
+                    at: IVec2::new(100, 128),
+                    radius: 20,
+                }),
+            };
+            t
+        };
+        let mut off = World::with_terrain(1, &content(), terrain.clone());
+        let before = off.checksum();
+        off.step(&carve(0), &content());
+        assert!(
+            off.terrain.is_solid(100, 130),
+            "ignored without rules.debug_input"
+        );
+        let _ = before;
+        let run = || {
+            let mut w = World::with_terrain(1, &content(), terrain.clone());
+            w.rules.debug_input = true;
+            w.step(&carve(0), &content());
+            w
+        };
+        let (a, b) = (run(), run());
+        assert!(!a.terrain.is_solid(100, 130), "carved");
+        assert_eq!(a.checksum(), b.checksum());
+        assert_ne!(a.checksum(), off.checksum(), "terrain is in the checksum");
+        assert_eq!(a.events.len(), 1);
+    }
+
+    #[test]
     fn input_tick_mismatch_is_diagnosed() {
         let mut w = populated(1);
         w.step(&TickInput::empty(5, 2), &content());
@@ -274,5 +425,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xd05d_5241_b050_7e71_2bef_a1cb_6d1a_0c0a;
+    const GOLDEN: u128 = 0x0131_9a5c_d11c_2e8a_84bd_437b_2664_6e55;
 }

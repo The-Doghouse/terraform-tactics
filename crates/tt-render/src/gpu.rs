@@ -28,16 +28,17 @@ pub struct Gpu {
 impl Gpu {
     /// Initialize without a surface (tests, screenshots, headless server previews).
     pub fn new_headless() -> Result<Gpu, GpuError> {
-        Self::new(|_| None)
+        Self::new(|_| None).map(|(gpu, _)| gpu)
     }
 
     /// Initialize, optionally requiring compatibility with a surface the caller creates from
-    /// the instance (`tt-app` passes its window surface). Backends can be forced with the
+    /// the instance (`tt-app` passes its window surface). The surface is returned for the
+    /// caller to configure. Backends can be forced with the
     /// `WGPU_BACKEND` environment variable (e.g. `vulkan`, `gl`); default is the primary
     /// native backend for the platform (Vulkan / Metal / DX12), then a software fallback.
     pub fn new<'w>(
         make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'w>>,
-    ) -> Result<Gpu, GpuError> {
+    ) -> Result<(Gpu, Option<wgpu::Surface<'w>>), GpuError> {
         let backends =
             wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -68,14 +69,17 @@ impl Gpu {
                 memory_hints: wgpu::MemoryHints::Performance,
                 ..Default::default()
             }))?;
-        drop(surface);
-        Ok(Gpu {
-            instance,
-            adapter,
-            device,
-            queue,
-            timestamps: features.contains(wgpu::Features::TIMESTAMP_QUERY),
-        })
+        let timestamps = features.contains(wgpu::Features::TIMESTAMP_QUERY);
+        Ok((
+            Gpu {
+                instance,
+                adapter,
+                device,
+                queue,
+                timestamps,
+            },
+            surface,
+        ))
     }
 
     /// Human-readable adapter description.

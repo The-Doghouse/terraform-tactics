@@ -46,6 +46,7 @@ bytemuck   = { version = "1.25", features = ["derive"] }
 pollster   = "1.0"
 png        = "0.18"
 rayon      = "1.11"
+winit      = "0.30"
 serde_json = "1.0"
 # dev
 proptest   = "1.12"

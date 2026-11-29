@@ -12,13 +12,18 @@ name = "terraform-tactics"
 path = "src/main.rs"
 
 [dependencies]
+tt-fixed = { workspace = true, features = ["std"] }
 tt-proto = { workspace = true, features = ["std"] }
 tt-content = { workspace = true, features = ["std"] }
 tt-mapgen = { workspace = true, features = ["std"] }
 tt-sim = { workspace = true, features = ["std"] }
+tt-render = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+glam = { workspace = true }
+anyhow = { workspace = true }
 tt-net = { workspace = true }
 tt-server = { workspace = true }
 tt-replay = { workspace = true }
-tt-render = { workspace = true }
 tt-ui = { workspace = true }
 tt-audio = { workspace = true }

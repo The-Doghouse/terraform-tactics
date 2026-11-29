@@ -24,8 +24,8 @@ pub mod rng_domains;
 mod world;
 
 pub use tt_content::Content;
-pub use world::{Diagnostics, EventQueue, World, CHECKSUM_INTERVAL, TICK, TICKS_PER_SECOND};
-
-// Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
-use tt_mapgen as _;
-use tt_terrain as _;
+pub use tt_mapgen::Requirements as MapRequirements;
+pub use world::{
+    Diagnostics, EventQueue, Rules, World, CHECKSUM_INTERVAL, MAX_DEBUG_CARVE_RADIUS, TICK,
+    TICKS_PER_SECOND,
+};

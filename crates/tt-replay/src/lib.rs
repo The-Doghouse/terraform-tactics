@@ -25,7 +25,7 @@ use tt_sim::{Content, World};
 /// File magic.
 pub const MAGIC: &[u8; 4] = b"TTRP";
 /// Container format version.
-pub const FORMAT_VERSION: u16 = 1;
+pub const FORMAT_VERSION: u16 = 2;
 /// Largest accepted frame (a `TickInput` is tens of bytes; headers are small).
 pub const MAX_FRAME_BYTES: usize = 1 << 20;
 
@@ -57,6 +57,8 @@ pub struct ReplayHeader {
     pub seed: u64,
     /// Players, indexed by `PlayerId`.
     pub players: Vec<PlayerInfo>,
+    /// `Rules::debug_input` (debug carve demo replays).
+    pub debug_input: bool,
 }
 
 impl ReplayHeader {
@@ -70,6 +72,7 @@ impl ReplayHeader {
             map_params: None,
             seed,
             players,
+            debug_input: false,
         }
     }
 }
@@ -386,9 +389,27 @@ pub enum VerifyError {
 }
 
 /// Build the initial world for a replay. Single place to extend as match setup grows
-/// (map generation, teams, worm placement).
+/// (teams, worm placement). With `map_params`, the map is regenerated deterministically;
+/// without, the world gets a minimal empty terrain.
+///
+/// Falls back to the empty world if map generation fails, so verification reports a
+/// checksum mismatch rather than aborting.
 pub fn initial_world(header: &ReplayHeader, content: &Content) -> World {
-    World::new(header.seed, content)
+    let mut world = match &header.map_params {
+        Some(map) => {
+            let teams = header.players.len().max(1) as u32;
+            World::generate(header.seed, content, map, &tt_mapgen_requirements(teams))
+                .map(|(w, _)| w)
+                .unwrap_or_else(|_| World::new(header.seed, content))
+        }
+        None => World::new(header.seed, content),
+    };
+    world.rules.debug_input = header.debug_input;
+    world
+}
+
+fn tt_mapgen_requirements(teams: u32) -> tt_sim::MapRequirements {
+    tt_sim::MapRequirements::for_match(teams, 4)
 }
 
 /// Re-simulate `replay` and compare every recorded checksum (§3.4).
@@ -608,7 +629,7 @@ mod tests {
     proptest::proptest! {
         #[test]
         fn random_bytes_never_panic(tail in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..512)) {
-            let mut bytes = b"TTRP\x01\x00".to_vec();
+            let mut bytes = b"TTRP\x02\x00".to_vec();
             bytes.extend(tail);
             let _ = read(&bytes[..]);
         }
