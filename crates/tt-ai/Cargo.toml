@@ -1,0 +1,14 @@
+[package]
+name = "tt-ai"
+description = "AI players driving tt-sim as a pure forward model."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+tt-fixed = { workspace = true, features = ["std"] }
+tt-rng = { workspace = true, features = ["std"] }
+tt-proto = { workspace = true, features = ["std"] }
+tt-sim = { workspace = true, features = ["std"] }

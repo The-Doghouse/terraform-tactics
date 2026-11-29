@@ -1,0 +1,18 @@
+[package]
+name = "tt-mapgen"
+description = "Map generators, one module per map type."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+tt-fixed = { workspace = true, default-features = false }
+tt-rng = { workspace = true, default-features = false }
+tt-proto = { workspace = true, default-features = false }
+tt-terrain = { workspace = true, default-features = false }
+
+[features]
+default = ["std"]
+std = ["tt-fixed/std", "tt-rng/std", "tt-proto/std", "tt-terrain/std"]

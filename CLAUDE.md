@@ -105,6 +105,18 @@ tt-fixed ─┬─ tt-rng ─┐
 `tt-sim` must compile with `--no-default-features` on a target with no OS. CI builds it for
 `wasm32-unknown-unknown` purely as a purity test.
 
+The diagram is a summary; the **authoritative** edge list is `ALLOWED` in `xtask/src/main.rs`
+(e.g. it also permits `tt-server → tt-ai` for AI takeover and `tt-audio → tt-proto` for
+`SimEvent`). Change both together. `check-deps` also rejects impure external crates (wgpu,
+tokio, rand, libm, …) in the deterministic crates.
+
+The deterministic chain (`tt-fixed`, `tt-rng`, `tt-proto`, `tt-terrain`, `tt-mapgen`,
+`tt-content`, `tt-sim`) is `no_std + alloc` without its default `std` feature — see
+`docs/adr/0001-no-std-sim-chain.md`. Shared external versions are listed in the root
+`Cargo.toml`; add a `[workspace.dependencies]` entry when a crate first needs one.
+
+> This file is checked in as `CLAUDE.md`; references to "AGENTS.md" mean this file.
+
 ---
 
 ## 3. Determinism contract

@@ -1,0 +1,11 @@
+//! Serde types shared by sim, API and net. No logic.
+//!
+//! See CLAUDE.md §2 for this crate's place in the dependency graph.
+#![cfg_attr(not(feature = "std"), no_std)]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+extern crate alloc;
+
+// Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
+use tt_fixed as _;

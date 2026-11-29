@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.100"
+
+[workspace.dependencies]
+# --- internal (sim-chain crates are no_std + alloc unless `std` is enabled) ---
+tt-fixed   = { path = "crates/tt-fixed",   default-features = false }
+tt-rng     = { path = "crates/tt-rng",     default-features = false }
+tt-proto   = { path = "crates/tt-proto",   default-features = false }
+tt-terrain = { path = "crates/tt-terrain", default-features = false }
+tt-mapgen  = { path = "crates/tt-mapgen",  default-features = false }
+tt-content = { path = "crates/tt-content", default-features = false }
+tt-sim     = { path = "crates/tt-sim",     default-features = false }
+tt-ai      = { path = "crates/tt-ai" }
+tt-net     = { path = "crates/tt-net" }
+tt-replay  = { path = "crates/tt-replay" }
+tt-server  = { path = "crates/tt-server" }
+tt-render  = { path = "crates/tt-render" }
+tt-ui      = { path = "crates/tt-ui" }
+tt-audio   = { path = "crates/tt-audio" }
+
+# --- external ---
+# Add a dependency here when a crate first needs it, then inherit with `workspace = true`.
+# Agreed versions (keep consistent so agents don't fork the dep tree):
+#   sim-safe (no_std): serde 1 (default-features=false, derive+alloc), postcard 1 (alloc),
+#                      bitflags 2, smallvec 1, indexmap 2 (default-features=false)
+#   std-side:          ron 0.12, serde_json 1, zstd 0.14, thiserror 2, anyhow 1,
+#                      wgpu 30, winit 0.30, egui 0.37, bytemuck 1, kira 0.12,
+#                      tokio 1, quinn 0.11, axum 0.8, utoipa 6
+#   dev:               proptest 1, criterion 0.8
+anyhow     = "1.0"
+serde_json = "1.0"
+
+[profile.dev]
+opt-level = 1          # sim + render must be playable in debug builds
+
+[profile.dev.package."*"]
+opt-level = 3          # wgpu, naga, kira etc. at full speed even in dev
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"
+
+[profile.profiling]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+debug = true
