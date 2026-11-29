@@ -6,6 +6,7 @@
 //! - [`Gpu`] — instance/adapter/device/queue with backend fallback.
 //! - [`Renderer`] — the frame graph (§10.2): fixed pass order, HDR `Rgba16Float` scene
 //!   target, hue-preserving filmic tonemap to the output, per-pass GPU timings ([`Renderer::timings`]).
+//! - [`terrain`] — the terrain pass: material ids + edge SDF → procedural crust/fill look.
 //! - [`camera`] — camera data and the follow/zoom/shake controller (§10.4).
 //! - [`capture`] — headless render-to-PNG for visual checks without a window.
 //!
@@ -17,6 +18,8 @@ pub mod camera;
 pub mod capture;
 mod frame;
 mod gpu;
+pub mod terrain;
+pub mod terrain_sdf;
 mod timing;
 mod uniforms;
 
@@ -29,4 +32,3 @@ pub use uniforms::UniformRing;
 use tt_fixed as _;
 use tt_proto as _;
 use tt_sim as _;
-use tt_terrain as _;

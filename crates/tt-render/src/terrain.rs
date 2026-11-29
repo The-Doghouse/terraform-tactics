@@ -1,0 +1,390 @@
+//! Terrain pass (§5.4, §10.2 step 3): material ids + edge SDF → procedural Worms-style look.
+
+use crate::gpu::Gpu;
+use crate::terrain_sdf::{chunk_sdf, SdfScratch, HALO};
+use bytemuck::{Pod, Zeroable};
+use tt_terrain::{materials as m, Terrain, CHUNK, CHUNK_PIXELS};
+
+/// Number of material slots in the palette uniform.
+pub const PALETTE_SLOTS: usize = 16;
+
+/// How a material is drawn: colours plus a procedural pattern selector.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct MaterialLook {
+    /// Main fill colour (linear RGB) + unused.
+    pub base: [f32; 4],
+    /// Secondary/shadow colour.
+    pub dark: [f32; 4],
+    /// Crust/accent colour (grass on top surfaces, rim elsewhere).
+    pub accent: [f32; 4],
+    /// x: pattern id, y: emissive strength, z: crust depth px, w: grass (1) or rim-only (0).
+    pub params: [f32; 4],
+}
+
+/// Pattern ids understood by `terrain.wgsl`.
+#[allow(missing_docs)]
+pub mod pattern {
+    pub const SOIL: f32 = 1.0;
+    pub const ROCK: f32 = 2.0;
+    pub const BEDROCK: f32 = 3.0;
+    pub const ICE: f32 = 4.0;
+    pub const SNOW: f32 = 5.0;
+    pub const LAVA: f32 = 6.0;
+    pub const WATER: f32 = 7.0;
+    pub const GIRDER: f32 = 8.0;
+    pub const CONCRETE: f32 = 9.0;
+}
+
+fn srgb(c: u32) -> [f32; 4] {
+    let ch = |s: u32| {
+        let v = ((c >> s) & 0xFF) as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [ch(16), ch(8), ch(0), 1.0]
+}
+
+/// The terrain palette: one [`MaterialLook`] per material id (themes, #40, replace this).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct TerrainPalette {
+    /// Looks indexed by material id.
+    pub looks: [MaterialLook; PALETTE_SLOTS],
+    /// Light direction (towards the light, y-down world), xy; z: shadow strength; w: outline.
+    pub light: [f32; 4],
+    /// Outline colour.
+    pub outline: [f32; 4],
+}
+
+impl TerrainPalette {
+    /// A temperate "grassland" placeholder theme.
+    pub fn grassland() -> TerrainPalette {
+        let look =
+            |base: u32, dark: u32, accent: u32, pat: f32, emissive: f32, crust: f32, grass: f32| {
+                MaterialLook {
+                    base: srgb(base),
+                    dark: srgb(dark),
+                    accent: srgb(accent),
+                    params: [pat, emissive, crust, grass],
+                }
+            };
+        let mut looks = [MaterialLook::zeroed(); PALETTE_SLOTS];
+        looks[m::SOIL.0 as usize] =
+            look(0x9a6a3c, 0x5e3b1f, 0x5fae2e, pattern::SOIL, 0.0, 6.0, 1.0);
+        looks[m::ROCK.0 as usize] =
+            look(0x8c8577, 0x4f4a42, 0x6b9e3a, pattern::ROCK, 0.0, 4.0, 1.0);
+        looks[m::BEDROCK.0 as usize] = look(
+            0x4a4e5c,
+            0x23252d,
+            0x2e313b,
+            pattern::BEDROCK,
+            0.0,
+            2.0,
+            0.0,
+        );
+        looks[m::ICE.0 as usize] = look(0xbfe6f5, 0x6fb0d0, 0xffffff, pattern::ICE, 0.0, 3.0, 0.0);
+        looks[m::SNOW.0 as usize] =
+            look(0xf2f6fa, 0xbccbdc, 0xffffff, pattern::SNOW, 0.0, 3.0, 0.0);
+        looks[m::LAVA.0 as usize] =
+            look(0xff6a10, 0xa01800, 0xffd040, pattern::LAVA, 3.5, 0.0, 0.0);
+        looks[m::WATER.0 as usize] =
+            look(0x2f7fc0, 0x123a66, 0x9fd8ff, pattern::WATER, 0.0, 0.0, 0.0);
+        looks[m::GIRDER.0 as usize] =
+            look(0xc0603a, 0x6a2e18, 0xe89a70, pattern::GIRDER, 0.0, 0.0, 0.0);
+        looks[m::CONCRETE.0 as usize] = look(
+            0xa8a8a0,
+            0x6c6c66,
+            0xc8c8c0,
+            pattern::CONCRETE,
+            0.0,
+            2.0,
+            0.0,
+        );
+        TerrainPalette {
+            looks,
+            light: [-0.45, -0.89, 0.38, 1.0],
+            outline: srgb(0x1c120a),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TerrainInfo {
+    size: [f32; 2],
+    sdf_range: f32,
+    _pad: f32,
+}
+
+/// Upload statistics for one sync.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SyncStats {
+    /// Chunks whose material texels were uploaded.
+    pub chunks: u32,
+    /// Chunks whose SDF was recomputed (changed chunks plus neighbours).
+    pub sdf_chunks: u32,
+}
+
+/// GPU-side terrain: textures kept in sync with a [`Terrain`] by chunk revision.
+pub struct TerrainRenderer {
+    size: (u32, u32),
+    chunks: (u32, u32),
+    mat_tex: wgpu::Texture,
+    sdf_tex: wgpu::Texture,
+    palette: wgpu::Buffer,
+    pub(crate) bind: wgpu::BindGroup,
+    seen: Vec<Option<u32>>,
+}
+
+pub(crate) fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let tex = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let buf = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("terrain"),
+        entries: &[
+            tex(0, wgpu::TextureSampleType::Uint),
+            tex(1, wgpu::TextureSampleType::Float { filterable: true }),
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            buf(3),
+            buf(4),
+        ],
+    })
+}
+
+impl TerrainRenderer {
+    pub(crate) fn new(
+        gpu: &Gpu,
+        layout: &wgpu::BindGroupLayout,
+        terrain: &Terrain,
+        palette: &TerrainPalette,
+    ) -> Self {
+        let device = &gpu.device;
+        let (cw, ch) = (terrain.chunks_x(), terrain.chunks_y());
+        let size = (cw * CHUNK, ch * CHUNK);
+        let tex = |label, format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let mat_tex = tex("terrain materials", wgpu::TextureFormat::R8Uint);
+        let sdf_tex = tex("terrain sdf", wgpu::TextureFormat::R8Unorm);
+        let palette_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("terrain palette"),
+            size: size_of::<TerrainPalette>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue
+            .write_buffer(&palette_buf, 0, bytemuck::bytes_of(palette));
+        let info = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("terrain info"),
+            size: size_of::<TerrainInfo>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ti = TerrainInfo {
+            size: [terrain.width() as f32, terrain.height() as f32],
+            sdf_range: crate::terrain_sdf::RANGE_PX,
+            _pad: 0.0,
+        };
+        gpu.queue.write_buffer(&info, 0, bytemuck::bytes_of(&ti));
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("terrain sdf"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("terrain"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &mat_tex.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(
+                        &sdf_tex.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: palette_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: info.as_entire_binding(),
+                },
+            ],
+        });
+        TerrainRenderer {
+            size,
+            chunks: (cw, ch),
+            mat_tex,
+            sdf_tex,
+            palette: palette_buf,
+            bind,
+            seen: vec![None; (cw * ch) as usize],
+        }
+    }
+
+    /// `true` if this renderer was built for a terrain of these dimensions.
+    pub fn matches(&self, terrain: &Terrain) -> bool {
+        self.chunks == (terrain.chunks_x(), terrain.chunks_y())
+    }
+
+    /// Replace the palette (theme change).
+    pub fn set_palette(&self, gpu: &Gpu, palette: &TerrainPalette) {
+        gpu.queue
+            .write_buffer(&self.palette, 0, bytemuck::bytes_of(palette));
+    }
+
+    fn write_tile(&self, gpu: &Gpu, tex: &wgpu::Texture, c: usize, data: &[u8]) {
+        let (cx, cy) = (c as u32 % self.chunks.0, c as u32 / self.chunks.0);
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: cx * CHUNK,
+                    y: cy * CHUNK,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(CHUNK),
+                rows_per_image: Some(CHUNK),
+            },
+            wgpu::Extent3d {
+                width: CHUNK,
+                height: CHUNK,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// Upload chunks whose revision changed since the last sync, and recompute the SDF for
+    /// them and their neighbours (edge distances cross chunk seams).
+    pub fn sync(&mut self, gpu: &Gpu, terrain: &Terrain) -> SyncStats {
+        let (cw, ch) = self.chunks;
+        let metas = terrain.chunks();
+        let mut sdf_dirty = vec![false; metas.len()];
+        let mut stats = SyncStats::default();
+        let reach = (HALO as u32).div_ceil(CHUNK) as i32; // 1
+        for (c, meta) in metas.iter().enumerate() {
+            if self.seen[c] == Some(meta.revision) {
+                continue;
+            }
+            self.seen[c] = Some(meta.revision);
+            self.write_tile(gpu, &self.mat_tex, c, terrain.chunk_pixels(c));
+            stats.chunks += 1;
+            let (cx, cy) = ((c as u32 % cw) as i32, (c as u32 / cw) as i32);
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    let (nx, ny) = (cx + dx, cy + dy);
+                    if nx >= 0 && ny >= 0 && (nx as u32) < cw && (ny as u32) < ch {
+                        sdf_dirty[(ny as u32 * cw + nx as u32) as usize] = true;
+                    }
+                }
+            }
+        }
+        // Compute dirty SDF tiles in parallel (presentation-only work), then upload in order.
+        let dirty: Vec<usize> = sdf_dirty
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| **d)
+            .map(|(c, _)| c)
+            .collect();
+        let tiles: Vec<(usize, Vec<u8>)> = {
+            use rayon::prelude::*;
+            dirty
+                .par_iter()
+                .map_init(SdfScratch::default, |scratch, &c| {
+                    let (cx, cy) = (c as u32 % cw, c as u32 / cw);
+                    // `oob`: what an out-of-map neighbour counts as (out of bounds is air).
+                    let neighbourhood = |f: fn(&tt_terrain::ChunkMeta) -> bool, oob: bool| {
+                        (-1i32..=1).all(|dy| {
+                            (-1i32..=1).all(|dx| {
+                                let (nx, ny) = (cx as i32 + dx, cy as i32 + dy);
+                                if nx < 0 || ny < 0 || nx as u32 >= cw || ny as u32 >= ch {
+                                    oob
+                                } else {
+                                    f(&metas[(ny as u32 * cw + nx as u32) as usize])
+                                }
+                            })
+                        })
+                    };
+                    let mut out = vec![0u8; CHUNK_PIXELS];
+                    if neighbourhood(|m| m.is_empty(), true) {
+                        // all far-outside: zeros
+                    } else if neighbourhood(|m| m.is_full(), false) {
+                        out.fill(255);
+                    } else {
+                        chunk_sdf(terrain, cx, cy, scratch, &mut out);
+                    }
+                    (c, out)
+                })
+                .collect()
+        };
+        for (c, tile) in &tiles {
+            self.write_tile(gpu, &self.sdf_tex, *c, tile);
+        }
+        stats.sdf_chunks = tiles.len() as u32;
+        stats
+    }
+
+    /// Texture size in pixels (padded to whole chunks).
+    pub fn texture_size(&self) -> (u32, u32) {
+        self.size
+    }
+}

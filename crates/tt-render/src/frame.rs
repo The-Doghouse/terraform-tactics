@@ -2,9 +2,11 @@
 
 use crate::camera::Camera;
 use crate::gpu::Gpu;
+use crate::terrain::{SyncStats, TerrainPalette, TerrainRenderer};
 use crate::timing::{GpuTimer, PassTiming};
 use crate::uniforms::UniformRing;
 use bytemuck::{Pod, Zeroable};
+use tt_terrain::Terrain;
 
 /// Scene target format: linear HDR.
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -103,6 +105,7 @@ struct Globals {
     exposure: f32,
     sky_top: [f32; 4],
     sky_bottom: [f32; 4],
+    cam: [f32; 4],
     flags: [u32; 4],
 }
 
@@ -120,6 +123,9 @@ pub struct Renderer {
     hdr_layout: wgpu::BindGroupLayout,
     sky: wgpu::RenderPipeline,
     tonemap: wgpu::RenderPipeline,
+    terrain_layout: wgpu::BindGroupLayout,
+    terrain_pipeline: wgpu::RenderPipeline,
+    terrain: Option<TerrainRenderer>,
     targets: Targets,
     /// Per-draw uniform ring for passes as they land.
     pub uniforms: UniformRing,
@@ -140,6 +146,7 @@ fn fullscreen_pipeline(
     fs: &str,
     layouts: &[Option<&wgpu::BindGroupLayout>],
     format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
@@ -164,7 +171,7 @@ fn fullscreen_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: None,
+                blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -235,6 +242,7 @@ impl Renderer {
             "fs_sky",
             &[Some(&globals_layout)],
             HDR_FORMAT,
+            None,
         );
         let tonemap = fullscreen_pipeline(
             device,
@@ -243,9 +251,28 @@ impl Renderer {
             "fs_tonemap",
             &[Some(&globals_layout), Some(&hdr_layout)],
             output_format,
+            None,
+        );
+        let terrain_layout = crate::terrain::bind_layout(device);
+        let terrain_mod = shader(
+            device,
+            "terrain",
+            &[common, include_str!("../shaders/terrain.wgsl")].concat(),
+        );
+        let terrain_pipeline = fullscreen_pipeline(
+            device,
+            "terrain",
+            &terrain_mod,
+            "fs_terrain",
+            &[Some(&globals_layout), Some(&terrain_layout)],
+            HDR_FORMAT,
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         let targets = Self::make_targets(device, &hdr_layout, size);
         Renderer {
+            terrain_layout,
+            terrain_pipeline,
+            terrain: None,
             output_format,
             globals,
             globals_bind,
@@ -311,6 +338,33 @@ impl Renderer {
         self.output_format
     }
 
+    /// Attach (or replace) the terrain to draw, uploading it fully.
+    pub fn set_terrain(
+        &mut self,
+        gpu: &Gpu,
+        terrain: &Terrain,
+        palette: &TerrainPalette,
+    ) -> SyncStats {
+        let mut tr = TerrainRenderer::new(gpu, &self.terrain_layout, terrain, palette);
+        let stats = tr.sync(gpu, terrain);
+        self.terrain = Some(tr);
+        stats
+    }
+
+    /// Upload terrain chunks changed since the last sync (call once per rendered frame).
+    /// Re-creates GPU resources if the terrain's dimensions changed.
+    pub fn sync_terrain(&mut self, gpu: &Gpu, terrain: &Terrain) -> SyncStats {
+        match &mut self.terrain {
+            Some(tr) if tr.matches(terrain) => tr.sync(gpu, terrain),
+            _ => self.set_terrain(gpu, terrain, &TerrainPalette::grassland()),
+        }
+    }
+
+    /// The attached terrain renderer, if any.
+    pub fn terrain(&self) -> Option<&TerrainRenderer> {
+        self.terrain.as_ref()
+    }
+
     /// Latest per-pass GPU timings (lag 1–3 frames; empty without timestamp support).
     pub fn timings(&self) -> &[PassTiming] {
         self.timer.as_ref().map_or(&[], |t| t.latest())
@@ -336,6 +390,12 @@ impl Renderer {
                 frame.sky_bottom[1],
                 frame.sky_bottom[2],
                 1.0,
+            ],
+            cam: [
+                frame.camera.center.x,
+                frame.camera.center.y,
+                frame.camera.zoom,
+                0.0,
             ],
             flags: [needs_srgb_encode as u32, 0, 0, 0],
         };
@@ -375,7 +435,34 @@ impl Renderer {
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        // --- Terrain, Water, Entities, Particles, Lighting, Post: land in later issues ---
+        // --- Terrain ---
+        if let Some(terrain) = &self.terrain {
+            let ts = self
+                .timer
+                .as_mut()
+                .and_then(|t| t.pass(PassId::Terrain.name()));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(PassId::Terrain.name()),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.terrain_pipeline);
+            pass.set_bind_group(0, &self.globals_bind, &[]);
+            pass.set_bind_group(1, &terrain.bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        // --- Water, Entities, Particles, Lighting, Post: land in later issues ---
         // --- Tonemap ---
         {
             let ts = self
