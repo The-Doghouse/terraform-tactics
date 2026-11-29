@@ -92,6 +92,20 @@ pub struct ObjSnap {
     pub dud: bool,
 }
 
+/// A crate as the renderer sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrateSnap {
+    /// Identity.
+    pub id: tt_proto::CrateId,
+    /// Centre, world px.
+    pub pos: Vec2,
+    /// Sprite region (`crate/weapon`, `crate/health`, `crate/utility`; traps look like
+    /// weapon crates).
+    pub sprite: &'static str,
+    /// Still under its parachute.
+    pub parachute: bool,
+}
+
 /// The controlled worm and its aim limits (for the crosshair).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActiveSnap {
@@ -116,6 +130,10 @@ pub struct SceneSnapshot {
     pub objects: Vec<ObjSnap>,
     /// Object collision radius, px.
     pub object_radius: f32,
+    /// Crates in arena order.
+    pub crates: Vec<CrateSnap>,
+    /// Crate collision radius, px.
+    pub crate_radius: f32,
     /// The controlled worm, if any.
     pub active: Option<ActiveSnap>,
     /// Collision radius of worms, px.
@@ -280,6 +298,31 @@ impl SceneSnapshot {
                 })
                 .collect(),
             object_radius: fx(tt_sim::objects::RADIUS),
+            crates: world
+                .crates
+                .iter()
+                .map(|(id, c)| {
+                    use tt_content::weapon::Category;
+                    let sprite = match c.contents {
+                        tt_proto::CrateContents::Health(_) => "crate/health",
+                        tt_proto::CrateContents::Weapon(w)
+                            if content.weapons.get(w).is_some_and(|w| {
+                                matches!(w.category, Category::Utility | Category::Movement)
+                            }) =>
+                        {
+                            "crate/utility"
+                        }
+                        _ => "crate/weapon",
+                    };
+                    CrateSnap {
+                        id,
+                        pos: v2(c.pos),
+                        sprite,
+                        parachute: c.parachute,
+                    }
+                })
+                .collect(),
+            crate_radius: fx(tt_sim::crates::RADIUS),
             active,
             worm_radius: fx(world.rules.movement.radius),
             wind: fx(world.wind.current),
@@ -686,6 +729,24 @@ impl SceneState {
                 0.0,
                 1.0,
                 tint,
+            ));
+        }
+
+        // Crates (pivot at the base; a gentle sway while parachuting until #72 adds a canopy).
+        for c in &cur.crates {
+            let before = prev.crates.iter().find(|q| q.id == c.id).map(|q| q.pos);
+            let base = lerp(before, c.pos) + Vec2::new(0.0, cur.crate_radius);
+            let rot = if c.parachute {
+                (time * 2.0 + c.id.0.index as f32).sin() * 0.12
+            } else {
+                0.0
+            };
+            self.instances[Layer::Main as usize].push(SpriteInstance::new(
+                atlas.region(c.sprite),
+                base,
+                rot,
+                1.0,
+                [1.0; 4],
             ));
         }
 

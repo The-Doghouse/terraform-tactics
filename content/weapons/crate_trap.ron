@@ -1,0 +1,19 @@
+// What a booby-trapped crate does when collected. Never selectable.
+Weapon(
+    id: "crate_trap",
+    name: "Crate Trap",
+    category: Placed,
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Utility,
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 40, radius_px: 45, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 30, shake: 0.6,
+        )),
+    ],
+    sounds: (impact: "explode/medium"),
+    tags: [Fragment],
+)

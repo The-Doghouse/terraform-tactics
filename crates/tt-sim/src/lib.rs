@@ -11,6 +11,7 @@
 //! - [`effects`] — the effect walker: one handler per `EffectSpec` (§7.2).
 //! - [`projectile`] — projectiles, impacts and explosions (§4.5).
 //! - [`objects`] — proximity mines and oil barrels (§9.3).
+//! - [`crates`] — crate drops, parachutes and pickups (§9.1).
 //! - [`turn`] — the turn state machine (§4.3) and match setup.
 //! - [`wind`] — per-turn wind with drift (§8.1).
 //! - [`worm`] — the worm character controller (§4.4).
@@ -26,6 +27,7 @@ extern crate alloc;
 
 pub mod arena;
 pub mod checksum;
+pub mod crates;
 pub mod effects;
 pub mod entities;
 pub mod firing;

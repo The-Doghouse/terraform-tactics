@@ -35,6 +35,8 @@ pub struct Rules {
     pub wind: WindRules,
     /// Mines and barrels (§9.3).
     pub objects: crate::objects::ObjectRules,
+    /// Crate drops (§9.1).
+    pub crates: crate::crates::CrateRules,
 }
 
 impl Rules {
@@ -54,6 +56,14 @@ impl Rules {
             r.objects.mine_fuse_ticks = s.mine_fuse_ticks;
             r.objects.dud_chance = s.mine_dud_chance;
             r.objects.trigger_px = s.mine_trigger_px;
+            r.crates.rate = s.crate_rate;
+            r.crates.health = s.crate_health;
+            r.crates.trap_chance = s.crate_trap_chance;
+        }
+        if let Some(m) = &content.scheme {
+            r.crates.weights =
+                crate::crates::CrateRules::from_content(content, &m.def.crates.exclusions);
+            r.crates.trap_blast = content.weapons.id_of("crate_trap");
         }
         r
     }
@@ -147,6 +157,8 @@ pub struct World {
     pub projectiles: Arena<ProjectileId, Projectile>,
     /// Mines and oil barrels (§9.3).
     pub objects: Arena<tt_proto::ObjectId, crate::objects::MapObject>,
+    /// Crates (§9.1).
+    pub crates: Arena<tt_proto::CrateId, crate::crates::CratePickup>,
     /// Previous tick's input, for press-edge and double-tap detection (§4.4).
     pub prev_input: TickInput,
     /// The worm being controlled, if any.
@@ -200,6 +212,7 @@ impl World {
             worms: Arena::new(),
             projectiles: Arena::new(),
             objects: Arena::new(),
+            crates: Arena::new(),
             prev_input: TickInput::default(),
             active: None,
             turn: TurnState::default(),
@@ -334,6 +347,9 @@ impl World {
         // Mines and barrels.
         crate::objects::step_all(self, content);
 
+        // Crates: parachutes and pickups.
+        crate::crates::step_all(self, content);
+
         crate::turn::post_step(self);
         self.terrain.finish_tick();
 
@@ -369,6 +385,7 @@ impl World {
             worms: &'a Arena<tt_proto::WormId, Worm>,
             projectiles: &'a Arena<ProjectileId, Projectile>,
             objects: &'a Arena<tt_proto::ObjectId, crate::objects::MapObject>,
+            crates: &'a Arena<tt_proto::CrateId, crate::crates::CratePickup>,
             prev_input: &'a TickInput,
             active: &'a Option<ActiveWorm>,
             turn: &'a TurnState,
@@ -384,6 +401,7 @@ impl World {
             worms,
             projectiles,
             objects,
+            crates,
             prev_input,
             active,
             turn,
@@ -402,6 +420,7 @@ impl World {
             worms,
             projectiles,
             objects,
+            crates,
             prev_input,
             active,
             turn,
@@ -607,5 +626,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xe44f_528c_7d10_6a05_115d_c7b7_df4b_a394;
+    const GOLDEN: u128 = 0x234d_7966_26d2_04f3_e877_5d7c_1c60_174f;
 }

@@ -1,0 +1,504 @@
+//! Crates (CLAUDE.md §9.1).
+//!
+//! - **Drop:** in the turn machine's `CrateDrop` phase, a roll of [`CrateRules::rate`] on the
+//!   `CRATES` stream decides whether a crate drops.
+//!   - **Contents:** a trap (`trap_chance`, needs the `crate_trap` blast weapon), health
+//!     (3 in 10 when `health > 0`), or one use of a weapon picked by `crate_probability`.
+//!     `Fragment` weapons and the scheme's `crates.exclusions` are never picked. The weights
+//!     are resolved from the match content into [`CrateRules::weights`] once, at match start.
+//!   - **Landing spot:** the top surface of a random column, above water and clear of the
+//!     map edge. The crate starts above the map and parachutes straight down to it.
+//! - **Fall:** under a parachute the crate drifts down at [`PARACHUTE_SPEED`]. Once it
+//!   lands, or is knocked by a blast, it falls like any body. Water drowns it.
+//! - **Pickup:** the first living worm (index order) touching a crate collects it. A weapon
+//!   adds one use (infinite stays infinite), health heals, and a trap runs the effects of
+//!   the trap weapon. Emits `CrateCollected`.
+//!
+//! Crates never hold a turn: they can still be floating down when the next turn starts.
+
+use crate::effects::{self, EffectCtx};
+use crate::World;
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+use tt_content::weapon::Tag;
+use tt_content::Content;
+use tt_fixed::{Fx, Vec2Fx};
+use tt_proto::{CrateContents, CrateId, SimEvent, WeaponId};
+
+/// Crate collision radius, px.
+pub const RADIUS: Fx = Fx::from_int(7);
+
+/// Descent speed under a parachute, px/tick.
+pub const PARACHUTE_SPEED: Fx = Fx::from_raw(5 << 30); // 1.25
+
+/// Height above the top of the map that crates start from, px.
+const START_ABOVE: i32 = 24;
+
+/// Landing spots stay this far from the left/right edges, px.
+const EDGE_MARGIN: i32 = 32;
+
+/// Crate tuning (state; from the scheme and the match content).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CrateRules {
+    /// Drop chance per turn end (0 = never).
+    pub rate: Fx,
+    /// HP in a health crate (0 = no health crates).
+    pub health: Fx,
+    /// Chance a crate is a trap.
+    pub trap_chance: Fx,
+    /// `(weapon, crate_probability)` for every weapon a crate may hold, in id order.
+    pub weights: Vec<(WeaponId, Fx)>,
+    /// What a trap crate does (the `crate_trap` weapon), if loaded.
+    pub trap_blast: Option<WeaponId>,
+}
+
+impl CrateRules {
+    /// Weights from the match content: non-`Fragment` weapons with a positive crate
+    /// probability, minus `exclusions`.
+    pub fn from_content(
+        content: &Content,
+        exclusions: &[alloc::string::String],
+    ) -> Vec<(WeaponId, Fx)> {
+        content
+            .weapons
+            .iter()
+            .filter(|(_, w)| {
+                w.crate_probability > Fx::ZERO
+                    && !w.tags.contains(&Tag::Fragment)
+                    && !exclusions.contains(&w.id)
+            })
+            .map(|(id, w)| (id, w.crate_probability))
+            .collect()
+    }
+}
+
+/// A crate in the world.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CratePickup {
+    /// Centre, px.
+    pub pos: Vec2Fx,
+    /// Velocity, px/tick.
+    pub vel: Vec2Fx,
+    /// On the ground.
+    pub resting: bool,
+    /// Still under its parachute.
+    pub parachute: bool,
+    /// What is inside.
+    pub contents: CrateContents,
+}
+
+/// The `CrateDrop` phase: maybe drop one crate.
+pub(crate) fn drop_phase(world: &mut World) {
+    let rules = &world.rules.crates;
+    if rules.rate <= Fx::ZERO {
+        return;
+    }
+    let mut rng = world.rng.fork(crate::rng_domains::CRATES);
+    if rng.unit() >= rules.rate {
+        return;
+    }
+    let health_ok = rules.health > Fx::ZERO;
+    let contents = if rules.trap_blast.is_some() && rng.unit() < rules.trap_chance {
+        CrateContents::Trap
+    } else if health_ok && rng.below(10) < 3 {
+        CrateContents::Health(rules.health.ceil_int().clamp(0, u16::MAX as i64) as u16)
+    } else {
+        let total = rules.weights.iter().fold(Fx::ZERO, |a, (_, w)| a + *w);
+        if total <= Fx::ZERO {
+            if !health_ok {
+                return;
+            }
+            CrateContents::Health(rules.health.ceil_int().clamp(0, u16::MAX as i64) as u16)
+        } else {
+            let mut pick = rng.unit() * total;
+            let mut chosen = rules.weights[rules.weights.len() - 1].0;
+            for (id, w) in &rules.weights {
+                if pick < *w {
+                    chosen = *id;
+                    break;
+                }
+                pick -= *w;
+            }
+            CrateContents::Weapon(chosen)
+        }
+    };
+    // A landing column: its topmost surface, above the sea.
+    let t = &world.terrain;
+    let (w, h) = (t.width() as i32, t.height() as i32);
+    let water = t.water_level.floor_int().clamp(0, h as i64) as i32;
+    let span = (w - 2 * EDGE_MARGIN).max(1) as u64;
+    for _ in 0..16 {
+        let x = EDGE_MARGIN + rng.below(span) as i32;
+        let Some(top) = (0..h).find(|&y| t.is_solid(x, y)) else {
+            continue;
+        };
+        if top <= 0 || top >= water - 4 {
+            continue;
+        }
+        let pos = Vec2Fx::new(Fx::from_int(x) + Fx::HALF, -Fx::from_int(START_ABOVE));
+        let id = world.crates.insert(CratePickup {
+            pos,
+            vel: Vec2Fx::ZERO,
+            resting: false,
+            parachute: true,
+            contents,
+        });
+        world.events.push(SimEvent::CrateDropped { id, pos });
+        return;
+    }
+}
+
+/// Fall, sink and pickup for every crate, in index order.
+pub(crate) fn step_all(world: &mut World, content: &Content) {
+    let ids: Vec<CrateId> = world.crates.iter().map(|(id, _)| id).collect();
+    for id in ids {
+        let Some(mut c) = world.crates.get(id).cloned() else {
+            continue;
+        };
+        if c.resting
+            && !world
+                .terrain
+                .circle_overlaps(c.pos + Vec2Fx::new(Fx::ZERO, Fx::ONE), RADIUS)
+        {
+            c.resting = false;
+        }
+        if !c.resting {
+            if c.parachute {
+                c.vel = Vec2Fx::new(Fx::ZERO, PARACHUTE_SPEED);
+            } else {
+                c.vel.y += world.rules.movement.gravity;
+                let max = world.rules.movement.max_speed;
+                let s = c.vel.length();
+                if s > max {
+                    c.vel *= max / s;
+                }
+            }
+            let to = c.pos + c.vel;
+            match world.terrain.swept_circle(c.pos, to, RADIUS) {
+                Some(hit) => {
+                    c.pos = hit.pos;
+                    c.vel = Vec2Fx::ZERO;
+                    c.resting = true;
+                    c.parachute = false;
+                }
+                None => c.pos = to,
+            }
+        }
+        let t = &world.terrain;
+        let (w, h) = (
+            Fx::from_int(t.width() as i32),
+            Fx::from_int(t.height() as i32),
+        );
+        if c.pos.y >= t.water_level || c.pos.y > h || c.pos.x < -w || c.pos.x > w * 2 {
+            if c.pos.y >= t.water_level {
+                world.events.push(SimEvent::Splash {
+                    pos: c.pos,
+                    strength: Fx::HALF,
+                });
+            }
+            world.crates.remove(id);
+            continue;
+        }
+        // Pickup by the first living worm touching it.
+        let reach = RADIUS + world.rules.movement.radius;
+        let taker = world
+            .worms
+            .iter()
+            .find(|(_, w)| w.is_alive() && (w.pos - c.pos).length() <= reach)
+            .map(|(wid, w)| (wid, w.team));
+        match taker {
+            Some((worm, team)) => {
+                world.crates.remove(id);
+                collect(world, content, id, worm, team, &c);
+            }
+            None => {
+                if let Some(slot) = world.crates.get_mut(id) {
+                    *slot = c;
+                }
+            }
+        }
+    }
+}
+
+fn collect(
+    world: &mut World,
+    content: &Content,
+    id: CrateId,
+    worm: tt_proto::WormId,
+    team: tt_proto::TeamId,
+    c: &CratePickup,
+) {
+    world.events.push(SimEvent::CrateCollected {
+        id,
+        worm,
+        contents: c.contents,
+    });
+    match c.contents {
+        CrateContents::Weapon(wid) => {
+            let _ = world.ammo(content, team, wid); // size the team's table
+            if let Some(Some(n)) = world
+                .teams
+                .get_mut(team.0 as usize)
+                .and_then(|t| t.ammo.get_mut(wid.0 as usize))
+            {
+                *n = n.saturating_add(1);
+            }
+        }
+        CrateContents::Health(hp) => {
+            if let Some(w) = world.worms.get_mut(worm) {
+                w.health += Fx::from_int(hp as i32);
+                world.events.push(SimEvent::Healed { worm, amount: hp });
+            }
+        }
+        CrateContents::Trap => {
+            if let Some(blast) = world.rules.crates.trap_blast {
+                let ctx = EffectCtx {
+                    weapon: blast,
+                    owner: None,
+                    dir: Vec2Fx::ZERO,
+                    immune: None,
+                };
+                effects::run(world, content, &ctx, c.pos);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use tt_proto::{IVec2, TeamId, TickInput};
+    use tt_terrain::{materials as m, MaterialTable, Terrain};
+
+    fn base() -> Content {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        tt_content::load::load_dir(&root).expect("content").0
+    }
+
+    fn world(c: &Content) -> World {
+        let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+        for x in 0..1024 {
+            for y in 300..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(500);
+        t.finish_tick();
+        World::with_terrain(21, c, t)
+    }
+
+    fn run(w: &mut World, c: &Content, n: u32) -> Vec<SimEvent> {
+        let mut out = Vec::new();
+        for _ in 0..n {
+            w.step(&TickInput::empty(w.tick, 0), c);
+            out.extend(w.events.drain());
+        }
+        out
+    }
+
+    #[test]
+    fn scheme_weights_skip_fragments_and_exclusions() {
+        let c = base().for_preset("intermediate").expect("scheme");
+        let w = world(&c);
+        let ids: Vec<&str> = w
+            .rules
+            .crates
+            .weights
+            .iter()
+            .map(|(id, _)| c.weapons.get(*id).expect("w").id.as_str())
+            .collect();
+        assert!(ids.contains(&"banana_bomb") && !ids.contains(&"cluster_fragment"));
+        assert!(
+            !ids.contains(&"bazooka"),
+            "crate_probability 0 is never in a crate"
+        );
+        assert!(w.rules.crates.rate > Fx::ZERO && w.rules.crates.trap_blast.is_some());
+        // An exclusion removes a weapon.
+        let mut s = c.schemes["intermediate"].clone();
+        s.crates.exclusions.push("banana_bomb".into());
+        let c2 = base().for_match(&s, None).expect("scheme");
+        let w2 = world(&c2);
+        assert!(w2
+            .rules
+            .crates
+            .weights
+            .iter()
+            .all(|(id, _)| c2.weapons.get(*id).expect("w").id != "banana_bomb"));
+        // No scheme: no crates at all.
+        assert_eq!(world(&base()).rules.crates.rate, Fx::ZERO);
+    }
+
+    #[test]
+    fn a_crate_parachutes_onto_the_surface() {
+        let c = base();
+        let mut w = world(&c);
+        w.rules.crates.rate = Fx::ONE;
+        w.rules.crates.health = Fx::from_int(25);
+        drop_phase(&mut w);
+        let (id, cr) = w
+            .crates
+            .iter()
+            .next()
+            .map(|(i, c)| (i, c.clone()))
+            .expect("dropped");
+        assert!(cr.parachute && cr.pos.y < Fx::ZERO);
+        run(&mut w, &c, 60);
+        let mid = w.crates.get(id).expect("c").pos.y;
+        assert!(
+            mid > cr.pos.y && mid < Fx::from_int(60),
+            "slow descent: {mid:?}"
+        );
+        run(&mut w, &c, 400);
+        let landed = w.crates.get(id).expect("c");
+        assert!(landed.resting && !landed.parachute);
+        assert!(
+            (landed.pos.y - Fx::from_int(293)).abs() < Fx::ONE,
+            "{:?}",
+            landed.pos
+        );
+        assert!(w.is_quiet(), "crates never hold the turn");
+    }
+
+    #[test]
+    fn contents_follow_the_weights_and_rolls_are_deterministic() {
+        let c = base();
+        let pick = |seed: u64| {
+            let mut w = World::with_terrain(seed, &c, world(&c).terrain.clone());
+            w.rules.crates.rate = Fx::ONE;
+            w.rules.crates.weights = alloc::vec![(WeaponId(3), Fx::ONE)];
+            drop_phase(&mut w);
+            let got = w.crates.iter().next().map(|(_, c)| c.contents);
+            got
+        };
+        for s in 0..20 {
+            assert_eq!(
+                pick(s),
+                Some(CrateContents::Weapon(WeaponId(3))),
+                "only choice"
+            );
+            assert_eq!(pick(s), pick(s));
+        }
+    }
+
+    #[test]
+    fn pickups_add_ammo_heal_and_traps_explode() {
+        let c = base();
+        let mut w = world(&c);
+        let worm = w.spawn_worm(TeamId(0), IVec2::new(500, 299), Fx::from_int(100));
+        w.teams.push(crate::entities::Team {
+            id: TeamId(0),
+            palette_index: 0,
+            player: tt_proto::PlayerId(0),
+            next_worm: 0,
+            surrendered: false,
+            worms: alloc::vec![worm],
+            ammo: Vec::new(),
+        });
+        run(&mut w, &c, 20);
+        let at = w.worms.get(worm).expect("w").pos;
+        let banana = c.weapons.id_of("banana_bomb").expect("b");
+        let before = w.ammo(&c, TeamId(0), banana);
+        let place = |w: &mut World, contents| {
+            w.crates.insert(CratePickup {
+                pos: at,
+                vel: Vec2Fx::ZERO,
+                resting: true,
+                parachute: false,
+                contents,
+            })
+        };
+        place(&mut w, CrateContents::Weapon(banana));
+        let ev = run(&mut w, &c, 1);
+        assert!(ev
+            .iter()
+            .any(|e| matches!(e, SimEvent::CrateCollected { .. })));
+        assert_eq!(w.ammo(&c, TeamId(0), banana), before.map(|n| n + 1));
+        place(&mut w, CrateContents::Health(25));
+        run(&mut w, &c, 1);
+        assert_eq!(w.worms.get(worm).expect("w").health, Fx::from_int(125));
+        w.rules.crates.trap_blast = c.weapons.id_of("crate_trap");
+        place(&mut w, CrateContents::Trap);
+        let ev = run(&mut w, &c, 1);
+        assert!(ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
+        assert!(w.worms.get(worm).expect("w").health < Fx::from_int(125));
+        assert!(w.crates.is_empty());
+    }
+
+    #[test]
+    fn blasts_knock_crates_out_of_the_sky() {
+        let c = base();
+        let mut w = world(&c);
+        let id = w.crates.insert(CratePickup {
+            pos: Vec2Fx::from_ints(500, 100),
+            vel: Vec2Fx::ZERO,
+            resting: false,
+            parachute: true,
+            contents: CrateContents::Health(10),
+        });
+        let bz = c.weapons.id_of("bazooka").expect("bz");
+        effects::run(
+            &mut w,
+            &c,
+            &EffectCtx {
+                weapon: bz,
+                owner: None,
+                dir: Vec2Fx::ZERO,
+                immune: None,
+            },
+            Vec2Fx::from_ints(480, 110),
+        );
+        let cr = w.crates.get(id).expect("c");
+        assert!(!cr.parachute && cr.vel.x > Fx::ZERO);
+    }
+
+    #[test]
+    fn crazy_crates_drop_a_crate_every_turn() {
+        use crate::turn::TeamSetup;
+        let c = base().for_preset("crazy_crates").expect("scheme");
+        let mut w = world(&c);
+        let teams = [
+            TeamSetup {
+                player: tt_proto::PlayerId(0),
+                worms: 1,
+            },
+            TeamSetup {
+                player: tt_proto::PlayerId(1),
+                worms: 1,
+            },
+        ];
+        w.setup_match(
+            &teams,
+            &[IVec2::new(300, 299), IVec2::new(700, 299)],
+            Fx::from_int(100),
+        )
+        .expect("setup");
+        let mut drops = 0;
+        let mut turns = 0;
+        for _ in 0..4 {
+            let mut i = TickInput::empty(w.tick, 2);
+            let me = w.active.map_or(0, |a| a.player.0 as usize);
+            i.players[me].command = Some(tt_proto::Command::SkipTurn);
+            w.step(&i, &c);
+            let mut evs: Vec<SimEvent> = w.events.drain().collect();
+            for _ in 0..400 {
+                w.step(&TickInput::empty(w.tick, 2), &c);
+                evs.extend(w.events.drain());
+            }
+            drops += evs
+                .iter()
+                .filter(|e| matches!(e, SimEvent::CrateDropped { .. }))
+                .count();
+            turns += evs
+                .iter()
+                .filter(|e| matches!(e, SimEvent::TurnStarted { .. }))
+                .count();
+        }
+        assert!(turns >= 3, "{turns} turns");
+        assert_eq!(
+            drops + 1,
+            turns,
+            "rate 1.0: a crate before every turn but the first"
+        );
+    }
+}

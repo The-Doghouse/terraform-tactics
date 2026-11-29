@@ -127,19 +127,20 @@ fn weapon_fixtures_fire_their_weapon() {
             );
         }
         // Air strikes drop five bodies per call.
-        if weapon.ends_with("_strike") || weapon == "carpet_bomb" {
+        if (weapon.ends_with("_strike") || weapon == "carpet_bomb") && !mines.contains(&weapon) {
             assert!(
                 booms >= fired * 3,
                 "{name}: {booms} explosions for {fired} strikes"
             );
         }
-        // Cluster weapons scatter fragments (which may still splash into the sea).
+        // Fragments come in whole bursts (a shell that leaves the map never bursts).
         let fragment = match weapon {
-            "mortar" | "cluster_bomb" => Some("cluster_fragment"),
-            "banana_bomb" => Some("banana_fragment"),
+            "mortar" => Some(("cluster_fragment", 6)),
+            "cluster_bomb" => Some(("cluster_fragment", 5)),
+            "banana_bomb" => Some(("banana_fragment", 5)),
             _ => None,
         };
-        if let Some(f) = fragment {
+        if let Some((f, per_burst)) = fragment {
             let fid = content.weapons.id_of(f).expect(f);
             let spawned = ev
                 .iter()
@@ -148,7 +149,7 @@ fn weapon_fixtures_fire_their_weapon() {
                 )
                 .count();
             assert!(
-                spawned >= fired * 5,
+                spawned >= per_burst && spawned % per_burst == 0 && spawned <= fired * per_burst,
                 "{name}: {spawned} fragments for {fired} shots"
             );
         }
@@ -266,4 +267,24 @@ fn objects_match_has_mines_and_barrels() {
     assert_eq!(kinds.len(), 2, "mines and barrels");
     let (end, _) = events_of("objects-match.ttrp");
     assert_eq!(end.diagnostics.saturations, 0);
+}
+
+#[test]
+fn crazy_crates_drop_crates() {
+    let (world, ev) = events_of("scheme-crazy-crates.ttrp");
+    let dropped = ev
+        .iter()
+        .filter(|e| matches!(e, SimEvent::CrateDropped { .. }))
+        .count();
+    let turns = ev
+        .iter()
+        .filter(|e| matches!(e, SimEvent::TurnStarted { .. }))
+        .count();
+    assert!(turns >= 5, "{turns} turns");
+    assert_eq!(
+        dropped + 1,
+        turns,
+        "rate 1.0: a crate before every turn but the first"
+    );
+    assert_eq!(world.diagnostics.saturations, 0);
 }

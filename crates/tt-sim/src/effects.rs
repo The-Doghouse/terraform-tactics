@@ -207,6 +207,24 @@ pub(crate) fn blast(
         let dmg = (damage * f).round();
         worm::damage(w, wid, dmg, source, &mut world.events);
     }
+    // Crates: knocked out of their parachutes and flung.
+    let cids: Vec<tt_proto::CrateId> = world.crates.iter().map(|(id, _)| id).collect();
+    for cid in cids {
+        let Some(c) = world.crates.get_mut(cid) else {
+            continue;
+        };
+        let offset = c.pos - at;
+        let d = (offset.length() - crate::crates::RADIUS).max(Fx::ZERO);
+        let f = falloff(curve, d, radius);
+        let kick = KNOCKBACK_SPEED * knockback * f;
+        if kick > Fx::ZERO {
+            let mut dir = offset.normalize_or_zero();
+            dir.y -= Fx::HALF;
+            c.vel += dir.normalize_or_zero() * kick;
+            c.resting = false;
+            c.parachute = false;
+        }
+    }
     // Objects: flung like worms; barrels take the damage, mines are set off.
     let oids: Vec<tt_proto::ObjectId> = world.objects.iter().map(|(id, _)| id).collect();
     for oid in oids {

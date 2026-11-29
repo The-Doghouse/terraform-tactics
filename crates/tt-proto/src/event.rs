@@ -54,6 +54,18 @@ pub enum SpeechCue {
     Hurry,
 }
 
+/// What a crate holds (§9.1). Part of the shared state: a modified client can peek at it
+/// before pickup (§12.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CrateContents {
+    /// One use of a weapon.
+    Weapon(WeaponId),
+    /// Health, HP.
+    Health(u16),
+    /// Explodes when collected.
+    Trap,
+}
+
 /// A presentation-relevant thing that happened during a tick.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,12 +144,21 @@ pub enum SimEvent {
         /// Size of the splash.
         strength: Fx,
     },
+    /// A crate started parachuting in.
+    CrateDropped {
+        /// The crate.
+        id: CrateId,
+        /// Where it starts (above the map).
+        pos: Vec2Fx,
+    },
     /// A crate was picked up.
     CrateCollected {
         /// The crate.
         id: CrateId,
         /// Who collected it.
         worm: WormId,
+        /// What was in it.
+        contents: CrateContents,
     },
     /// A worm entered or left a vehicle.
     VehicleToggled {
