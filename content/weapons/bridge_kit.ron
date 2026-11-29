@@ -1,0 +1,18 @@
+// Three shorter girders in one turn: build a bridge.
+Weapon(
+    id: "bridge_kit",
+    name: "Bridge Kit",
+    category: TerrainTool,
+    icon: "weapons/bridge_kit",
+    ammo: Limited(3),
+    uses_per_turn: 3,
+    ends_turn: true,
+    crate_probability: 0.3,
+    aim: FreeCursor,
+    launch: Utility,
+    effects: [
+        TerrainPaint(PaintSpec(material: "girder", shape: Bar(length_px: 44, thickness_px: 6))),
+    ],
+    sounds: (fire: "place/girder"),
+    tags: [Standard, Terrain],
+)

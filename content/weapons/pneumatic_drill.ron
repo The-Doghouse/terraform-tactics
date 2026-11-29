@@ -1,0 +1,18 @@
+// Dig straight down through the ground under your feet.
+Weapon(
+    id: "pneumatic_drill",
+    name: "Pneumatic Drill",
+    category: TerrainTool,
+    icon: "weapons/pneumatic_drill",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.4,
+    aim: None,
+    launch: Utility,
+    effects: [
+        Drill(DrillSpec(length_px: 100, radius_px: 8, down: true)),
+    ],
+    sounds: (fire: "place/drill"),
+    tags: [Standard, Terrain],
+)

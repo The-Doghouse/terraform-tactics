@@ -1,0 +1,18 @@
+// Place a steel girder at the cursor (Ctrl + arrows, Space; or click).
+Weapon(
+    id: "girder",
+    name: "Girder",
+    category: TerrainTool,
+    icon: "weapons/girder",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.4,
+    aim: FreeCursor,
+    launch: Utility,
+    effects: [
+        TerrainPaint(PaintSpec(material: "girder", shape: Bar(length_px: 70, thickness_px: 7))),
+    ],
+    sounds: (fire: "place/girder"),
+    tags: [Standard, Terrain],
+)

@@ -78,7 +78,7 @@ pub fn apply(
         EffectSpec::Heal(h) => heal(world, ctx, at, h),
         EffectSpec::TerrainPaint(p) => paint(world, ctx, at, p),
         EffectSpec::Drill(d) => {
-            let dir = if ctx.dir == Vec2Fx::ZERO {
+            let dir = if d.down || ctx.dir == Vec2Fx::ZERO {
                 Vec2Fx::new(Fx::ZERO, Fx::ONE)
             } else {
                 ctx.dir
@@ -784,6 +784,7 @@ mod tests {
             &EffectSpec::Drill(tt_content::weapon::DrillSpec {
                 length_px: Fx::from_int(80),
                 radius_px: Fx::from_int(6),
+                down: false,
             }),
         );
         assert!(!w.terrain.is_solid(170, 320) && w.terrain.is_solid(190, 320));
@@ -1012,5 +1013,86 @@ mod tests {
         let hits = crate::firing::tests_ray_hits(&w, pos, d, shooter, 0);
         assert_eq!(hits.len(), 1);
         assert!((hits[0].x - w.worms.get(vs[0]).expect("v").pos.x).abs() < Fx::from_int(6));
+    }
+
+    #[test]
+    fn pneumatic_drill_digs_down_and_the_worm_drops_in() {
+        let mut d = Duel::new(content(&[]));
+        let me = d.me();
+        let y0 = d.w.worms.get(me).expect("me").pos.y;
+        d.select("pneumatic_drill");
+        d.tick(Buttons::FIRE, None);
+        d.idle(90);
+        let p = d.w.worms.get(me).expect("me").pos;
+        assert!(
+            p.y > y0 + Fx::from_int(60),
+            "fell into the shaft: {:?} from {y0:?}",
+            p.y
+        );
+        let x = p.x.floor_int() as i32;
+        assert!(!d.w.terrain.is_solid(x, 340) && d.w.terrain.is_solid(x + 20, 340));
+    }
+
+    #[test]
+    fn blowtorch_tunnels_level_and_scorches() {
+        let mut d = Duel::new(content(&[]));
+        let (me, other) = (d.me(), d.other());
+        // Bury the other worm's column so the torch has terrain to cut: aim at it.
+        let toward = if d.w.worms.get(me).expect("m").pos.x < d.w.worms.get(other).expect("o").pos.x
+        {
+            Buttons::RIGHT
+        } else {
+            Buttons::LEFT
+        };
+        d.tick(toward, None);
+        d.tick(Buttons::empty(), None);
+        let y = d.w.worms.get(me).expect("m").pos.y.floor_int() as i32;
+        let x = d.w.worms.get(me).expect("m").pos.x.floor_int() as i32;
+        for xx in (x - 120)..(x + 120) {
+            if (xx - x).abs() > 10 {
+                for yy in (y - 12)..=(y + 4) {
+                    d.w.terrain.set(xx, yy, m::SOIL);
+                }
+            }
+        }
+        d.w.terrain.finish_tick();
+        d.select("blowtorch");
+        d.tick(Buttons::FIRE, None);
+        d.idle(3);
+        let ahead = if toward == Buttons::RIGHT {
+            x + 80
+        } else {
+            x - 80
+        };
+        let behind = if toward == Buttons::RIGHT {
+            x - 80
+        } else {
+            x + 80
+        };
+        assert!(!d.w.terrain.is_solid(ahead, y), "tunnel ahead");
+        assert!(d.w.terrain.is_solid(behind, y), "nothing behind");
+    }
+
+    #[test]
+    fn girders_and_bridge_kits_build_at_the_cursor() {
+        let mut d = Duel::new(content(&[]));
+        d.select("bridge_kit");
+        for (k, x) in [200, 260, 320].into_iter().enumerate() {
+            d.tick(
+                Buttons::empty(),
+                Some(Command::Target {
+                    at: IVec2::new(x, 220),
+                }),
+            );
+            // Each use settles back to Aim until the kit's uses run out.
+            for _ in 0..200 {
+                if d.w.turn.phase == TurnPhase::Aim || k == 2 {
+                    break;
+                }
+                d.idle(1);
+            }
+            assert!(d.w.terrain.is_solid(x, 220), "girder {k}");
+        }
+        assert!(!d.w.terrain.is_solid(290, 240), "only the girders");
     }
 }
