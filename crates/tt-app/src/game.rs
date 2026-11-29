@@ -156,6 +156,8 @@ pub struct Game {
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
+    /// The turn the camera last saw (a change releases a manual camera).
+    camera_turn: (u32, Option<TeamId>),
 }
 
 impl Game {
@@ -279,6 +281,7 @@ impl Game {
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
+            camera_turn: (0, None),
         })
     }
 
@@ -418,6 +421,8 @@ impl Game {
             for e in self.world.events.drain() {
                 let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
                 match e {
+                    // A shot hands a panned camera back to the follow (§10.4).
+                    tt_proto::SimEvent::Fired { .. } => self.camera.release(),
                     tt_proto::SimEvent::Explosion { pos, shake, .. } => self
                         .camera
                         .on_explosion(Vec2::new(f(pos.x), f(pos.y)), f(shake)),
@@ -463,8 +468,14 @@ impl Game {
         stats
     }
 
-    /// Camera follows the projectile in flight, else the active worm (§10.4).
+    /// Camera follows the projectile in flight, else the active worm (§10.4). A new turn
+    /// hands a panned camera back.
     fn follow(&mut self) {
+        let turn = (self.world.turn.turn_number, self.world.turn.team);
+        if self.camera_turn != turn {
+            self.camera_turn = turn;
+            self.camera.release();
+        }
         let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
         let target = self
             .world
@@ -644,6 +655,7 @@ impl Game {
         }
         for a in &actions {
             if *a == UiAction::CenterCamera {
+                self.camera.release();
                 if let Some(w) = self.world.active.and_then(|a| self.world.worms.get(a.worm)) {
                     let p = w.pos;
                     let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
@@ -903,6 +915,62 @@ mod tests {
         g.input.key_up(&KeyName::from(k));
         g.ui_actions();
         g.update(STEP_S);
+    }
+
+    #[test]
+    fn a_free_pan_holds_until_z_a_new_turn_or_a_shot() {
+        // #154: follow() used to re-set the target every frame and drag the camera back.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        for _ in 0..30 {
+            g.update(STEP_S);
+        }
+        let first = g.world.turn.team;
+        assert!(first.is_some(), "a turn started");
+        let settle = |g: &mut Game| {
+            for _ in 0..90 {
+                g.update(STEP_S);
+            }
+        };
+        settle(&mut g);
+        g.camera.pan_screen(Vec2::new(-150.0, 0.0));
+        let panned = g.camera.camera.center;
+        settle(&mut g);
+        assert_eq!(g.camera.camera.center, panned, "the pan held");
+        // Z hands the camera back.
+        key(&mut g, "KeyZ", 1);
+        assert!(!g.camera.manual);
+        // So does a new turn.
+        g.camera.pan_screen(Vec2::new(-150.0, 0.0));
+        g.input.push_command(Command::SkipTurn);
+        for _ in 0..600 {
+            g.update(STEP_S);
+            if g.world.turn.team != first && g.world.turn.team.is_some() {
+                break;
+            }
+        }
+        assert_ne!(g.world.turn.team, first, "the turn passed");
+        g.update(STEP_S);
+        assert!(!g.camera.manual, "a new turn releases the camera");
+        // And a shot, within the same turn.
+        settle(&mut g);
+        let second = g.world.turn.team;
+        g.camera.pan_screen(Vec2::new(-150.0, 0.0));
+        settle(&mut g);
+        assert!(g.camera.manual, "nothing released it yet");
+        key(&mut g, "F1", 1);
+        key(&mut g, "Space", 20);
+        let mut fired = false;
+        for _ in 0..10 {
+            g.update(STEP_S);
+            fired |= g
+                .frame_events
+                .iter()
+                .any(|e| matches!(e, tt_proto::SimEvent::Fired { .. }));
+        }
+        fired |= !matches!(g.world.turn.phase, tt_sim::turn::TurnPhase::Aim);
+        assert!(fired, "the bazooka fired ({:?})", g.world.turn.phase);
+        assert_eq!(g.world.turn.team, second, "same turn");
+        assert!(!g.camera.manual, "firing releases the camera");
     }
 
     #[test]

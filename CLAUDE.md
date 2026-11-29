@@ -950,6 +950,8 @@ pan/zoom with middle-drag and wheel; cinematic auto-zoom on explosions (toggleab
 `CameraController::on_explosion` takes the explosion event's `shake` as trauma. When
 `auto_zoom` is on and the blast is on screen, it also adds a short zoom punch about the
 blast point. Both live only in `render_camera()`, and screen-space HUD never shakes.
+A pan or wheel zoom sets `CameraController::manual`, which stops the follow. The game hands
+the camera back on `Z`, on a new turn, or when a shot is fired (#154).
 
 ---
 
