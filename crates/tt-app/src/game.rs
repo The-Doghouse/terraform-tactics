@@ -562,6 +562,9 @@ mod tests {
             teams: 2,
             debug_carve,
             scheme: "intermediate".into(),
+            // Pinned, so the tests don't depend on the preset's map section.
+            map_type: Some("classic_hills".into()),
+            theme: Some("grassland".into()),
         }
     }
 
