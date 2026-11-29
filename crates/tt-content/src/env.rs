@@ -128,6 +128,16 @@ pub enum EnvKind<N> {
         /// Turns it lasts.
         turns: u32,
     },
+    /// Lava wells up from `vents` points on the surface, `rate` pixels per vent per CA step
+    /// (every 6 ticks), and flows (`tt_sim::liquid`).
+    Eruption {
+        /// Vent count.
+        vents: u32,
+        /// Lava pixels per vent per CA step.
+        rate: u32,
+        /// Turns it lasts.
+        turns: u32,
+    },
     /// Everything falls slower.
     LowGravity {
         /// Gravity multiplier.
@@ -214,6 +224,11 @@ impl EnvEventDef {
             } => EnvKind::Sandstorm {
                 wind_bias: fx("windBias", *wind_bias),
                 visibility: fx("visibility", *visibility),
+                turns: *turns,
+            },
+            EnvKind::Eruption { vents, rate, turns } => EnvKind::Eruption {
+                vents: *vents,
+                rate: *rate,
                 turns: *turns,
             },
             EnvKind::Fog { visibility, turns } => EnvKind::Fog {
@@ -331,6 +346,11 @@ pub fn validate_event(e: &EnvEventDef) -> Report {
         } => {
             range("windBias", *wind_bias, -1.0, 1.0);
             range("visibility", *visibility, 0.0, 1.0);
+            range("turns", *turns as f64, 1.0, 20.0);
+        }
+        EnvKind::Eruption { vents, rate, turns } => {
+            range("vents", *vents as f64, 1.0, 16.0);
+            range("rate", *rate as f64, 1.0, 64.0);
             range("turns", *turns as f64, 1.0, 20.0);
         }
         EnvKind::Fog { visibility, turns } => {

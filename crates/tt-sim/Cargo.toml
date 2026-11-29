@@ -28,3 +28,7 @@ harness = false
 [features]
 default = ["std"]
 std = ["tt-fixed/std", "tt-rng/std", "tt-proto/std", "tt-terrain/std", "tt-mapgen/std", "tt-content/std"]
+
+[[bench]]
+name = "liquid"
+harness = false

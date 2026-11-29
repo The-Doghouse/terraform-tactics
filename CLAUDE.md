@@ -656,7 +656,19 @@ Shipped kinds:
 - **Sandstorm:** a wind bias that projectiles feel, plus haze. **Fog:** haze only.
 
 Surface passes sample 16 random columns per interval. Haze is presentation only
-(`SceneSnapshot::env_haze`, drawn under the HUD). Eruption comes with #44, and eruption with
+(`SceneSnapshot::env_haze`, drawn under the HUD). **Eruption** (#44) picks vents on the
+surface and stacks `rate` lava pixels over each on every CA step.
+
+Liquid terrain is `tt_sim::liquid`. Lava and water pixels flow in a deterministic
+cellular automaton:
+- It steps every 6 ticks, bottom-up then left to right, up to `CA_BUDGET` = 4096 active
+  cells per step; the rest wait for the next step.
+- Each cell tries down, then diagonal down (alternating sides). Under pressure it moves
+  sideways; otherwise it walks toward the nearest drop within 48 px, with ties going to
+  −x so nothing oscillates. That makes it terminate.
+- A moved cell wakes ±8 px around where it was, and craters wake their region.
+- Lava burns worms at 10 HP/s.
+- Bench: `cargo bench -p tt-sim --bench liquid`, about 2.5 ms per full-budget step., and eruption with
 #44. `theme_bias` waits for themes (#41).
 
 ---

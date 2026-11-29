@@ -1,0 +1,2 @@
+// Two turns of eruption: lava wells up from three vents and flows downhill.
+EnvEvent(id: "eruption", name: "Eruption!", kind: Eruption(vents: 3, rate: 6, turns: 2))

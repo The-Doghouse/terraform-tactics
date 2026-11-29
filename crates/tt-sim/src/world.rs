@@ -39,6 +39,8 @@ pub struct Rules {
     pub crates: crate::crates::CrateRules,
     /// Environmental events (§8.3).
     pub env: crate::environment::EnvRules,
+    /// Liquid terrain (§8.2).
+    pub liquid: crate::liquid::LiquidRules,
 }
 
 impl Rules {
@@ -177,6 +179,8 @@ pub struct World {
     pub fires: Arena<tt_proto::FireId, crate::fires::Flame>,
     /// Environmental events (§8).
     pub env: crate::environment::EnvState,
+    /// Moving liquid cells.
+    pub liquid: crate::liquid::LiquidState,
     /// Previous tick's input, for press-edge and double-tap detection (§4.4).
     pub prev_input: TickInput,
     /// The worm being controlled, if any.
@@ -221,7 +225,7 @@ impl World {
             ^ (sh as u64).rotate_left(29)
             ^ ((sh >> 64) as u64).rotate_left(41);
         let rng = Pcg64::from_seed(folded);
-        World {
+        let mut world = World {
             sim_version: SIM_VERSION,
             tick: 0,
             wind: Wind::new(&rng),
@@ -233,6 +237,7 @@ impl World {
             crates: Arena::new(),
             fires: Arena::new(),
             env: crate::environment::EnvState::default(),
+            liquid: crate::liquid::LiquidState::default(),
             prev_input: TickInput::default(),
             active: None,
             turn: TurnState::default(),
@@ -240,7 +245,16 @@ impl World {
             rules: Rules::for_content(content),
             events: EventQueue::default(),
             diagnostics: Diagnostics::default(),
-        }
+        };
+        // Any liquid the map starts with may still need to flow (one full scan, once).
+        let (w, h) = (world.terrain.width() as i32, world.terrain.height() as i32);
+        let region = tt_terrain::AffectedRegion {
+            min: IVec2::new(0, 0),
+            max: IVec2::new(w, h),
+            changed: 1,
+        };
+        crate::liquid::wake_region(&mut world, region);
+        world
     }
 
     /// A new world with a generated, validated map (§6). Returns the spawn points too.
@@ -385,6 +399,9 @@ impl World {
         // Environmental events.
         crate::environment::step(self, content);
 
+        // Liquid terrain (1/6 rate, budgeted).
+        crate::liquid::step(self);
+
         crate::turn::post_step(self);
         self.terrain.finish_tick();
 
@@ -423,6 +440,7 @@ impl World {
             crates: &'a Arena<tt_proto::CrateId, crate::crates::CratePickup>,
             fires: &'a Arena<tt_proto::FireId, crate::fires::Flame>,
             env: &'a crate::environment::EnvState,
+            liquid: &'a crate::liquid::LiquidState,
             prev_input: &'a TickInput,
             active: &'a Option<ActiveWorm>,
             turn: &'a TurnState,
@@ -441,6 +459,7 @@ impl World {
             crates,
             fires,
             env,
+            liquid,
             prev_input,
             active,
             turn,
@@ -462,6 +481,7 @@ impl World {
             crates,
             fires,
             env,
+            liquid,
             prev_input,
             active,
             turn,
@@ -667,5 +687,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xbdd9_d3f3_717d_f7bf_8ffd_d22a_6c09_ef4a;
+    const GOLDEN: u128 = 0x629c_9b8b_c97c_bbde_1950_3022_869b_fadb;
 }
