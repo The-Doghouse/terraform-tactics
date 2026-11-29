@@ -206,6 +206,28 @@ pub enum SimEvent {
         /// Its turns still to skip.
         turns: u32,
     },
+    /// An environmental event was telegraphed (§8.3): it starts in `turns` turns.
+    EnvAnnounced {
+        /// Event index (content `effects`, id order).
+        event: u16,
+        /// Turns until it starts.
+        turns: u32,
+    },
+    /// An environmental event started.
+    EnvStarted {
+        /// Event index.
+        event: u16,
+    },
+    /// An environmental event ended.
+    EnvEnded {
+        /// Event index.
+        event: u16,
+    },
+    /// The ground is shaking (camera shake, rumble).
+    Quake {
+        /// Strength (1 = standard).
+        strength: Fx,
+    },
     /// A worm regained health.
     Healed {
         /// Who.

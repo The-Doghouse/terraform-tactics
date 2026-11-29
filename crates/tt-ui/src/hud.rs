@@ -351,6 +351,29 @@ impl HudState {
             }
         }
 
+        // --- Environment banner (§8.3: always telegraphed) ---
+        let mut by = 70.0 * u;
+        if let Some((name, turns)) = &cur.env_incoming {
+            let when = match turns {
+                0 => "next turn".to_string(),
+                1 => "in 1 turn".to_string(),
+                n => format!("in {n} turns"),
+            };
+            let label = format!("{name} {when}");
+            let w = HudBatch::text_width(&label, text);
+            batch.rect(
+                Vec2::new(vp.x / 2.0 - w / 2.0 - 12.0 * u, by - 6.0 * u),
+                Vec2::new(w + 24.0 * u, text + 12.0 * u),
+                [0.45, 0.12, 0.05, 0.75],
+            );
+            batch.text(&label, Vec2::new(vp.x / 2.0 - w / 2.0, by), text, WHITE);
+            by += text + 18.0 * u;
+        }
+        for name in &cur.env_active {
+            batch.text_centered(name, vp.x / 2.0, by, small, [1.0, 0.85, 0.5, 1.0]);
+            by += small + 6.0 * u;
+        }
+
         // --- Match over ---
         if let Some(winner) = cur.turn.match_over {
             let (label, col) = match winner {
@@ -523,5 +546,47 @@ mod tests {
             );
         }
         assert_eq!(st.shown_health[0], 100.0);
+    }
+
+    #[test]
+    fn environment_banner_telegraphs_and_lists_running_events() {
+        let mut st = HudState::default();
+        let mut b = HudBatch::default();
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
+        let s = SceneSnapshot {
+            env_incoming: Some(("Earthquake!".into(), 0)),
+            env_active: vec!["Rain".into()],
+            ..snap()
+        };
+        st.build(
+            &mut b,
+            &s,
+            &s,
+            1.0,
+            &cam,
+            None,
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        let t = texts(&b);
+        assert!(t.contains(&"Earthquake! next turn".to_string()), "{t:?}");
+        assert!(t.contains(&"Rain".to_string()));
+        let s2 = SceneSnapshot {
+            env_incoming: Some(("High Tide".into(), 2)),
+            ..snap()
+        };
+        st.build(
+            &mut b,
+            &s2,
+            &s2,
+            1.0,
+            &cam,
+            None,
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        assert!(texts(&b).contains(&"High Tide in 2 turns".to_string()));
     }
 }

@@ -1,0 +1,2 @@
+// The ground shakes for four seconds: worms are jolted and loose terrain falls.
+EnvEvent(id: "earthquake", name: "Earthquake!", kind: Earthquake(magnitude: 1.0, duration_ticks: 240))

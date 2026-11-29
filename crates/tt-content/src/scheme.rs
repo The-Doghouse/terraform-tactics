@@ -657,6 +657,8 @@ pub struct SchemeRules {
     pub crate_health: Fx,
     /// Chance a crate is a trap.
     pub crate_trap_chance: Fx,
+    /// Environment weights by event id (§8.3), id order.
+    pub env_weights: Vec<(String, Fx)>,
 }
 
 fn fx(path: &str, v: f64, r: &mut Report) -> Fx {
@@ -743,6 +745,17 @@ impl Scheme {
                 self.crates.trap_chance,
                 &mut r,
             ),
+            env_weights: self
+                .environment
+                .weights
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.clone(),
+                        fx(&format!("{id}.environment.weights.{k}"), *v, &mut r),
+                    )
+                })
+                .collect(),
         };
         if r.errors.is_empty() {
             Ok(out)

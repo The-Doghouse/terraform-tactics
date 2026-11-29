@@ -17,7 +17,7 @@
 //!   there are no projectiles, falling debris, moving objects, burning fuses or flames.
 //! - **Retreat**: the shooter may move for `retreat_ticks`, then a final Settle.
 //! - **EndTurn**: win check, SuddenDeathCheck (stub), CrateDrop (`crate::crates`), EnvironmentalTick
-//!   (stub, #42), then Deploy. Deploy ticks poison on every living worm (never below 1 HP)
+//!   (`crate::environment`), then Deploy. Deploy ticks poison on every living worm (never below 1 HP)
 //!   and picks the next living team and that team's next living worm (sequential order). If
 //!   that worm is frozen, it thaws by one turn and the team's turn is skipped.
 //!
@@ -449,6 +449,7 @@ fn transitions(world: &mut World) {
                 world.turn.phase = TurnPhase::EnvironmentalTick;
             }
             TurnPhase::EnvironmentalTick => {
+                crate::environment::tick_phase(world);
                 world.turn.phase = match world.next_living_team(world.turn.team) {
                     Some(team) => TurnPhase::Deploy { team },
                     None => TurnPhase::EndTurn,

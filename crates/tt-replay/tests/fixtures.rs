@@ -326,3 +326,19 @@ fn crazy_crates_drop_crates() {
     );
     assert_eq!(world.diagnostics.saturations, 0);
 }
+
+#[test]
+fn blast_zone_has_telegraphed_environmental_events() {
+    let (world, ev) = events_of("scheme-blast-zone.ttrp");
+    let announced = ev
+        .iter()
+        .filter(|e| matches!(e, SimEvent::EnvAnnounced { .. }))
+        .count();
+    let started = ev
+        .iter()
+        .filter(|e| matches!(e, SimEvent::EnvStarted { .. }))
+        .count();
+    assert!(started >= 1, "{announced} announced, {started} started");
+    assert!(announced >= started, "never a surprise");
+    assert_eq!(world.diagnostics.saturations, 0);
+}

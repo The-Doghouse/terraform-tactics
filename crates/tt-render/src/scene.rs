@@ -154,6 +154,10 @@ pub struct SceneSnapshot {
     pub teams: Vec<TeamSnap>,
     /// Turn state for the HUD.
     pub turn: TurnSnap,
+    /// Telegraphed environmental event: banner name and turns until it starts (§8.3).
+    pub env_incoming: Option<(String, u32)>,
+    /// Names of running environmental events.
+    pub env_active: Vec<String>,
 }
 
 /// One team for the HUD.
@@ -338,6 +342,16 @@ impl SceneSnapshot {
                 .collect(),
             crate_radius: fx(tt_sim::crates::RADIUS),
             fires: world.fires.iter().map(|(_, f)| v2(f.pos)).collect(),
+            env_incoming: world.env.pending.and_then(|p| {
+                let name = world.rules.env.events.get(p.event as usize)?.name.clone();
+                Some((name, p.at_turn.saturating_sub(world.turn.turn_number + 1)))
+            }),
+            env_active: world
+                .env
+                .active
+                .iter()
+                .filter_map(|a| Some(world.rules.env.events.get(a.event as usize)?.name.clone()))
+                .collect(),
             active,
             worm_radius: fx(world.rules.movement.radius),
             wind: fx(world.wind.current),
