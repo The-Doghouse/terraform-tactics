@@ -1,0 +1,15 @@
+// Open in mid-air: drift down gently with ←/→ and land without fall damage.
+Weapon(
+    id: "parachute",
+    name: "Parachute",
+    category: Movement,
+    icon: "weapons/parachute",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.3,
+    aim: None,
+    launch: Movement(Parachute(fall_speed: 1.0)),
+    sounds: (fire: "place/chute"),
+    tags: [Standard, Movement],
+)

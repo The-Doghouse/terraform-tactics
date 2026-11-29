@@ -106,6 +106,11 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-pneumatic-drill.ttrp", "pneumatic_drill", 1),
         ("weapon-teleport.ttrp", "teleport", 1),
         ("weapon-kamikaze.ttrp", "kamikaze", 1),
+        ("weapon-ninja-rope.ttrp", "ninja_rope", 1),
+        ("weapon-bungee.ttrp", "bungee", 1),
+        ("weapon-jetpack.ttrp", "jetpack", 1),
+        ("weapon-parachute.ttrp", "parachute", 1),
+        ("weapon-low-gravity.ttrp", "low_gravity", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
@@ -144,6 +149,11 @@ fn weapon_fixtures_fire_their_weapon() {
             "bridge_kit",
             "pneumatic_drill",
             "teleport",
+            "ninja_rope",
+            "bungee",
+            "jetpack",
+            "parachute",
+            "low_gravity",
         ];
         if !no_blast.contains(&weapon) && !mines.contains(&weapon) {
             assert!(

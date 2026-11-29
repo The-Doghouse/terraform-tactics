@@ -316,16 +316,19 @@ impl World {
             };
             (a.worm, i)
         });
+        // Low gravity (a movement tool) applies to the active worm for the rest of its turn.
+        let low = self.turn.low_gravity.map(|g| {
+            let mut p = self.rules.movement.clone();
+            p.gravity *= g;
+            p
+        });
         for (id, worm) in self.worms.iter_mut() {
             let i = intent.as_ref().filter(|(w, _)| *w == id).map(|(_, i)| i);
-            crate::worm::step(
-                worm,
-                id,
-                &self.terrain,
-                i,
-                &self.rules.movement,
-                &mut self.events,
-            );
+            let params = match (&low, self.turn.worm) {
+                (Some(p), Some(w)) if w == id => p,
+                _ => &self.rules.movement,
+            };
+            crate::worm::step(worm, id, &self.terrain, i, params, &mut self.events);
         }
 
         // Aiming and firing (after movement, so the muzzle follows the worm).
@@ -635,5 +638,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xb1e4_3b3a_ceef_19c9_eb1c_ed5e_d87a_9e60;
+    const GOLDEN: u128 = 0x0616_ff5a_779f_48d2_5cf8_7631_9b0f_4085;
 }

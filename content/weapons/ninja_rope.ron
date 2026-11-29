@@ -1,0 +1,15 @@
+// Shoot a rope along your aim: ←/→ swing, ↑/↓ climb, Jump lets go. You can still fire a
+// weapon afterwards this turn.
+Weapon(
+    id: "ninja_rope",
+    name: "Ninja Rope",
+    category: Movement,
+    icon: "weapons/ninja_rope",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: false,
+    aim: Angular(min_deg: -45.0, max_deg: 90.0),
+    launch: Movement(Rope(max_length_px: 300.0, climb_speed: 1.5)),
+    sounds: (fire: "fire/rope"),
+    tags: [Standard, Movement],
+)

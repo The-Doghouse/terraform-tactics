@@ -11,8 +11,18 @@
 //!   remove the velocity into the surface, so the worm slides.
 //! - Jump (`JUMP`), backflip (`JUMP` pressed again within `double_tap_ticks` of a jump), and
 //!   back-jump (`BACK_JUMP`) set fixed velocities from the scheme parameters.
-//! - Rope, jetpack and parachute are [`MovementMode`] variants reserved for Phase 3 (#30).
-//!   Until then they behave like Air.
+//! - **Movement tools** (§7.3, #112) are modes entered through [`enter_tool`], with their
+//!   parameters in [`Tool`] on the worm:
+//!   - **Rope**: the worm swings on a fixed-length line to an anchor. ←/→ push the swing,
+//!     ↑/↓ climb, and Jump releases with momentum. The line does not wrap around terrain.
+//!   - **Bungee**: armed on use. When the worm next leaves the ground, an elastic cord of
+//!     `rest` length from that point catches it (Rope mode, elastic). Jump releases.
+//!   - **Jetpack**: ↑ thrusts up and ←/→ sideways, burning one fuel tick per thrusting tick.
+//!     Jump, landing or an empty tank ends it.
+//!   - **Parachute**: descent is capped, ←/→ drift, and landing is free. Jump closes it.
+//!
+//!   None of them take fall damage while active (the fall is measured from where they end).
+//!   A worm on a rope or jetpack that loses control (turn end) drops into Air.
 //!
 //! Everything is integer/fixed-point and iterates in a fixed order.
 
@@ -85,11 +95,11 @@ pub enum MovementMode {
     /// Ballistic: falling, jumping, knocked back.
     #[default]
     Air,
-    /// Ninja rope (Phase 3, #30). Behaves as `Air` until then.
+    /// On a ninja rope or bungee cord ([`Tool::Rope`]).
     Rope,
-    /// Jetpack (Phase 3, #30). Behaves as `Air` until then.
+    /// Flying a jetpack ([`Tool::Jetpack`]).
     Jetpack,
-    /// Parachute (Phase 3, #30). Behaves as `Air` until then.
+    /// Under a parachute ([`Tool::Parachute`]).
     Parachute,
     /// Dead: no longer simulated.
     Dead,
@@ -126,6 +136,10 @@ pub struct Intent {
     pub jump: bool,
     /// `BACK_JUMP` was pressed this tick (edge).
     pub back_jump: bool,
+    /// `UP` held (rope climb, jetpack thrust).
+    pub up: bool,
+    /// `DOWN` held (rope descend).
+    pub down: bool,
 }
 
 impl Intent {
@@ -137,6 +151,8 @@ impl Intent {
             fine: now.contains(Buttons::FINE),
             jump: pressed.contains(Buttons::JUMP),
             back_jump: pressed.contains(Buttons::BACK_JUMP),
+            up: now.contains(Buttons::UP),
+            down: now.contains(Buttons::DOWN),
         }
     }
 }
@@ -156,6 +172,145 @@ pub struct Motion {
     pub jump_age: u16,
     /// The current airtime began with a forward jump that may still become a backflip.
     pub can_backflip: bool,
+    /// Active movement tool's state.
+    pub tool: Tool,
+    /// Bungee armed: cord rest length, px (attaches when the worm next leaves the ground).
+    pub bungee: Option<Fx>,
+}
+
+/// A movement tool in use (§7.3). Parameters are copied from the weapon when it is used.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tool {
+    /// None.
+    #[default]
+    None,
+    /// Rope or bungee cord to `anchor`.
+    Rope {
+        /// Fixed point, px.
+        anchor: Vec2Fx,
+        /// Current line length, px.
+        length: Fx,
+        /// Longest it may be climbed out to, px.
+        max: Fx,
+        /// Climb speed, px/tick (0 for a bungee).
+        climb: Fx,
+        /// Elastic (bungee): stretches instead of stopping hard.
+        elastic: bool,
+    },
+    /// Jetpack.
+    Jetpack {
+        /// Thrust ticks left.
+        fuel: u32,
+        /// Upward acceleration, px/tick².
+        thrust: Fx,
+    },
+    /// Parachute.
+    Parachute {
+        /// Maximum descent, px/tick.
+        fall: Fx,
+    },
+}
+
+/// Shortest rope, px.
+pub const ROPE_MIN: Fx = Fx::from_int(8);
+/// Swing push from ←/→ on a rope, px/tick².
+const ROPE_SWING: Fx = Fx::from_raw(1 << 28); // 0.0625
+/// Bungee stiffness: acceleration per px of stretch, 1/tick².
+const BUNGEE_K: Fx = Fx::from_raw(1 << 27); // 0.03125
+/// Jetpack sideways thrust, px/tick².
+const JET_SIDE: Fx = Fx::from_raw(1 << 27); // 0.03125
+/// Jetpack top speed, px/tick.
+const JET_MAX: Fx = Fx::from_int(4);
+/// Parachute sideways drift, px/tick.
+const CHUTE_DRIFT: Fx = Fx::from_raw(5 << 29); // 0.625
+
+/// What using a movement tool does to a worm (called by firing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolUse {
+    /// Shoot a rope from the worm along `dir`; `max`/`climb` from the weapon.
+    Rope {
+        /// Where the rope caught (from a terrain raycast), or `None` for a miss.
+        anchor: Option<Vec2Fx>,
+        /// Longest rope, px.
+        max: Fx,
+        /// Climb speed, px/tick.
+        climb: Fx,
+    },
+    /// Arm a bungee cord of this rest length.
+    Bungee(Fx),
+    /// Light a jetpack.
+    Jetpack {
+        /// Fuel ticks.
+        fuel: u32,
+        /// Thrust, px/tick².
+        thrust: Fx,
+    },
+    /// Open a parachute.
+    Parachute(Fx),
+}
+
+/// Put `worm` into a movement tool's mode.
+pub fn enter_tool(worm: &mut crate::entities::Worm, tool: ToolUse) {
+    let m = &mut worm.motion;
+    match tool {
+        ToolUse::Rope { anchor: None, .. } => {} // missed: nothing to hang on
+        ToolUse::Rope {
+            anchor: Some(anchor),
+            max,
+            climb,
+        } => {
+            let length = (worm.pos - anchor).length().clamp(ROPE_MIN, max);
+            m.tool = Tool::Rope {
+                anchor,
+                length,
+                max,
+                climb,
+                elastic: false,
+            };
+            m.mode = MovementMode::Rope;
+            m.peak_y = worm.pos.y;
+        }
+        ToolUse::Bungee(rest) => m.bungee = Some(rest),
+        ToolUse::Jetpack { fuel, thrust } => {
+            m.tool = Tool::Jetpack { fuel, thrust };
+            m.mode = MovementMode::Jetpack;
+            m.peak_y = worm.pos.y;
+        }
+        ToolUse::Parachute(fall) => {
+            if m.mode != MovementMode::Walk {
+                m.tool = Tool::Parachute { fall };
+                m.mode = MovementMode::Parachute;
+                m.peak_y = worm.pos.y;
+            }
+        }
+    }
+}
+
+/// Leave any tool mode into plain Air (fall damage counts from here).
+fn drop_tool(worm: &mut crate::entities::Worm) {
+    worm.motion.tool = Tool::None;
+    worm.motion.mode = MovementMode::Air;
+    worm.motion.peak_y = worm.pos.y;
+    worm.motion.can_backflip = false;
+}
+
+/// Leaving the ground: an armed bungee attaches here; otherwise plain Air.
+fn leave_ground(worm: &mut crate::entities::Worm) {
+    worm.motion.peak_y = worm.pos.y;
+    worm.motion.can_backflip = false;
+    match worm.motion.bungee.take() {
+        Some(rest) => {
+            worm.motion.tool = Tool::Rope {
+                anchor: worm.pos,
+                length: rest,
+                max: rest,
+                climb: Fx::ZERO,
+                elastic: true,
+            };
+            worm.motion.mode = MovementMode::Rope;
+        }
+        None => worm.motion.mode = MovementMode::Air,
+    }
 }
 
 fn disk_free(t: &Terrain, c: Vec2Fx, r: Fx) -> bool {
@@ -259,6 +414,7 @@ fn land(
     worm.motion.mode = MovementMode::Walk;
     worm.motion.walk_accum = Fx::ZERO;
     worm.motion.can_backflip = false;
+    worm.motion.tool = Tool::None;
     let drop = worm.pos.y - worm.motion.peak_y;
     if drop > p.fall_threshold_px {
         let dmg = ((drop - p.fall_threshold_px) * p.fall_damage_scale)
@@ -271,10 +427,14 @@ fn land(
 fn launch(worm: &mut crate::entities::Worm, v: Vec2Fx, backflippable: bool) {
     let s = worm.motion.facing.sign();
     worm.vel = Vec2Fx::new(v.x * s, v.y);
-    worm.motion.mode = MovementMode::Air;
-    worm.motion.peak_y = worm.pos.y;
     worm.motion.jump_age = 0;
-    worm.motion.can_backflip = backflippable;
+    if worm.motion.mode == MovementMode::Walk {
+        leave_ground(worm); // an armed bungee attaches at the jump
+    } else {
+        worm.motion.mode = MovementMode::Air;
+        worm.motion.peak_y = worm.pos.y;
+    }
+    worm.motion.can_backflip = backflippable && worm.motion.mode == MovementMode::Air;
 }
 
 /// Advance one worm by one tick. `intent` is `None` for worms nobody controls.
@@ -291,6 +451,7 @@ pub fn step(
     }
     let r = p.radius;
     let none = Intent::default();
+    let controlled = intent;
     let intent = intent.unwrap_or(&none);
 
     if !disk_free(t, worm.pos, r) && !depenetrate(t, &mut worm.pos, r, 2 * r.ceil_int() as i32 + 2)
@@ -311,9 +472,7 @@ pub fn step(
             }
             if !grounded(t, worm.pos, r) {
                 // Ground removed underneath (crater, debris): start falling.
-                worm.motion.mode = MovementMode::Air;
-                worm.motion.peak_y = worm.pos.y;
-                worm.motion.can_backflip = false;
+                leave_ground(worm);
             } else if intent.dir == 0 {
                 worm.motion.walk_accum = Fx::ZERO;
                 return;
@@ -338,9 +497,7 @@ pub fn step(
                             break;
                         }
                         Step::WalkedOff => {
-                            worm.motion.mode = MovementMode::Air;
-                            worm.motion.peak_y = worm.pos.y;
-                            worm.motion.can_backflip = false;
+                            leave_ground(worm);
                             worm.vel = Vec2Fx::new(speed * intent.dir, Fx::ZERO);
                             break;
                         }
@@ -349,13 +506,21 @@ pub fn step(
                 return;
             }
         }
-        MovementMode::Air
-        | MovementMode::Rope
-        | MovementMode::Jetpack
-        | MovementMode::Parachute => {
+        MovementMode::Air => {
             if intent.jump && worm.motion.can_backflip && worm.motion.jump_age <= p.double_tap_ticks
             {
                 launch(worm, p.backflip, false);
+            }
+        }
+        MovementMode::Rope | MovementMode::Jetpack => {
+            // No controller (turn over): let go.
+            if controlled.is_none() || intent.jump {
+                drop_tool(worm);
+            }
+        }
+        MovementMode::Parachute => {
+            if intent.jump {
+                drop_tool(worm);
             }
         }
         MovementMode::Dead => return,
@@ -364,6 +529,79 @@ pub fn step(
     // --- Airborne ---
     worm.motion.jump_age = worm.motion.jump_age.saturating_add(1);
     let mut v = worm.vel + Vec2Fx::new(Fx::ZERO, p.gravity);
+    // Velocity to keep when this tick's displacement differs from it (rope constraint).
+    let mut stored: Option<Vec2Fx> = None;
+    match worm.motion.tool.clone() {
+        Tool::Rope {
+            anchor,
+            length,
+            max,
+            climb,
+            elastic,
+        } if worm.motion.mode == MovementMode::Rope => {
+            v.x += ROPE_SWING * intent.dir;
+            let mut length = length;
+            if intent.up {
+                length = (length - climb).max(ROPE_MIN);
+            }
+            if intent.down {
+                length = (length + climb).min(max);
+            }
+            let next = worm.pos + v;
+            let d = next - anchor;
+            let dist = d.length();
+            if dist > length && !dist.is_zero() {
+                let u = d / dist;
+                if elastic {
+                    // Bungee: spring back towards the rest length, with a little damping.
+                    v -= u * ((dist - length) * BUNGEE_K);
+                    v -= v / 64;
+                } else {
+                    // Rope: the line holds. Move onto the circle this tick, and keep only
+                    // the velocity along the swing (the outward part is absorbed).
+                    let out = v.dot(u);
+                    if out > Fx::ZERO {
+                        v -= u * out;
+                    }
+                    stored = Some(v);
+                    v = anchor + u * length - worm.pos;
+                }
+            }
+            worm.motion.tool = Tool::Rope {
+                anchor,
+                length,
+                max,
+                climb,
+                elastic,
+            };
+            worm.motion.peak_y = worm.pos.y; // no fall damage while hanging
+        }
+        Tool::Jetpack { fuel, thrust } if worm.motion.mode == MovementMode::Jetpack => {
+            let burning = fuel > 0 && (intent.up || intent.dir != 0);
+            if burning {
+                if intent.up {
+                    v.y -= thrust;
+                }
+                v.x += JET_SIDE * intent.dir;
+            }
+            let s = v.length();
+            if s > JET_MAX {
+                v *= JET_MAX / s;
+            }
+            let fuel = fuel - burning as u32;
+            worm.motion.tool = Tool::Jetpack { fuel, thrust };
+            worm.motion.peak_y = worm.pos.y;
+            if fuel == 0 {
+                drop_tool(worm);
+            }
+        }
+        Tool::Parachute { fall } if worm.motion.mode == MovementMode::Parachute => {
+            v.y = v.y.min(fall);
+            v.x = CHUTE_DRIFT * intent.dir;
+            worm.motion.peak_y = worm.pos.y;
+        }
+        _ => {}
+    }
     let speed = v.length();
     if speed > p.max_speed {
         v *= p.max_speed / speed;
@@ -379,7 +617,7 @@ pub fn step(
             let stuck = (worm.pos - from).length() < Fx::from_ratio(1, 16)
                 && v.y >= Fx::ZERO
                 && grounded(t, worm.pos, r);
-            if floor || stuck {
+            if (floor || stuck) && worm.motion.mode != MovementMode::Rope {
                 worm.motion.peak_y = worm.motion.peak_y.min(worm.pos.y);
                 land(worm, id, t, p, events);
                 return;
@@ -392,7 +630,7 @@ pub fn step(
             }
         }
     }
-    worm.vel = v;
+    worm.vel = stored.unwrap_or(v);
     worm.motion.peak_y = worm.motion.peak_y.min(worm.pos.y);
 
     // Drowning / leaving the world.
@@ -636,5 +874,170 @@ mod tests {
         let mut w = worm_at(30, 104); // feet 4 px into the ground
         run(&mut w, &t, 5, |_| Buttons::empty());
         assert!(disk_free(&t, w.pos, MovementParams::default().radius));
+    }
+
+    fn airborne(x: i32, y: i32) -> Worm {
+        let mut w = Worm::new(TeamId(0), Vec2Fx::from_ints(x, y), Fx::from_int(100));
+        w.motion.peak_y = w.pos.y;
+        w
+    }
+
+    #[test]
+    fn rope_holds_its_length_swings_climbs_and_releases() {
+        let t = level();
+        // High enough that the arc's bottom clears the level's wall at x = 120.
+        let anchor = Vec2Fx::from_ints(128, 10);
+        let mut w = airborne(170, 40);
+        enter_tool(
+            &mut w,
+            ToolUse::Rope {
+                anchor: Some(anchor),
+                max: Fx::from_int(200),
+                climb: Fx::ONE,
+            },
+        );
+        assert_eq!(w.motion.mode, MovementMode::Rope);
+        let len0 = (w.pos - anchor).length();
+        let (mut min_x, mut max_x) = (w.pos.x, w.pos.x);
+        let p = MovementParams::default();
+        let mut ev = EventQueue::default();
+        for _ in 0..200 {
+            step(&mut w, wid(0), &t, Some(&Intent::default()), &p, &mut ev);
+            assert!(
+                (w.pos - anchor).length() <= len0 + Fx::HALF,
+                "the line holds"
+            );
+            min_x = min_x.min(w.pos.x);
+            max_x = max_x.max(w.pos.x);
+        }
+        assert!(
+            min_x < Fx::from_int(110) && max_x > Fx::from_int(150),
+            "swings"
+        );
+        // Climb 30 px.
+        let climb = Intent {
+            up: true,
+            ..Intent::default()
+        };
+        for _ in 0..30 {
+            step(&mut w, wid(0), &t, Some(&climb), &p, &mut ev);
+        }
+        let Tool::Rope { length, .. } = w.motion.tool else {
+            panic!("still roped");
+        };
+        assert_eq!(length, len0 - Fx::from_int(30));
+        // Jump releases with momentum.
+        let jump = Intent {
+            jump: true,
+            ..Intent::default()
+        };
+        step(&mut w, wid(0), &t, Some(&jump), &p, &mut ev);
+        assert_eq!(w.motion.mode, MovementMode::Air);
+        assert_eq!(w.motion.tool, Tool::None);
+        // Losing control on a rope lets go too.
+        let mut w2 = airborne(170, 40);
+        enter_tool(
+            &mut w2,
+            ToolUse::Rope {
+                anchor: Some(anchor),
+                max: Fx::from_int(200),
+                climb: Fx::ONE,
+            },
+        );
+        step(&mut w2, wid(1), &t, None, &p, &mut ev);
+        assert_eq!(w2.motion.mode, MovementMode::Air);
+        // A miss changes nothing.
+        let mut w3 = airborne(170, 60);
+        enter_tool(
+            &mut w3,
+            ToolUse::Rope {
+                anchor: None,
+                max: Fx::from_int(200),
+                climb: Fx::ONE,
+            },
+        );
+        assert_eq!(w3.motion.mode, MovementMode::Air);
+    }
+
+    #[test]
+    fn jetpack_thrusts_burns_fuel_and_runs_out() {
+        let t = level();
+        let mut w = worm_at(30, 99);
+        run(&mut w, &t, 5, |_| Buttons::empty());
+        let y0 = w.pos.y;
+        enter_tool(
+            &mut w,
+            ToolUse::Jetpack {
+                fuel: 60,
+                thrust: Fx::from_ratio(1, 5),
+            },
+        );
+        run(&mut w, &t, 59, |_| Buttons::UP);
+        assert!(w.pos.y < y0 - Fx::from_int(20), "flew up: {:?}", w.pos.y);
+        assert!(matches!(w.motion.tool, Tool::Jetpack { fuel: 1, .. }));
+        run(&mut w, &t, 2, |_| Buttons::UP);
+        assert_eq!(w.motion.mode, MovementMode::Air, "out of fuel");
+    }
+
+    #[test]
+    fn parachute_caps_descent_and_lands_without_damage() {
+        let t = level();
+        let mut w = airborne(30, 0); // a 95 px drop: would hurt without a chute
+        enter_tool(&mut w, ToolUse::Parachute(Fx::ONE));
+        let p = MovementParams::default();
+        let mut ev = EventQueue::default();
+        for _ in 0..200 {
+            step(&mut w, wid(0), &t, Some(&Intent::default()), &p, &mut ev);
+            assert!(w.vel.y <= Fx::ONE);
+        }
+        assert_eq!(w.motion.mode, MovementMode::Walk);
+        assert_eq!(w.health, Fx::from_int(100));
+        // On the ground a parachute does nothing.
+        enter_tool(&mut w, ToolUse::Parachute(Fx::ONE));
+        assert_eq!(w.motion.mode, MovementMode::Walk);
+    }
+
+    #[test]
+    fn bungee_catches_a_fall_and_bounces() {
+        // A ledge (x < 100 at y = 100) over a deep pit.
+        let mut t = Terrain::new(256, 512, &MaterialTable::standard());
+        for x in 0..100 {
+            for y in 100..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.finish_tick();
+        let mut w = worm_at(90, 99);
+        run(&mut w, &t, 5, |_| Buttons::empty());
+        enter_tool(&mut w, ToolUse::Bungee(Fx::from_int(40)));
+        let top = w.pos.y;
+        let p = MovementParams::default();
+        let mut ev = EventQueue::default();
+        let mut prev = Buttons::empty();
+        let (mut lowest, mut rose) = (top, false);
+        for i in 0..400 {
+            let now = if i < 30 {
+                Buttons::RIGHT
+            } else {
+                Buttons::empty()
+            };
+            let intent = Intent::from_buttons(now, prev);
+            prev = now;
+            let y = w.pos.y;
+            step(&mut w, wid(0), &t, Some(&intent), &p, &mut ev);
+            if w.pos.y > lowest {
+                lowest = w.pos.y;
+            } else if w.pos.y < y && lowest > top + Fx::from_int(40) {
+                rose = true;
+            }
+        }
+        assert_eq!(w.motion.mode, MovementMode::Rope, "hanging on the cord");
+        assert!(
+            lowest > top + Fx::from_int(40),
+            "stretched past the rest length"
+        );
+        assert!(lowest < top + Fx::from_int(200), "caught, not dropped");
+        assert!(rose, "bounced back up");
+        assert!(w.is_alive());
     }
 }
