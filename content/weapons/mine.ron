@@ -1,0 +1,18 @@
+// Drop a mine at your feet. It arms after two seconds: walk away.
+Weapon(
+    id: "mine",
+    name: "Mine",
+    category: Placed,
+    icon: "weapons/mine",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.5,
+    aim: None,
+    launch: Utility,
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Mine, count: 1, blast: "mine_blast")),
+    ],
+    sounds: (fire: "place/mine"),
+    tags: [Standard],
+)

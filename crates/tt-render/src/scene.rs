@@ -77,6 +77,21 @@ pub struct ProjSnap {
     pub trail: bool,
 }
 
+/// A mine or barrel as the renderer sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjSnap {
+    /// Identity.
+    pub id: tt_proto::ObjectId,
+    /// A mine (else a barrel).
+    pub mine: bool,
+    /// Centre, world px.
+    pub pos: Vec2,
+    /// Fuse burning (blink).
+    pub triggered: bool,
+    /// Dud mine (drawn dim).
+    pub dud: bool,
+}
+
 /// The controlled worm and its aim limits (for the crosshair).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActiveSnap {
@@ -97,6 +112,10 @@ pub struct SceneSnapshot {
     pub worms: Vec<WormSnap>,
     /// Projectiles in arena order.
     pub projectiles: Vec<ProjSnap>,
+    /// Mines and barrels in arena order.
+    pub objects: Vec<ObjSnap>,
+    /// Object collision radius, px.
+    pub object_radius: f32,
     /// The controlled worm, if any.
     pub active: Option<ActiveSnap>,
     /// Collision radius of worms, px.
@@ -249,6 +268,18 @@ impl SceneSnapshot {
             tick: world.tick,
             worms,
             projectiles,
+            objects: world
+                .objects
+                .iter()
+                .map(|(id, o)| ObjSnap {
+                    id,
+                    mine: o.kind == tt_content::weapon::EntityKind::Mine,
+                    pos: v2(o.pos),
+                    triggered: o.fuse.is_some(),
+                    dud: o.dud,
+                })
+                .collect(),
+            object_radius: fx(tt_sim::objects::RADIUS),
             active,
             worm_radius: fx(world.rules.movement.radius),
             wind: fx(world.wind.current),
@@ -636,6 +667,27 @@ impl SceneState {
         }
         self.anims
             .retain(|id, _| cur.worms.iter().any(|w| w.id == *id));
+
+        // Mines and barrels (sprites pivot at their base).
+        for o in &cur.objects {
+            let before = prev.objects.iter().find(|q| q.id == o.id).map(|q| q.pos);
+            let base = lerp(before, o.pos) + Vec2::new(0.0, cur.object_radius);
+            let tint = if o.dud {
+                [0.55, 0.55, 0.55, 1.0]
+            } else if o.triggered && (time * 8.0) as i32 % 2 == 0 {
+                [2.2, 0.5, 0.4, 1.0]
+            } else {
+                [1.0; 4]
+            };
+            let region = if o.mine { "obj/mine" } else { "obj/barrel" };
+            self.instances[Layer::Main as usize].push(SpriteInstance::new(
+                atlas.region(region),
+                base,
+                0.0,
+                1.0,
+                tint,
+            ));
+        }
 
         // Projectiles + trails.
         self.trail_accum += dt;

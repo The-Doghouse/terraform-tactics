@@ -3,7 +3,7 @@
 //! The sim pushes these; it never reads them back, and they are not part of the checksum.
 //! The headless server drops them for free.
 
-use crate::ids::{CrateId, ProjectileId, TeamId, VehicleId, WeaponId, WormId};
+use crate::ids::{CrateId, ObjectId, ProjectileId, TeamId, VehicleId, WeaponId, WormId};
 use crate::IVec2;
 use serde::{Deserialize, Serialize};
 use tt_fixed::{Fx, Vec2Fx};
@@ -154,6 +154,20 @@ pub enum SimEvent {
         worm: WormId,
         /// What kind of line.
         cue: SpeechCue,
+    },
+    /// A mine sensed a worm (or a blast) and started its fuse.
+    MineTriggered {
+        /// The mine.
+        id: ObjectId,
+        /// Where.
+        pos: Vec2Fx,
+    },
+    /// A triggered mine turned out to be a dud.
+    MineDud {
+        /// The mine.
+        id: ObjectId,
+        /// Where.
+        pos: Vec2Fx,
     },
     /// A worm regained health.
     Healed {

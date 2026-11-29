@@ -32,6 +32,8 @@ entity_ids! {
     VehicleId;
     /// A placed mine.
     MineId;
+    /// A map object: mine or oil barrel (§9.3).
+    ObjectId;
 }
 
 macro_rules! index_ids {

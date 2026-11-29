@@ -1,0 +1,27 @@
+// A thrown canister that bursts into five mines where it lands.
+Weapon(
+    id: "landmine_cluster",
+    name: "Landmine Cluster",
+    category: Placed,
+    icon: "weapons/landmine_cluster",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 1,
+    crate_probability: 0.3,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/cluster",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.5,
+        gravity_scale: 1.0,
+        impact: Detonate,
+    )),
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Mine, count: 5, speed: 3.0, blast: "mine_blast")),
+    ],
+    sounds: (fire: "fire/throw", impact: "place/mine"),
+    tags: [Standard, WindAffected],
+)

@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 use serde::{Deserialize, Serialize};
-use tt_proto::{CrateId, EntityId, MineId, ProjectileId, VehicleId, WormId};
+use tt_proto::{CrateId, EntityId, MineId, ObjectId, ProjectileId, VehicleId, WormId};
 
 /// A typed id that wraps an [`EntityId`].
 pub trait ArenaId: Copy {
@@ -28,7 +28,7 @@ macro_rules! arena_ids {
         }
     )*};
 }
-arena_ids!(WormId, ProjectileId, CrateId, VehicleId, MineId);
+arena_ids!(WormId, ProjectileId, CrateId, VehicleId, MineId, ObjectId);
 
 impl ArenaId for EntityId {
     #[inline]

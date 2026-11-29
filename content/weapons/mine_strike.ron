@@ -1,0 +1,31 @@
+// Five mines dropped across the cursor.
+Weapon(
+    id: "mine_strike",
+    name: "Mine Strike",
+    category: Air,
+    icon: "weapons/mine_strike",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 2,
+    crate_probability: 0.2,
+    aim: FreeCursor,
+    launch: AirStrike(AirStrikeSpec(
+        projectile: ProjectileSpec(
+            sprite: "proj/bomblet",
+            mass: 1.0,
+            drag: 0.002,
+            wind_factor: 0.5,
+            gravity_scale: 1.0,
+            impact: Detonate,
+        ),
+        count: 5,
+        spacing_px: 24.0,
+        speed: 2.0,
+    )),
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Mine, count: 1, blast: "mine_blast")),
+    ],
+    sounds: (fire: "air/plane", impact: "place/mine"),
+    tags: [Standard],
+)

@@ -342,8 +342,8 @@ pub enum EffectSpec<N> {
     Heal(HealSpec<N>),
     /// Add terrain (girders, bridges).
     TerrainPaint(PaintSpec<N>),
-    /// Spawn mines, barrels and the like. **Not simulated yet** (#33).
-    SpawnEntity(SpawnEntitySpec),
+    /// Spawn map objects (mines, oil barrels) at the effect point (§9.3).
+    SpawnEntity(SpawnEntitySpec<N>),
     /// In flight: steer towards the picked target (needs `Trajectory` or `FreeCursor` aim).
     /// Does nothing on landing.
     Homing(HomingSpec<N>),
@@ -363,7 +363,6 @@ impl<N> EffectSpec<N> {
             EffectSpec::Burn(_)
                 | EffectSpec::Poison(_)
                 | EffectSpec::Freeze(_)
-                | EffectSpec::SpawnEntity(_)
                 | EffectSpec::Beam(_)
                 | EffectSpec::SpawnWeather(_)
         )
@@ -505,14 +504,32 @@ pub enum PaintShape<N> {
     },
 }
 
-/// Entities to spawn (stub).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Map object kinds (§9.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum EntityKind {
+    /// Proximity mine: arms, senses worms, runs a fuse (scheme `mines`), may be a dud.
+    Mine,
+    /// Oil barrel: takes blast damage and explodes when it runs out (chain reactions).
+    Barrel,
+}
+
+/// Objects to spawn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SpawnEntitySpec {
-    /// Entity kind id.
-    pub entity: String,
+pub struct SpawnEntitySpec<N> {
+    /// What.
+    pub entity: EntityKind,
     /// How many.
     pub count: u32,
+    /// Scatter speed, px per tick (0 = dropped in place; more = thrown in a fan upwards).
+    #[serde(default)]
+    pub speed: N,
+    /// Weapon id whose effects run when the object goes off (usually a `Fragment` weapon
+    /// holding the explosion). It must not spawn objects itself.
+    pub blast: String,
+    /// Mine fuse once triggered, seconds; `None` = the scheme's mine fuse.
+    #[serde(default, alias = "fuse_seconds")]
+    pub fuse_seconds: Option<N>,
 }
 
 /// Homing flight.
@@ -730,7 +747,13 @@ impl<N: Copy> EffectSpec<N> {
                     },
                 },
             }),
-            EffectSpec::SpawnEntity(s) => EffectSpec::SpawnEntity(s.clone()),
+            EffectSpec::SpawnEntity(e) => EffectSpec::SpawnEntity(SpawnEntitySpec {
+                entity: e.entity,
+                count: e.count,
+                speed: f(&at(p, "speed"), e.speed),
+                blast: e.blast.clone(),
+                fuse_seconds: e.fuse_seconds.map(|v| f(&at(p, "fuseSeconds"), v)),
+            }),
             EffectSpec::Homing(h) => EffectSpec::Homing(HomingSpec {
                 strength: f(&at(p, "strength"), h.strength),
                 delay_ticks: h.delay_ticks,

@@ -35,7 +35,8 @@
 //! default parameters (§6.3). Everything is a pure function of the inputs.
 //!
 //! Not yet part of the pipeline (later issues): theme material assignment and object
-//! placement (`theme`, `object_density`, `bridges` are accepted but ignored), and full
+//! placement (`theme` and `bridges` are accepted but ignored; `object_density` yields
+//! [`GeneratedMap::object_points`]), and full
 //! reachability validation (#40).
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
@@ -53,7 +54,7 @@ mod spawn;
 pub use classic_hills::ClassicHills;
 pub use error::{MapGenError, Rejection};
 pub use params::{ParamDef, ParamKind, ParamSchema, ResolvedParams};
-pub use spawn::{solve_spawn_points, SpawnRules};
+pub use spawn::{object_points, solve_spawn_points, SpawnRules, OBJECT_SPAWN_CLEARANCE};
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -213,6 +214,9 @@ pub struct GeneratedMap {
     pub terrain: Terrain,
     /// Valid spawn positions (worm feet), column-major order; see [`solve_spawn_points`].
     pub spawn_points: Vec<IVec2>,
+    /// Where to put map objects (mines, barrels), by `object_density`. Spawn points near
+    /// them have already been removed; see [`object_points`].
+    pub object_points: Vec<IVec2>,
     /// Measurements.
     pub stats: MapStats,
 }
@@ -299,7 +303,18 @@ pub fn generate_map(
         .ok_or_else(|| MapGenError::UnknownMapType(params.map_type.0.clone()))?;
     let custom = gen.params_schema().resolve(&params.custom)?;
     let mut made = 0;
-    let done = |(terrain, spawn_points, solid_fraction), id: &str, made, fell_back| GeneratedMap {
+    let min_spawns = req.min_spawn_points as usize;
+    let done = |(terrain, mut spawn_points, solid_fraction): (Terrain, Vec<IVec2>, Fx),
+                id: &str,
+                made,
+                fell_back| GeneratedMap {
+        object_points: object_points(
+            &terrain,
+            &mut spawn_points,
+            params.object_density,
+            params.seed,
+            min_spawns,
+        ),
         terrain,
         spawn_points,
         stats: MapStats {

@@ -385,7 +385,7 @@ fn fire(
 }
 
 /// Where a ray from `from` along `d` hits: each living worm other than the shooter it passes
-/// (at most `pierce + 1`, nearest first), up to the first terrain. If the ray stops at
+/// (at most `pierce + 1`, nearest first), up to the first terrain or map object. If the ray stops at
 /// terrain before using up its hits, the terrain point is included last.
 fn ray_hits(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId, pierce: u32) -> Vec<Vec2Fx> {
     let len = d.length();
@@ -397,6 +397,11 @@ fn ray_hits(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId, pierce: u32
             ((p - from).length() / len).min(Fx::ONE)
         }
     });
+    // Objects stop a ray like terrain does (the effects then hit them).
+    let wall = match (wall, crate::objects::first_hit(world, from, d, Fx::ZERO)) {
+        (Some(w), Some((o, _))) => Some(w.min(o)),
+        (w, o) => w.or(o.map(|(t, _)| t)),
+    };
     let r = world.rules.movement.radius;
     let mut worms: Vec<(Fx, u32)> = world
         .worms

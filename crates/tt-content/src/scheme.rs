@@ -49,6 +49,8 @@ pub struct Scheme {
     pub physics: Physics,
     /// Crate drops.
     pub crates: Crates,
+    /// Mines (§9.3).
+    pub mines: Mines,
     /// Default map for lobbies using this scheme.
     pub map: SchemeMap,
     /// Environmental events (§8.3).
@@ -75,6 +77,7 @@ impl Default for Scheme {
             sudden_death: SuddenDeath::default(),
             physics: Physics::default(),
             crates: Crates::default(),
+            mines: Mines::default(),
             map: SchemeMap::default(),
             environment: Environment::default(),
             ai: AiRules::default(),
@@ -230,6 +233,31 @@ impl Default for Crates {
             trap_chance: 0.05,
             vehicle_crate_chance: 0.0,
             exclusions: Vec::new(),
+        }
+    }
+}
+
+/// Proximity mines (§9.3).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Mines {
+    /// Fuse after a mine senses a worm, seconds (`0..=5`).
+    #[serde(alias = "fuse_seconds")]
+    pub fuse_seconds: f64,
+    /// Chance a triggered mine is a dud, `0..=1`.
+    #[serde(alias = "dud_chance")]
+    pub dud_chance: f64,
+    /// A worm closer than this (edge to centre) triggers a mine, px.
+    #[serde(alias = "trigger_radius_px")]
+    pub trigger_radius_px: f64,
+}
+
+impl Default for Mines {
+    fn default() -> Self {
+        Mines {
+            fuse_seconds: 1.0,
+            dud_chance: 0.1,
+            trigger_radius_px: 24.0,
         }
     }
 }
@@ -617,6 +645,12 @@ pub struct SchemeRules {
     pub fall_damage_scale: Fx,
     /// Step height, px.
     pub max_step_px: u8,
+    /// Mine fuse once triggered, ticks.
+    pub mine_fuse_ticks: u32,
+    /// Chance a triggered mine is a dud, `0..=1`.
+    pub mine_dud_chance: Fx,
+    /// Mine trigger radius, px.
+    pub mine_trigger_px: Fx,
 }
 
 fn fx(path: &str, v: f64, r: &mut Report) -> Fx {
@@ -677,6 +711,21 @@ impl Scheme {
                 &mut r,
             ),
             max_step_px: self.physics.max_step_px,
+            mine_fuse_ticks: ticks(
+                &format!("{id}.mines.fuseSeconds"),
+                self.mines.fuse_seconds,
+                &mut r,
+            ),
+            mine_dud_chance: fx(
+                &format!("{id}.mines.dudChance"),
+                self.mines.dud_chance,
+                &mut r,
+            ),
+            mine_trigger_px: fx(
+                &format!("{id}.mines.triggerRadiusPx"),
+                self.mines.trigger_radius_px,
+                &mut r,
+            ),
         };
         if r.errors.is_empty() {
             Ok(out)
@@ -759,6 +808,14 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
         1.0,
     );
     e.range("map.objectDensity", s.map.object_density, 0.0, 1.0);
+    e.range("mines.fuseSeconds", s.mines.fuse_seconds, 0.0, 5.0);
+    e.range("mines.dudChance", s.mines.dud_chance, 0.0, 1.0);
+    e.range(
+        "mines.triggerRadiusPx",
+        s.mines.trigger_radius_px,
+        1.0,
+        256.0,
+    );
     let env = &s.environment;
     if env.events_per_match.0 > env.events_per_match.1 {
         e.err(
