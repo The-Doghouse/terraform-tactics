@@ -90,7 +90,7 @@ impl TerrainPalette {
         looks[m::SNOW.0 as usize] =
             look(0xf2f6fa, 0xbccbdc, 0xffffff, pattern::SNOW, 0.0, 3.0, 0.0);
         looks[m::LAVA.0 as usize] =
-            look(0xff6a10, 0xa01800, 0xffd040, pattern::LAVA, 3.5, 0.0, 0.0);
+            look(0xff6a10, 0xa01800, 0xffd040, pattern::LAVA, 2.2, 0.0, 0.0);
         looks[m::WATER.0 as usize] =
             look(0x2f7fc0, 0x123a66, 0x9fd8ff, pattern::WATER, 0.0, 0.0, 0.0);
         looks[m::GIRDER.0 as usize] =

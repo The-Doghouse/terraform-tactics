@@ -160,11 +160,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         prev = cur;
     }
+    // The sea: a view straddling the water line.
+    let f = |v: Fx| v.raw() as f32 / 4_294_967_296.0;
+    let level = f(world.terrain.water_level);
+    let sea = FrameParams {
+        camera: Camera::new(
+            Vec2::new(world.terrain.width() as f32 * 0.5, level - 120.0),
+            1.2,
+            Vec2::new(size.0 as f32, size.1 as f32),
+        ),
+        time: 3.0,
+        water_level: Some(level),
+        ..Default::default()
+    };
+    render_png(&gpu, &mut r, &sea, &out.join("scene_water.png"))?;
+    // Lava: fill a valley and let it glow.
+    let cx = world.terrain.width() as i32 / 2;
+    let top = (0..world.terrain.height() as i32)
+        .find(|&y| world.terrain.is_solid(cx, y))
+        .unwrap_or(400);
+    for y in (top - 30)..top {
+        for x in (cx - 60)..(cx + 60) {
+            tt_sim::liquid::pour(&mut world, x, y, tt_terrain::materials::LAVA);
+        }
+    }
+    for t in 0..600u64 {
+        world.step(&TickInput::empty(world.tick, 2), &content);
+        let _ = t;
+    }
+    world.terrain.finish_tick();
+    r.sync_terrain(&gpu, &world.terrain);
+    let cam = Camera::new(
+        Vec2::new(cx as f32, top as f32 - 40.0),
+        2.0,
+        Vec2::new(size.0 as f32, size.1 as f32),
+    );
+    let lights = tt_render::lighting::lava_lights(&world.terrain, cam.visible_rect(64.0), 24);
+    r.lighting().set_steady(lights);
+    let lava = FrameParams {
+        camera: cam,
+        time: 4.0,
+        ..Default::default()
+    };
+    render_png(&gpu, &mut r, &lava, &out.join("scene_lava.png"))?;
     for t in r.timings() {
         println!("gpu pass {:<12} {:.4} ms", t.name, t.ms);
     }
     println!(
-        "wrote {}/scene_{{aim,flight,flash,flash_nopost,boom}}.png",
+        "wrote {}/scene_{{aim,flight,flash,flash_nopost,boom,water,lava}}.png",
         out.display()
     );
     Ok(())

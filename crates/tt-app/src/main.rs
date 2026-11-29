@@ -447,6 +447,10 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     renderer
         .lighting()
         .on_events(&game.frame_events, game.time());
+    // Lava glow for whatever is on screen.
+    let view = game.camera.render_camera().visible_rect(64.0);
+    let lava = tt_render::lighting::lava_lights(&game.world.terrain, (view.0, view.1), 24);
+    renderer.lighting().set_steady(lava);
     let scene = renderer.scene();
     scene.state.on_events(&game.frame_events);
     let (prev, cur) = &game.snapshots;
