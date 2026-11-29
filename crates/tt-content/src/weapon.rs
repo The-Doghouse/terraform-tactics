@@ -177,6 +177,9 @@ pub enum LaunchKind<N> {
     Utility,
     /// Board a vehicle. **Not simulated yet** (vehicles land with #55).
     VehicleEntry(VehicleEntrySpec),
+    /// The worm sacrifices itself: it dies on the spot, and its body flies along the aim
+    /// as `projectile` at `speed`, going off on contact or after `rangePx` (kamikaze).
+    Dash(DashSpec<N>),
 }
 
 impl<N> LaunchKind<N> {
@@ -185,6 +188,7 @@ impl<N> LaunchKind<N> {
         match self {
             LaunchKind::Projectile(p) | LaunchKind::Placed(p) => Some(p),
             LaunchKind::AirStrike(a) => Some(&a.projectile),
+            LaunchKind::Dash(d) => Some(&d.projectile),
             _ => None,
         }
     }
@@ -261,6 +265,20 @@ pub struct AirStrikeSpec<N> {
     pub spacing_px: N,
     /// Initial downward speed, px per tick.
     pub speed: N,
+}
+
+/// A self-sacrificing dash.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "N: Deserialize<'de> + Default"))]
+pub struct DashSpec<N> {
+    /// The flying body (sprite, gravity, impact).
+    pub projectile: ProjectileSpec<N>,
+    /// Flight speed, px per tick.
+    pub speed: N,
+    /// Distance after which it goes off by itself, px.
+    #[serde(alias = "range_px")]
+    pub range_px: N,
 }
 
 /// Summoned entity (stub; see [`LaunchKind::Summon`]).
@@ -684,6 +702,11 @@ impl<N: Copy> LaunchKind<N> {
             LaunchKind::Summon(s) => LaunchKind::Summon(s.clone()),
             LaunchKind::Utility => LaunchKind::Utility,
             LaunchKind::VehicleEntry(v) => LaunchKind::VehicleEntry(v.clone()),
+            LaunchKind::Dash(d) => LaunchKind::Dash(DashSpec {
+                projectile: d.projectile.map("launch.projectile", f),
+                speed: f(&at(p, "speed"), d.speed),
+                range_px: f(&at(p, "rangePx"), d.range_px),
+            }),
         }
     }
 }

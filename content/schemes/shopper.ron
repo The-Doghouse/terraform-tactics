@@ -33,6 +33,7 @@ Scheme(
         "blowtorch": (ammo: Limited(0)),
         "pneumatic_drill": (ammo: Limited(0)),
         "teleport": (ammo: Limited(0)),
+        "kamikaze": (ammo: Limited(0)),
         "fire_punch": (ammo: Limited(0)),
         "dragon_ball": (ammo: Limited(0)),
         "baseball_bat": (ammo: Limited(0)),

@@ -183,6 +183,11 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
             }
         }
         LaunchKind::Melee(m) => v.range("launch.reachPx", m.reach_px, 0.0, 256.0),
+        LaunchKind::Dash(d) => {
+            projectile(&mut v, "launch.projectile", &d.projectile, &w.id, fused);
+            v.range("launch.speed", d.speed, 0.5, 64.0);
+            v.range("launch.rangePx", d.range_px, 1.0, 4096.0);
+        }
         LaunchKind::Utility => {}
         LaunchKind::Summon(_) => v.warn("launch", "Summon is not simulated yet (#33)"),
         LaunchKind::VehicleEntry(_) => v.warn("launch", "VehicleEntry is not simulated yet (#55)"),
@@ -368,7 +373,7 @@ fn cluster_refs(w: &WeaponDef) -> Vec<(String, &str)> {
     let mut out = Vec::new();
     if let Some(p) = w.launch.projectile_spec() {
         if let ImpactBehaviour::Cluster { spawn, .. } = &p.impact {
-            let base = if matches!(w.launch, LaunchKind::AirStrike(_)) {
+            let base = if matches!(w.launch, LaunchKind::AirStrike(_) | LaunchKind::Dash(_)) {
                 "launch.projectile"
             } else {
                 "launch"
