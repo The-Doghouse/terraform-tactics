@@ -169,7 +169,7 @@ This section is law.
   checksum matches the stored one. **This runs on every PR and must stay green.**
 - `tests/replays/` grows by one case per shipped bug. A desync bug is not fixed until a
   replay reproducing it exists.
-- Tooling: `cargo xtask new-replay <name> [--ticks N --seed S --players P]` records a
+- Tooling: `cargo xtask new-replay <name> [--ticks N --seed S --players P] [--demo | --match]` records a
   fixture; `cargo xtask bless-replays <names|--all> --reason "..."` re-records checksums after
   an **intentional** sim change (with a `SIM_VERSION` bump, reason copied into the PR body).
   `cargo xtask ci` runs `verify-replays` too. Format and API: `tt-replay` crate docs.
@@ -227,6 +227,12 @@ EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next
 - `Retreat` (configurable seconds) lets the active worm move after firing.
 - Hot-seat, AI, and remote players all feed the same `TickInput`. The turn machine does not
   know who is controlling.
+- Implemented in `tt_sim::turn`: `World::turn` (state) and `Rules::turn` (timers).
+  `World::setup_match` places teams on spawn points shuffled with the `TURN_ORDER` stream.
+  Weapons enter Flight via `turn::fired(world, more_shots)`. "Quiet" means every living worm
+  is grounded, no projectiles are in flight, and no debris is falling. The turn ends early
+  when the active worm is hurt or at most one team is left. Replay worlds with a map set up
+  one team of 4 per header player.
 
 ### 4.4 Worm physics
 

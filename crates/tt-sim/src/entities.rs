@@ -6,9 +6,10 @@
 //! automatically part of the checksum.
 
 use crate::worm::Motion;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 use tt_fixed::{Fx, Vec2Fx};
-use tt_proto::{TeamId, WeaponId};
+use tt_proto::{PlayerId, TeamId, WeaponId, WormId};
 
 /// A team.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -17,6 +18,14 @@ pub struct Team {
     pub id: TeamId,
     /// Index into the colour-blind-safe team palette (§11.4).
     pub palette_index: u8,
+    /// Player whose input controls this team.
+    pub player: PlayerId,
+    /// Index into `worms` of the worm to play next (sequential worm select).
+    pub next_worm: u32,
+    /// Gave up; counts as eliminated.
+    pub surrendered: bool,
+    /// The team's worms, in play order.
+    pub worms: Vec<WormId>,
 }
 
 /// A worm (§4.4). Movement lives in [`crate::worm`].

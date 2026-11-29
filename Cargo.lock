@@ -2406,6 +2406,7 @@ dependencies = [
  "proptest",
  "serde",
  "thiserror 2.0.21",
+ "tt-content",
  "tt-proto",
  "tt-sim",
  "zstd",

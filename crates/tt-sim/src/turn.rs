@@ -1,0 +1,675 @@
+//! Turn state machine (CLAUDE.md §4.3): a wrapper over ticks, not a separate clock.
+//!
+//! ```text
+//! Idle → Deploy(team) → Aim → Charge → Fire → Flight → Settle → Retreat → EndTurn
+//!                              ↑_________________________|   (multi-shot weapons)
+//!              any state falls through to Settle on timeout
+//! EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next team)
+//! ```
+//!
+//! - **Aim/Charge**: the active worm takes input and the turn timer runs. The turn ends
+//!   (→ Settle → EndTurn) on timeout, `SkipTurn`, `Surrender`, or when the active worm is
+//!   hurt.
+//! - **Fire/Flight**: entered via [`fired`] (weapons, #20). Nobody has control. Flight ends
+//!   when no projectiles remain.
+//! - **Settle**: waits until the world is quiet (every living worm grounded, no projectiles,
+//!   no falling debris) **or** `settle_timeout_ticks` pass, so an oscillating body cannot hang
+//!   the match.
+//! - **Retreat**: the shooter may move for `retreat_ticks`, then a final Settle.
+//! - **EndTurn**: win check, then the stub phases (#32, #42 and sudden death fill them), then
+//!   Deploy picks the next living team and that team's next living worm (sequential order).
+//!
+//! The machine does not know who is controlling: hot-seat, AI and remote players all arrive
+//! as `TickInput` (§4.3).
+
+use crate::world::{ActiveWorm, World};
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+use tt_fixed::Fx;
+use tt_proto::{Command, IVec2, PlayerId, SimEvent, TeamId, TickInput, WormId};
+
+/// Turn timing rules (scheme `match.turn_time_s` etc.; #34 sets them from schemes).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TurnRules {
+    /// Aiming time per turn, ticks.
+    pub turn_ticks: u32,
+    /// Movement time after firing, ticks.
+    pub retreat_ticks: u32,
+    /// Hard cap on any single Settle, ticks (`scheme.settle_timeout_ticks`).
+    pub settle_timeout_ticks: u32,
+}
+
+impl Default for TurnRules {
+    fn default() -> Self {
+        TurnRules {
+            turn_ticks: 45 * 60,
+            retreat_ticks: 3 * 60,
+            settle_timeout_ticks: 10 * 60,
+        }
+    }
+}
+
+/// Where a Settle goes once the world is quiet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AfterSettle {
+    /// Back to aiming (a multi-shot weapon has uses left).
+    Aim,
+    /// The shooter gets retreat time.
+    Retreat,
+    /// The turn is over.
+    #[default]
+    EndTurn,
+}
+
+/// The current phase (§4.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TurnPhase {
+    /// No match running (before [`World::setup_match`], unit tests, legacy replays).
+    #[default]
+    Idle,
+    /// Choose the team's worm and hand over control.
+    Deploy {
+        /// Team about to play.
+        team: TeamId,
+    },
+    /// Active worm moves and aims; turn timer runs.
+    Aim,
+    /// Holding fire to charge (weapons, #20).
+    Charge,
+    /// The shot leaves the worm (weapons, #20).
+    Fire,
+    /// Projectiles in flight.
+    Flight,
+    /// Waiting for the world to come to rest.
+    Settle {
+        /// Ticks spent settling.
+        ticks: u32,
+        /// What follows.
+        then: AfterSettle,
+    },
+    /// Post-shot movement.
+    Retreat {
+        /// Ticks remaining.
+        ticks_left: u32,
+    },
+    /// Turn finished: check for a winner.
+    EndTurn,
+    /// Sudden-death trigger check (stub).
+    SuddenDeathCheck,
+    /// Crate drop (stub, #32).
+    CrateDrop,
+    /// Environmental events (stub, #42).
+    EnvironmentalTick,
+    /// The match is over.
+    MatchOver {
+        /// Winner, or `None` for a draw.
+        winner: Option<TeamId>,
+    },
+}
+
+/// Turn bookkeeping (state; part of the checksum).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TurnState {
+    /// Current phase.
+    pub phase: TurnPhase,
+    /// Turns started so far (the first turn is 1).
+    pub turn_number: u32,
+    /// Team whose turn it is.
+    pub team: Option<TeamId>,
+    /// Worm whose turn it is (also during Flight/Settle, when it has no control).
+    pub worm: Option<WormId>,
+    /// Aiming ticks left this turn.
+    pub turn_ticks_left: u32,
+    /// The worm's health when its turn started (any loss ends the turn).
+    pub start_health: Fx,
+    /// Where Flight's Settle leads (set by [`fired`]).
+    pub after_flight: AfterSettle,
+}
+
+/// One team in [`World::setup_match`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TeamSetup {
+    /// Player controlling the team (hot-seat: several teams may share a player).
+    pub player: PlayerId,
+    /// Worms in the team.
+    pub worms: u8,
+}
+
+/// Why a match could not be set up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupError {
+    /// Fewer than two teams, or a team without worms.
+    BadTeams,
+    /// Not enough spawn points for every worm.
+    NotEnoughSpawns,
+    /// A match is already running.
+    AlreadyStarted,
+}
+
+/// Highest phase transitions per tick (stub phases chain within one tick).
+const MAX_TRANSITIONS: u32 = 16;
+
+impl World {
+    /// Create teams and worms on shuffled spawn points and start the first turn.
+    ///
+    /// Spawn assignment and the starting team come from the `TURN_ORDER` RNG sub-stream.
+    pub fn setup_match(
+        &mut self,
+        teams: &[TeamSetup],
+        spawns: &[IVec2],
+        health: Fx,
+    ) -> Result<(), SetupError> {
+        if self.turn.phase != TurnPhase::Idle || !self.teams.is_empty() {
+            return Err(SetupError::AlreadyStarted);
+        }
+        if teams.len() < 2 || teams.len() > 8 || teams.iter().any(|t| t.worms == 0) {
+            return Err(SetupError::BadTeams);
+        }
+        let total: usize = teams.iter().map(|t| t.worms as usize).sum();
+        if spawns.len() < total {
+            return Err(SetupError::NotEnoughSpawns);
+        }
+        let mut rng = self.rng.fork(crate::rng_domains::TURN_ORDER);
+        let mut points: Vec<IVec2> = spawns.to_vec();
+        rng.shuffle(&mut points);
+        for (i, t) in teams.iter().enumerate() {
+            self.teams.push(crate::entities::Team {
+                id: TeamId(i as u8),
+                palette_index: i as u8,
+                player: t.player,
+                next_worm: 0,
+                surrendered: false,
+                worms: Vec::new(),
+            });
+        }
+        // Interleave so no team gets a cluster of adjacent points.
+        let mut placed = alloc::vec![0u8; teams.len()];
+        let mut k = 0;
+        while k < total {
+            for (i, t) in teams.iter().enumerate() {
+                if placed[i] < t.worms {
+                    let id = self.spawn_worm(TeamId(i as u8), points[k], health);
+                    self.teams[i].worms.push(id);
+                    placed[i] += 1;
+                    k += 1;
+                }
+            }
+        }
+        let first = rng.below(teams.len() as u64) as u8;
+        self.turn.phase = TurnPhase::Deploy {
+            team: TeamId(first),
+        };
+        Ok(())
+    }
+
+    fn team_alive(&self, team: TeamId) -> bool {
+        self.teams.get(team.0 as usize).is_some_and(|t| {
+            !t.surrendered
+                && t.worms
+                    .iter()
+                    .any(|&w| self.worms.get(w).is_some_and(|w| w.is_alive()))
+        })
+    }
+
+    /// The world has come to rest: every living worm grounded, nothing in flight, no
+    /// falling terrain.
+    pub fn is_quiet(&self) -> bool {
+        self.projectiles.is_empty()
+            && self.terrain.debris().is_empty()
+            && self.worms.iter().all(|(_, w)| {
+                matches!(
+                    w.motion.mode,
+                    crate::worm::MovementMode::Walk | crate::worm::MovementMode::Dead
+                )
+            })
+    }
+
+    fn active_worm_hurt(&self) -> bool {
+        self.turn.worm.is_none_or(|id| {
+            self.worms
+                .get(id)
+                .is_none_or(|w| !w.is_alive() || w.health < self.turn.start_health)
+        })
+    }
+
+    fn settle(&mut self, then: AfterSettle) {
+        self.active = None;
+        self.turn.phase = TurnPhase::Settle { ticks: 0, then };
+    }
+}
+
+/// A weapon was fired (#20 calls this). `more_shots`: the weapon has uses left this turn, so
+/// play returns to Aim after the world settles; otherwise the shooter gets retreat time.
+pub fn fired(world: &mut World, more_shots: bool) {
+    if matches!(
+        world.turn.phase,
+        TurnPhase::Aim | TurnPhase::Charge | TurnPhase::Fire
+    ) {
+        world.active = None;
+        world.turn.phase = TurnPhase::Flight;
+        world.turn.after_flight = if more_shots {
+            AfterSettle::Aim
+        } else {
+            AfterSettle::Retreat
+        };
+    }
+}
+
+/// Before physics: apply the active player's turn commands and run instant transitions.
+pub(crate) fn pre_step(world: &mut World, input: &TickInput) {
+    if let (Some(team), TurnPhase::Aim | TurnPhase::Charge) = (world.turn.team, world.turn.phase) {
+        let player = world.teams[team.0 as usize].player;
+        match &input.get(player).command {
+            Some(Command::SkipTurn) => world.settle(AfterSettle::EndTurn),
+            Some(Command::Surrender) => {
+                world.teams[team.0 as usize].surrendered = true;
+                world.settle(AfterSettle::EndTurn);
+            }
+            _ => {}
+        }
+    }
+    transitions(world);
+}
+
+/// After physics: timers, settle detection, end-of-turn conditions.
+pub(crate) fn post_step(world: &mut World) {
+    match world.turn.phase {
+        TurnPhase::Aim | TurnPhase::Charge => {
+            world.turn.turn_ticks_left = world.turn.turn_ticks_left.saturating_sub(1);
+            if world.turn.turn_ticks_left == 0 || world.active_worm_hurt() || world.decided() {
+                world.settle(AfterSettle::EndTurn);
+            }
+        }
+        TurnPhase::Flight => {
+            if world.projectiles.is_empty() {
+                let then = world.turn.after_flight;
+                world.settle(then);
+            }
+        }
+        TurnPhase::Settle { ticks, then } => {
+            let ticks = ticks + 1;
+            if world.is_quiet() || ticks >= world.rules.turn.settle_timeout_ticks {
+                world.turn.phase = match then {
+                    AfterSettle::Aim if !world.active_worm_hurt() => TurnPhase::Aim,
+                    AfterSettle::Retreat
+                        if !world.active_worm_hurt() && world.rules.turn.retreat_ticks > 0 =>
+                    {
+                        TurnPhase::Retreat {
+                            ticks_left: world.rules.turn.retreat_ticks,
+                        }
+                    }
+                    _ => TurnPhase::EndTurn,
+                };
+                if matches!(world.turn.phase, TurnPhase::Aim | TurnPhase::Retreat { .. }) {
+                    world.give_control();
+                }
+            } else {
+                world.turn.phase = TurnPhase::Settle { ticks, then };
+            }
+        }
+        TurnPhase::Retreat { ticks_left } => {
+            let ticks_left = ticks_left.saturating_sub(1);
+            if ticks_left == 0 || world.active_worm_hurt() {
+                world.settle(AfterSettle::EndTurn);
+            } else {
+                world.turn.phase = TurnPhase::Retreat { ticks_left };
+            }
+        }
+        _ => {}
+    }
+    transitions(world);
+}
+
+impl World {
+    /// At most one team is still in the game (the turn need not continue).
+    fn decided(&self) -> bool {
+        (0..self.teams.len() as u8)
+            .filter(|&t| self.team_alive(TeamId(t)))
+            .count()
+            <= 1
+    }
+
+    fn give_control(&mut self) {
+        if let (Some(team), Some(worm)) = (self.turn.team, self.turn.worm) {
+            self.active = Some(ActiveWorm {
+                player: self.teams[team.0 as usize].player,
+                worm,
+            });
+        }
+    }
+
+    fn next_living_team(&self, after: Option<TeamId>) -> Option<TeamId> {
+        let n = self.teams.len();
+        let start = after.map_or(0, |t| t.0 as usize + 1);
+        (0..n)
+            .map(|k| TeamId(((start + k) % n) as u8))
+            .find(|&t| self.team_alive(t))
+    }
+
+    fn deploy(&mut self, team: TeamId) {
+        let t = &self.teams[team.0 as usize];
+        let n = t.worms.len();
+        let pick = (0..n)
+            .map(|k| (t.next_worm as usize + k) % n)
+            .find(|&i| self.worms.get(t.worms[i]).is_some_and(|w| w.is_alive()));
+        let Some(i) = pick else {
+            // No living worm (cannot happen for a living team); end the turn.
+            self.turn.phase = TurnPhase::EndTurn;
+            return;
+        };
+        let worm = t.worms[i];
+        self.teams[team.0 as usize].next_worm = ((i + 1) % n) as u32;
+        self.turn.turn_number += 1;
+        self.turn.team = Some(team);
+        self.turn.worm = Some(worm);
+        self.turn.turn_ticks_left = self.rules.turn.turn_ticks;
+        self.turn.start_health = self.worms.get(worm).map_or(Fx::ZERO, |w| w.health);
+        self.turn.phase = TurnPhase::Aim;
+        self.give_control();
+        self.events.push(SimEvent::TurnStarted { team, worm });
+    }
+}
+
+/// Run instant transitions until the machine reaches a phase that waits for ticks.
+fn transitions(world: &mut World) {
+    for _ in 0..MAX_TRANSITIONS {
+        match world.turn.phase {
+            TurnPhase::Deploy { team } => {
+                if world.team_alive(team) {
+                    world.deploy(team);
+                } else {
+                    world.turn.phase = TurnPhase::EndTurn;
+                }
+            }
+            TurnPhase::EndTurn => {
+                world.active = None;
+                let living: Vec<TeamId> = (0..world.teams.len() as u8)
+                    .map(TeamId)
+                    .filter(|&t| world.team_alive(t))
+                    .collect();
+                world.turn.phase = if living.len() <= 1 {
+                    let winner = living.first().copied();
+                    world.events.push(SimEvent::MatchEnded { winner });
+                    TurnPhase::MatchOver { winner }
+                } else {
+                    TurnPhase::SuddenDeathCheck
+                };
+            }
+            TurnPhase::SuddenDeathCheck => world.turn.phase = TurnPhase::CrateDrop,
+            TurnPhase::CrateDrop => world.turn.phase = TurnPhase::EnvironmentalTick,
+            TurnPhase::EnvironmentalTick => {
+                world.turn.phase = match world.next_living_team(world.turn.team) {
+                    Some(team) => TurnPhase::Deploy { team },
+                    None => TurnPhase::EndTurn,
+                };
+            }
+            _ => return,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entities::Projectile;
+    use crate::Content;
+    use tt_fixed::Vec2Fx;
+    use tt_proto::{PlayerInput, WeaponId};
+    use tt_terrain::{materials as m, MaterialTable, Terrain};
+
+    fn flat_world() -> (World, Vec<IVec2>) {
+        let mut t = Terrain::new(1024, 256, &MaterialTable::standard());
+        for x in 0..1024 {
+            for y in 200..256 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.finish_tick();
+        let mut w = World::with_terrain(9, &Content::default(), t);
+        w.rules.turn = TurnRules {
+            turn_ticks: 120,
+            retreat_ticks: 30,
+            settle_timeout_ticks: 90,
+        };
+        let spawns = (0..8).map(|i| IVec2::new(60 + i * 110, 199)).collect();
+        (w, spawns)
+    }
+
+    fn two_teams() -> World {
+        let (mut w, spawns) = flat_world();
+        let teams = [
+            TeamSetup {
+                player: PlayerId(0),
+                worms: 2,
+            },
+            TeamSetup {
+                player: PlayerId(1),
+                worms: 2,
+            },
+        ];
+        w.setup_match(&teams, &spawns, Fx::from_int(100))
+            .expect("setup");
+        w
+    }
+
+    fn tick(w: &mut World, f: impl Fn(&mut TickInput)) -> Vec<SimEvent> {
+        let mut i = TickInput::empty(w.tick, 2);
+        f(&mut i);
+        w.step(&i, &Content::default());
+        w.events.drain().collect()
+    }
+
+    fn idle(w: &mut World, n: u32) -> Vec<SimEvent> {
+        (0..n).flat_map(|_| tick(w, |_| {})).collect()
+    }
+
+    fn cmd(player: usize, c: Command) -> impl Fn(&mut TickInput) {
+        move |i| {
+            i.players[player] = PlayerInput {
+                buttons: tt_proto::Buttons::empty(),
+                command: Some(c.clone()),
+            }
+        }
+    }
+
+    #[test]
+    fn setup_validates_and_places_every_worm() {
+        let (mut w, spawns) = flat_world();
+        let one = [TeamSetup {
+            player: PlayerId(0),
+            worms: 1,
+        }];
+        assert_eq!(
+            w.setup_match(&one, &spawns, Fx::ONE),
+            Err(SetupError::BadTeams)
+        );
+        let big = [TeamSetup {
+            player: PlayerId(0),
+            worms: 5,
+        }; 2];
+        assert_eq!(
+            w.setup_match(&big, &spawns, Fx::ONE),
+            Err(SetupError::NotEnoughSpawns)
+        );
+        let w = two_teams();
+        assert_eq!(w.worms.len(), 4);
+        assert!(w.teams.iter().all(|t| t.worms.len() == 2));
+        assert!(matches!(w.turn.phase, TurnPhase::Deploy { .. }));
+    }
+
+    #[test]
+    fn first_tick_deploys_and_hands_control() {
+        let mut w = two_teams();
+        let ev = idle(&mut w, 1);
+        assert_eq!(w.turn.phase, TurnPhase::Aim);
+        assert_eq!(w.turn.turn_number, 1);
+        let team = w.turn.team.expect("team");
+        let active = w.active.expect("active");
+        assert_eq!(active.player, w.teams[team.0 as usize].player);
+        assert!(ev
+            .iter()
+            .any(|e| matches!(e, SimEvent::TurnStarted { worm, .. } if *worm == active.worm)));
+    }
+
+    #[test]
+    fn timeout_passes_the_turn_and_rotates_worms() {
+        let mut w = two_teams();
+        idle(&mut w, 1);
+        let (t1, w1) = (w.turn.team, w.turn.worm);
+        idle(&mut w, 120); // turn timer
+        assert!(matches!(w.turn.phase, TurnPhase::Aim), "{:?}", w.turn.phase);
+        assert_ne!(w.turn.team, t1, "other team's turn");
+        idle(&mut w, 125);
+        assert_eq!(w.turn.team, t1, "back to the first team");
+        assert_ne!(w.turn.worm, w1, "with its next worm");
+        assert_eq!(w.turn.turn_number, 3);
+    }
+
+    #[test]
+    fn only_the_active_player_can_skip() {
+        let mut w = two_teams();
+        idle(&mut w, 1);
+        let team = w.turn.team.expect("team");
+        let me = w.teams[team.0 as usize].player.0 as usize;
+        tick(&mut w, cmd(1 - me, Command::SkipTurn));
+        assert_eq!(w.turn.team, Some(team), "other player's skip ignored");
+        tick(&mut w, cmd(me, Command::SkipTurn));
+        idle(&mut w, 2);
+        assert_ne!(w.turn.team, Some(team));
+        assert_eq!(w.turn.phase, TurnPhase::Aim);
+    }
+
+    #[test]
+    fn firing_goes_through_flight_settle_retreat() {
+        let mut w = two_teams();
+        idle(&mut w, 1);
+        let team = w.turn.team;
+        // A projectile is in flight until #19 removes it; simulate that by hand.
+        let p = w.projectiles.insert(Projectile {
+            weapon: WeaponId(0),
+            pos: Vec2Fx::from_ints(10, 10),
+            vel: Vec2Fx::ZERO,
+            age_ticks: 0,
+        });
+        fired(&mut w, false);
+        assert_eq!(w.active, None);
+        idle(&mut w, 5);
+        assert_eq!(w.turn.phase, TurnPhase::Flight);
+        w.projectiles.remove(p);
+        idle(&mut w, 2);
+        assert!(
+            matches!(w.turn.phase, TurnPhase::Retreat { .. }),
+            "{:?}",
+            w.turn.phase
+        );
+        assert!(w.active.is_some(), "shooter can retreat");
+        idle(&mut w, 31);
+        assert_eq!(w.turn.phase, TurnPhase::Aim);
+        assert_ne!(w.turn.team, team);
+    }
+
+    #[test]
+    fn multi_shot_weapons_return_to_aim() {
+        let mut w = two_teams();
+        idle(&mut w, 1);
+        let team = w.turn.team;
+        fired(&mut w, true);
+        idle(&mut w, 2);
+        assert_eq!(w.turn.phase, TurnPhase::Aim);
+        assert_eq!(w.turn.team, team);
+        assert!(w.active.is_some());
+    }
+
+    #[test]
+    fn settle_has_a_hard_cap() {
+        let mut w = two_teams();
+        idle(&mut w, 1);
+        // A projectile that never resolves keeps the world from going quiet.
+        w.projectiles.insert(Projectile {
+            weapon: WeaponId(0),
+            pos: Vec2Fx::from_ints(10, 10),
+            vel: Vec2Fx::ZERO,
+            age_ticks: 0,
+        });
+        let team = w.turn.team;
+        let me = w.teams[team.expect("t").0 as usize].player.0 as usize;
+        tick(&mut w, cmd(me, Command::SkipTurn));
+        idle(&mut w, 88);
+        assert!(matches!(w.turn.phase, TurnPhase::Settle { .. }));
+        idle(&mut w, 1);
+        assert_ne!(w.turn.team, team, "turn passed despite the stuck body");
+    }
+
+    #[test]
+    fn getting_hurt_ends_the_turn() {
+        let mut w = two_teams();
+        idle(&mut w, 1);
+        let (team, worm) = (w.turn.team, w.turn.worm.expect("worm"));
+        let mut ev = crate::world::EventQueue::default();
+        crate::worm::damage(
+            w.worms.get_mut(worm).expect("w"),
+            worm,
+            Fx::from_int(5),
+            tt_proto::DamageSource::Fall,
+            &mut ev,
+        );
+        idle(&mut w, 3);
+        assert_ne!(w.turn.team, team);
+    }
+
+    #[test]
+    fn surrender_ends_the_match() {
+        let mut w = two_teams();
+        idle(&mut w, 1);
+        let team = w.turn.team.expect("team");
+        let me = w.teams[team.0 as usize].player.0 as usize;
+        tick(&mut w, cmd(me, Command::Surrender));
+        let ev = idle(&mut w, 3);
+        let winner = Some(TeamId(1 - team.0));
+        assert_eq!(w.turn.phase, TurnPhase::MatchOver { winner });
+        assert!(ev.contains(&SimEvent::MatchEnded { winner }));
+        assert_eq!(w.active, None);
+        // Nothing restarts.
+        idle(&mut w, 200);
+        assert_eq!(w.turn.phase, TurnPhase::MatchOver { winner });
+    }
+
+    #[test]
+    fn last_team_standing_wins_and_mutual_destruction_draws() {
+        let mut w = two_teams();
+        idle(&mut w, 1);
+        let mut ev = crate::world::EventQueue::default();
+        let kill = |w: &mut World, team: usize, ev: &mut crate::world::EventQueue| {
+            for id in w.teams[team].worms.clone() {
+                crate::worm::damage(
+                    w.worms.get_mut(id).expect("w"),
+                    id,
+                    Fx::from_int(1000),
+                    tt_proto::DamageSource::Environment,
+                    ev,
+                );
+            }
+        };
+        let mut draw = w.clone();
+        kill(&mut w, 1, &mut ev);
+        idle(&mut w, 3);
+        assert_eq!(
+            w.turn.phase,
+            TurnPhase::MatchOver {
+                winner: Some(TeamId(0))
+            }
+        );
+        kill(&mut draw, 0, &mut ev);
+        kill(&mut draw, 1, &mut ev);
+        idle(&mut draw, 3);
+        assert_eq!(draw.turn.phase, TurnPhase::MatchOver { winner: None });
+    }
+
+    #[test]
+    fn idle_worlds_stay_idle() {
+        let (mut w, _) = flat_world();
+        idle(&mut w, 10);
+        assert_eq!(w.turn.phase, TurnPhase::Idle);
+        assert_eq!(w.active, None);
+    }
+}
