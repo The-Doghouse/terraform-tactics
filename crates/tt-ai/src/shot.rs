@@ -17,6 +17,8 @@ pub struct Shot {
     pub hold: u32,
     /// Cursor target for cursor weapons (air strikes); fires on confirm.
     pub target: Option<IVec2>,
+    /// Fuse seconds for weapons with an adjustable fuse (`None` = the weapon's default).
+    pub fuse: Option<u8>,
 }
 
 /// One input step of a plan.
@@ -44,6 +46,9 @@ impl Shot {
             }),
             Step::Face(self.facing),
         ];
+        if let Some(seconds) = self.fuse {
+            s.push(Step::Cmd(Command::SetFuse { seconds }));
+        }
         if let Some(at) = self.target {
             s.push(Step::Cmd(Command::Target { at }));
             return s;

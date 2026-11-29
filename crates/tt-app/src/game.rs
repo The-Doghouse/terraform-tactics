@@ -87,8 +87,10 @@ pub struct Game {
     accumulator: f64,
     pending: Vec<Command>,
     time: f64,
-    /// AI-controlled players (§9.4).
-    ai: Vec<(tt_proto::PlayerId, tt_ai::AiPlayer)>,
+    /// AI-controlled players (§9.4). `None` while that AI is planning on a worker thread.
+    ai: Vec<(tt_proto::PlayerId, Option<tt_ai::AiPlayer>)>,
+    /// The AI planning on a worker thread: its index in `ai`, and where it comes back.
+    thinking: Option<(usize, std::sync::mpsc::Receiver<tt_ai::AiPlayer>)>,
 }
 
 impl Game {
@@ -175,10 +177,11 @@ impl Game {
                     let profile = tt_ai::Profile::for_difficulty(cfg.ai_level);
                     (
                         tt_proto::PlayerId(t),
-                        tt_ai::AiPlayer::new(profile, seed ^ (0xA1 + t as u64)),
+                        Some(tt_ai::AiPlayer::new(profile, seed ^ (0xA1 + t as u64))),
                     )
                 })
                 .collect(),
+            thinking: None,
         })
     }
 
@@ -222,12 +225,36 @@ impl Game {
             }
             // AI players answer for themselves; the keyboard only drives human teams.
             let mut ai_slot = false;
-            for (p, ai) in &mut self.ai {
+            self.poll_thinking();
+            for k in 0..self.ai.len() {
+                let p = self.ai[k].0;
                 let i = p.0 as usize;
-                if i < players {
-                    input.players[i] = ai.input(&self.world, &self.content, *p, players);
-                    ai_slot |= i == slot;
+                if i >= players {
+                    continue;
                 }
+                ai_slot |= i == slot;
+                let Some(ai) = self.ai[k].1.as_mut() else {
+                    continue; // still thinking: no input this tick
+                };
+                if ai.needs_plan(&self.world, p) && self.thinking.is_none() {
+                    // Plan on a worker thread so the frame never hitches (§9.4: the AI must
+                    // not stall the game). The turn timer keeps running meanwhile, and the
+                    // wall-clock deadline (`ai_think_ms`, 400 ms) caps the search.
+                    if let Some(ai) = self.ai[k].1.take() {
+                        let (world, content) = (self.world.clone(), self.content.clone());
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let start = std::time::Instant::now();
+                            let deadline = std::time::Duration::from_millis(400);
+                            let mut ai = ai.with_deadline(move || start.elapsed() > deadline);
+                            ai.prepare(&world, &content, p, players);
+                            let _ = tx.send(ai);
+                        });
+                        self.thinking = Some((k, rx));
+                    }
+                    continue;
+                }
+                input.players[i] = ai.input(&self.world, &self.content, p, players);
             }
             if !ai_slot {
                 input.players[slot] = mine;
@@ -314,6 +341,26 @@ impl Game {
         std::fs::write(&path, bytes)?;
         self.saved_replay = Some(path.clone());
         Ok(Some(path))
+    }
+
+    /// Take back an AI that finished planning on its worker thread.
+    fn poll_thinking(&mut self) {
+        let Some((k, rx)) = &self.thinking else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(ai) => {
+                self.ai[*k].1 = Some(ai);
+                self.thinking = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // The worker panicked: replace the AI so the match carries on.
+                let p = self.ai[*k].0;
+                self.ai[*k].1 = Some(tt_ai::AiPlayer::new(tt_ai::Profile::default(), p.0 as u64));
+                self.thinking = None;
+            }
+        }
     }
 
     /// Background for this match's theme (§6.4): the content theme, or the built-in
@@ -736,6 +783,38 @@ mod tests {
             .unwrap()
             .tags
             .contains(&tt_content::weapon::Tag::Fragment)));
+    }
+
+    #[test]
+    fn an_ai_team_plans_off_thread_and_fires() {
+        let mut c = cfg(false);
+        c.ai_teams = 1;
+        c.ai_level = 3;
+        let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
+        let ai_player = g.ai[0].0;
+        let mut fired = false;
+        for _ in 0..4000 {
+            // The human (the other team) skips each of its turns at once.
+            if g.world.active.is_some_and(|a| a.player != ai_player)
+                && matches!(g.world.turn.phase, tt_sim::turn::TurnPhase::Aim)
+                && g.pending.is_empty()
+            {
+                g.pending.push(Command::SkipTurn);
+            }
+            g.update(STEP_S);
+            fired |= g.frame_events.iter().any(|e| {
+                matches!(e, tt_proto::SimEvent::Fired { worm, .. }
+                    if g.world.worms.get(*worm).is_some_and(|w| w.team.0 == ai_player.0))
+            });
+            if fired {
+                break;
+            }
+            // Give the worker thread a moment when it is planning.
+            if g.thinking.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        assert!(fired, "the AI never fired");
     }
 
     #[test]

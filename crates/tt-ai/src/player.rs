@@ -39,6 +39,8 @@ pub struct AiPlayer {
     pub last: Option<Decision>,
     /// The turn it last walked in (one walk per turn, then it shoots).
     walked: Option<u32>,
+    /// Nothing to do: send `SkipTurn` next.
+    skip: bool,
 }
 
 impl core::fmt::Debug for AiPlayer {
@@ -60,6 +62,7 @@ impl AiPlayer {
             deadline: None,
             last: None,
             walked: None,
+            skip: false,
         }
     }
 
@@ -85,40 +88,64 @@ impl AiPlayer {
         };
         match world.turn.phase {
             TurnPhase::Aim => {
-                if self.exec.as_ref().is_none_or(Executor::is_done) {
-                    let turn = world.turn.turn_number;
-                    if self.walked != Some(turn) && self.profile.walk_spots > 0 {
-                        self.walked = Some(turn);
-                        if let Some(x) = self.better_spot(world, content, active.worm) {
-                            let (lo, _) = self.profile.reaction;
-                            self.exec = Some(Executor::new([Step::Wait(lo), Step::WalkTo(x)]));
-                            return match &mut self.exec {
-                                Some(e) => e.next(world, active.worm),
-                                None => PlayerInput::EMPTY,
-                            };
-                        }
-                    }
-                    match self.decide(world, content, player, players) {
-                        Some(d) => self.exec = Some(Executor::new(self.steps(&d.planned))),
-                        None => {
-                            self.exec = None;
-                            return PlayerInput {
-                                command: Some(Command::SkipTurn),
-                                ..PlayerInput::EMPTY
-                            };
-                        }
-                    }
+                if self.needs_plan(world, player) {
+                    self.prepare(world, content, player, players);
                 }
             }
             TurnPhase::Charge | TurnPhase::Fire => {}
+            TurnPhase::Retreat { .. } => {
+                self.exec = None;
+                return search::retreat_input(world, active.worm);
+            }
             _ => {
                 self.exec = None;
                 return PlayerInput::EMPTY;
             }
         }
+        if self.skip {
+            self.skip = false;
+            self.exec = None;
+            return PlayerInput {
+                command: Some(Command::SkipTurn),
+                ..PlayerInput::EMPTY
+            };
+        }
         match &mut self.exec {
             Some(e) => e.next(world, active.worm),
             None => PlayerInput::EMPTY,
+        }
+    }
+
+    /// Whether `player`'s worm may aim and this AI has no plan in hand: the moment to
+    /// [`AiPlayer::prepare`] one (hosts can do that on a worker thread with a world copy).
+    pub fn needs_plan(&self, world: &World, player: PlayerId) -> bool {
+        world.active.is_some_and(|a| a.player == player)
+            && matches!(world.turn.phase, TurnPhase::Aim)
+            && self.exec.as_ref().is_none_or(Executor::is_done)
+            && !self.skip
+    }
+
+    /// Plan the next step for `player`'s worm without producing input: a walk to a better
+    /// spot (once per turn), else a shot, else a skip. [`AiPlayer::input`] then executes it.
+    pub fn prepare(&mut self, world: &World, content: &Content, player: PlayerId, players: usize) {
+        let Some(active) = world.active.filter(|a| a.player == player) else {
+            return;
+        };
+        let turn = world.turn.turn_number;
+        if self.walked != Some(turn) && self.profile.walk_spots > 0 {
+            self.walked = Some(turn);
+            if let Some(x) = self.better_spot(world, content, active.worm) {
+                let (lo, _) = self.profile.reaction;
+                self.exec = Some(Executor::new([Step::Wait(lo), Step::WalkTo(x)]));
+                return;
+            }
+        }
+        match self.decide(world, content, player, players) {
+            Some(d) => self.exec = Some(Executor::new(self.steps(&d.planned))),
+            None => {
+                self.exec = None;
+                self.skip = true;
+            }
         }
     }
 
