@@ -1,0 +1,161 @@
+//! RON parsing and `content/` directory loading (feature `std`).
+//!
+//! Layout: `<root>/weapons/*.ron`, one [`WeaponDef`] per file, read in file-name order. The
+//! file stem must equal the weapon's `id`.
+
+use crate::validate::Report;
+use crate::weapon::WeaponDef;
+use crate::{BuildError, Content};
+use std::path::{Path, PathBuf};
+
+/// Loading failure.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    /// File system.
+    #[error("{path}: {source}")]
+    Io {
+        /// File or directory.
+        path: PathBuf,
+        /// Cause.
+        source: std::io::Error,
+    },
+    /// RON syntax or schema mismatch.
+    #[error("{path}: {message}")]
+    Parse {
+        /// File.
+        path: PathBuf,
+        /// Parser message with line/column.
+        message: String,
+    },
+    /// File name and `id` disagree.
+    #[error("{path}: file stem must equal the weapon id {id:?}")]
+    Name {
+        /// File.
+        path: PathBuf,
+        /// The id inside.
+        id: String,
+    },
+    /// Validation or conversion failed.
+    #[error("{0}")]
+    Build(BuildError),
+}
+
+/// Parse one weapon from RON text.
+pub fn parse_weapon(src: &str) -> Result<WeaponDef, String> {
+    ron::from_str(src).map_err(|e| e.to_string())
+}
+
+/// Read and parse `<root>/weapons/*.ron` in file-name order. A missing `weapons/` directory
+/// is an empty set.
+pub fn read_weapons(root: &Path) -> Result<Vec<WeaponDef>, LoadError> {
+    let dir = root.join("weapons");
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| LoadError::Io { path, source }
+    };
+    let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<_, _>>()
+            .map_err(io(&dir))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(io(&dir)(e)),
+    };
+    files.retain(|p| p.extension().is_some_and(|x| x == "ron"));
+    files.sort();
+    let mut out = Vec::with_capacity(files.len());
+    for path in files {
+        let src = std::fs::read_to_string(&path).map_err(io(&path))?;
+        let w = parse_weapon(&src).map_err(|message| LoadError::Parse {
+            path: path.clone(),
+            message,
+        })?;
+        if path.file_stem().and_then(|s| s.to_str()) != Some(w.id.as_str()) {
+            return Err(LoadError::Name { path, id: w.id });
+        }
+        out.push(w);
+    }
+    Ok(out)
+}
+
+/// Load, validate, resolve and hash a content directory (e.g. the repo's `content/`).
+pub fn load_dir(root: &Path) -> Result<(Content, Report), LoadError> {
+    let weapons = read_weapons(root)?;
+    Content::build(&weapons).map_err(LoadError::Build)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The §7.1 example, verbatim.
+    const SPEC_BAZOOKA: &str = r#"
+// content/weapons/bazooka.ron
+Weapon(
+    id: "bazooka",
+    name: "Bazooka",
+    category: Projectile,
+    icon: "weapons/bazooka",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: None,
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/rocket",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 1.0,
+        gravity_scale: 1.0,
+        impact: Detonate,
+        trail: Some("smoke"),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 45,
+            radius_px: 44,
+            falloff: Linear,
+            knockback: 1.0,
+            terrain_radius_px: 44,
+            shake: 0.6,
+        )),
+    ],
+    sounds: (fire: "fire/rocket", impact: "explode/medium"),
+    tags: [Standard, WindAffected],
+)
+"#;
+
+    #[test]
+    fn spec_example_parses_and_matches() {
+        let w = parse_weapon(SPEC_BAZOOKA).expect("§7.1 example must parse");
+        assert_eq!(w, crate::tests::bazooka());
+        assert!(crate::validate::validate_weapon(&w).ok);
+    }
+
+    #[test]
+    fn json_is_camel_case_and_roundtrips() {
+        let w = parse_weapon(SPEC_BAZOOKA).expect("parse");
+        let json = serde_json::to_string(&w).expect("json");
+        assert!(json.contains("\"usesPerTurn\":1"), "{json}");
+        assert!(json.contains("\"minDeg\":-90.0"), "{json}");
+        assert_eq!(serde_json::from_str::<WeaponDef>(&json).expect("back"), w);
+    }
+
+    #[test]
+    fn parse_errors_carry_positions() {
+        let e = parse_weapon("Weapon(id: 3)").expect_err("bad");
+        assert!(e.contains("1:"), "{e}");
+    }
+
+    #[test]
+    fn shipped_content_loads() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let (content, report) = load_dir(&root).unwrap_or_else(|e| panic!("{e}"));
+        assert!(report.ok, "{report:?}");
+        for id in ["bazooka", "grenade", "shotgun"] {
+            assert!(content.weapons.id_of(id).is_some(), "{id} missing");
+        }
+        assert_ne!(content.hash, 0);
+    }
+}

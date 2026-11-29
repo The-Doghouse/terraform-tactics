@@ -282,9 +282,13 @@ fn workspace_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-/// Content used to verify fixtures. Becomes the real loaded `content/` once #16 lands.
-fn fixture_content() -> tt_sim::Content {
-    tt_sim::Content::default()
+/// Content used to record and verify fixtures: the repo's `content/`, so replays also pin
+/// the shipped content hash.
+fn fixture_content() -> Result<tt_sim::Content> {
+    let root = workspace_root().join("content");
+    let (content, _report) =
+        tt_content::load::load_dir(&root).map_err(|e| anyhow::anyhow!("loading content/: {e}"))?;
+    Ok(content)
 }
 
 fn replay_files() -> Result<Vec<std::path::PathBuf>> {
@@ -299,7 +303,7 @@ fn replay_files() -> Result<Vec<std::path::PathBuf>> {
 }
 
 fn verify_replays() -> Result<()> {
-    let content = fixture_content();
+    let content = fixture_content()?;
     let files = replay_files()?;
     let mut failed = 0;
     for path in &files {
@@ -358,7 +362,7 @@ fn bless_replays(args: &[String]) -> Result<()> {
         .map(String::as_str)
         .filter(|a| !a.starts_with("--") && *a != reason)
         .collect();
-    let content = fixture_content();
+    let content = fixture_content()?;
     for path in replay_files()? {
         let stem = path
             .file_stem()
@@ -383,7 +387,7 @@ fn new_replay(args: &[String]) -> Result<()> {
     let ticks: u64 = flag(args, "--ticks").unwrap_or("600").parse()?;
     let seed: u64 = flag(args, "--seed").unwrap_or("1").parse()?;
     let players: u8 = flag(args, "--players").unwrap_or("2").parse()?;
-    let content = fixture_content();
+    let content = fixture_content()?;
     let header = tt_replay::ReplayHeader::new(
         &content,
         seed,
@@ -449,7 +453,7 @@ fn new_replay(args: &[String]) -> Result<()> {
 
 fn replay_digest(args: &[String]) -> Result<()> {
     use std::fmt::Write as _;
-    let content = fixture_content();
+    let content = fixture_content()?;
     let mut out = String::new();
     for path in replay_files()? {
         let name = path

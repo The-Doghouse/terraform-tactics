@@ -1,0 +1,26 @@
+Weapon(
+    id: "shotgun",
+    name: "Shotgun",
+    category: Hitscan,
+    icon: "weapons/shotgun",
+    ammo: Infinite,
+    // Two shots, then the turn ends.
+    uses_per_turn: 2,
+    ends_turn: true,
+    charge: None,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: None,
+    launch: Hitscan(HitscanSpec(range_px: 1200.0, spread_deg: 0.0, rays: 1, pierce: 0)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 25,
+            radius_px: 14,
+            falloff: None,
+            knockback: 0.6,
+            terrain_radius_px: 12,
+            shake: 0.15,
+        )),
+    ],
+    sounds: (fire: "fire/shotgun", impact: "hit/pellet"),
+    tags: [Standard],
+)

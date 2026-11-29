@@ -14,4 +14,5 @@ ron = { workspace = true }
 png = { workspace = true }
 tt-replay = { path = "../crates/tt-replay" }
 tt-sim = { workspace = true, features = ["std"] }
+tt-content = { workspace = true, features = ["std"] }
 tt-proto = { workspace = true, features = ["std"] }
