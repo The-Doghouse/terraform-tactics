@@ -82,13 +82,15 @@ impl MapGenerator for Canyon {
                 plateau + (n * (hi / 8)).floor_int() as i32
             })
             .collect();
+        // Rough cliff faces: the gap edge wanders with depth (one offset per row).
+        let wobble: Vec<i32> = (0..hi)
+            .map(|y| (fbm_1d(face_seed, Fx::from_ratio(y as i64, 60), oct) * 24).floor_int() as i32)
+            .collect();
         let mut t = Terrain::new(w, h, ctx.materials);
         t.water_level = Fx::from_int(water_y);
         t.border = BorderFlags::empty();
         t.fill_with(|x, y| {
-            // Rough cliff faces: the gap edge wanders with depth.
-            let wob =
-                (fbm_1d(face_seed, Fx::from_ratio(y as i64, 60), oct) * 24).floor_int() as i32;
+            let wob = wobble[y as usize];
             let in_gap = x > gl + wob && x < gr + wob;
             let shore = x < 16 || x >= wi - 16;
             if in_gap || shore && y < water_y || y < tops[x as usize] {

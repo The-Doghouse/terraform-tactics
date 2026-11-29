@@ -1,7 +1,9 @@
 //! `tunnels` (§6.1): solid ground riddled with winding tunnels.
 //!
-//! The map below an open sky band is solid (soil over rock). `agentCount` diggers each
-//! start somewhere inside and walk `walkLen` steps of half a brush. The heading turns a
+//! The map below an open sky band is solid (soil over rock). `agentCount` diggers (per
+//! Medium-sized map; scaled with map area) each start at the surface, head down into the
+//! ground at a walkable slope to their own random depth, and walk `walkLen` steps of half a brush. Starting at the
+//! surface means every tunnel has an entrance, so worms can get in and out (§6.3). The heading turns a
 //! little each step, biased back towards horizontal so tunnels have walkable floors. Each
 //! step carves a disc of `brushRadius` (±15%). Agents bounce off the borders. Borders are
 //! closed except the sky, so everything is anchored (§5.2).
@@ -24,7 +26,8 @@ static SCHEMA: ParamSchema = ParamSchema {
     params: &[
         ParamDef {
             key: "agentCount",
-            description: "Number of diggers (more = more tunnels).",
+            description:
+                "Diggers per Medium-sized map, scaled with map area (more = more tunnels).",
             kind: ParamKind::Int {
                 min: 1,
                 max: 24,
@@ -89,21 +92,38 @@ impl MapGenerator for Tunnels {
         let margin = brush + 8;
         let (lo, hi_x) = (Fx::from_int(margin), Fx::from_int(wi - margin));
         let (top, bottom) = (Fx::from_int(sky + brush), Fx::from_int(hi - margin));
-        for _ in 0..ctx.custom.int("agentCount") {
-            let mut p = Vec2Fx::new(rng.fx_in(lo, hi_x), rng.fx_in(top, bottom));
-            let mut heading = rng.fx_in(-Fx::PI, Fx::PI);
+        let area = (w as i64 * h as i64) * 1024 / (3072 * 1024);
+        let agents = (ctx.custom.int("agentCount") * area / 1024).max(1);
+        for _ in 0..agents {
+            // Enter from the surface, heading down-left or down-right at about 30–40°.
+            let mut p = Vec2Fx::new(rng.fx_in(lo, hi_x), Fx::from_int(sky));
+            let dive = rng.fx_in(Fx::from_ratio(52, 100), Fx::from_ratio(70, 100));
+            let mut heading = if rng.below(2) == 0 {
+                dive
+            } else {
+                Fx::PI - dive
+            };
+            let mut entering = true;
+            // Each digger levels out at its own depth, so tunnels fill the whole ground.
+            let depth = rng.fx_in(top + Fx::from_int(brush * 3), bottom);
             let stride = Fx::from_int(brush) / 2;
             for _ in 0..steps {
-                // Wander, pulled back towards horizontal (floors worms can walk on).
-                heading += rng.fx_in(Fx::from_ratio(-3, 10), Fx::from_ratio(3, 10));
+                // Hold the entry slope until well underground, then wander, pulled back
+                // towards horizontal (floors worms can walk on).
+                if entering && p.y > depth {
+                    entering = false;
+                }
                 let (s, c) = heading.sin_cos();
-                heading -= s * Fx::from_ratio(1, 6);
+                if !entering {
+                    heading += rng.fx_in(Fx::from_ratio(-3, 10), Fx::from_ratio(3, 10));
+                    heading -= s * Fx::from_ratio(1, 6);
+                }
                 p += Vec2Fx::new(c, s) * stride;
                 if p.x < lo || p.x > hi_x {
                     heading = Fx::PI - heading;
                     p.x = p.x.clamp(lo, hi_x);
                 }
-                if p.y < top || p.y > bottom {
+                if !entering && p.y < top || p.y > bottom {
                     heading = -heading;
                     p.y = p.y.clamp(top, bottom);
                 }

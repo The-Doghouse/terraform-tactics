@@ -55,6 +55,7 @@ pub mod maze;
 pub mod multi_island;
 pub mod noise;
 mod params;
+pub mod reach;
 pub mod sky_arena;
 mod spawn;
 pub mod tunnels;
@@ -63,6 +64,7 @@ pub mod volcano;
 pub use classic_hills::ClassicHills;
 pub use error::{MapGenError, Rejection};
 pub use params::{ParamDef, ParamKind, ParamSchema, ResolvedParams};
+pub use reach::{ReachField, ReachRules};
 pub use spawn::{object_points, solve_spawn_points, SpawnRules, OBJECT_SPAWN_CLEARANCE};
 
 use alloc::boxed::Box;
@@ -122,6 +124,12 @@ pub trait MapGenerator: Send + Sync {
     /// that are sparse by design (floating platforms, sky arenas). `None` (the default)
     /// keeps the requirement's floor. The ceiling and every other check still apply.
     fn min_solid_fraction(&self) -> Option<Fx> {
+        None
+    }
+    /// A lower reachability floor than [`Requirements::min_reachable`], for map types whose
+    /// areas are separated by design (islands, floating platforms) and need movement tools
+    /// to cross. `None` (the default) keeps the requirement's floor.
+    fn min_reachable_fraction(&self) -> Option<Fx> {
         None
     }
 }
@@ -195,6 +203,12 @@ pub struct Requirements {
     pub spawn: SpawnRules,
     /// Inclusive band for the non-air pixel fraction.
     pub solid_fraction: (Fx, Fx),
+    /// Share of spawn points that must lie in one reachable area
+    /// (`scheme.min_reachable_pct`, default 70%). When it applies (is non-zero), only the
+    /// spawn points in that area are kept, so every worm starts where the others can get.
+    pub min_reachable: Fx,
+    /// Worm movement envelope for the reachability check.
+    pub reach: ReachRules,
 }
 
 impl Requirements {
@@ -208,12 +222,15 @@ impl Requirements {
 }
 
 impl Default for Requirements {
-    /// 4 teams × 4 worms, default spawn rules, solid fraction `[0.12, 0.75]`.
+    /// 4 teams × 4 worms, default spawn rules, solid fraction `[0.12, 0.75]`, 70% of
+    /// spawn points reachable from each other.
     fn default() -> Self {
         Requirements {
             min_spawn_points: 16,
             spawn: SpawnRules::default(),
             solid_fraction: (Fx::from_ratio(12, 100), Fx::from_ratio(75, 100)),
+            min_reachable: Fx::from_ratio(70, 100),
+            reach: ReachRules::default(),
         }
     }
 }
@@ -304,7 +321,21 @@ fn attempts(
             last = Rejection::SolidFraction(frac);
             continue;
         }
-        let spawns = solve_spawn_points(&terrain, &req.spawn);
+        let mut spawns = solve_spawn_points(&terrain, &req.spawn);
+        let need_reach = gen
+            .min_reachable_fraction()
+            .map_or(req.min_reachable, |f| f.min(req.min_reachable));
+        if need_reach > Fx::ZERO && !spawns.is_empty() {
+            let field = ReachField::new(&terrain, &req.reach);
+            let (main, share) = field
+                .main_component(&spawns)
+                .unwrap_or((u32::MAX, Fx::ZERO));
+            if share < need_reach {
+                last = Rejection::Unreachable(share);
+                continue;
+            }
+            spawns.retain(|&p| field.component_at(p) == Some(main));
+        }
         if (spawns.len() as u64) < req.min_spawn_points as u64 {
             last = Rejection::TooFewSpawnPoints {
                 found: spawns.len() as u32,
