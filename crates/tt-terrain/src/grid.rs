@@ -1,8 +1,10 @@
 //! [`Terrain`] storage, chunk metadata and hashing.
 
+use crate::debris::FallingDebris;
 use crate::material::{MaterialFlags, MaterialTable};
 use alloc::boxed::Box;
 use alloc::vec;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 use tt_fixed::Fx;
 use tt_proto::{IVec2, MaterialId};
@@ -85,6 +87,10 @@ pub struct Terrain {
     pub water_level: Fx,
     /// Indestructible map edges.
     pub border: BorderFlags,
+    /// Falling bodies (§5.2), in creation order. See [`crate::FallingDebris`].
+    pub(crate) debris: Vec<FallingDebris>,
+    /// Serial for the next falling body.
+    pub(crate) debris_serial: u32,
 }
 
 impl Terrain {
@@ -105,6 +111,8 @@ impl Terrain {
             flags: materials.flag_table().to_vec().into_boxed_slice(),
             water_level: Fx::from_int(height as i32),
             border: BorderFlags::empty(),
+            debris: Vec::new(),
+            debris_serial: 0,
         };
         for c in 0..n {
             t.rehash_chunk(c);
@@ -348,8 +356,8 @@ impl Terrain {
     }
 
     /// Hash of all gameplay-relevant terrain state (dimensions, water, border, material
-    /// flags, every pixel), for `World::checksum`. Exact even if [`Terrain::finish_tick`]
-    /// has not run (stale chunks are hashed on the fly).
+    /// flags, every pixel, falling debris), for `World::checksum`. Exact even if
+    /// [`Terrain::finish_tick`] has not run (stale chunks are hashed on the fly).
     pub fn state_hash(&self) -> u128 {
         let mut h = Fnv128::new();
         h.u64(self.width as u64 | (self.height as u64) << 32);
@@ -365,6 +373,21 @@ impl Terrain {
                 meta.hash
             };
             h.u64(ch);
+        }
+        // Debris section only once debris has ever existed, so debris-free terrain hashes
+        // exactly as before debris was added.
+        if !self.debris.is_empty() || self.debris_serial != 0 {
+            h.u64(self.debris_serial as u64 | (self.debris.len() as u64) << 32);
+            for d in &self.debris {
+                h.u64(d.serial() as u64 | (d.width() as u64) << 32);
+                h.u64(d.height() as u64);
+                h.u64(d.position().x.raw() as u64);
+                h.u64(d.position().y.raw() as u64);
+                h.u64(d.velocity_y().raw() as u64);
+                for &b in d.pixels() {
+                    h.byte(b);
+                }
+            }
         }
         h.0
     }
