@@ -7,6 +7,7 @@
 //!
 //! - [`arena::Arena`] — generational entity storage, iterated in index order.
 //! - [`checksum`] — canonical encoding (postcard) streamed into FNV-1a-128.
+//! - [`worm`] — the worm character controller (§4.4).
 //! - [`rng_domains`] — sub-stream domain constants for [`tt_rng::Pcg64::stream`].
 //!
 //! See CLAUDE.md §2 for this crate's place in the dependency graph.
@@ -22,10 +23,11 @@ pub mod checksum;
 pub mod entities;
 pub mod rng_domains;
 mod world;
+pub mod worm;
 
 pub use tt_content::Content;
 pub use tt_mapgen::Requirements as MapRequirements;
 pub use world::{
-    Diagnostics, EventQueue, Rules, World, CHECKSUM_INTERVAL, MAX_DEBUG_CARVE_RADIUS, TICK,
-    TICKS_PER_SECOND,
+    ActiveWorm, Diagnostics, EventQueue, Rules, World, CHECKSUM_INTERVAL, MAX_DEBUG_CARVE_RADIUS,
+    TICK, TICKS_PER_SECOND,
 };

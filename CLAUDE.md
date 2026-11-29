@@ -240,6 +240,12 @@ movement is a specific, tuned feel:
 - Airborne worms collide with terrain via swept-circle vs material grid (§5.3).
 - Rope/jetpack/parachute are *movement tools* implemented as `MovementMode` variants on the
   worm, not as weapons with special cases.
+- Implemented in `tt_sim::worm`. A worm is a disk (`MovementParams::radius`, default 5 px)
+  centred on `Worm::pos`. Walking moves whole pixels, and airborne motion uses
+  `Terrain::swept_circle`. Contacts within 60° of straight up land the worm, and steeper
+  contacts make it slide. Backflip is `JUMP` pressed again within `double_tap_ticks` of a
+  jump. Constants live in `Rules::movement` (state). `World::active` names the one worm
+  that receives input; the turn state machine sets it. Leaving the map or entering water drowns.
 
 ### 4.5 Projectiles
 

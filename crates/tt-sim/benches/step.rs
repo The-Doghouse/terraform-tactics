@@ -9,12 +9,11 @@ fn world() -> World {
     let mut w = World::new(1, &Content::default());
     for t in 0..8u8 {
         for i in 0..8 {
-            w.worms.insert(Worm {
-                team: TeamId(t),
-                pos: Vec2Fx::from_ints(i * 40, t as i32 * 10),
-                vel: Vec2Fx::ZERO,
-                health: Fx::from_int(100),
-            });
+            w.worms.insert(Worm::new(
+                TeamId(t),
+                Vec2Fx::from_ints(i * 40, t as i32 * 10),
+                Fx::from_int(100),
+            ));
         }
     }
     for i in 0..1000 {

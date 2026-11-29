@@ -3,23 +3,39 @@
 use crate::arena::Arena;
 use crate::checksum::Fnv128;
 use crate::entities::{Projectile, Team, Worm};
+use crate::worm::{Intent, MovementParams};
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 use tt_content::Content;
 use tt_fixed::Fx;
 use tt_mapgen::{generate_map, GeneratedMap, MapGenError, Registry, Requirements};
-use tt_proto::{Command, IVec2, MapParams, ProjectileId, SimEvent, TickInput, SIM_VERSION};
+use tt_proto::{
+    Command, IVec2, MapParams, PlayerId, ProjectileId, SimEvent, TeamId, TickInput, WormId,
+    SIM_VERSION,
+};
 use tt_rng::Pcg64;
 use tt_terrain::{AffectedRegion, DebrisConfig, MaterialTable, Terrain};
 
 /// Largest radius a debug carve may request (keeps a hostile peer from stalling the sim).
 pub const MAX_DEBUG_CARVE_RADIUS: u16 = 200;
 
-/// Match-wide rules that are state (until the scheme system, #33, replaces this).
+/// Match-wide rules that are state (until the scheme system, #34, replaces this).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Rules {
     /// Honour `Command::DebugCarve` (Phase 1 demo, dev builds). Off in real matches.
     pub debug_input: bool,
+    /// Worm movement constants (§4.4).
+    pub movement: MovementParams,
+}
+
+/// Which worm a player is controlling. Set by the turn state machine (#18); `None` between
+/// turns. Exactly one worm receives movement intent per tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ActiveWorm {
+    /// Controlling player (index into `TickInput::players`).
+    pub player: PlayerId,
+    /// The worm.
+    pub worm: WormId,
 }
 
 /// Simulation rate.
@@ -98,6 +114,8 @@ pub struct World {
     pub projectiles: Arena<ProjectileId, Projectile>,
     /// Previous tick's input, for press-edge and double-tap detection (§4.4).
     pub prev_input: TickInput,
+    /// The worm being controlled, if any.
+    pub active: Option<ActiveWorm>,
     /// The destructible map (§5). Contributes `Terrain::state_hash()` to the checksum.
     pub terrain: Terrain,
     /// Match rules.
@@ -136,6 +154,7 @@ impl World {
             worms: Arena::new(),
             projectiles: Arena::new(),
             prev_input: TickInput::default(),
+            active: None,
             terrain,
             rules: Rules::default(),
             events: EventQueue::default(),
@@ -191,14 +210,46 @@ impl World {
             }
         }
 
-        // Terrain: falling debris, then end-of-tick hashing.
+        // Terrain: falling debris.
         self.terrain.step_debris(&debris_cfg);
+
+        // Worms, in arena index order; only the active worm gets intent.
+        let intent = self.active.map(|a| {
+            let player = |t: &TickInput| t.get(a.player).buttons;
+            (
+                a.worm,
+                Intent::from_buttons(player(input), player(&self.prev_input)),
+            )
+        });
+        for (id, worm) in self.worms.iter_mut() {
+            let i = intent.as_ref().filter(|(w, _)| *w == id).map(|(_, i)| i);
+            crate::worm::step(
+                worm,
+                id,
+                &self.terrain,
+                i,
+                &self.rules.movement,
+                &mut self.events,
+            );
+        }
+
         self.terrain.finish_tick();
 
         self.prev_input.clone_from(input);
         self.tick += 1;
         let sat_after = tt_fixed::saturation_count();
         self.diagnostics.saturations += sat_after.saturating_sub(sat_before) as u64;
+    }
+
+    /// Add a worm for `team` standing at spawn point `feet` (the air pixel above the ground,
+    /// as produced by mapgen). It starts airborne and settles within a few ticks.
+    pub fn spawn_worm(&mut self, team: TeamId, feet: IVec2, health: tt_fixed::Fx) -> WormId {
+        let r = self.rules.movement.radius;
+        let pos = tt_fixed::Vec2Fx::new(
+            tt_fixed::Fx::from_int(feet.x) + tt_fixed::Fx::HALF,
+            tt_fixed::Fx::from_int(feet.y + 1) - r,
+        );
+        self.worms.insert(Worm::new(team, pos, health))
     }
 
     /// FNV-1a-128 over the canonical encoding of all state (§3.4).
@@ -215,6 +266,7 @@ impl World {
             worms: &'a Arena<tt_proto::WormId, Worm>,
             projectiles: &'a Arena<ProjectileId, Projectile>,
             prev_input: &'a TickInput,
+            active: &'a Option<ActiveWorm>,
             terrain: u128,
             rules: &'a Rules,
         }
@@ -226,6 +278,7 @@ impl World {
             worms,
             projectiles,
             prev_input,
+            active,
             terrain,
             rules,
             events: _,
@@ -240,6 +293,7 @@ impl World {
             worms,
             projectiles,
             prev_input,
+            active,
             terrain: terrain.state_hash(),
             rules,
         });
@@ -270,12 +324,11 @@ mod tests {
                 palette_index: t,
             });
             for i in 0..4 {
-                w.worms.insert(Worm {
-                    team: TeamId(t),
-                    pos: Vec2Fx::from_ints(100 + 50 * i, 200),
-                    vel: Vec2Fx::ZERO,
-                    health: Fx::from_int(100),
-                });
+                w.worms.insert(Worm::new(
+                    TeamId(t),
+                    Vec2Fx::from_ints(100 + 50 * i, 200),
+                    Fx::from_int(100),
+                ));
             }
         }
         w
@@ -435,5 +488,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x6e68_09a5_8ba4_4ef5_d0d2_623b_4b15_b8ec;
+    const GOLDEN: u128 = 0xd174_44c9_1655_5b60_1bc9_2d84_0e6d_f0bb;
 }
