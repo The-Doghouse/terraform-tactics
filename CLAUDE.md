@@ -169,6 +169,10 @@ This section is law.
   checksum matches the stored one. **This runs on every PR and must stay green.**
 - `tests/replays/` grows by one case per shipped bug. A desync bug is not fixed until a
   replay reproducing it exists.
+- Tooling: `cargo xtask new-replay <name> [--ticks N --seed S --players P]` records a
+  fixture; `cargo xtask bless-replays <names|--all> --reason "..."` re-records checksums after
+  an **intentional** sim change (with a `SIM_VERSION` bump, reason copied into the PR body).
+  `cargo xtask ci` runs `verify-replays` too. Format and API: `tt-replay` crate docs.
 
 ---
 
