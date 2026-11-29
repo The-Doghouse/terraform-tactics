@@ -1491,6 +1491,8 @@ dependencies = [
 name = "tt-mapgen"
 version = "0.1.0"
 dependencies = [
+ "png",
+ "serde",
  "tt-fixed",
  "tt-proto",
  "tt-rng",

@@ -312,15 +312,25 @@ pub struct Terrain {
 One module per type, all behind:
 
 ```rust
-pub trait MapGenerator {
-    fn id(&self) -> MapTypeId;
-    fn params_schema(&self) -> &'static ParamSchema; // drives UI + OpenAPI
-    fn generate(&self, p: &MapParams, rng: &mut Pcg64) -> Terrain;
+pub trait MapGenerator: Send + Sync {
+    fn id(&self) -> &'static str;                     // == MapParams::map_type
+    fn name(&self) -> &'static str;
+    fn params_schema(&self) -> &'static ParamSchema; // drives validation + UI + OpenAPI
+    fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain;
 }
+// GenContext { params: &MapParams, custom: &ResolvedParams, materials: &MaterialTable }
 ```
 
 `MapParams` carries `{ map_type, theme, size: MapSize, seed, water_level, cavern: bool,
-object_density, bridges, custom: BTreeMap<String, ParamValue> }`.
+object_density, bridges, custom: BTreeMap<String, ParamValue> }`. `custom` keys are
+`camelCase` (`"peakCount"`) and are validated against the generator's `ParamSchema`
+(unknown keys, wrong types and out-of-range values are errors; absent keys take defaults).
+
+Entry point: `tt_mapgen::generate_map(&Registry, &MapParams, &MaterialTable, &Requirements)
+-> Result<GeneratedMap { terrain, spawn_points, stats }, MapGenError>`. Generators only
+produce terrain; the pipeline owns the RNG (one fork of `Pcg64::from_seed(seed)` per attempt),
+spawn solving, validation, retries and fallback. `cargo run -p tt-mapgen --example preview`
+renders a map to PNG.
 
 ### 6.1 Shipped map types (v1)
 
