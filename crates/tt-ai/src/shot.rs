@@ -30,6 +30,9 @@ pub enum Step {
     Face(i32),
     /// Hold buttons for this many ticks, then release for one.
     Hold(Buttons, u32),
+    /// Walk until the worm's x is within 3 px of this, it stops making progress, or 300
+    /// ticks pass.
+    WalkTo(i32),
 }
 
 impl Shot {
@@ -61,6 +64,8 @@ pub struct Executor {
     progress: u32,
     /// The release tick after a `Hold`.
     releasing: bool,
+    /// Walking: last x and how many ticks it has not changed.
+    stuck: (i32, u32),
 }
 
 impl Executor {
@@ -70,6 +75,7 @@ impl Executor {
             steps: steps.into_iter().collect(),
             progress: 0,
             releasing: false,
+            stuck: (i32::MIN, 0),
         }
     }
 
@@ -106,6 +112,24 @@ impl Executor {
                     // Press, and check the facing again next tick.
                     out.buttons = if f < 0 { Buttons::LEFT } else { Buttons::RIGHT };
                     self.progress += 1;
+                }
+            }
+            Step::WalkTo(x) => {
+                let here = world.worms.get(worm).map(|w| w.pos.x.floor_int() as i32);
+                match here {
+                    Some(h) if (h - x).abs() > 3 && self.progress < 300 => {
+                        out.buttons = if x < h { Buttons::LEFT } else { Buttons::RIGHT };
+                        // Stuck (a wall or a step too high): give up after 30 ticks without
+                        // a pixel of progress. `stuck` packs the last x and its age.
+                        let (last, age) = self.stuck;
+                        self.stuck = if last == h { (h, age + 1) } else { (h, 0) };
+                        self.progress += 1;
+                        done = self.stuck.1 > 30;
+                    }
+                    _ => done = true,
+                }
+                if done {
+                    self.stuck = (i32::MIN, 0);
                 }
             }
             Step::Hold(b, n) => {

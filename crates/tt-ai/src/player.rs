@@ -37,6 +37,8 @@ pub struct AiPlayer {
     deadline: Option<Box<dyn FnMut() -> bool + Send>>,
     /// The most recent decision.
     pub last: Option<Decision>,
+    /// The turn it last walked in (one walk per turn, then it shoots).
+    walked: Option<u32>,
 }
 
 impl core::fmt::Debug for AiPlayer {
@@ -57,6 +59,7 @@ impl AiPlayer {
             exec: None,
             deadline: None,
             last: None,
+            walked: None,
         }
     }
 
@@ -83,6 +86,18 @@ impl AiPlayer {
         match world.turn.phase {
             TurnPhase::Aim => {
                 if self.exec.as_ref().is_none_or(Executor::is_done) {
+                    let turn = world.turn.turn_number;
+                    if self.walked != Some(turn) && self.profile.walk_spots > 0 {
+                        self.walked = Some(turn);
+                        if let Some(x) = self.better_spot(world, content, active.worm) {
+                            let (lo, _) = self.profile.reaction;
+                            self.exec = Some(Executor::new([Step::Wait(lo), Step::WalkTo(x)]));
+                            return match &mut self.exec {
+                                Some(e) => e.next(world, active.worm),
+                                None => PlayerInput::EMPTY,
+                            };
+                        }
+                    }
                     match self.decide(world, content, player, players) {
                         Some(d) => self.exec = Some(Executor::new(self.steps(&d.planned))),
                         None => {
@@ -105,6 +120,56 @@ impl AiPlayer {
             Some(e) => e.next(world, active.worm),
             None => PlayerInput::EMPTY,
         }
+    }
+
+    /// A standing spot (its x) worth walking to first: reachable on foot (same
+    /// [`ReachField`](tt_mapgen::ReachField) area), within ±160 px, whose best filtered shot
+    /// beats the best from here by at least 10 HP. `None` = shoot from here.
+    pub fn better_spot(
+        &self,
+        world: &World,
+        content: &Content,
+        me: tt_proto::WormId,
+    ) -> Option<i32> {
+        let worm = world.worms.get(me)?;
+        let r = world.rules.movement.radius;
+        let feet = tt_proto::IVec2::new(
+            worm.pos.x.floor_int() as i32,
+            (worm.pos.y + r).floor_int() as i32 - 1,
+        );
+        let field = tt_mapgen::ReachField::new(&world.terrain, &tt_mapgen::ReachRules::default());
+        let home = field.component_at(feet)?;
+        let shots = search::candidates(world, content, worm.team);
+        let wind = self.profile.wind_aware;
+        let best_from = |at: tt_fixed::Vec2Fx| {
+            shots
+                .iter()
+                .map(|s| search::estimate_from(world, content, me, at, s, wind))
+                .max()
+                .unwrap_or(Fx::ZERO)
+        };
+        let here = best_from(worm.pos);
+        let mut best: Option<(Fx, i32)> = None;
+        for k in 1..=self.profile.walk_spots as i32 {
+            // 40, -40, 80, -80, …
+            let dx = 40 * ((k + 1) / 2) * if k % 2 == 1 { 1 } else { -1 };
+            let x = feet.x + dx;
+            // Ground in that column near our height (walkable spots stay close in y).
+            let ground = (feet.y - 40..feet.y + 80)
+                .find(|&y| world.terrain.is_solid(x, y + 1) && !world.terrain.is_solid(x, y));
+            let Some(fy) = ground else { continue };
+            if field.component_at(tt_proto::IVec2::new(x, fy)) != Some(home) {
+                continue;
+            }
+            let centre =
+                tt_fixed::Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(fy + 1) - r);
+            let v = best_from(centre);
+            if best.is_none_or(|(b, _)| v > b) {
+                best = Some((v, x));
+            }
+        }
+        best.filter(|(v, _)| *v >= here + Fx::from_int(10))
+            .map(|(_, x)| x)
     }
 
     /// The shot's steps with a reaction delay before each.

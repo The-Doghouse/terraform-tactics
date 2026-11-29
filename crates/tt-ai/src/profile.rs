@@ -22,6 +22,9 @@ pub struct Profile {
     pub wind_aware: bool,
     /// Reaction delay range before each input step, ticks.
     pub reaction: (u32, u32),
+    /// Standing spots (within ±160 px, reachable on foot) weighed before shooting; 0 = shoot
+    /// from where it stands.
+    pub walk_spots: usize,
 }
 
 impl Profile {
@@ -44,6 +47,12 @@ impl Profile {
             sim_budget: budget,
             wind_aware: wind,
             reaction,
+            walk_spots: match d {
+                1 | 2 => 0,
+                3 => 2,
+                4 => 4,
+                _ => 8,
+            },
         }
     }
 }
