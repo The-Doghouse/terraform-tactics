@@ -9,6 +9,16 @@ rust-version.workspace = true
 
 [dependencies]
 tt-fixed = { workspace = true, default-features = false }
+serde = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+postcard = { workspace = true }
+criterion = { workspace = true }
+
+[[bench]]
+name = "rng"
+harness = false
 
 [features]
 default = ["std"]
