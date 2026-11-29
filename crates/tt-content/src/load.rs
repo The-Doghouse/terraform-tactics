@@ -1,8 +1,9 @@
 //! RON parsing and `content/` directory loading (feature `std`).
 //!
-//! Layout: `<root>/weapons/*.ron`, one [`WeaponDef`] per file, read in file-name order. The
-//! file stem must equal the weapon's `id`.
+//! Layout: `<root>/weapons/*.ron` (one [`WeaponDef`] per file) and `<root>/schemes/*.ron`
+//! (one [`Scheme`] per file), read in file-name order. The file stem must equal the `id`.
 
+use crate::scheme::Scheme;
 use crate::validate::Report;
 use crate::weapon::WeaponDef;
 use crate::{BuildError, Content};
@@ -28,7 +29,7 @@ pub enum LoadError {
         message: String,
     },
     /// File name and `id` disagree.
-    #[error("{path}: file stem must equal the weapon id {id:?}")]
+    #[error("{path}: file stem must equal the id {id:?}")]
     Name {
         /// File.
         path: PathBuf,
@@ -45,10 +46,34 @@ pub fn parse_weapon(src: &str) -> Result<WeaponDef, String> {
     ron::from_str(src).map_err(|e| e.to_string())
 }
 
+/// Parse one scheme from RON text. Optional fields take bare values (`damage: 50.0`), via
+/// RON's `implicit_some` extension, because overrides are all-optional. `Some(..)` also
+/// works.
+pub fn parse_scheme(src: &str) -> Result<Scheme, String> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(src)
+        .map_err(|e| e.to_string())
+}
+
 /// Read and parse `<root>/weapons/*.ron` in file-name order. A missing `weapons/` directory
 /// is an empty set.
 pub fn read_weapons(root: &Path) -> Result<Vec<WeaponDef>, LoadError> {
-    let dir = root.join("weapons");
+    read_all(root, "weapons", parse_weapon, |w: &WeaponDef| w.id.clone())
+}
+
+/// Read and parse `<root>/schemes/*.ron` in file-name order (missing directory = none).
+pub fn read_schemes(root: &Path) -> Result<Vec<Scheme>, LoadError> {
+    read_all(root, "schemes", parse_scheme, |s: &Scheme| s.id.clone())
+}
+
+fn read_all<T>(
+    root: &Path,
+    sub: &str,
+    parse: fn(&str) -> Result<T, String>,
+    id_of: fn(&T) -> String,
+) -> Result<Vec<T>, LoadError> {
+    let dir = root.join(sub);
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| LoadError::Io { path, source }
@@ -66,12 +91,13 @@ pub fn read_weapons(root: &Path) -> Result<Vec<WeaponDef>, LoadError> {
     let mut out = Vec::with_capacity(files.len());
     for path in files {
         let src = std::fs::read_to_string(&path).map_err(io(&path))?;
-        let w = parse_weapon(&src).map_err(|message| LoadError::Parse {
+        let w = parse(&src).map_err(|message| LoadError::Parse {
             path: path.clone(),
             message,
         })?;
-        if path.file_stem().and_then(|s| s.to_str()) != Some(w.id.as_str()) {
-            return Err(LoadError::Name { path, id: w.id });
+        let id = id_of(&w);
+        if path.file_stem().and_then(|s| s.to_str()) != Some(id.as_str()) {
+            return Err(LoadError::Name { path, id });
         }
         out.push(w);
     }
@@ -81,7 +107,8 @@ pub fn read_weapons(root: &Path) -> Result<Vec<WeaponDef>, LoadError> {
 /// Load, validate, resolve and hash a content directory (e.g. the repo's `content/`).
 pub fn load_dir(root: &Path) -> Result<(Content, Report), LoadError> {
     let weapons = read_weapons(root)?;
-    Content::build(&weapons).map_err(LoadError::Build)
+    let schemes = read_schemes(root)?;
+    Content::build_with_schemes(&weapons, &schemes).map_err(LoadError::Build)
 }
 
 #[cfg(test)]

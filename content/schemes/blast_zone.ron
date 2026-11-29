@@ -1,0 +1,19 @@
+Scheme(
+    id: "blast_zone",
+    name: "Blast Zone",
+    description: "Bigger explosions, harder falls and the weather turns hostile.",
+    physics: (fall_damage_scale: 2.0),
+    environment: (
+        enabled: true,
+        events_per_match: (3, 6),
+        earliest_turn: 2,
+        weights: { "earthquake": 1.0, "acid_rain": 0.8, "rain": 1.2, "eruption": 0.4 },
+    ),
+    weapons: {
+        "bazooka": (damage_scale: 1.25, radius_scale: 1.4),
+        "grenade": (damage_scale: 1.25, radius_scale: 1.4),
+        "cluster_bomb": (damage_scale: 1.25, radius_scale: 1.4),
+        "dynamite": (damage_scale: 1.25, radius_scale: 1.4),
+        "holy_hand_grenade": (radius_scale: 1.3),
+    },
+)

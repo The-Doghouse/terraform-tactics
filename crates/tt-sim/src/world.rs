@@ -21,7 +21,8 @@ use tt_terrain::{AffectedRegion, DebrisConfig, MaterialTable, Terrain};
 /// Largest radius a debug carve may request (keeps a hostile peer from stalling the sim).
 pub const MAX_DEBUG_CARVE_RADIUS: u16 = 200;
 
-/// Match-wide rules that are state (until the scheme system, #34, replaces this).
+/// Match-wide rules (state). Built from the content's scheme by [`Rules::for_content`]; with
+/// no scheme they are the built-in defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Rules {
     /// Honour `Command::DebugCarve` (Phase 1 demo, dev builds). Off in real matches.
@@ -32,6 +33,25 @@ pub struct Rules {
     pub turn: TurnRules,
     /// Wind range, drift and strength (§8.1).
     pub wind: WindRules,
+}
+
+impl Rules {
+    /// Rules for `content`: its scheme's (gravity and fall damage are multipliers on the
+    /// built-in values), or the defaults without one.
+    pub fn for_content(content: &Content) -> Rules {
+        let mut r = Rules::default();
+        if let Some(s) = &content.scheme {
+            let s = &s.rules;
+            r.turn.turn_ticks = s.turn_ticks;
+            r.turn.retreat_ticks = s.retreat_ticks;
+            r.movement.gravity *= s.gravity;
+            r.movement.fall_damage_scale *= s.fall_damage_scale;
+            r.movement.max_step_px = s.max_step_px;
+            r.wind.range = s.wind_range;
+            r.wind.drift = s.wind_drift;
+        }
+        r
+    }
 }
 
 /// Which worm a player is controlling. Set by the turn state machine (#18); `None` between
@@ -152,10 +172,17 @@ impl World {
         )
     }
 
-    /// A new world on an existing terrain.
+    /// A new world on an existing terrain. Rules come from the content's scheme, and both
+    /// the content hash and the scheme hash are folded into the seed, so peers that differ in
+    /// either diverge from the first tick (§4.2, §7.4).
     pub fn with_terrain(match_seed: u64, content: &Content, terrain: Terrain) -> World {
         let h = content.hash;
-        let folded = match_seed ^ (h as u64) ^ ((h >> 64) as u64).rotate_left(17);
+        let sh = content.scheme_hash();
+        let folded = match_seed
+            ^ (h as u64)
+            ^ ((h >> 64) as u64).rotate_left(17)
+            ^ (sh as u64).rotate_left(29)
+            ^ ((sh >> 64) as u64).rotate_left(41);
         let rng = Pcg64::from_seed(folded);
         World {
             sim_version: SIM_VERSION,
@@ -169,7 +196,7 @@ impl World {
             active: None,
             turn: TurnState::default(),
             terrain,
-            rules: Rules::default(),
+            rules: Rules::for_content(content),
             events: EventQueue::default(),
             diagnostics: Diagnostics::default(),
         }
@@ -539,5 +566,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x8ed6_4cec_578e_e4aa_a988_4c4d_8ce8_9606;
+    const GOLDEN: u128 = 0xd6bf_ba47_444e_67f6_5f70_4360_c921_47cf;
 }

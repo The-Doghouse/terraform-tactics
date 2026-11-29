@@ -1,0 +1,980 @@
+//! Schemes (CLAUDE.md §7.4, §14): the full rule configuration of a match.
+//!
+//! A [`Scheme`] is authoring data (RON on disk under `content/schemes/`, JSON over the API),
+//! with every section defaulted so presets list only what they change. It is turned into
+//! a match by [`crate::Content::for_match`]:
+//!
+//! 1. **Weapon overrides** resolve in the order `base → theme → scheme → lobby` (§7.4).
+//!    Each layer is a map `weapon id → WeaponOverride` applied to the authoring weapon
+//!    ([`WeaponOverride::apply`]). The result is validated by the same validator as
+//!    shipped content, then resolved to fixed point **once** into a flat `WeaponTable`.
+//!    Overrides never add or remove weapons, so `WeaponId`s are the same in every scheme.
+//! 2. The parts the sim reads become [`SchemeRules`] (fixed point).
+//! 3. The **scheme hash** covers the whole scheme (including sections no system reads yet)
+//!    and the resolved weapon table. Peers and replays compare it at match start, and a
+//!    mismatch refuses the match (§7.4).
+//!
+//! Overrides scale authoring decimals in `f64`. That is deterministic on every supported
+//! target: IEEE-754 binary64 with round-to-nearest, and Rust never fuses multiply-adds
+//! implicitly. The result then goes through the single documented decimal→fixed
+//! conversion. See `docs/adr/0002-schemes-and-match-content.md`.
+
+use crate::validate::{Issue, Report};
+use crate::weapon::{Ammo, EffectSpec, ImpactBehaviour, LaunchKind, WeaponDef};
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+use tt_fixed::Fx;
+use tt_proto::MapSize;
+
+/// A scheme (§14). Every section has defaults (the `intermediate` feel).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Scheme {
+    /// Stable id, `snake_case` (`"pro"`). Equals the file stem for shipped presets.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// One-line description for the scheme picker.
+    pub description: String,
+    /// Teams, worms, health and timers.
+    #[serde(rename = "match", alias = "rules")]
+    pub rules: MatchRules,
+    /// What happens when the match runs long.
+    #[serde(alias = "sudden_death")]
+    pub sudden_death: SuddenDeath,
+    /// Gravity, wind, falls.
+    pub physics: Physics,
+    /// Crate drops.
+    pub crates: Crates,
+    /// Default map for lobbies using this scheme.
+    pub map: SchemeMap,
+    /// Environmental events (§8.3).
+    #[serde(alias = "env")]
+    pub environment: Environment,
+    /// AI players.
+    pub ai: AiRules,
+    /// Per-weapon overrides (§7.4), by weapon id.
+    #[serde(alias = "weapon_overrides")]
+    pub weapons: BTreeMap<String, WeaponOverride>,
+    /// Vehicles.
+    pub vehicles: Vehicles,
+    /// Everything else.
+    pub misc: Misc,
+}
+
+impl Default for Scheme {
+    fn default() -> Self {
+        Scheme {
+            id: String::from("custom"),
+            name: String::from("Custom"),
+            description: String::new(),
+            rules: MatchRules::default(),
+            sudden_death: SuddenDeath::default(),
+            physics: Physics::default(),
+            crates: Crates::default(),
+            map: SchemeMap::default(),
+            environment: Environment::default(),
+            ai: AiRules::default(),
+            weapons: BTreeMap::new(),
+            vehicles: Vehicles::default(),
+            misc: Misc::default(),
+        }
+    }
+}
+
+/// Match rules.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MatchRules {
+    /// Teams in a match, `2..=8`.
+    pub teams: u8,
+    /// Worms per team, `1..=8`.
+    #[serde(alias = "worms_per_team")]
+    pub worms_per_team: u8,
+    /// Starting health per worm, HP.
+    #[serde(alias = "worm_health")]
+    pub worm_health: f64,
+    /// Share this much HP across the team instead of `wormHealth` each (`None` = off).
+    #[serde(alias = "team_health_pool")]
+    pub team_health_pool: Option<f64>,
+    /// Aiming time per turn, seconds.
+    #[serde(alias = "turn_time_s")]
+    pub turn_time_s: f64,
+    /// Movement time after firing, seconds.
+    #[serde(alias = "retreat_time_s")]
+    pub retreat_time_s: f64,
+    /// Round length before sudden death, minutes (0 = turn-count trigger only).
+    #[serde(alias = "round_time_limit_min")]
+    pub round_time_limit_min: f64,
+    /// Several teams share one keyboard.
+    #[serde(alias = "hot_seat")]
+    pub hot_seat: bool,
+}
+
+impl Default for MatchRules {
+    fn default() -> Self {
+        MatchRules {
+            teams: 2,
+            worms_per_team: 4,
+            worm_health: 100.0,
+            team_health_pool: None,
+            turn_time_s: 45.0,
+            retreat_time_s: 3.0,
+            round_time_limit_min: 15.0,
+            hot_seat: true,
+        }
+    }
+}
+
+/// Sudden-death mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SuddenDeathMode {
+    /// The sea rises every turn.
+    #[default]
+    WaterRise,
+    /// Every worm drops to 1 HP.
+    HealthTo1,
+    /// Meteors fall every turn.
+    Armageddon,
+    /// No sudden death.
+    None,
+}
+
+/// Sudden death.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SuddenDeath {
+    /// Turn number that starts it (0 = only the round time limit).
+    #[serde(alias = "trigger_turn")]
+    pub trigger_turn: u32,
+    /// What happens.
+    pub mode: SuddenDeathMode,
+    /// Water rise per turn in `WaterRise`, px.
+    #[serde(alias = "water_rise_px_per_turn")]
+    pub water_rise_px_per_turn: f64,
+}
+
+impl Default for SuddenDeath {
+    fn default() -> Self {
+        SuddenDeath {
+            trigger_turn: 40,
+            mode: SuddenDeathMode::WaterRise,
+            water_rise_px_per_turn: 20.0,
+        }
+    }
+}
+
+/// Physics.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Physics {
+    /// Gravity multiplier (1 = standard).
+    pub gravity: f64,
+    /// Largest wind strength, `0..=1` (0 = no wind).
+    #[serde(alias = "wind_range")]
+    pub wind_range: f64,
+    /// Mid-turn wind drift per step, `0..=1` (0 = steady).
+    #[serde(alias = "wind_drift")]
+    pub wind_drift: f64,
+    /// Fall damage multiplier (0 = no fall damage).
+    #[serde(alias = "fall_damage_scale")]
+    pub fall_damage_scale: f64,
+    /// Highest step a walking worm climbs, px.
+    #[serde(alias = "max_step_px")]
+    pub max_step_px: u8,
+    /// Surface friction multiplier.
+    #[serde(alias = "friction_scale")]
+    pub friction_scale: f64,
+}
+
+impl Default for Physics {
+    fn default() -> Self {
+        Physics {
+            gravity: 1.0,
+            wind_range: 1.0,
+            wind_drift: 0.0,
+            fall_damage_scale: 1.0,
+            max_step_px: 7,
+            friction_scale: 1.0,
+        }
+    }
+}
+
+/// Crate drops (§9.1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Crates {
+    /// Chance of a drop at each turn end, `0..=1`.
+    pub rate: f64,
+    /// HP in a health crate.
+    #[serde(alias = "health_amount")]
+    pub health_amount: f64,
+    /// Chance a crate is a trap, `0..=1`.
+    #[serde(alias = "trap_chance")]
+    pub trap_chance: f64,
+    /// Chance a crate holds a vehicle, `0..=1`.
+    #[serde(alias = "vehicle_crate_chance")]
+    pub vehicle_crate_chance: f64,
+    /// Weapon ids never found in crates.
+    pub exclusions: Vec<String>,
+}
+
+impl Default for Crates {
+    fn default() -> Self {
+        Crates {
+            rate: 0.3,
+            health_amount: 25.0,
+            trap_chance: 0.05,
+            vehicle_crate_chance: 0.0,
+            exclusions: Vec::new(),
+        }
+    }
+}
+
+/// Default map settings for lobbies on this scheme.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SchemeMap {
+    /// Map generator id (§6.1).
+    #[serde(alias = "map_type")]
+    pub map_type: String,
+    /// Theme id (§6.4).
+    pub theme: String,
+    /// Size.
+    pub size: MapSize,
+    /// Closed cave.
+    pub cavern: bool,
+    /// Mines, barrels and scenery, `0..=1`.
+    #[serde(alias = "object_density")]
+    pub object_density: f64,
+}
+
+impl Default for SchemeMap {
+    fn default() -> Self {
+        SchemeMap {
+            map_type: String::from("classic_hills"),
+            theme: String::from("grassland"),
+            size: MapSize::Medium,
+            cavern: false,
+            object_density: 0.3,
+        }
+    }
+}
+
+/// Environmental events (§8.3).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Environment {
+    /// Events happen at all.
+    pub enabled: bool,
+    /// Events per match, `(min, max)`.
+    #[serde(alias = "events_per_match")]
+    pub events_per_match: (u32, u32),
+    /// First turn an event may fire.
+    #[serde(alias = "earliest_turn")]
+    pub earliest_turn: u32,
+    /// Relative weight per event id.
+    pub weights: BTreeMap<String, f64>,
+    /// Themes favour their own events (volcanic → eruption).
+    #[serde(alias = "theme_bias")]
+    pub theme_bias: bool,
+    /// Turns of warning before an event lands.
+    #[serde(alias = "announce_turns_ahead")]
+    pub announce_turns_ahead: u32,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Environment {
+            enabled: false,
+            events_per_match: (2, 5),
+            earliest_turn: 3,
+            weights: BTreeMap::new(),
+            theme_bias: true,
+            announce_turns_ahead: 1,
+        }
+    }
+}
+
+/// AI players (§9.4).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiRules {
+    /// Default difficulty for AI slots, `1..=5`.
+    pub difficulty: u8,
+    /// Planning budget per turn, ms.
+    #[serde(alias = "think_ms")]
+    pub think_ms: u32,
+    /// AI takes over dropped players.
+    #[serde(alias = "takeover_on_drop")]
+    pub takeover_on_drop: bool,
+}
+
+impl Default for AiRules {
+    fn default() -> Self {
+        AiRules {
+            difficulty: 3,
+            think_ms: 400,
+            takeover_on_drop: true,
+        }
+    }
+}
+
+/// Vehicles (§9.2).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Vehicles {
+    /// Vehicles appear at all.
+    pub enabled: bool,
+    /// Allowed vehicle kinds (empty = all).
+    #[serde(alias = "allowed_kinds")]
+    pub allowed_kinds: Vec<String>,
+    /// Fuel multiplier.
+    #[serde(alias = "fuel_scale")]
+    pub fuel_scale: f64,
+    /// Riders keep their vehicle between turns.
+    #[serde(alias = "persist_between_turns")]
+    pub persist_between_turns: bool,
+}
+
+impl Default for Vehicles {
+    fn default() -> Self {
+        Vehicles {
+            enabled: false,
+            allowed_kinds: Vec::new(),
+            fuel_scale: 1.0,
+            persist_between_turns: false,
+        }
+    }
+}
+
+/// How the next worm is chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WormSelect {
+    /// Each team's worms in order.
+    #[default]
+    Sequential,
+    /// Random worm each turn.
+    Random,
+    /// The player picks.
+    Manual,
+}
+
+/// Everything else (§14 `misc`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Misc {
+    /// Worms cannot move; only aim and fire.
+    #[serde(alias = "artillery_mode")]
+    pub artillery_mode: bool,
+    /// Worm selection.
+    #[serde(alias = "worm_select")]
+    pub worm_select: WormSelect,
+    /// Teams place their worms before the first turn.
+    #[serde(alias = "place_worms_manually")]
+    pub place_worms_manually: bool,
+    /// Weapons hurt your own team.
+    #[serde(alias = "friendly_fire")]
+    pub friendly_fire: bool,
+    /// Dead worms leave their ammo for others.
+    #[serde(alias = "donor_cards")]
+    pub donor_cards: bool,
+    /// Worms cannot drown (they float).
+    #[serde(alias = "anti_sink")]
+    pub anti_sink: bool,
+    /// Gore particles.
+    pub blood: bool,
+    /// Save a replay when the match ends.
+    #[serde(alias = "replay_auto_save")]
+    pub replay_auto_save: bool,
+}
+
+impl Default for Misc {
+    fn default() -> Self {
+        Misc {
+            artillery_mode: false,
+            worm_select: WormSelect::Sequential,
+            place_worms_manually: false,
+            friendly_fire: true,
+            donor_cards: false,
+            anti_sink: false,
+            blood: true,
+            replay_auto_save: true,
+        }
+    }
+}
+
+/// Per-weapon override (§7.4). Absent fields keep the weapon's value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WeaponOverride {
+    /// Starting ammo.
+    pub ammo: Option<Ammo>,
+    /// Set every explosion's centre damage, HP (applied before `damageScale`).
+    pub damage: Option<f64>,
+    /// Multiply every damage amount (explosions, status effects).
+    #[serde(alias = "damage_scale")]
+    pub damage_scale: Option<f64>,
+    /// Multiply every effect radius (explosion, crater, push, status).
+    #[serde(alias = "radius_scale")]
+    pub radius_scale: Option<f64>,
+    /// Maximum charge power, `0..=1` (charge weapons only).
+    pub power: Option<f64>,
+    /// Turns before the weapon becomes available.
+    #[serde(alias = "delay_turns")]
+    pub delay_turns: Option<u32>,
+    /// Crate weight, `0..=1`.
+    #[serde(alias = "crate_probability")]
+    pub crate_probability: Option<f64>,
+    /// Uses per turn.
+    #[serde(alias = "uses_per_turn")]
+    pub uses_per_turn: Option<u32>,
+    /// Whether using it ends the turn.
+    #[serde(alias = "ends_turn")]
+    pub ends_turn: Option<bool>,
+    /// Default fuse, seconds (fused weapons only).
+    #[serde(alias = "fuse_seconds")]
+    pub fuse_seconds: Option<f64>,
+    /// Wind factor of the launched body (projectile weapons only).
+    #[serde(alias = "wind_factor")]
+    pub wind_factor: Option<f64>,
+    /// Bomblets per cluster (cluster weapons only).
+    #[serde(alias = "cluster_count")]
+    pub cluster_count: Option<u32>,
+    /// Homing strength (homing weapons only).
+    #[serde(alias = "homing_strength")]
+    pub homing_strength: Option<f64>,
+}
+
+impl WeaponOverride {
+    /// Apply to `w`. Returns the names of fields that do not apply to this weapon (e.g.
+    /// `fuseSeconds` on an unfused weapon), which the validator reports as errors.
+    pub fn apply(&self, w: &mut WeaponDef) -> Vec<&'static str> {
+        let mut misfit = Vec::new();
+        if let Some(a) = self.ammo {
+            w.ammo = a;
+        }
+        if let Some(d) = self.delay_turns {
+            w.delay_turns = d;
+        }
+        if let Some(p) = self.crate_probability {
+            w.crate_probability = p;
+        }
+        if let Some(u) = self.uses_per_turn {
+            w.uses_per_turn = u;
+        }
+        if let Some(e) = self.ends_turn {
+            w.ends_turn = e;
+        }
+        if let Some(p) = self.power {
+            match &mut w.charge {
+                Some(c) => c.max_power = p,
+                None => misfit.push("power"),
+            }
+        }
+        if let Some(s) = self.fuse_seconds {
+            match &mut w.fuse {
+                Some(f) => f.seconds = s,
+                None => misfit.push("fuseSeconds"),
+            }
+        }
+        if let Some(wf) = self.wind_factor {
+            match projectile_mut(&mut w.launch) {
+                Some(p) => p.wind_factor = wf,
+                None => misfit.push("windFactor"),
+            }
+        }
+        let mut explosions = 0;
+        let mut clusters = 0;
+        let mut homing = 0;
+        if let Some(ImpactBehaviour::Cluster { count, .. }) =
+            projectile_mut(&mut w.launch).map(|p| &mut p.impact)
+        {
+            clusters += 1;
+            if let Some(n) = self.cluster_count {
+                *count = n;
+            }
+        }
+        for e in &mut w.effects {
+            match e {
+                EffectSpec::Explosion(x) => {
+                    explosions += 1;
+                    if let Some(d) = self.damage {
+                        x.damage = d;
+                    }
+                    if let Some(s) = self.damage_scale {
+                        x.damage *= s;
+                    }
+                    if let Some(s) = self.radius_scale {
+                        x.radius_px *= s;
+                        x.terrain_radius_px *= s;
+                    }
+                }
+                EffectSpec::Burn(st) | EffectSpec::Poison(st) | EffectSpec::Freeze(st) => {
+                    if let Some(s) = self.damage_scale {
+                        st.amount *= s;
+                    }
+                    if let Some(s) = self.radius_scale {
+                        st.radius_px *= s;
+                    }
+                }
+                EffectSpec::Push(p) => {
+                    if let Some(s) = self.radius_scale {
+                        p.radius_px *= s;
+                    }
+                }
+                EffectSpec::Cluster(c) => {
+                    clusters += 1;
+                    if let Some(n) = self.cluster_count {
+                        c.count = n;
+                    }
+                }
+                EffectSpec::Homing(h) => {
+                    homing += 1;
+                    if let Some(s) = self.homing_strength {
+                        h.strength = s;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.damage.is_some() && explosions == 0 {
+            misfit.push("damage");
+        }
+        if self.cluster_count.is_some() && clusters == 0 {
+            misfit.push("clusterCount");
+        }
+        if self.homing_strength.is_some() && homing == 0 {
+            misfit.push("homingStrength");
+        }
+        misfit
+    }
+}
+
+fn projectile_mut(l: &mut LaunchKind<f64>) -> Option<&mut crate::weapon::ProjectileSpec<f64>> {
+    match l {
+        LaunchKind::Projectile(p) | LaunchKind::Placed(p) => Some(p),
+        LaunchKind::AirStrike(a) => Some(&mut a.projectile),
+        _ => None,
+    }
+}
+
+/// One override layer: weapon id → override.
+pub type OverrideLayer = BTreeMap<String, WeaponOverride>;
+
+/// Apply override `layers` in order to a copy of `base`. Errors (unknown weapon ids,
+/// fields that do not fit a weapon) are reported with `<layer>.<weaponId>.<field>` paths.
+pub fn apply_layers(
+    base: &[WeaponDef],
+    layers: &[(&str, &OverrideLayer)],
+) -> (Vec<WeaponDef>, Report) {
+    let mut out: Vec<WeaponDef> = base.to_vec();
+    let mut r = Report::default();
+    for (name, layer) in layers {
+        for (id, ov) in layer.iter() {
+            match out.iter_mut().find(|w| &w.id == id) {
+                None => r.errors.push(Issue {
+                    path: format!("{name}.{id}"),
+                    message: format!("unknown weapon {id:?}"),
+                }),
+                Some(w) => {
+                    for field in ov.apply(w) {
+                        r.errors.push(Issue {
+                            path: format!("{name}.{id}.{field}"),
+                            message: String::from("does not apply to this weapon"),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    r.ok = r.errors.is_empty();
+    (out, r)
+}
+
+/// What the sim reads from a scheme, in fixed point (the rest is for systems that have not
+/// landed yet; it is still covered by the scheme hash).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemeRules {
+    /// Worms per team.
+    pub worms_per_team: u8,
+    /// Starting health per worm, HP.
+    pub worm_health: Fx,
+    /// Aiming time per turn, ticks.
+    pub turn_ticks: u32,
+    /// Retreat time, ticks.
+    pub retreat_ticks: u32,
+    /// Gravity multiplier.
+    pub gravity: Fx,
+    /// Wind range, `0..=1`.
+    pub wind_range: Fx,
+    /// Wind drift per step, `0..=1`.
+    pub wind_drift: Fx,
+    /// Fall damage multiplier.
+    pub fall_damage_scale: Fx,
+    /// Step height, px.
+    pub max_step_px: u8,
+}
+
+fn fx(path: &str, v: f64, r: &mut Report) -> Fx {
+    crate::fixed::decimal_to_fx(v).unwrap_or_else(|e| {
+        r.errors.push(Issue {
+            path: String::from(path),
+            message: format!("{e}"),
+        });
+        Fx::ZERO
+    })
+}
+
+/// Seconds → ticks (60/s), rounded to the nearest tick.
+fn ticks(path: &str, s: f64, r: &mut Report) -> u32 {
+    (fx(path, s, r) * 60).round_int().clamp(0, u32::MAX as i64) as u32
+}
+
+impl Scheme {
+    /// The sim-facing rules (run [`validate_scheme`] first).
+    pub fn rules(&self) -> Result<SchemeRules, Report> {
+        let mut r = Report::default();
+        let id = &self.id;
+        let out = SchemeRules {
+            worms_per_team: self.rules.worms_per_team,
+            worm_health: fx(
+                &format!("{id}.match.wormHealth"),
+                self.rules.worm_health,
+                &mut r,
+            ),
+            turn_ticks: ticks(
+                &format!("{id}.match.turnTimeS"),
+                self.rules.turn_time_s,
+                &mut r,
+            ),
+            retreat_ticks: ticks(
+                &format!("{id}.match.retreatTimeS"),
+                self.rules.retreat_time_s,
+                &mut r,
+            ),
+            gravity: fx(
+                &format!("{id}.physics.gravity"),
+                self.physics.gravity,
+                &mut r,
+            ),
+            wind_range: fx(
+                &format!("{id}.physics.windRange"),
+                self.physics.wind_range,
+                &mut r,
+            ),
+            wind_drift: fx(
+                &format!("{id}.physics.windDrift"),
+                self.physics.wind_drift,
+                &mut r,
+            ),
+            fall_damage_scale: fx(
+                &format!("{id}.physics.fallDamageScale"),
+                self.physics.fall_damage_scale,
+                &mut r,
+            ),
+            max_step_px: self.physics.max_step_px,
+        };
+        if r.errors.is_empty() {
+            Ok(out)
+        } else {
+            Err(r)
+        }
+    }
+}
+
+/// Validate a scheme against the base weapons it will override. The scheme editor and
+/// `POST /schemes/validate` use this (§11.5, §13.4).
+pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
+    struct E<'a> {
+        id: &'a str,
+        r: Report,
+    }
+    impl E<'_> {
+        fn err(&mut self, field: &str, msg: String) {
+            self.r.errors.push(Issue {
+                path: format!("{}.{field}", self.id),
+                message: msg,
+            });
+        }
+        fn range(&mut self, field: &str, x: f64, lo: f64, hi: f64) {
+            if !(lo..=hi).contains(&x) {
+                self.err(field, format!("{x} is outside {lo}..={hi}"));
+            }
+        }
+    }
+    let mut e = E {
+        id: if s.id.is_empty() { "<no id>" } else { &s.id },
+        r: Report::default(),
+    };
+    let valid_id = {
+        let mut c = s.id.chars();
+        matches!(c.next(), Some('a'..='z')) && c.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
+    };
+    if !valid_id {
+        e.err(
+            "id",
+            String::from("must be snake_case: a-z first, then a-z, 0-9, _"),
+        );
+    }
+    let m = &s.rules;
+    e.range("match.teams", m.teams as f64, 2.0, 8.0);
+    e.range("match.wormsPerTeam", m.worms_per_team as f64, 1.0, 8.0);
+    e.range("match.wormHealth", m.worm_health, 1.0, 10_000.0);
+    if let Some(p) = m.team_health_pool {
+        e.range("match.teamHealthPool", p, 1.0, 80_000.0);
+    }
+    e.range("match.turnTimeS", m.turn_time_s, 1.0, 600.0);
+    e.range("match.retreatTimeS", m.retreat_time_s, 0.0, 60.0);
+    e.range(
+        "match.roundTimeLimitMin",
+        m.round_time_limit_min,
+        0.0,
+        600.0,
+    );
+    e.range(
+        "suddenDeath.waterRisePxPerTurn",
+        s.sudden_death.water_rise_px_per_turn,
+        0.0,
+        512.0,
+    );
+    let p = &s.physics;
+    e.range("physics.gravity", p.gravity, 0.05, 5.0);
+    e.range("physics.windRange", p.wind_range, 0.0, 1.0);
+    e.range("physics.windDrift", p.wind_drift, 0.0, 1.0);
+    e.range("physics.fallDamageScale", p.fall_damage_scale, 0.0, 10.0);
+    e.range("physics.maxStepPx", p.max_step_px as f64, 0.0, 32.0);
+    e.range("physics.frictionScale", p.friction_scale, 0.0, 10.0);
+    let c = &s.crates;
+    e.range("crates.rate", c.rate, 0.0, 1.0);
+    e.range("crates.healthAmount", c.health_amount, 0.0, 10_000.0);
+    e.range("crates.trapChance", c.trap_chance, 0.0, 1.0);
+    e.range(
+        "crates.vehicleCrateChance",
+        c.vehicle_crate_chance,
+        0.0,
+        1.0,
+    );
+    e.range("map.objectDensity", s.map.object_density, 0.0, 1.0);
+    let env = &s.environment;
+    if env.events_per_match.0 > env.events_per_match.1 {
+        e.err(
+            "environment.eventsPerMatch",
+            String::from("min exceeds max"),
+        );
+    }
+    for (k, w) in &env.weights {
+        e.range(&format!("environment.weights.{k}"), *w, 0.0, 100.0);
+    }
+    e.range("ai.difficulty", s.ai.difficulty as f64, 1.0, 5.0);
+    e.range("vehicles.fuelScale", s.vehicles.fuel_scale, 0.0, 10.0);
+    for (wid, o) in &s.weapons {
+        if let Some(v) = o.damage_scale {
+            e.range(&format!("weapons.{wid}.damageScale"), v, 0.0, 100.0);
+        }
+        if let Some(v) = o.radius_scale {
+            e.range(&format!("weapons.{wid}.radiusScale"), v, 0.0, 100.0);
+        }
+    }
+    let known: alloc::collections::BTreeSet<&str> = base.iter().map(|w| w.id.as_str()).collect();
+    for x in &c.exclusions {
+        if !known.contains(x.as_str()) {
+            e.err("crates.exclusions", format!("unknown weapon {x:?}"));
+        }
+    }
+    let id = e.id;
+    let mut r = e.r;
+    // Overrides: apply, then validate the result exactly like shipped content.
+    let label = format!("{id}.weapons");
+    let (weapons, layer_report) = apply_layers(base, &[(&label, &s.weapons)]);
+    r.merge(layer_report);
+    if r.errors.is_empty() {
+        let mut after = crate::validate::validate_weapons(&weapons);
+        for i in after.errors.iter_mut().chain(after.warnings.iter_mut()) {
+            i.path = format!("{label}: {}", i.path);
+        }
+        // Base content warnings are not this scheme's business; only report new findings.
+        let base_report = crate::validate::validate_weapons(base);
+        after.warnings.retain(|w| {
+            !base_report
+                .warnings
+                .iter()
+                .any(|b| w.path.ends_with(&b.path) && w.message == b.message)
+        });
+        // `ammo: Limited(0)` set by this scheme means "crates only" on purpose.
+        after.warnings.retain(|w| {
+            !s.weapons
+                .iter()
+                .any(|(wid, o)| o.ammo.is_some() && w.path.ends_with(&format!(" {wid}.ammo")))
+        });
+        after.balance_hints.clear();
+        r.merge(after);
+    }
+    r.ok = r.errors.is_empty();
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::weapon::*;
+    use crate::Content;
+
+    fn grenade() -> WeaponDef {
+        let mut w = crate::tests::bazooka();
+        w.id = "grenade".into();
+        w.fuse = Some(Fuse {
+            seconds: 3.0,
+            adjustable: true,
+        });
+        w
+    }
+
+    fn content() -> Content {
+        Content::build(&[crate::tests::bazooka(), grenade()])
+            .expect("ok")
+            .0
+    }
+
+    fn explosion(c: &Content, id: &str) -> (Fx, Fx) {
+        let w = c.weapons.get(c.weapons.id_of(id).expect(id)).expect(id);
+        match &w.effects[0] {
+            EffectSpec::Explosion(x) => (x.damage, x.radius_px),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn layers_apply_in_order_scheme_then_lobby() {
+        let base = content();
+        let mut s = Scheme {
+            id: "test".into(),
+            ..Scheme::default()
+        };
+        s.weapons.insert(
+            "bazooka".into(),
+            WeaponOverride {
+                damage: Some(60.0),
+                damage_scale: Some(0.5),
+                radius_scale: Some(2.0),
+                ..Default::default()
+            },
+        );
+        let m = base.for_match(&s, None).expect("builds");
+        assert_eq!(
+            explosion(&m, "bazooka"),
+            (Fx::from_int(30), Fx::from_int(88))
+        );
+        // Lobby wins over the scheme; the untouched weapon is unchanged.
+        let mut lobby = OverrideLayer::new();
+        lobby.insert(
+            "bazooka".into(),
+            WeaponOverride {
+                damage: Some(10.0),
+                ammo: Some(Ammo::Limited(3)),
+                ..Default::default()
+            },
+        );
+        let l = base.for_match(&s, Some(&lobby)).expect("builds");
+        let bz = l
+            .weapons
+            .get(l.weapons.id_of("bazooka").expect("b"))
+            .expect("b");
+        assert_eq!(bz.ammo, Ammo::Limited(3));
+        assert_eq!(explosion(&l, "bazooka").0, Fx::from_int(10));
+        assert_eq!(explosion(&l, "grenade"), explosion(&base, "grenade"));
+        // Hashes: deterministic, and sensitive to every layer.
+        assert_eq!(
+            base.for_match(&s, None).expect("ok").scheme_hash(),
+            m.scheme_hash()
+        );
+        assert_ne!(m.scheme_hash(), l.scheme_hash());
+        assert_ne!(m.scheme_hash(), 0);
+        assert_eq!(m.hash, base.hash, "content hash is the base content's");
+        assert_eq!(base.scheme_hash(), 0);
+    }
+
+    #[test]
+    fn rules_resolve_to_ticks_and_fixed_point() {
+        let mut s = Scheme {
+            id: "fast".into(),
+            ..Scheme::default()
+        };
+        s.rules.turn_time_s = 20.5;
+        s.physics.gravity = 0.5;
+        let r = s.rules().expect("ok");
+        assert_eq!(r.turn_ticks, 1230);
+        assert_eq!(r.retreat_ticks, 180);
+        assert_eq!(r.gravity, Fx::HALF);
+        assert_eq!(r.worm_health, Fx::from_int(100));
+    }
+
+    #[test]
+    fn bad_overrides_and_ranges_are_errors_with_paths() {
+        let base = content();
+        let mut s = Scheme {
+            id: "bad".into(),
+            ..Scheme::default()
+        };
+        s.physics.wind_range = 2.0;
+        s.crates.exclusions.push("nuke".into());
+        s.weapons.insert(
+            "bazooka".into(),
+            WeaponOverride {
+                fuse_seconds: Some(2.0), // the bazooka has no fuse
+                ..Default::default()
+            },
+        );
+        s.weapons.insert("laser".into(), WeaponOverride::default());
+        let r = validate_scheme(&s, &base.defs);
+        let paths: Vec<&str> = r.errors.iter().map(|i| i.path.as_str()).collect();
+        assert!(paths.contains(&"bad.physics.windRange"), "{paths:?}");
+        assert!(paths.contains(&"bad.crates.exclusions"), "{paths:?}");
+        assert!(
+            paths.contains(&"bad.weapons.bazooka.fuseSeconds"),
+            "{paths:?}"
+        );
+        assert!(paths.contains(&"bad.weapons.laser"), "{paths:?}");
+        assert!(base.for_match(&s, None).is_err());
+        // An override pushing a weapon out of range is caught by the weapon validator.
+        let mut s = Scheme {
+            id: "huge".into(),
+            ..Scheme::default()
+        };
+        s.weapons.insert(
+            "grenade".into(),
+            WeaponOverride {
+                fuse_seconds: Some(99.0),
+                ..Default::default()
+            },
+        );
+        let r = validate_scheme(&s, &base.defs);
+        assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+        assert!(
+            r.errors[0].path.ends_with("grenade.fuse.seconds"),
+            "{:?}",
+            r.errors
+        );
+    }
+
+    #[test]
+    fn schemes_roundtrip_json_and_sparse_ron() {
+        let s: Scheme = crate::load::parse_scheme(
+            r#"Scheme(id: "x", physics: (gravity: 0.5), weapons: { "bazooka": (damage: 50.0) })"#,
+        )
+        .expect("sparse RON with implicit Some");
+        assert_eq!(s.physics.gravity, 0.5);
+        assert_eq!(s.physics.max_step_px, 7, "untouched fields default");
+        assert_eq!(s.weapons["bazooka"].damage, Some(50.0));
+        let json = serde_json::to_string(&s).expect("json");
+        assert!(
+            json.contains("\"match\""),
+            "camelCase + `match` section: {json}"
+        );
+        let back: Scheme = serde_json::from_str(&json).expect("back");
+        assert_eq!(back, s);
+    }
+}

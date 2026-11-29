@@ -44,6 +44,8 @@ pub struct MatchConfig {
     pub teams: u8,
     /// Allow click-to-carve (debug).
     pub debug_carve: bool,
+    /// Scheme preset id (`content/schemes/`).
+    pub scheme: String,
 }
 
 /// The running game.
@@ -80,7 +82,11 @@ pub struct Game {
 impl Game {
     /// A new hot-seat match on a generated map.
     pub fn new(cfg: &MatchConfig, viewport: Vec2) -> anyhow::Result<Game> {
-        let content = load_content()?;
+        // The match content: the scheme's rules and weapon overrides, resolved once (§7.4).
+        // Its map section applies once those generators exist (#37–#39).
+        let content = load_content()?
+            .for_preset(&cfg.scheme)
+            .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", cfg.scheme))?;
         let (seed, size) = (cfg.seed, cfg.size);
         let map = MapParams {
             map_type: MapTypeId("classic_hills".into()),
@@ -434,6 +440,7 @@ mod tests {
             size: MapSize::Small,
             teams: 2,
             debug_carve,
+            scheme: "intermediate".into(),
         }
     }
 

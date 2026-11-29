@@ -1,0 +1,8 @@
+Scheme(
+    id: "vehicles_only",
+    name: "Vehicles Only",
+    description: "Fight from tanks and helicopters; crates bring more vehicles.",
+    crates: (rate: 0.5, vehicle_crate_chance: 1.0),
+    vehicles: (enabled: true, persist_between_turns: true),
+    map: (size: large),
+)
