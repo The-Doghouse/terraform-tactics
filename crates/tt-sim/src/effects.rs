@@ -1221,6 +1221,96 @@ mod tests {
             if Some(*weapon) == d.c.weapons.id_of("bazooka"))));
     }
 
+    /// Presses of FIRE with a release in between, then `idle` ticks each.
+    fn presses(d: &mut Duel, n: u32, idle: u32) {
+        for _ in 0..n {
+            d.tick(Buttons::FIRE, None);
+            d.tick(Buttons::empty(), None);
+            d.idle(idle);
+        }
+    }
+
+    fn fired(d: &Duel, id: &str) -> usize {
+        let wid = d.c.weapons.id_of(id);
+        d.events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Fired { weapon, .. } if Some(*weapon) == wid))
+            .count()
+    }
+
+    #[test]
+    fn a_limited_tool_runs_out_mid_turn_and_is_deselected() {
+        // #170: ammo was only checked at selection, so a Limited(2) jetpack worked 6 times.
+        let mut d = Duel::new(content(&[]));
+        let team = d.w.turn.team.expect("team");
+        let wid = d.c.weapons.id_of("jetpack").expect("jetpack");
+        let _ = d.w.ammo(&d.c, team, wid);
+        d.w.teams[team.0 as usize].ammo[wid.0 as usize] = Some(2);
+        d.select("jetpack");
+        presses(&mut d, 6, 2);
+        assert_eq!(fired(&d, "jetpack"), 2, "two uses, then nothing");
+        assert_eq!(d.w.ammo(&d.c, team, wid), Some(0));
+        assert_eq!(d.w.turn.weapon, None, "deselected at 0");
+        // Ammo gone while still selected (the gate itself, not just the deselect).
+        d.w.teams[team.0 as usize].ammo[wid.0 as usize] = Some(1);
+        d.select("jetpack");
+        d.w.teams[team.0 as usize].ammo[wid.0 as usize] = Some(0);
+        assert_eq!(d.w.turn.weapon, Some(wid));
+        presses(&mut d, 2, 2);
+        assert_eq!(fired(&d, "jetpack"), 2, "nothing with 0 left");
+    }
+
+    #[test]
+    fn ends_turn_false_does_not_mean_unlimited_shots() {
+        // #170: with an `endsTurn: false` override, 10 presses of health boost healed 10×.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let mut defs = read_weapons(&root).expect("shipped weapons");
+        let boost = defs
+            .iter_mut()
+            .find(|w| w.id == "health_boost")
+            .expect("health_boost");
+        boost.ends_turn = false;
+        let uses = boost.uses_per_turn;
+        let effects = tt_content::load::read_effects(&root).expect("effects");
+        let c = Content::build_all(&defs, &[], &effects).expect("content").0;
+        let mut d = Duel::new(c);
+        // Plenty of ammo, so only `uses_per_turn` can stop it.
+        let team = d.w.turn.team.expect("team");
+        let wid = d.c.weapons.id_of("health_boost").expect("boost");
+        let _ = d.w.ammo(&d.c, team, wid);
+        d.w.teams[team.0 as usize].ammo[wid.0 as usize] = Some(50);
+        d.select("health_boost");
+        presses(&mut d, 10, 90);
+        assert_eq!(fired(&d, "health_boost"), uses as usize);
+        assert_eq!(d.w.turn.phase, TurnPhase::Aim, "the turn didn't end");
+    }
+
+    #[test]
+    fn a_tool_that_cannot_engage_costs_nothing() {
+        let mut d = Duel::new(content(&[]));
+        let team = d.w.turn.team.expect("team");
+        // A parachute on the ground, and a rope aimed at open sky.
+        for id in ["parachute", "ninja_rope"] {
+            let wid = d.c.weapons.id_of(id).expect(id);
+            let before = d.w.ammo(&d.c, team, wid);
+            d.select(id);
+            for _ in 0..90 {
+                d.tick(Buttons::UP, None);
+            }
+            presses(&mut d, 1, 2);
+            assert_eq!(fired(&d, id), 0, "{id}: no Fired");
+            assert_eq!(d.w.ammo(&d.c, team, wid), before, "{id}: no ammo spent");
+            assert_eq!(
+                d.w.worms.get(d.me()).expect("m").motion.mode,
+                MovementMode::Walk
+            );
+        }
+        // Low gravity twice in a turn: the second press is a no-op.
+        d.select("low_gravity");
+        presses(&mut d, 2, 2);
+        assert_eq!(fired(&d, "low_gravity"), 1);
+    }
+
     #[test]
     fn the_rope_catches_a_ceiling_through_the_turn_loop() {
         let mut d = Duel::new(content(&[]));

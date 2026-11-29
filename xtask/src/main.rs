@@ -521,7 +521,17 @@ fn new_replay(args: &[String]) -> Result<()> {
                                 | tt_content::weapon::AimMode::Trajectory
                         )
                     });
+                    // A parachute only opens in the air: jump just before the second tap.
+                    let chute = content.weapons.get(wid).is_some_and(|w| {
+                        matches!(
+                            w.launch,
+                            tt_content::weapon::LaunchKind::Movement(
+                                tt_content::weapon::MovementSpec::Parachute { .. }
+                            )
+                        )
+                    });
                     b = match t % 400 {
+                        238 if chute => B::JUMP,
                         10..=39 if charged => B::UP,
                         10..=24 => B::DOWN,
                         50..=90 => B::FIRE,
