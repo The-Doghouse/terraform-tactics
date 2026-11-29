@@ -68,12 +68,11 @@ impl TerrainPalette {
         let mut p = TerrainPalette::grassland();
         let table = tt_terrain::MaterialTable::standard();
         let c = |c: &tt_content::theme::Color| srgb(c.rgb().unwrap_or(0xff00ff));
-        for i in 0..table.len().min(PALETTE_SLOTS) {
+        for (i, slot) in p.looks.iter_mut().enumerate().take(table.len()) {
             let Some(name) = table.get(tt_proto::MaterialId(i as u8)).map(|m| &m.name) else {
                 continue;
             };
             if let Some(l) = t.materials.get(name) {
-                let slot = &mut p.looks[i];
                 slot.base = c(&l.base);
                 slot.dark = c(&l.dark);
                 slot.accent = c(&l.accent);
