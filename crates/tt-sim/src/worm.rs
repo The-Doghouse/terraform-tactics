@@ -101,6 +101,8 @@ pub enum MovementMode {
     Jetpack,
     /// Under a parachute ([`Tool::Parachute`]).
     Parachute,
+    /// Inside a vehicle (`tt_sim::vehicles`): moved by it, shielded by it.
+    Riding,
     /// Dead: no longer simulated.
     Dead,
 }
@@ -376,7 +378,8 @@ pub fn damage(
     source: DamageSource,
     events: &mut EventQueue,
 ) {
-    if worm.motion.mode == MovementMode::Dead || amount <= Fx::ZERO {
+    // Dead worms take nothing; riders are shielded by their vehicle (§9.2).
+    if matches!(worm.motion.mode, MovementMode::Dead | MovementMode::Riding) || amount <= Fx::ZERO {
         return;
     }
     let dealt = amount.min(worm.health);
@@ -446,7 +449,7 @@ pub fn step(
     p: &MovementParams,
     events: &mut EventQueue,
 ) {
-    if worm.motion.mode == MovementMode::Dead {
+    if matches!(worm.motion.mode, MovementMode::Dead | MovementMode::Riding) {
         return;
     }
     let r = p.radius;
@@ -523,7 +526,7 @@ pub fn step(
                 drop_tool(worm);
             }
         }
-        MovementMode::Dead => return,
+        MovementMode::Dead | MovementMode::Riding => return,
     }
 
     // --- Airborne ---

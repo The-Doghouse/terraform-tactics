@@ -1,0 +1,729 @@
+//! Vehicles (CLAUDE.md §9.2).
+//!
+//! A vehicle is its own entity ([`Vehicle`], `World::vehicles`), not a worm variant. A worm
+//! boards one with `Command::ToggleVehicle` (E) when it stands within reach of an empty
+//! one, or by firing a call-in weapon (`LaunchKind::VehicleEntry`), which drops the vehicle
+//! beside it. The rider's movement is `MovementMode::Riding`: it moves with the vehicle,
+//! and the vehicle gets the turn's movement input. The rider still aims and fires, from
+//! the vehicle's hull, but only the vehicle's own weapons (`VehicleOnly`). `CycleVariant`
+//! (R) switches between them.
+//!
+//! - **Tracked** (tank): drives with ←/→ (or A/D) at `speed` px/tick, climbing steps up to
+//!   `maxStepPx`; off a ledge it falls. A hard landing hurts it.
+//! - **Rotor** (helicopter): climbs with Enter or W while it has fuel and a rider at the
+//!   controls, strafes with ←/→ (or A/D), and falls otherwise. Fuel burns while powered and
+//!   airborne (`scheme.vehicles.fuelScale`).
+//! - **Damage:** only explosions hurt vehicles, scaled by `damageScale`; the rider is
+//!   shielded inside. Projectiles stop on vehicles (not on the shooter's own).
+//! - **Destruction:** at 0 health the vehicle is removed, the rider is thrown out, and its
+//!   `wreck` blast weapon goes off there. In the sea or off the map it sinks with no blast.
+//! - **Turn end:** riders are ejected unless `scheme.vehicles.persistBetweenTurns`.
+
+use crate::effects::{self, EffectCtx};
+use crate::worm::MovementMode;
+use crate::World;
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+use tt_content::vehicle::Movement;
+use tt_content::Content;
+use tt_fixed::{Fx, Vec2Fx};
+use tt_proto::{Buttons, SimEvent, VehicleId, VehicleKindId, WormId};
+
+/// Match-wide vehicle settings (state), from the scheme's `vehicles` section.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct VehicleRules {
+    /// Vehicles may be called in.
+    pub enabled: bool,
+    /// Riders keep their vehicle between turns.
+    pub persist: bool,
+    /// Fuel multiplier.
+    pub fuel_scale: Fx,
+}
+
+impl Default for VehicleRules {
+    fn default() -> Self {
+        VehicleRules {
+            enabled: true,
+            persist: false,
+            fuel_scale: Fx::ONE,
+        }
+    }
+}
+
+/// A vehicle in the world.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Vehicle {
+    /// Kind (index into `Content::vehicles`).
+    pub kind: VehicleKindId,
+    /// Centre, px.
+    pub pos: Vec2Fx,
+    /// Collision radius, px (copied from its kind).
+    pub radius: Fx,
+    /// Multiplier on explosive damage (copied from its kind).
+    pub damage_scale: Fx,
+    /// Velocity, px/tick.
+    pub vel: Vec2Fx,
+    /// Hit points.
+    pub health: Fx,
+    /// Fuel left, ticks of powered flight.
+    pub fuel: Fx,
+    /// Who is inside.
+    pub rider: Option<WormId>,
+    /// `-1` or `1`.
+    pub facing: i8,
+    /// On the ground (not falling or flying).
+    pub grounded: bool,
+    /// Which of its weapons is selected.
+    pub weapon: u8,
+}
+
+/// Air between a vehicle's hull and a worm that can board it, px.
+pub const BOARD_REACH: Fx = Fx::from_int(10);
+/// Landing faster than this hurts, px/tick.
+const SAFE_LANDING: Fx = Fx::from_int(6);
+
+fn kind<'c>(content: &'c Content, v: &Vehicle) -> Option<&'c tt_content::vehicle::ResolvedVehicle> {
+    content.vehicles.get(v.kind.0 as usize)
+}
+
+impl World {
+    /// The vehicle `worm` is riding.
+    pub fn vehicle_of(&self, worm: WormId) -> Option<(VehicleId, &Vehicle)> {
+        self.vehicles.iter().find(|(_, v)| v.rider == Some(worm))
+    }
+
+    /// Drop a new vehicle of `kind` with its feet at `feet` (empty).
+    pub fn spawn_vehicle(
+        &mut self,
+        content: &Content,
+        kind: VehicleKindId,
+        feet: Vec2Fx,
+    ) -> Option<VehicleId> {
+        let k = content.vehicles.get(kind.0 as usize)?;
+        let fuel =
+            Fx::from_int(k.fuel_ticks.min(i32::MAX as u32) as i32) * self.rules.vehicles.fuel_scale;
+        Some(self.vehicles.insert(Vehicle {
+            kind,
+            pos: feet - Vec2Fx::new(Fx::ZERO, k.radius_px),
+            radius: k.radius_px,
+            damage_scale: k.damage_scale,
+            vel: Vec2Fx::ZERO,
+            health: k.health,
+            fuel,
+            rider: None,
+            facing: 1,
+            grounded: false,
+            weapon: 0,
+        }))
+    }
+
+    /// Put `worm` in vehicle `id` (which must be empty): it rides, and the turn's weapon
+    /// becomes the vehicle's selected one.
+    pub fn board(&mut self, content: &Content, worm: WormId, id: VehicleId) -> bool {
+        let Some(v) = self.vehicles.get(id) else {
+            return false;
+        };
+        if v.rider.is_some() {
+            return false;
+        }
+        let (pos, facing) = (v.pos, v.facing);
+        let Some(w) = self.worms.get_mut(worm) else {
+            return false;
+        };
+        if !w.is_alive() {
+            return false;
+        }
+        w.motion.mode = MovementMode::Riding;
+        w.pos = pos;
+        w.vel = Vec2Fx::ZERO;
+        w.motion.facing = if facing < 0 {
+            crate::worm::Facing::Left
+        } else {
+            crate::worm::Facing::Right
+        };
+        if let Some(v) = self.vehicles.get_mut(id) {
+            v.rider = Some(worm);
+        }
+        self.select_vehicle_weapon(content, id);
+        self.events.push(SimEvent::VehicleToggled {
+            vehicle: id,
+            worm,
+            entered: true,
+        });
+        true
+    }
+
+    /// Make the vehicle's selected weapon the turn's weapon (when its rider is active).
+    fn select_vehicle_weapon(&mut self, content: &Content, id: VehicleId) {
+        let Some(v) = self.vehicles.get(id) else {
+            return;
+        };
+        let active = self.active.is_some_and(|a| Some(a.worm) == v.rider);
+        let wid = kind(content, v)
+            .and_then(|k| k.weapons.get(v.weapon as usize))
+            .and_then(|w| content.weapons.id_of(w));
+        if active && self.turn.shots == 0 {
+            self.turn.weapon = wid;
+            self.turn.fuse_seconds = 0;
+            self.turn.target = None;
+        }
+    }
+
+    /// Get out: the rider stands on top of the vehicle, falling from there.
+    pub fn unboard(&mut self, id: VehicleId) {
+        let Some(v) = self.vehicles.get_mut(id) else {
+            return;
+        };
+        let Some(worm) = v.rider.take() else {
+            return;
+        };
+        let r = v.radius;
+        let top = v.pos - Vec2Fx::new(Fx::ZERO, r + self.rules.movement.radius + Fx::ONE);
+        if let Some(w) = self.worms.get_mut(worm) {
+            if w.motion.mode == MovementMode::Riding {
+                w.motion.mode = MovementMode::Air;
+                w.motion.peak_y = top.y;
+                w.pos = top;
+                w.vel = Vec2Fx::ZERO;
+            }
+        }
+        self.events.push(SimEvent::VehicleToggled {
+            vehicle: id,
+            worm,
+            entered: false,
+        });
+    }
+
+    /// Whether every vehicle is at rest (for `is_quiet`).
+    pub(crate) fn vehicles_quiet(&self) -> bool {
+        self.vehicles
+            .iter()
+            .all(|(_, v)| v.grounded && v.vel == Vec2Fx::ZERO)
+    }
+}
+
+/// `E`: get out, or into the nearest empty vehicle within reach.
+pub(crate) fn toggle(world: &mut World, content: &Content, worm: WormId) {
+    if let Some((id, _)) = world.vehicle_of(worm) {
+        world.unboard(id);
+        // Back on foot: a vehicle weapon is no longer in hand.
+        let vehicle_weapon = world.turn.weapon.is_some_and(|wid| {
+            content
+                .weapons
+                .get(wid)
+                .is_some_and(|w| w.tags.contains(&tt_content::weapon::Tag::VehicleOnly))
+        });
+        if vehicle_weapon && world.turn.shots == 0 {
+            world.turn.weapon = None;
+        }
+        return;
+    }
+    let Some(w) = world.worms.get(worm) else {
+        return;
+    };
+    if w.motion.mode != MovementMode::Walk {
+        return;
+    }
+    let (pos, r) = (w.pos, world.rules.movement.radius);
+    let near = world
+        .vehicles
+        .iter()
+        .filter(|(_, v)| v.rider.is_none())
+        .filter_map(|(id, v)| {
+            let reach = kind(content, v)?.radius_px + r + BOARD_REACH;
+            let d = (v.pos - pos).length();
+            (d <= reach).then_some((d, id))
+        })
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, id)| id);
+    if let Some(id) = near {
+        world.board(content, worm, id);
+    }
+}
+
+/// `R` while riding: the vehicle's next weapon.
+pub(crate) fn cycle_weapon(world: &mut World, content: &Content, worm: WormId) {
+    let Some((id, v)) = world.vehicle_of(worm) else {
+        return;
+    };
+    let n = kind(content, v).map_or(1, |k| k.weapons.len().max(1)) as u8;
+    if let Some(v) = world.vehicles.get_mut(id) {
+        v.weapon = (v.weapon + 1) % n;
+    }
+    world.select_vehicle_weapon(content, id);
+}
+
+/// Top of the ground in column `x` within `step` px of `y` (nearest first).
+fn ground_near(t: &tt_terrain::Terrain, x: i32, y: i32, step: i32) -> Option<i32> {
+    let top = |g: i32| t.is_solid(x, g) && !t.is_solid(x, g - 1);
+    (0..=step).find_map(|d| {
+        if top(y + d) {
+            Some(y + d)
+        } else if d > 0 && top(y - d) {
+            Some(y - d)
+        } else {
+            None
+        }
+    })
+}
+
+/// Advance every vehicle one tick, in index order. `control` is the active rider's
+/// buttons, if the active worm is riding and may move.
+pub(crate) fn step_all(world: &mut World, content: &Content, control: Option<(WormId, Buttons)>) {
+    let ids: Vec<VehicleId> = world.vehicles.iter().map(|(id, _)| id).collect();
+    for id in ids {
+        step_one(world, content, id, control);
+    }
+}
+
+fn step_one(
+    world: &mut World,
+    content: &Content,
+    id: VehicleId,
+    control: Option<(WormId, Buttons)>,
+) {
+    let Some(mut v) = world.vehicles.get(id).cloned() else {
+        return;
+    };
+    let Some(k) = kind(content, &v).cloned() else {
+        return;
+    };
+    let t = &world.terrain;
+    let r = k.radius_px;
+    let g = world.rules.movement.gravity * world.env_gravity();
+    let buttons = control
+        .filter(|(w, _)| Some(*w) == v.rider)
+        .map(|(_, b)| b)
+        .unwrap_or(Buttons::empty());
+    let left = buttons.intersects(Buttons::LEFT | Buttons::V_LEFT);
+    let right = buttons.intersects(Buttons::RIGHT | Buttons::V_RIGHT);
+    let dir = i32::from(right) - i32::from(left);
+    if dir != 0 {
+        v.facing = dir as i8;
+    }
+    let mut landed_hard = Fx::ZERO;
+    match k.movement {
+        Movement::Tracked { speed, max_step_px } => {
+            if v.grounded {
+                if dir != 0 {
+                    // Drive: move, then settle onto the ground within a step.
+                    let nx = v.pos.x + speed * Fx::from_int(dir);
+                    let feet = (v.pos.y + r).floor_int() as i32;
+                    let col = nx.floor_int() as i32;
+                    match ground_near(t, col, feet, max_step_px as i32) {
+                        Some(gy) => {
+                            let np = Vec2Fx::new(nx, Fx::from_int(gy) - r);
+                            // The upper body must be clear (a wall blocks).
+                            let body = np - Vec2Fx::new(Fx::ZERO, r / 3);
+                            if !t.circle_overlaps(body, r * 2 / 3) {
+                                v.pos = np;
+                            }
+                        }
+                        None => {
+                            // Off a ledge: roll forward and fall.
+                            if !t.is_solid(col, feet) {
+                                v.pos.x = nx;
+                                v.grounded = false;
+                            }
+                        }
+                    }
+                }
+                // Ground carved away underneath?
+                let feet = (v.pos.y + r).floor_int() as i32;
+                if v.grounded && ground_near(t, v.pos.x.floor_int() as i32, feet, 2).is_none() {
+                    v.grounded = false;
+                }
+            }
+        }
+        Movement::Rotor {
+            thrust,
+            strafe,
+            max_speed,
+        } => {
+            let manned = v.rider.is_some() && control.is_some_and(|(w, _)| Some(w) == v.rider);
+            let fuelled = k.fuel_ticks == 0 || v.fuel > Fx::ZERO;
+            let climbing = buttons.intersects(Buttons::V_UP | Buttons::JUMP);
+            if manned && fuelled && (climbing || !v.grounded || dir != 0) {
+                let up = if climbing { thrust } else { g }; // hover when not climbing
+                v.vel += Vec2Fx::new(strafe * Fx::from_int(dir), g - up);
+                v.vel = v.vel - v.vel / 32; // air drag
+                let s = v.vel.length();
+                if s > max_speed {
+                    v.vel *= max_speed / s;
+                }
+                if k.fuel_ticks > 0 {
+                    v.fuel = (v.fuel - Fx::ONE).max(Fx::ZERO);
+                }
+                v.grounded = false;
+            }
+        }
+    }
+    // Ballistics (falling, flying) with swept collision.
+    if !v.grounded {
+        if !matches!(k.movement, Movement::Rotor { .. })
+            || !(v.rider.is_some() && control.is_some_and(|(w, _)| Some(w) == v.rider))
+            || (k.fuel_ticks > 0 && v.fuel <= Fx::ZERO)
+        {
+            v.vel.y += g;
+        }
+        let to = v.pos + v.vel;
+        match t.swept_circle(v.pos, to, r) {
+            Some(hit) => {
+                let up = hit
+                    .normal
+                    .map(|n| n.vec)
+                    .unwrap_or(Vec2Fx::new(Fx::ZERO, -Fx::ONE));
+                v.pos = hit.pos;
+                if up.y < -Fx::HALF {
+                    landed_hard = v.vel.y - SAFE_LANDING;
+                    v.vel = Vec2Fx::ZERO;
+                    v.grounded = true;
+                } else {
+                    // A wall or ceiling: stop that way.
+                    let vn = v.vel.dot(up);
+                    if vn < Fx::ZERO {
+                        v.vel -= up * vn;
+                    }
+                }
+            }
+            None => v.pos = to,
+        }
+    }
+    let (w, h) = (
+        Fx::from_int(t.width() as i32),
+        Fx::from_int(t.height() as i32),
+    );
+    let sunk = v.pos.y >= t.water_level.min(h) || v.pos.x < Fx::ZERO || v.pos.x >= w;
+    if landed_hard > Fx::ZERO {
+        let dmg = landed_hard * Fx::from_int(8);
+        v.health = (v.health - dmg * k.damage_scale).max(Fx::ZERO);
+    }
+    // The rider rides along.
+    if let Some(rider) = v.rider {
+        if let Some(worm) = world.worms.get_mut(rider) {
+            worm.pos = v.pos;
+            worm.vel = Vec2Fx::ZERO;
+            worm.motion.facing = if v.facing < 0 {
+                crate::worm::Facing::Left
+            } else {
+                crate::worm::Facing::Right
+            };
+        }
+    }
+    let destroyed = v.health <= Fx::ZERO;
+    let pos = v.pos;
+    if let Some(slot) = world.vehicles.get_mut(id) {
+        *slot = v;
+    }
+    if sunk || destroyed {
+        world.unboard(id);
+        world.vehicles.remove(id);
+        if destroyed && !sunk {
+            if let Some(blast) = content.weapons.id_of(&k.wreck) {
+                let ctx = EffectCtx {
+                    weapon: blast,
+                    owner: None,
+                    dir: Vec2Fx::ZERO,
+                    immune: None,
+                };
+                effects::run(world, content, &ctx, pos);
+            }
+        }
+    }
+}
+
+/// Turn end: riders get out unless the scheme keeps them in.
+pub(crate) fn end_turn(world: &mut World) {
+    if world.rules.vehicles.persist {
+        return;
+    }
+    let ids: Vec<VehicleId> = world
+        .vehicles
+        .iter()
+        .filter(|(_, v)| v.rider.is_some())
+        .map(|(id, _)| id)
+        .collect();
+    for id in ids {
+        world.unboard(id);
+    }
+}
+
+/// Earliest `t ∈ [0, 1]` at which the segment `a → a + d` (thickened by `r`) touches a
+/// vehicle other than the one `owner` rides, and which one.
+pub(crate) fn first_hit(
+    world: &World,
+    content: &Content,
+    a: Vec2Fx,
+    d: Vec2Fx,
+    r: Fx,
+    owner: Option<WormId>,
+) -> Option<(Fx, VehicleId)> {
+    let mut best: Option<(Fx, VehicleId)> = None;
+    for (id, v) in world.vehicles.iter() {
+        if owner.is_some() && v.rider == owner {
+            continue;
+        }
+        let _ = content;
+        if let Some(t) = crate::projectile::segment_disk(a, d, v.pos, v.radius + r) {
+            if best.is_none_or(|(b, _)| t < b) {
+                best = Some((t, id));
+            }
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::turn::{TeamSetup, TurnPhase};
+    use std::path::Path;
+    use tt_proto::{Command, IVec2, PlayerId, PlayerInput, TickInput};
+    use tt_terrain::{materials as m, MaterialTable, Terrain};
+
+    fn content() -> Content {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        tt_content::load::load_dir(&root).expect("content").0
+    }
+
+    /// Flat ground at y = 200, two teams of two, played up to the first Aim.
+    fn game(c: &Content) -> World {
+        let mut t = Terrain::new(1024, 256, &MaterialTable::standard());
+        for x in 0..1024 {
+            for y in 200..256 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(250);
+        t.finish_tick();
+        let mut w = World::with_terrain(4, c, t);
+        let spawns: Vec<IVec2> = (0..8).map(|i| IVec2::new(80 + i * 120, 199)).collect();
+        let teams = [
+            TeamSetup {
+                player: PlayerId(0),
+                worms: 2,
+            },
+            TeamSetup {
+                player: PlayerId(1),
+                worms: 2,
+            },
+        ];
+        w.setup_match(&teams, &spawns, Fx::from_int(100))
+            .expect("setup");
+        while !matches!(w.turn.phase, TurnPhase::Aim) {
+            w.step(&TickInput::empty(w.tick, 2), c);
+        }
+        w
+    }
+
+    fn press(w: &mut World, c: &Content, input: PlayerInput, n: u32) {
+        let p = w.active.map_or(0, |a| a.player.0 as usize);
+        for _ in 0..n {
+            let mut t = TickInput::empty(w.tick, 2);
+            t.players[p] = input.clone();
+            w.step(&t, c);
+            w.events.drain().for_each(drop);
+        }
+    }
+
+    fn cmd(c: Command) -> PlayerInput {
+        PlayerInput {
+            command: Some(c),
+            ..PlayerInput::EMPTY
+        }
+    }
+
+    fn buttons(b: Buttons) -> PlayerInput {
+        PlayerInput {
+            buttons: b,
+            ..PlayerInput::EMPTY
+        }
+    }
+
+    /// Call in `kind` with the active worm (unlocking the call-in's delay first).
+    fn call(w: &mut World, c: &Content, kind: &str) -> (WormId, VehicleId) {
+        w.turn.turn_number = 20; // past the weapon's delay_turns
+        let weapon = c
+            .weapons
+            .id_of(&alloc::format!("call_{kind}"))
+            .expect("call-in");
+        press(w, c, cmd(Command::SelectWeapon { weapon }), 1);
+        press(w, c, buttons(Buttons::FIRE), 1);
+        press(w, c, PlayerInput::EMPTY, 30);
+        let me = w.active.expect("active").worm;
+        let (id, _) = w.vehicle_of(me).expect("boarded");
+        (me, id)
+    }
+
+    #[test]
+    fn calling_in_a_tank_boards_it_and_is_not_a_shot() {
+        let c = content();
+        let mut w = game(&c);
+        let (me, id) = call(&mut w, &c, "tank");
+        assert_eq!(
+            w.worms.get(me).expect("w").motion.mode,
+            MovementMode::Riding
+        );
+        assert_eq!(w.turn.phase, TurnPhase::Aim, "still this worm's turn");
+        assert_eq!(w.turn.weapon, c.weapons.id_of("tank_cannon"));
+        assert!(
+            w.vehicles.get(id).expect("v").grounded,
+            "it settled on the ground"
+        );
+        // On-foot weapons are refused while riding; the other vehicle weapon is not.
+        let bazooka = c.weapons.id_of("bazooka").expect("bazooka");
+        press(
+            &mut w,
+            &c,
+            cmd(Command::SelectWeapon { weapon: bazooka }),
+            1,
+        );
+        assert_eq!(w.turn.weapon, c.weapons.id_of("tank_cannon"));
+        press(&mut w, &c, cmd(Command::CycleVariant), 1);
+        assert_eq!(w.turn.weapon, c.weapons.id_of("tank_mg"));
+    }
+
+    #[test]
+    fn the_cannon_fires_clear_of_its_own_hull() {
+        let c = content();
+        let mut w = game(&c);
+        let (_, id) = call(&mut w, &c, "tank");
+        let hull = w.vehicles.get(id).expect("v").pos;
+        press(
+            &mut w,
+            &c,
+            cmd(Command::SetAim {
+                angle: tt_proto::AimAngle(1500),
+            }),
+            1,
+        );
+        // Face the middle of the map, so the shell lands on it.
+        let inward = if hull.x > Fx::from_int(512) {
+            Buttons::LEFT
+        } else {
+            Buttons::RIGHT
+        };
+        press(&mut w, &c, buttons(inward), 1);
+        press(&mut w, &c, PlayerInput::EMPTY, 1);
+        let p = w.active.map_or(0, |a| a.player.0 as usize);
+        let (mut boom, mut fired) = (None, false);
+        for i in 0..400 {
+            let mut t = TickInput::empty(w.tick, 2);
+            if i < 6 {
+                t.players[p].buttons = Buttons::FIRE;
+            }
+            w.step(&t, &c);
+            for e in w.events.drain() {
+                match e {
+                    SimEvent::Explosion { pos, .. } => {
+                        boom.get_or_insert(pos);
+                    }
+                    SimEvent::Fired { .. } => fired = true,
+                    _ => {}
+                }
+            }
+        }
+        assert!(fired, "the cannon fired");
+        let at = boom.expect("the shell landed");
+        assert!(
+            (at - hull).length() > Fx::from_int(60),
+            "hit far away: {at:?} vs {hull:?}"
+        );
+        assert_eq!(
+            w.vehicles.get(id).expect("v").health,
+            Fx::from_int(150),
+            "own hull untouched"
+        );
+    }
+
+    #[test]
+    fn the_tank_drives_and_its_rider_follows() {
+        let c = content();
+        let mut w = game(&c);
+        let (me, id) = call(&mut w, &c, "tank");
+        let x0 = w.vehicles.get(id).expect("v").pos.x;
+        press(&mut w, &c, buttons(Buttons::RIGHT), 60);
+        let v = w.vehicles.get(id).expect("v");
+        assert!(
+            v.pos.x > x0 + Fx::from_int(30),
+            "drove right: {:?} → {:?}",
+            x0,
+            v.pos.x
+        );
+        assert!(v.grounded);
+        assert_eq!(w.worms.get(me).expect("w").pos, v.pos);
+    }
+
+    #[test]
+    fn blasts_hurt_the_vehicle_not_the_rider_and_a_wreck_throws_it_out() {
+        let c = content();
+        let mut w = game(&c);
+        let (me, id) = call(&mut w, &c, "tank");
+        let at = w.vehicles.get(id).expect("v").pos + Vec2Fx::from_ints(20, 0);
+        let spec = tt_content::weapon::ExplosionSpec {
+            damage: Fx::from_int(40),
+            radius_px: Fx::from_int(40),
+            falloff: tt_content::weapon::Falloff::None,
+            knockback: Fx::ZERO,
+            terrain_radius_px: Fx::ZERO,
+            shake: Fx::ZERO,
+        };
+        crate::projectile::explode(&mut w, at, &spec, tt_proto::DamageSource::Environment, None);
+        let v = w.vehicles.get(id).expect("v");
+        assert_eq!(
+            v.health,
+            Fx::from_int(150) - Fx::from_int(40) * v.damage_scale
+        );
+        assert_eq!(
+            w.worms.get(me).expect("w").health,
+            Fx::from_int(100),
+            "shielded"
+        );
+        // Finish it off: the wreck blast throws the rider out and hurts it.
+        w.vehicles.get_mut(id).expect("v").health = Fx::ONE;
+        crate::projectile::explode(&mut w, at, &spec, tt_proto::DamageSource::Environment, None);
+        press(&mut w, &c, PlayerInput::EMPTY, 2);
+        assert!(w.vehicles.get(id).is_none(), "wrecked");
+        let worm = w.worms.get(me).expect("w");
+        assert_ne!(worm.motion.mode, MovementMode::Riding);
+        assert!(worm.health < Fx::from_int(100), "caught in the wreck");
+    }
+
+    #[test]
+    fn the_helicopter_climbs_on_fuel_and_falls_without() {
+        let c = content();
+        let mut w = game(&c);
+        let (_, id) = call(&mut w, &c, "helicopter");
+        let y0 = w.vehicles.get(id).expect("v").pos.y;
+        press(&mut w, &c, buttons(Buttons::V_UP), 40);
+        let up = w.vehicles.get(id).expect("v").clone();
+        assert!(
+            up.pos.y < y0 - Fx::from_int(20),
+            "climbed: {y0:?} → {:?}",
+            up.pos.y
+        );
+        assert!(up.fuel < Fx::from_int(900), "burned fuel");
+        w.vehicles.get_mut(id).expect("v").fuel = Fx::ZERO;
+        press(&mut w, &c, buttons(Buttons::V_UP), 120);
+        let v = w.vehicles.get(id).expect("v");
+        assert!(v.grounded, "fell back down without fuel");
+    }
+
+    #[test]
+    fn riders_get_out_at_turn_end_and_e_toggles() {
+        let c = content();
+        let mut w = game(&c);
+        let (me, id) = call(&mut w, &c, "tank");
+        press(&mut w, &c, cmd(Command::ToggleVehicle), 1);
+        assert!(w.vehicle_of(me).is_none(), "got out");
+        assert_eq!(w.turn.weapon, None, "no vehicle weapon on foot");
+        press(&mut w, &c, PlayerInput::EMPTY, 40);
+        press(&mut w, &c, cmd(Command::ToggleVehicle), 1);
+        assert_eq!(w.vehicle_of(me).map(|(v, _)| v), Some(id), "got back in");
+        // End the turn: thrown out (the scheme default does not persist).
+        press(&mut w, &c, cmd(Command::SkipTurn), 1);
+        press(&mut w, &c, PlayerInput::EMPTY, 5);
+        assert!(w.vehicle_of(me).is_none());
+        assert!(w.vehicles.get(id).is_some(), "the tank stays on the map");
+    }
+}

@@ -289,6 +289,46 @@ fn objects(items: &mut Vec<Item>) {
     }
     b.fill(circle(10.0, 13.0, 3.2), |_, _| hex(0xf0d040));
     items.push(item("obj/barrel", b, [10, 25]));
+    // Vehicles (§9.2), pivot at the base; drawn facing right.
+    let mut tank = Canvas::new(32, 24);
+    tank.shape(
+        rbox(16.0, 18.5, 14.0, 4.0, 3.5),
+        INK,
+        1.0,
+        lit(hex(0x4a4e44), hex(0x23251f), 14.0, 23.0),
+    );
+    tank.shape(
+        rbox(16.0, 12.5, 11.0, 3.5, 1.5),
+        INK,
+        1.0,
+        lit(hex(0x7c8a4a), hex(0x3e4824), 8.0, 17.0),
+    );
+    tank.shape(
+        |x, y| circle(14.0, 8.0, 4.5)(x, y).min(rbox(23.0, 7.0, 7.0, 1.2, 0.5)(x, y)),
+        INK,
+        1.0,
+        lit(hex(0x8a9a52), hex(0x44502a), 3.0, 12.0),
+    );
+    for x in [6.0, 11.0, 16.0, 21.0, 26.0] {
+        tank.fill(circle(x, 18.5, 2.0), |_, _| hex(0x6a6e64));
+    }
+    items.push(item("veh/tank", tank, [16, 23]));
+    let mut heli = Canvas::new(34, 24);
+    heli.shape(
+        |x, y| {
+            circle(13.0, 14.0, 7.0)(x, y)
+                .min(rbox(24.0, 12.5, 8.0, 1.6, 0.8)(x, y))
+                .min(rbox(31.0, 10.0, 1.5, 3.5, 0.5)(x, y))
+        },
+        INK,
+        1.0,
+        lit(hex(0xd04838), hex(0x6a1c14), 7.0, 21.0),
+    );
+    heli.fill(circle(16.0, 12.5, 3.0), |_, _| hex(0x9fd8ff));
+    heli.fill(rbox(13.0, 4.5, 12.0, 0.8, 0.4), |_, _| INK);
+    heli.fill(rbox(13.0, 6.0, 0.8, 1.6, 0.3), |_, _| INK);
+    heli.fill(rbox(13.0, 22.5, 8.0, 0.7, 0.3), |_, _| INK);
+    items.push(item("veh/helicopter", heli, [13, 23]));
     let mut gs = Canvas::new(20, 26);
     gs.shape(
         |x, y| rbox(10.0, 15.0, 7.5, 10.0, 1.0)(x, y).min(circle(10.0, 9.0, 7.5)(x, y)),

@@ -1,0 +1,14 @@
+// A helicopter (CLAUDE.md §9.2): flies on fuel (Enter or W to climb, arrows or A/D to
+// strafe). Out of fuel or unmanned, it falls. Rockets and bombs.
+Vehicle(
+    id: "helicopter",
+    name: "Helicopter",
+    sprite: "veh/helicopter",
+    movement: Rotor(thrust: 0.32, strafe: 0.12, max_speed: 4.0),
+    radius_px: 11,
+    health: 80,
+    damage_scale: 1.0,
+    fuel_ticks: 900,
+    weapons: ["heli_rockets", "heli_bomb"],
+    wreck: "vehicle_blast",
+)

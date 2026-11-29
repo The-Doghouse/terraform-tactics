@@ -28,6 +28,7 @@ pub mod load;
 pub mod scheme;
 pub mod theme;
 pub mod validate;
+pub mod vehicle;
 pub mod weapon;
 
 use alloc::collections::BTreeMap;
@@ -118,6 +119,9 @@ pub struct Content {
     pub themes: BTreeMap<String, theme::Theme>,
     /// Each theme's weather multipliers by event id, resolved to [`Fx`]. In the hash.
     pub theme_weather: BTreeMap<String, BTreeMap<String, Fx>>,
+    /// Vehicle kinds sorted by id (`content/vehicles/`, §9.2); the index is the kind id in
+    /// the sim. Added by [`Content::add_vehicles`]; in the hash.
+    pub vehicles: Vec<vehicle::ResolvedVehicle>,
 }
 
 /// The scheme a match runs under.
@@ -198,6 +202,7 @@ impl Content {
             effects: self.effects.clone(),
             themes: self.themes.clone(),
             theme_weather: self.theme_weather.clone(),
+            vehicles: self.vehicles.clone(),
             scheme: Some(MatchScheme {
                 id: scheme.id.clone(),
                 def: scheme.clone(),
@@ -360,6 +365,7 @@ impl Content {
                 scheme: None,
                 themes: BTreeMap::new(),
                 theme_weather: BTreeMap::new(),
+                vehicles: Vec::new(),
             },
             report,
         ))
@@ -367,6 +373,68 @@ impl Content {
 }
 
 impl Content {
+    /// Validate, resolve and add vehicle kinds (§9.2), sorted by id. They join
+    /// [`Content::hash`] (only when there are any, so content without vehicles keeps its
+    /// hash).
+    pub fn add_vehicles(&mut self, vehicles: &[vehicle::VehicleDef]) -> Result<Report, BuildError> {
+        let mut report = Report::default();
+        let mut defs = vehicles.to_vec();
+        defs.sort_by(|a, b| a.id.cmp(&b.id));
+        for (i, v) in defs.iter().enumerate() {
+            report.merge(vehicle::validate_vehicle(v, &self.defs));
+            if i > 0 && defs[i - 1].id == v.id {
+                report.errors.push(validate::Issue {
+                    path: alloc::format!("{}.id", v.id),
+                    message: String::from("duplicate vehicle id"),
+                });
+            }
+        }
+        // Call-in weapons must name a loaded vehicle.
+        for w in &self.defs {
+            if let weapon::LaunchKind::VehicleEntry(e) = &w.launch {
+                if !defs.iter().any(|v| v.id == e.vehicle) {
+                    report.errors.push(validate::Issue {
+                        path: alloc::format!("{}.launch.vehicle", w.id),
+                        message: alloc::format!("unknown vehicle {:?}", e.vehicle),
+                    });
+                }
+            }
+        }
+        report.ok = report.errors.is_empty();
+        if !report.ok {
+            return Err(BuildError::Invalid(report));
+        }
+        let mut resolved = Vec::with_capacity(defs.len());
+        let mut errors = Vec::new();
+        for v in &defs {
+            match v.resolve() {
+                Ok(r) => resolved.push(r),
+                Err(e) => errors.extend(e),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(BuildError::Resolve(errors));
+        }
+        if !resolved.is_empty() {
+            let mut bytes = self.hash.to_le_bytes().to_vec();
+            bytes.extend(
+                postcard::to_allocvec(&resolved)
+                    .unwrap_or_else(|_| b"<unencodable vehicles>".to_vec()),
+            );
+            self.hash = fnv128(&bytes);
+        }
+        self.vehicles = resolved;
+        Ok(report)
+    }
+
+    /// Kind id of vehicle `id`.
+    pub fn vehicle_id(&self, id: &str) -> Option<u16> {
+        self.vehicles
+            .binary_search_by(|v| v.id.as_str().cmp(id))
+            .ok()
+            .map(|i| i as u16)
+    }
+
     /// Validate and add themes (§6.4). Their weather multipliers join [`Content::hash`]
     /// (only when some theme has any, so content without weather keeps its hash); the rest
     /// is presentation and is not hashed.

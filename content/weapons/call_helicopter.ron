@@ -1,0 +1,17 @@
+// Calls in a helicopter beside the worm and boards it (CLAUDE.md §9.2). Needs vehicles enabled.
+Weapon(
+    id: "call_helicopter",
+    name: "Helicopter",
+    category: Super,
+    icon: "weapons/helicopter",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    delay_turns: 2,
+    crate_probability: 0.02,
+    aim: None,
+    launch: VehicleEntry(VehicleEntrySpec(vehicle: "helicopter")),
+    effects: [],
+    sounds: (fire: "fire/fuse"),
+    tags: [Super],
+)

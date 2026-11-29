@@ -1,0 +1,13 @@
+// A tank (CLAUDE.md §9.2): slow, armoured, climbs small steps. Cannon and machine gun.
+Vehicle(
+    id: "tank",
+    name: "Tank",
+    sprite: "veh/tank",
+    movement: Tracked(speed: 0.7, max_step_px: 5),
+    radius_px: 12,
+    health: 150,
+    damage_scale: 0.6,
+    fuel_ticks: 0,
+    weapons: ["tank_cannon", "tank_mg"],
+    wreck: "vehicle_blast",
+)

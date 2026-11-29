@@ -1,0 +1,19 @@
+// What a destroyed vehicle does. Never selectable.
+Weapon(
+    id: "vehicle_blast",
+    name: "Wreck",
+    category: Placed,
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Utility,
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 45, radius_px: 70, falloff: Linear, knockback: 1.3,
+            terrain_radius_px: 45, shake: 0.9,
+        )),
+    ],
+    sounds: (impact: "explode/large"),
+    tags: [Fragment, Fire],
+)

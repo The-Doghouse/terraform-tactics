@@ -1,0 +1,23 @@
+// A bomb dropped straight down from the helicopter.
+Weapon(
+    id: "heli_bomb",
+    name: "Bomb",
+    category: Air,
+    icon: "weapons/carpet_bomb",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Placed(ProjectileSpec(
+        sprite: "proj/bomb", mass: 2.0, drag: 0.0, wind_factor: 0.0,
+        gravity_scale: 1.0, impact: Detonate, trail: None,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 45, radius_px: 55, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 50, shake: 0.6,
+        )),
+    ],
+    sounds: (impact: "explode/large"),
+    tags: [VehicleOnly],
+)

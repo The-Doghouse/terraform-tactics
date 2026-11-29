@@ -43,6 +43,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     world
         .setup_match(&teams, &spawns, Fx::from_int(100))
         .map_err(|e| format!("{e:?}"))?;
+    // Vehicles (§9.2): a tank with the first worm aboard, and an empty helicopter.
+    let worm_ids: Vec<_> = world.worms.iter().map(|(id, _)| id).collect();
+    for (i, kind) in ["tank", "helicopter"].iter().enumerate() {
+        let (Some(k), Some(&w)) = (content.vehicle_id(kind), worm_ids.get(i * 4)) else {
+            continue;
+        };
+        let feet = world.worms.get(w).ok_or("worm")?.pos
+            + tt_fixed::Vec2Fx::new(Fx::from_int(if i == 0 { 0 } else { 40 }), Fx::from_int(5));
+        if let Some(v) = world.spawn_vehicle(&content, tt_proto::VehicleKindId(k), feet) {
+            if i == 0 {
+                world.board(&content, w, v);
+            }
+        }
+    }
 
     let gpu = Gpu::new_headless()?;
     let size = (1600, 900);

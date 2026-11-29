@@ -1,0 +1,20 @@
+// The tank's machine gun: a burst of three rounds.
+Weapon(
+    id: "tank_mg",
+    name: "Tank MG",
+    category: Hitscan,
+    icon: "weapons/uzi",
+    ammo: Infinite,
+    uses_per_turn: 3,
+    ends_turn: true,
+    aim: Angular(min_deg: -20.0, max_deg: 70.0),
+    launch: Hitscan(HitscanSpec(range_px: 900.0, spread_deg: 2.0, rays: 1, pierce: 0)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 10, radius_px: 8, falloff: None, knockback: 0.3,
+            terrain_radius_px: 6, shake: 0.05,
+        )),
+    ],
+    sounds: (fire: "fire/uzi", impact: "hit/pellet"),
+    tags: [VehicleOnly],
+)

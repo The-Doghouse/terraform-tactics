@@ -41,6 +41,7 @@ pub mod objects;
 pub mod projectile;
 pub mod rng_domains;
 pub mod turn;
+pub mod vehicles;
 pub mod wind;
 mod world;
 pub mod worm;

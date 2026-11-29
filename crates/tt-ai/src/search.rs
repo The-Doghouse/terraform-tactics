@@ -32,7 +32,11 @@ fn usable(world: &World, content: &Content, team: TeamId, weapon: WeaponId) -> b
     let Some(w) = content.weapons.get(weapon) else {
         return false;
     };
-    if w.tags.contains(&Tag::Fragment) {
+    // Fragments are never chosen. Vehicles (riding, calling one in) are not planned yet.
+    if w.tags.contains(&Tag::Fragment)
+        || w.tags.contains(&Tag::VehicleOnly)
+        || matches!(w.launch, LaunchKind::VehicleEntry(_))
+    {
         return false;
     }
     world

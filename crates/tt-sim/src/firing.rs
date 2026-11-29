@@ -131,6 +131,30 @@ impl World {
     }
 
     fn weapon_usable(&mut self, content: &Content, weapon: WeaponId) -> bool {
+        // Riding: only the vehicle's own weapons; on foot: never a vehicle's.
+        let vehicle_only = content
+            .weapons
+            .get(weapon)
+            .is_some_and(|w| w.tags.contains(&tt_content::weapon::Tag::VehicleOnly));
+        let riding = self
+            .active
+            .and_then(|a| self.vehicle_of(a.worm))
+            .map(|(_, v)| v.kind);
+        match riding {
+            Some(kind) => {
+                let listed = content.vehicles.get(kind.0 as usize).is_some_and(|k| {
+                    content
+                        .weapons
+                        .get(weapon)
+                        .is_some_and(|w| k.weapons.contains(&w.id))
+                });
+                if !listed {
+                    return false;
+                }
+            }
+            None if vehicle_only => return false,
+            None => {}
+        }
         self.turn
             .team
             .and_then(|team| self.weapon_status(content, team, weapon))
@@ -162,6 +186,14 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
             world.turn.target = None;
         }
         Some(Command::Target { at }) => world.turn.target = Some(*at),
+        Some(Command::ToggleVehicle) if world.turn.phase == TurnPhase::Aim => {
+            crate::vehicles::toggle(world, content, active.worm);
+        }
+        Some(Command::CycleVariant)
+            if world.turn.phase == TurnPhase::Aim && world.vehicle_of(active.worm).is_some() =>
+        {
+            crate::vehicles::cycle_weapon(world, content, active.worm);
+        }
         Some(Command::SetFuse { seconds }) if (1..=5).contains(seconds) => {
             let adjustable = world
                 .turn
@@ -209,6 +241,15 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     }
     worm.aim = worm.aim.clamp(lo, hi);
 
+    // Vehicle call-in: on the press, on the ground; like a tool, it is not a shot.
+    if let LaunchKind::VehicleEntry(spec) = &weapon.launch {
+        let on_foot = worm.motion.mode == MovementMode::Walk;
+        if pressed.contains(Buttons::FIRE) && world.turn.phase == TurnPhase::Aim && on_foot {
+            call_in(world, content, active.worm, team, wid, &spec.vehicle);
+        }
+        return;
+    }
+
     // Movement tools: used on the press, also mid-air, and never count as a shot.
     if let LaunchKind::Movement(m) = &weapon.launch {
         if pressed.contains(Buttons::FIRE) && world.turn.phase == TurnPhase::Aim {
@@ -218,7 +259,7 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     }
 
     // Fire.
-    let grounded = worm.motion.mode == MovementMode::Walk;
+    let grounded = matches!(worm.motion.mode, MovementMode::Walk | MovementMode::Riding);
     let cursor = weapon.aim == AimMode::FreeCursor;
     if cursor {
         // Cursor weapons fire when the target is confirmed.
@@ -269,7 +310,11 @@ fn fire(
         return;
     };
     let dir = aim_dir(worm.aim, worm.motion.facing.sign());
-    let muzzle = worm.pos + dir * (world.rules.movement.radius + MUZZLE_GAP);
+    // From a vehicle, shots leave its hull.
+    let body = world
+        .vehicle_of(worm_id)
+        .map_or(world.rules.movement.radius, |(_, v)| v.radius);
+    let muzzle = worm.pos + dir * (body + MUZZLE_GAP);
     world.events.push(SimEvent::Fired {
         worm: worm_id,
         weapon: wid,
@@ -405,7 +450,7 @@ fn fire(
                 Some(ticks),
             );
         }
-        // Stubs until #55: the shot is spent.
+        // A stub: the shot is spent. (VehicleEntry is handled by `call_in`.)
         LaunchKind::Summon(_) | LaunchKind::VehicleEntry(_) => {}
         // Handled by `use_tool` (never fired as a shot).
         LaunchKind::Movement(_) => {}
@@ -423,6 +468,41 @@ fn fire(
     let ammo_left = world.ammo(content, team, wid) != Some(0);
     let more = !weapon.ends_turn || (world.turn.shots < weapon.uses_per_turn && ammo_left);
     turn::fired(world, more);
+}
+
+/// Call in a vehicle (§9.2): drop one of `vehicle` at the worm's feet, board it and spend
+/// one ammo. Refused when the scheme disables vehicles or the kind is not allowed.
+fn call_in(
+    world: &mut World,
+    content: &Content,
+    worm_id: WormId,
+    team: tt_proto::TeamId,
+    wid: WeaponId,
+    vehicle: &str,
+) {
+    if !world.rules.vehicles.enabled {
+        return;
+    }
+    let allowed = content.scheme.as_ref().is_none_or(|s| {
+        let kinds = &s.def.vehicles.allowed_kinds;
+        kinds.is_empty() || kinds.iter().any(|k| k == vehicle)
+    });
+    let (Some(kind), Some(w), true) = (
+        content.vehicle_id(vehicle),
+        world.worms.get(worm_id),
+        allowed,
+    ) else {
+        return;
+    };
+    let feet = w.pos + Vec2Fx::new(Fx::ZERO, world.rules.movement.radius);
+    let Some(id) = world.spawn_vehicle(content, tt_proto::VehicleKindId(kind), feet) else {
+        return;
+    };
+    world.board(content, worm_id, id);
+    let _ = world.ammo(content, team, wid);
+    if let Some(Some(n)) = world.teams[team.0 as usize].ammo.get_mut(wid.0 as usize) {
+        *n = n.saturating_sub(1);
+    }
 }
 
 /// Use a movement tool (§7.3): enter its mode and spend one ammo. The turn stays in Aim with

@@ -229,14 +229,17 @@ impl World {
     /// The world has come to rest: every living worm grounded, nothing in flight, no
     /// falling terrain.
     pub fn is_quiet(&self) -> bool {
-        self.projectiles.is_empty()
+        self.vehicles_quiet()
+            && self.projectiles.is_empty()
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
             && self.fires.is_empty()
             && self.worms.iter().all(|(_, w)| {
                 matches!(
                     w.motion.mode,
-                    crate::worm::MovementMode::Walk | crate::worm::MovementMode::Dead
+                    crate::worm::MovementMode::Walk
+                        | crate::worm::MovementMode::Riding
+                        | crate::worm::MovementMode::Dead
                 )
             })
     }
@@ -358,13 +361,16 @@ impl World {
     /// [`World::is_quiet`], except that charges at rest with a burning fuse don't count.
     fn is_quiet_but_fuses(&self) -> bool {
         self.projectiles_waiting_only()
+            && self.vehicles_quiet()
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
             && self.fires.is_empty()
             && self.worms.iter().all(|(_, w)| {
                 matches!(
                     w.motion.mode,
-                    crate::worm::MovementMode::Walk | crate::worm::MovementMode::Dead
+                    crate::worm::MovementMode::Walk
+                        | crate::worm::MovementMode::Riding
+                        | crate::worm::MovementMode::Dead
                 )
             })
     }
@@ -462,6 +468,7 @@ fn transitions(world: &mut World) {
             }
             TurnPhase::EndTurn => {
                 world.active = None;
+                crate::vehicles::end_turn(world);
                 let living: Vec<TeamId> = (0..world.teams.len() as u8)
                     .map(TeamId)
                     .filter(|&t| world.team_alive(t))

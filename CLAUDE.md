@@ -783,6 +783,32 @@ Rules: vehicles take explosive damage with a multiplier, explode on destruction 
 rider), have fuel, and are ejected from on turn end unless `scheme.vehicle_persist`. Vehicle
 specs are content files with the same override pipeline as weapons.
 
+Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
+- **Content:** kinds are `content/vehicles/*.ron` (`tt_content::vehicle`), sorted by id
+  and part of the content hash. A kind lists its weapons (tagged `VehicleOnly`) and a
+  `wreck` blast weapon.
+- **Getting in:**
+  - A worm boards an empty vehicle within reach with `E` (`Command::ToggleVehicle`).
+  - Firing a call-in (`LaunchKind::VehicleEntry`, e.g. `call_tank`) drops a vehicle
+    at its feet and boards it. Like a movement tool, that isn't a shot.
+- **Riding:** the rider is `MovementMode::Riding`, moves with the vehicle and is
+  shielded by it. It fires only the vehicle's weapons, from the hull, and `R` cycles
+  them. The weapon grid hides `VehicleOnly` weapons.
+- **Tank** (`Tracked`): drives ←/→ (or A/D), climbs steps up to `maxStepPx`, and falls
+  off ledges.
+- **Helicopter** (`Rotor`): climbs with Enter or W while it has fuel and a rider at the
+  controls, strafes ←/→ (or A/D), and hovers otherwise. Unpowered, it falls. Fuel burns
+  while powered and airborne (`vehicles.fuelScale`).
+- **Damage:** only explosions hurt vehicles, scaled by `damageScale`, and blasts push
+  them half as hard as worms. Hard landings hurt too.
+- **Collisions:** projectiles stop on vehicles, except the shooter's own.
+- **Destruction:** at 0 health the rider is thrown out and `wreck` goes off. In the sea
+  or off the map, the vehicle sinks with no blast.
+- **Turn end:** riders get out unless `persistBetweenTurns`. Call-ins respect
+  `vehicles.enabled` and `allowedKinds`.
+- **Still to do:** the other kinds are #56, and scheme overrides, vehicle crates and AI
+  riding are #148.
+
 ### 9.3 Mines & objects
 
 Proximity mines with configurable fuse (`0..5s`, `scheme.dud_mine_chance`), oil barrels
