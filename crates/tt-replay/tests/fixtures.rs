@@ -94,3 +94,28 @@ fn weapon_fixtures_fire_their_weapon() {
         assert_eq!(world.diagnostics.saturations, 0, "{name}");
     }
 }
+
+#[test]
+fn full_match_is_won_by_eliminating_a_team() {
+    let (world, ev) = events_of("hotseat-full-match.ttrp");
+    let winner = match world.turn.phase {
+        TurnPhase::MatchOver { winner } => winner,
+        p => panic!("match not over: {p:?}"),
+    };
+    let winner = winner.expect("a winner, not a draw");
+    assert!(ev.contains(&SimEvent::MatchEnded {
+        winner: Some(winner)
+    }));
+    let deaths = ev
+        .iter()
+        .filter(|e| matches!(e, SimEvent::Died { .. }))
+        .count();
+    assert!(deaths >= 4, "a whole team died: {deaths} deaths");
+    let loser = &world.teams[1 - winner.0 as usize];
+    assert!(!loser.surrendered, "won by kills, not surrender");
+    assert!(loser
+        .worms
+        .iter()
+        .all(|&w| !world.worms.get(w).expect("w").is_alive()));
+    assert_eq!(world.diagnostics.saturations, 0);
+}

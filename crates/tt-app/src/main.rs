@@ -1,8 +1,11 @@
 //! Terraform Tactics — the game binary (CLAUDE.md §2, §4.1, §10).
 //!
-//! Phase 1 demo: a generated `classic_hills` map; left-click carves a crater through the
-//! deterministic sim; right/middle-drag pans, wheel zooms, Esc quits. FPS, sim and GPU
-//! timings are shown in the title bar.
+//! A local hot-seat match (Phase 2): `--teams N` teams of 4 on a generated `classic_hills`
+//! map, one keyboard (§11.3 controls; F1–F3 select bazooka/grenade/shotgun). The match is
+//! recorded live and auto-saved to `~/.terraform-tactics/replays/` when it ends or on quit;
+//! verify it with `cargo xtask verify-replay <file>`. Right/middle-drag pans, wheel zooms,
+//! Esc quits, Enter starts a new match after one ends. `--debug-carve` re-enables
+//! click-to-carve. FPS, sim and GPU timings are shown in the title bar.
 //!
 //! `--headless [--frames N] [--out FILE]` runs the same game offscreen with scripted clicks
 //! and writes a PNG (for machines without a display, and for CI smoke tests).
@@ -11,7 +14,7 @@
 mod game;
 
 use anyhow::{Context, Result};
-use game::Game;
+use game::{Game, MatchConfig};
 use glam::Vec2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -40,6 +43,19 @@ struct Args {
     seed: u64,
     size: MapSize,
     vsync: bool,
+    teams: u8,
+    debug_carve: bool,
+}
+
+impl Args {
+    fn match_config(&self) -> MatchConfig {
+        MatchConfig {
+            seed: self.seed,
+            size: self.size,
+            teams: self.teams,
+            debug_carve: self.debug_carve || self.headless,
+        }
+    }
 }
 
 fn parse_args() -> Result<Args> {
@@ -50,6 +66,8 @@ fn parse_args() -> Result<Args> {
         seed: 1,
         size: MapSize::Medium,
         vsync: true,
+        teams: 2,
+        debug_carve: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -59,6 +77,8 @@ fn parse_args() -> Result<Args> {
             "--frames" => a.frames = it.next().context("--frames N")?.parse()?,
             "--out" => a.out = it.next().context("--out FILE")?.into(),
             "--seed" => a.seed = it.next().context("--seed S")?.parse()?,
+            "--teams" => a.teams = it.next().context("--teams N")?.parse()?,
+            "--debug-carve" => a.debug_carve = true,
             "--size" => {
                 a.size = match it
                     .next()
@@ -74,9 +94,9 @@ fn parse_args() -> Result<Args> {
             }
             "-h" | "--help" => {
                 println!(
-                    "terraform-tactics [--seed S] [--size small|medium|large|huge] [--no-vsync]"
+                    "terraform-tactics [--seed S] [--size small|medium|large|huge] [--teams 2-8]"
                 );
-                println!("                  [--headless [--frames N] [--out FILE]]");
+                println!("                  [--no-vsync] [--debug-carve] [--headless [--frames N] [--out FILE]]");
                 std::process::exit(0);
             }
             other => anyhow::bail!("unknown argument {other} (try --help)"),
@@ -105,8 +125,7 @@ fn headless(args: &Args) -> Result<()> {
     let size = (1920u32, 1080u32);
     let mut renderer = Renderer::new(&gpu, CAPTURE_FORMAT, size);
     let mut game = Game::new(
-        args.seed,
-        args.size,
+        &args.match_config(),
         Vec2::new(size.0 as f32, size.1 as f32),
     )?;
     renderer.set_background(&game.background());
@@ -219,8 +238,7 @@ impl App {
         surface.configure(&gpu.device, &config);
         let mut renderer = Renderer::new(&gpu, config.format, (config.width, config.height));
         let game = Game::new(
-            self.args.seed,
-            self.args.size,
+            &self.args.match_config(),
             Vec2::new(config.width as f32, config.height as f32),
         )?;
         renderer.set_background(&game.background());
@@ -260,7 +278,10 @@ impl ApplicationHandler for App {
             return;
         };
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                quit(&mut st.game);
+                el.exit();
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let key = key_name(code);
@@ -286,7 +307,9 @@ impl ApplicationHandler for App {
                 st.cursor = p;
             }
             WindowEvent::MouseInput { state, button, .. } => match (button, state) {
-                (MouseButton::Left, ElementState::Pressed) => st.game.click(st.cursor),
+                (MouseButton::Left, ElementState::Pressed) if st.game.header.debug_input => {
+                    st.game.click(st.cursor)
+                }
                 (MouseButton::Right | MouseButton::Middle, s) => {
                     st.dragging = s == ElementState::Pressed
                 }
@@ -306,7 +329,31 @@ impl ApplicationHandler for App {
                 for a in st.game.ui_actions() {
                     // No menu yet: Pause (Esc) quits, as before.
                     if a == tt_ui::input::UiAction::Pause {
+                        quit(&mut st.game);
                         el.exit();
+                    }
+                }
+                // Enter after the match: a new match with the next seed.
+                if st.game.is_over()
+                    && st
+                        .game
+                        .input
+                        .held_buttons()
+                        .contains(tt_proto::Buttons::JUMP)
+                {
+                    self.args.seed += 1;
+                    let vp = st.game.camera.camera.viewport;
+                    match Game::new(&self.args.match_config(), vp) {
+                        Ok(g) => {
+                            st.game = g;
+                            st.renderer.set_background(&st.game.background());
+                            st.renderer.set_terrain(
+                                &st.gpu,
+                                &st.game.world.terrain,
+                                &tt_render::terrain::TerrainPalette::grassland(),
+                            );
+                        }
+                        Err(e) => eprintln!("new match: {e}"),
                     }
                 }
                 let stats = st.game.update(dt);
@@ -351,6 +398,36 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Save the replay (if any ticks were played) and report where.
+fn quit(game: &mut Game) {
+    match game.save_replay() {
+        Ok(Some(p)) => println!("replay saved: {}", p.display()),
+        Ok(None) => {}
+        Err(e) => eprintln!("replay: {e}"),
+    }
+}
+
+/// End screen lines under the winner banner.
+fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    if !game.is_over() {
+        return;
+    }
+    let size = (16.0 * viewport.y / 1080.0).max(14.0);
+    let mut y = viewport.y * 0.4 + 90.0 * viewport.y / 1080.0;
+    let saved = game
+        .saved_replay
+        .as_ref()
+        .map(|p| format!("Replay saved: {}", p.display()));
+    for line in saved
+        .iter()
+        .map(String::as_str)
+        .chain(["Enter: new match    Esc: quit"])
+    {
+        batch.text_centered(line, viewport.x / 2.0, y, size, [1.0, 1.0, 1.0, 1.0]);
+        y += size * 1.8;
+    }
+}
+
 /// Feed this frame's events, interpolated snapshots and HUD to the renderer.
 fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     let scene = renderer.scene();
@@ -358,7 +435,11 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     let (prev, cur) = &game.snapshots;
     scene.prepare(prev, cur, game.alpha(), game.echo(), game.time());
     game.build_hud();
-    renderer.hud().prepare(&game.hud.1);
+    let vp = game.camera.camera.viewport;
+    let mut batch = std::mem::take(&mut game.hud.1);
+    end_screen(game, &mut batch, vp);
+    renderer.hud().prepare(&batch);
+    game.hud.1 = batch;
 }
 
 /// Load the sprite atlas from `assets/generated` (cwd or the workspace), reporting failure.

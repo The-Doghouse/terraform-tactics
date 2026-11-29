@@ -135,6 +135,7 @@ fn main() -> Result<()> {
         Some("check-deps") => check_deps(),
         Some("ci") => ci(),
         Some("verify-replays") => verify_replays(),
+        Some("verify-replay") => verify_replay(&args[1..]),
         Some("bless-replays") => bless_replays(&args[1..]),
         Some("new-replay") => new_replay(&args[1..]),
         Some("replay-digest") => replay_digest(&args[1..]),
@@ -150,6 +151,9 @@ fn main() -> Result<()> {
             );
             eprintln!(
                 "  verify-replays             re-simulate tests/replays/*.ttrp, compare checksums"
+            );
+            eprintln!(
+                "  verify-replay <file>...       verify specific replays (e.g. a saved match)"
             );
             eprintln!("  bless-replays <names|--all> --reason <why>");
             eprintln!(
@@ -305,10 +309,22 @@ fn replay_files() -> Result<Vec<std::path::PathBuf>> {
 }
 
 fn verify_replays() -> Result<()> {
+    verify_files(&replay_files()?)
+}
+
+/// `cargo xtask verify-replay <file>...`: verify specific replays (e.g. an auto-saved match).
+fn verify_replay(args: &[String]) -> Result<()> {
+    if args.is_empty() {
+        bail!("usage: cargo xtask verify-replay <file.ttrp>...");
+    }
+    let files: Vec<std::path::PathBuf> = args.iter().map(std::path::PathBuf::from).collect();
+    verify_files(&files)
+}
+
+fn verify_files(files: &[std::path::PathBuf]) -> Result<()> {
     let content = fixture_content()?;
-    let files = replay_files()?;
     let mut failed = 0;
-    for path in &files {
+    for path in files {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let replay = tt_replay::read(std::fs::File::open(path)?)
             .with_context(|| format!("reading {name}"))?;
@@ -385,7 +401,7 @@ fn bless_replays(args: &[String]) -> Result<()> {
 fn new_replay(args: &[String]) -> Result<()> {
     let Some(name) = args.first().filter(|a| !a.starts_with("--")) else {
         bail!(
-            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match [--weapon ID]]"
+            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match [--weapon ID] | --bot]"
         );
     };
     let ticks: u64 = flag(args, "--ticks").unwrap_or("600").parse()?;
@@ -429,6 +445,24 @@ fn new_replay(args: &[String]) -> Result<()> {
             custom: Default::default(),
         });
         header.debug_input = demo;
+    }
+    if args.iter().any(|a| a == "--bot") {
+        // A full match played by a simple bot (shotgun at the nearest enemy), recorded tick by
+        // tick from the live world. Ends with a winner; after `ticks` the weakest team
+        // surrenders so the match always terminates.
+        header.map_params = Some(tt_proto::MapParams {
+            map_type: tt_proto::MapTypeId("classic_hills".into()),
+            theme: tt_proto::ThemeId("grassland".into()),
+            size: tt_proto::MapSize::Small,
+            seed,
+            water_level: tt_proto::Fx::from_ratio(1, 10),
+            cavern: false,
+            object_density: tt_proto::Fx::ZERO,
+            bridges: 0,
+            custom: Default::default(),
+        });
+        let inputs = bot_match(&header, &content, players as usize, ticks)?;
+        return write_fixture(name, &header, &inputs, &content);
     }
     let mut lcg = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     let inputs: Vec<_> = (0..ticks)
@@ -487,20 +521,114 @@ fn new_replay(args: &[String]) -> Result<()> {
             input
         })
         .collect();
+    write_fixture(name, &header, &inputs, &content)
+}
+
+fn write_fixture(
+    name: &str,
+    header: &tt_replay::ReplayHeader,
+    inputs: &[tt_proto::TickInput],
+    content: &tt_sim::Content,
+) -> Result<()> {
     let path = workspace_root()
         .join(REPLAY_DIR)
         .join(format!("{name}.ttrp"));
     if path.exists() {
         bail!("{} already exists", path.display());
     }
-    let bytes = tt_replay::record(Vec::new(), &header, &inputs, &content, FIXTURE_INTERVAL)?;
+    let bytes = tt_replay::record(Vec::new(), header, inputs, content, FIXTURE_INTERVAL)?;
     std::fs::write(&path, &bytes)?;
     println!(
-        "new-replay: wrote {} ({} bytes, {ticks} ticks)",
+        "new-replay: wrote {} ({} bytes, {} ticks)",
         path.display(),
-        bytes.len()
+        bytes.len(),
+        inputs.len()
     );
     Ok(())
+}
+
+/// Play a whole match with a trivial bot and return the inputs (tooling only: floats are fine
+/// here because the recorded inputs, not this code, are what replays verify).
+fn bot_match(
+    header: &tt_replay::ReplayHeader,
+    content: &tt_sim::Content,
+    players: usize,
+    max_ticks: u64,
+) -> Result<Vec<tt_proto::TickInput>> {
+    use tt_proto::{AimAngle, Buttons, Command, PlayerInput, TickInput};
+    use tt_sim::turn::TurnPhase;
+    let f = |v: tt_proto::Fx| v.raw() as f64 / 4_294_967_296.0;
+    let shotgun = content
+        .weapons
+        .id_of("shotgun")
+        .ok_or_else(|| anyhow::anyhow!("no shotgun in content"))?;
+    let mut world = tt_replay::initial_world(header, content);
+    let mut inputs = Vec::new();
+    let mut fire_held = false;
+    while !matches!(world.turn.phase, TurnPhase::MatchOver { .. }) {
+        let t = world.tick;
+        if t > max_ticks + 600 {
+            bail!("bot match did not end");
+        }
+        let mut input = TickInput::empty(t, players);
+        if let (Some(active), Some(team)) = (world.active, world.turn.team) {
+            let mut pi = PlayerInput::default();
+            if t >= max_ticks {
+                // Out of time: the weakest team gives up.
+                let weakest = (0..world.teams.len())
+                    .min_by_key(|&i| {
+                        world.teams[i]
+                            .worms
+                            .iter()
+                            .filter_map(|&w| world.worms.get(w))
+                            .map(|w| w.health.raw())
+                            .sum::<i64>()
+                    })
+                    .unwrap_or(0);
+                if weakest == team.0 as usize {
+                    pi.command = Some(Command::Surrender);
+                } else {
+                    pi.command = Some(Command::SkipTurn);
+                }
+            } else if matches!(world.turn.phase, TurnPhase::Aim) {
+                let me = world.worms.get(active.worm).cloned();
+                let target = me.as_ref().and_then(|me| {
+                    world
+                        .worms
+                        .iter()
+                        .filter(|(_, w)| w.team != me.team && w.is_alive())
+                        .min_by_key(|(_, w)| (w.pos - me.pos).length().raw())
+                        .map(|(_, w)| w.pos)
+                });
+                if let (Some(me), Some(tp)) = (me, target) {
+                    let (dx, dy) = (f(tp.x - me.pos.x), f(tp.y - me.pos.y));
+                    let want_facing = if dx < 0.0 { -1 } else { 1 };
+                    let aim = (-dy).atan2(dx.abs()).to_degrees().clamp(-90.0, 90.0);
+                    let want = AimAngle((aim * 100.0).round() as i16);
+                    let have = (f(me.aim) * 100.0).round() as i16;
+                    if world.turn.weapon != Some(shotgun) {
+                        pi.command = Some(Command::SelectWeapon { weapon: shotgun });
+                    } else if me.motion.facing.sign() != want_facing {
+                        pi.buttons = if want_facing < 0 {
+                            Buttons::LEFT
+                        } else {
+                            Buttons::RIGHT
+                        };
+                    } else if have != want.0 {
+                        pi.command = Some(Command::SetAim { angle: want });
+                    } else if !fire_held {
+                        pi.buttons = Buttons::FIRE;
+                    }
+                }
+            }
+            fire_held = pi.buttons.contains(Buttons::FIRE);
+            input.players[active.player.0 as usize] = pi;
+        }
+        world.step(&input, content);
+        world.events.drain().for_each(drop);
+        inputs.push(input);
+    }
+    Ok(inputs)
 }
 
 fn replay_digest(args: &[String]) -> Result<()> {

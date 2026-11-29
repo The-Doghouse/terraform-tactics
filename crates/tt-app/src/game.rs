@@ -1,13 +1,20 @@
-//! Window-agnostic game state: the sim, its fixed-step clock, camera and local input.
+//! Window-agnostic game state: the sim, its fixed-step clock, camera, local input, and the
+//! live replay recorder.
 //!
-//! Phase 1: local input feeds `TickInput` directly. With netcode (#46/#47) the same
-//! `TickInput`s flow through the in-process host instead; nothing else changes.
+//! A match is defined by a [`ReplayHeader`] and built by `tt_replay::initial_world`, the
+//! same code path that verifies replays, so a saved match always replays exactly. Hot-seat
+//! means one local player per team: the keyboard drives whichever player is active.
+//! With netcode (#46/#47) the same `TickInput`s flow through the in-process host instead;
+//! nothing else changes.
 
 use glam::Vec2;
-use tt_proto::{Command, IVec2, MapParams, MapSize, MapTypeId, ThemeId, TickInput};
+use std::path::PathBuf;
+use tt_proto::{Command, IVec2, MapParams, MapSize, MapTypeId, TeamId, ThemeId, TickInput};
 use tt_render::camera::{Camera, CameraController};
 use tt_render::scene::{Echo, SceneSnapshot};
-use tt_sim::{Content, MapRequirements, World, TICKS_PER_SECOND};
+use tt_replay::{PlayerInfo, ReplayHeader, ReplayWriter};
+use tt_sim::turn::TurnPhase;
+use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
 use tt_ui::input::{InputMapper, MapContext, Settings, UiAction};
 
 /// Fixed sim step in seconds.
@@ -26,8 +33,28 @@ pub struct FrameStats {
     pub sim_ms: f64,
 }
 
+/// How to set up a local match.
+#[derive(Clone, Debug)]
+pub struct MatchConfig {
+    /// Match seed (map and RNG).
+    pub seed: u64,
+    /// Map size.
+    pub size: MapSize,
+    /// Hot-seat teams, 2–8.
+    pub teams: u8,
+    /// Allow click-to-carve (debug).
+    pub debug_carve: bool,
+}
+
 /// The running game.
 pub struct Game {
+    /// The match definition (also the replay header).
+    pub header: ReplayHeader,
+    recorder: Option<ReplayWriter<Vec<u8>>>,
+    /// Where the replay was saved, once it has been.
+    pub saved_replay: Option<PathBuf>,
+    /// Directory replays are saved to (default `~/.terraform-tactics/replays`).
+    pub replay_dir: PathBuf,
     /// Simulation state.
     pub world: World,
     /// Immutable content.
@@ -51,9 +78,10 @@ pub struct Game {
 }
 
 impl Game {
-    /// A new match on a generated map.
-    pub fn new(seed: u64, size: MapSize, viewport: Vec2) -> anyhow::Result<Game> {
-        let content = Content::default();
+    /// A new hot-seat match on a generated map.
+    pub fn new(cfg: &MatchConfig, viewport: Vec2) -> anyhow::Result<Game> {
+        let content = load_content()?;
+        let (seed, size) = (cfg.seed, cfg.size);
         let map = MapParams {
             map_type: MapTypeId("classic_hills".into()),
             theme: ThemeId("grassland".into()),
@@ -65,16 +93,35 @@ impl Game {
             bridges: 0,
             custom: Default::default(),
         };
-        let (mut world, _spawns) =
-            World::generate(seed, &content, &map, &MapRequirements::for_match(2, 4))
-                .map_err(|e| anyhow::anyhow!("map generation failed: {e}"))?;
-        world.rules.debug_input = true; // Phase 1 click-to-carve demo
+        let teams = cfg.teams.clamp(2, 8);
+        let mut header = ReplayHeader::new(
+            &content,
+            seed,
+            (0..teams)
+                .map(|t| PlayerInfo {
+                    name: format!("Player {}", t + 1),
+                    team: TeamId(t),
+                })
+                .collect(),
+        );
+        header.map_params = Some(map.clone());
+        header.debug_input = cfg.debug_carve;
+        let world = tt_replay::initial_world(&header, &content);
+        if world.teams.len() != teams as usize {
+            anyhow::bail!("match setup failed (map too small for {teams} teams?)");
+        }
+        let mut recorder = ReplayWriter::new(Vec::new(), &header)?;
+        recorder.checksum(0, world.checksum())?;
         let (w, h) = (world.terrain.width() as f32, world.terrain.height() as f32);
         let zoom = (viewport.x / w).max(viewport.y / h) * 1.02;
         let mut camera = CameraController::new(Camera::new(Vec2::new(w, h) * 0.5, zoom, viewport));
         camera.bounds = Some((Vec2::new(-64.0, -400.0), Vec2::new(w + 64.0, h + 64.0)));
         camera.zoom_limits = (zoom * 0.8, 6.0);
         Ok(Game {
+            header,
+            recorder: Some(recorder),
+            saved_replay: None,
+            replay_dir: data_dir().join("replays"),
             world,
             content,
             camera,
@@ -129,8 +176,18 @@ impl Game {
                 mine.command = Some(self.pending.remove(0));
             }
             input.players[slot] = mine;
+            if let Some(r) = self.recorder.as_mut() {
+                if r.input(&input).is_err() {
+                    self.recorder = None; // in-memory; cannot really fail
+                }
+            }
             let t0 = std::time::Instant::now();
             self.world.step(&input, &self.content);
+            if self.world.tick.is_multiple_of(CHECKSUM_INTERVAL) {
+                if let Some(r) = self.recorder.as_mut() {
+                    let _ = r.checksum(self.world.tick, self.world.checksum());
+                }
+            }
             stats.sim_ms += t0.elapsed().as_secs_f64() * 1e3;
             stats.ticks += 1;
             for e in self.world.events.drain() {
@@ -142,8 +199,58 @@ impl Game {
             let next = SceneSnapshot::capture(&self.world, &self.content);
             self.snapshots.0 = std::mem::replace(&mut self.snapshots.1, next);
         }
+        if self.is_over() && self.saved_replay.is_none() {
+            if let Err(e) = self.save_replay() {
+                eprintln!("replay: {e}");
+            }
+        }
+        self.follow();
         self.camera.update(dt as f32);
         stats
+    }
+
+    /// Camera follows the projectile in flight, else the active worm (§10.4).
+    fn follow(&mut self) {
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let target = self
+            .world
+            .projectiles
+            .iter()
+            .next()
+            .map(|(_, p)| (p.pos, p.vel))
+            .or_else(|| {
+                let id = self.world.turn.worm?;
+                self.world.worms.get(id).map(|w| (w.pos, w.vel))
+            });
+        if let Some((p, v)) = target {
+            self.camera.target = Some(Vec2::new(f(p.x), f(p.y)));
+            self.camera.target_velocity = Vec2::new(f(v.x), f(v.y)) * TICKS_PER_SECOND as f32;
+        }
+    }
+
+    /// The match has a winner (or a draw).
+    pub fn is_over(&self) -> bool {
+        matches!(self.world.turn.phase, TurnPhase::MatchOver { .. })
+    }
+
+    /// Finish the replay and write it to `~/.terraform-tactics/replays/`. Idempotent.
+    pub fn save_replay(&mut self) -> anyhow::Result<Option<PathBuf>> {
+        let Some(rec) = self.recorder.take() else {
+            return Ok(self.saved_replay.clone());
+        };
+        if self.world.tick == 0 {
+            return Ok(None);
+        }
+        let bytes = rec.finish(self.world.tick, self.world.checksum())?;
+        let dir = self.replay_dir.clone();
+        std::fs::create_dir_all(&dir)?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let path = dir.join(format!("match-{stamp}-seed{}.ttrp", self.header.seed));
+        std::fs::write(&path, bytes)?;
+        self.saved_replay = Some(path.clone());
+        Ok(Some(path))
     }
 
     /// Background for this match's theme (placeholder built-ins until #41).
@@ -235,12 +342,38 @@ impl Game {
     }
 }
 
+/// `~/.terraform-tactics` (or the current directory if there is no home).
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+        .join(".terraform-tactics")
+}
+
+/// Shipped content from `content/` (cwd or the workspace).
+fn load_content() -> anyhow::Result<Content> {
+    let candidates = [
+        PathBuf::from("content"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+    ];
+    let mut last = None;
+    for dir in &candidates {
+        if dir.join("weapons").is_dir() {
+            match tt_content::load::load_dir(dir) {
+                Ok((c, _)) => return Ok(c),
+                Err(e) => last = Some(e.to_string()),
+            }
+        }
+    }
+    anyhow::bail!(
+        "could not load content/: {}",
+        last.unwrap_or_else(|| "not found".into())
+    )
+}
+
 /// `~/.terraform-tactics/settings.ron`, or defaults (a broken file is reported, not fatal).
 fn load_settings() -> Settings {
-    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
-        return Settings::default();
-    };
-    let path = std::path::Path::new(&home).join(".terraform-tactics/settings.ron");
+    let path = data_dir().join("settings.ron");
     Settings::load_or_default(&path).unwrap_or_else(|e| {
         eprintln!("settings: {}: {e}; using defaults", path.display());
         Settings::default()
@@ -250,11 +383,65 @@ fn load_settings() -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tt_ui::input::KeyName;
+
+    fn cfg(debug_carve: bool) -> MatchConfig {
+        MatchConfig {
+            seed: 3,
+            size: MapSize::Small,
+            teams: 2,
+            debug_carve,
+        }
+    }
+
+    fn key(g: &mut Game, k: &str, frames: u32) {
+        g.input.key_down(KeyName::from(k));
+        g.ui_actions();
+        for _ in 0..frames {
+            g.update(STEP_S);
+        }
+        g.input.key_up(&KeyName::from(k));
+        g.ui_actions();
+        g.update(STEP_S);
+    }
+
+    #[test]
+    fn hot_seat_match_ends_saves_and_verifies() {
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        g.replay_dir = std::env::temp_dir().join(format!("tt-app-test-{}", std::process::id()));
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        let first = g.world.turn.team;
+        assert!(first.is_some(), "a turn started");
+        // Team A: select the bazooka (F1), charge and fire.
+        key(&mut g, "F1", 1);
+        key(&mut g, "Space", 30);
+        // Let the shot land, retreat run out, and the turn pass.
+        for _ in 0..1200 {
+            if g.world.turn.team != first {
+                break;
+            }
+            g.update(STEP_S);
+        }
+        assert_ne!(g.world.turn.team, first, "turn passed to the other team");
+        // Team B surrenders: send the command directly (the UI asks for confirmation first).
+        g.input.push_command(Command::Surrender);
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert!(g.is_over(), "{:?}", g.world.turn.phase);
+        let path = g.saved_replay.clone().expect("auto-saved");
+        let replay = tt_replay::read(std::fs::read(&path).unwrap().as_slice()).unwrap();
+        let report = tt_replay::verify(&replay, &g.content).expect("verifies");
+        assert!(report.mismatches.is_empty() && report.compared > 0);
+        let _ = std::fs::remove_dir_all(&g.replay_dir);
+    }
 
     #[test]
     fn fixed_step_is_frame_rate_independent() {
         let run = |fps: f64, seconds: f64| {
-            let mut g = Game::new(3, MapSize::Small, Vec2::new(1280.0, 720.0)).unwrap();
+            let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
             let frames = (fps * seconds) as u32;
             for _ in 0..frames {
                 g.update(1.0 / fps);
@@ -267,7 +454,7 @@ mod tests {
 
     #[test]
     fn click_carves_through_the_sim() {
-        let mut g = Game::new(3, MapSize::Small, Vec2::new(1280.0, 720.0)).unwrap();
+        let mut g = Game::new(&cfg(true), Vec2::new(1280.0, 720.0)).unwrap();
         // Find a solid pixel under the screen centre column and click it.
         let cam = g.camera.render_camera();
         let x = cam.center.x as i32;
