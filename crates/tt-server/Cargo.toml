@@ -1,0 +1,17 @@
+[package]
+name = "tt-server"
+description = "Headless host: lockstep authority and OpenAPI service."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+tt-proto = { workspace = true, features = ["std"] }
+tt-content = { workspace = true, features = ["std"] }
+tt-mapgen = { workspace = true, features = ["std"] }
+tt-sim = { workspace = true, features = ["std"] }
+tt-ai = { workspace = true }
+tt-net = { workspace = true }
+tt-replay = { workspace = true }

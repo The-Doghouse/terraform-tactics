@@ -1,0 +1,24 @@
+[package]
+name = "tt-app"
+description = "The game binary: winit loop, wiring, host-and-play."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+
+[[bin]]
+name = "terraform-tactics"
+path = "src/main.rs"
+
+[dependencies]
+tt-proto = { workspace = true, features = ["std"] }
+tt-content = { workspace = true, features = ["std"] }
+tt-mapgen = { workspace = true, features = ["std"] }
+tt-sim = { workspace = true, features = ["std"] }
+tt-net = { workspace = true }
+tt-server = { workspace = true }
+tt-replay = { workspace = true }
+tt-render = { workspace = true }
+tt-ui = { workspace = true }
+tt-audio = { workspace = true }

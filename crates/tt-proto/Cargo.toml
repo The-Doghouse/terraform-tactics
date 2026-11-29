@@ -1,0 +1,15 @@
+[package]
+name = "tt-proto"
+description = "Serde types shared by sim, API and net. No logic."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+tt-fixed = { workspace = true, default-features = false }
+
+[features]
+default = ["std"]
+std = ["tt-fixed/std"]

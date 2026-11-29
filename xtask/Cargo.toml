@@ -1,0 +1,12 @@
+[package]
+name = "xtask"
+description = "Build tooling: dependency checks, CI driver, codegen, asset pipeline."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+serde_json = { workspace = true }
