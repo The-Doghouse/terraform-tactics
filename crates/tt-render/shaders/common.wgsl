@@ -11,6 +11,8 @@ struct Globals {
     cam: vec4<f32>,
     // x: 1 = output needs manual sRGB encoding (non-sRGB swapchain format)
     flags: vec4<u32>,
+    // x: bloom intensity, y: bloom threshold, z: bloom knee, w: aberration (screen px)
+    post: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;

@@ -430,6 +430,9 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
 
 /// Feed this frame's events, interpolated snapshots and HUD to the renderer.
 fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
+    renderer
+        .lighting()
+        .on_events(&game.frame_events, game.time());
     let scene = renderer.scene();
     scene.state.on_events(&game.frame_events);
     let (prev, cur) = &game.snapshots;

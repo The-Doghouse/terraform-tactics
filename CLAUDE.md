@@ -694,11 +694,20 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
   instance buffer and one draw. Particles are a 16k GPU pool: CPU spawns come from
   `SimEvent`s through the presentation RNG, and a compute pass integrates them. The sprite
   atlas is `assets/generated/sprites.*`, with a built-in fallback that draws tinted boxes.
+- Lighting and post: `tt_render::lighting::LightState` turns `SimEvent`s into point lights
+  (at most 64, faded on the frame clock) and draws them in one instanced draw that blends
+  `scene × (1 + light)`. `tt_render::post` is dual-filter bloom on a ½-to-1/32-resolution
+  pyramid with a soft threshold at HDR 1.0, so authored colours stay crisp. Tonemap adds
+  the bloom and applies the radial chromatic-aberration pulse. `FrameParams::post`
+  (`PostParams`) holds the knobs, and `PostParams::OFF` turns everything off.
 
 ### 10.4 Camera
 
 Smooth follow with lookahead on the active entity; auto-frames projectiles in flight; free
 pan/zoom with middle-drag and wheel; cinematic auto-zoom on explosions (toggleable).
+`CameraController::on_explosion` takes the explosion event's `shake` as trauma. When
+`auto_zoom` is on and the blast is on screen, it also adds a short zoom punch about the
+blast point. Both live only in `render_camera()`, and screen-space HUD never shakes.
 
 ---
 

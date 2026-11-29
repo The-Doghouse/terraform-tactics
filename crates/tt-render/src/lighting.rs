@@ -1,0 +1,342 @@
+//! Point lights (§10.2 pass 7): explosion flashes and muzzle flashes, drawn additively into
+//! the HDR scene in one instanced draw.
+//!
+//! Lights are presentation only: spawned from `SimEvent`s, aged by the frame clock, never
+//! read back by the sim. A light *illuminates* what is already in the scene — the pass
+//! blends `scene × (1 + light)` — so terrain, worms and sky near a blast brighten in their
+//! own colours instead of being painted over with fog; the bloom pass supplies the halo.
+//!
+//! [`LightState`] also tracks the chromatic-aberration pulse, since both are "how hard did
+//! things just go bang" and fade on the same clock.
+
+use crate::gpu::Gpu;
+use bytemuck::{Pod, Zeroable};
+use glam::Vec2;
+use tt_proto::SimEvent;
+
+/// Most lights drawn per frame. Beyond this the faintest are dropped.
+pub const MAX_LIGHTS: usize = 64;
+
+/// One light: a radial falloff `(1 - d²/r²)²` scaled by `color`, fading out over `life`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointLight {
+    /// Centre (world px).
+    pub pos: Vec2,
+    /// Radius of influence (world px).
+    pub radius: f32,
+    /// Linear HDR colour at full strength (values above 1 are expected).
+    pub color: [f32; 3],
+    /// Frame time it was spawned (seconds).
+    pub born: f32,
+    /// Seconds until fully faded. `f32::INFINITY` makes a steady light.
+    pub life: f32,
+}
+
+impl PointLight {
+    /// Strength in `[0, 1]` at `now`: a fast attack then a quadratic fade.
+    pub fn strength(&self, now: f32) -> f32 {
+        let age = now - self.born;
+        if age < 0.0 || age >= self.life {
+            return 0.0;
+        }
+        if self.life.is_infinite() {
+            return 1.0;
+        }
+        let t = age / self.life;
+        let attack = (age / 0.02).min(1.0);
+        attack * (1.0 - t) * (1.0 - t)
+    }
+}
+
+/// Per-light GPU record (32 bytes, `std140`-compatible).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct LightGpu {
+    /// xy: centre (world px), z: radius (world px), w: unused.
+    pub pos_radius: [f32; 4],
+    /// rgb: colour × strength, a: unused.
+    pub color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LightBlock {
+    lights: [LightGpu; MAX_LIGHTS],
+}
+
+/// CPU light list + aberration pulse.
+#[derive(Clone, Debug, Default)]
+pub struct LightState {
+    lights: Vec<PointLight>,
+    /// `(born, amount)` of the strongest recent aberration pulse.
+    pulse: (f32, f32),
+}
+
+/// Seconds an aberration pulse takes to fade.
+const PULSE_S: f32 = 0.35;
+
+fn v2(v: tt_proto::Vec2Fx) -> Vec2 {
+    let f = |x: tt_proto::Fx| x.raw() as f32 / 4_294_967_296.0;
+    Vec2::new(f(v.x), f(v.y))
+}
+
+impl LightState {
+    /// Spawn lights (and aberration) for this frame's sim events, stamped at `now`.
+    pub fn on_events<'a>(&mut self, events: impl IntoIterator<Item = &'a SimEvent>, now: f32) {
+        for e in events {
+            match e {
+                SimEvent::Explosion { pos, radius, shake } => {
+                    let r = (radius.raw() as f32 / 4_294_967_296.0).clamp(4.0, 400.0);
+                    let s = (shake.raw() as f32 / 4_294_967_296.0).clamp(0.0, 1.0);
+                    // A hot white core plus a wider, longer orange wash.
+                    self.push(PointLight {
+                        pos: v2(*pos),
+                        radius: r * 2.0,
+                        color: [6.0, 4.6, 3.0],
+                        born: now,
+                        life: 0.18,
+                    });
+                    self.push(PointLight {
+                        pos: v2(*pos),
+                        radius: r * 4.5,
+                        color: [2.4, 1.2, 0.4],
+                        born: now,
+                        life: 0.6,
+                    });
+                    self.add_pulse(now, 0.35 + 0.65 * s);
+                }
+                SimEvent::Fired { pos, .. } => self.push(PointLight {
+                    pos: v2(*pos),
+                    radius: 48.0,
+                    color: [2.5, 1.9, 1.0],
+                    born: now,
+                    life: 0.09,
+                }),
+                _ => {}
+            }
+        }
+    }
+
+    /// Add a light (lava glow, flares, …).
+    pub fn push(&mut self, light: PointLight) {
+        self.lights.push(light);
+    }
+
+    fn add_pulse(&mut self, now: f32, amount: f32) {
+        if amount >= self.aberration(now) {
+            self.pulse = (now, amount.min(1.0));
+        }
+    }
+
+    /// Chromatic-aberration strength in `[0, 1]` at `now`.
+    pub fn aberration(&self, now: f32) -> f32 {
+        let age = now - self.pulse.0;
+        if !(0.0..PULSE_S).contains(&age) {
+            return 0.0;
+        }
+        let t = 1.0 - age / PULSE_S;
+        self.pulse.1 * t * t
+    }
+
+    /// Lights currently alive (including ones that will be culled by [`MAX_LIGHTS`]).
+    pub fn len(&self) -> usize {
+        self.lights.len()
+    }
+
+    /// No lights alive.
+    pub fn is_empty(&self) -> bool {
+        self.lights.is_empty()
+    }
+
+    /// Drop faded lights, then return the brightest [`MAX_LIGHTS`] as GPU records.
+    pub fn gather(&mut self, now: f32) -> Vec<LightGpu> {
+        self.lights.retain(|l| now - l.born < l.life);
+        let mut lit: Vec<(f32, &PointLight)> = self
+            .lights
+            .iter()
+            .map(|l| (l.strength(now), l))
+            .filter(|(s, _)| *s > 0.0)
+            .collect();
+        if lit.len() > MAX_LIGHTS {
+            // Brightest first by peak channel × strength × area; ties keep spawn order.
+            let key = |(s, l): &(f32, &PointLight)| {
+                s * l.color.iter().copied().fold(0.0, f32::max) * l.radius
+            };
+            lit.sort_by(|a, b| key(b).total_cmp(&key(a)));
+            lit.truncate(MAX_LIGHTS);
+        }
+        lit.into_iter()
+            .map(|(s, l)| LightGpu {
+                pos_radius: [l.pos.x, l.pos.y, l.radius, 0.0],
+                color: [l.color[0] * s, l.color[1] * s, l.color[2] * s, 0.0],
+            })
+            .collect()
+    }
+}
+
+/// GPU side: one uniform block of [`MAX_LIGHTS`] lights, one pipeline, one draw.
+pub(crate) struct LightGpuPass {
+    buffer: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+    count: u32,
+}
+
+impl LightGpuPass {
+    pub(crate) fn new(
+        gpu: &Gpu,
+        globals_layout: &wgpu::BindGroupLayout,
+        common: &str,
+        format: wgpu::TextureFormat,
+    ) -> LightGpuPass {
+        let device = &gpu.device;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("lights"),
+            size: size_of::<LightBlock>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("lights"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("lights"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("lights"),
+            source: wgpu::ShaderSource::Wgsl(
+                [common, include_str!("../shaders/lights.wgsl")]
+                    .concat()
+                    .into(),
+            ),
+        });
+        // out = dst + src × dst = scene × (1 + light).
+        let blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Dst,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let pipeline = crate::frame::pipeline(
+            device,
+            "lights",
+            &module,
+            "vs_light",
+            "fs_light",
+            &[Some(globals_layout), Some(&layout)],
+            format,
+            Some(blend),
+        );
+        LightGpuPass {
+            buffer,
+            bind,
+            pipeline,
+            count: 0,
+        }
+    }
+
+    pub(crate) fn upload(&mut self, gpu: &Gpu, lights: &[LightGpu]) {
+        let n = lights.len().min(MAX_LIGHTS);
+        self.count = n as u32;
+        if n > 0 {
+            gpu.queue
+                .write_buffer(&self.buffer, 0, bytemuck::cast_slice(&lights[..n]));
+        }
+    }
+
+    pub(crate) fn has_lights(&self) -> bool {
+        self.count > 0
+    }
+
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, globals: &wgpu::BindGroup) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, globals, &[]);
+        pass.set_bind_group(1, &self.bind, &[]);
+        pass.draw(0..6, 0..self.count);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tt_proto::{Fx, Vec2Fx};
+
+    fn boom() -> SimEvent {
+        SimEvent::Explosion {
+            pos: Vec2Fx::from_ints(100, 50),
+            radius: Fx::from_int(44),
+            shake: Fx::HALF,
+        }
+    }
+
+    #[test]
+    fn explosion_lights_fade_and_expire() {
+        let mut s = LightState::default();
+        s.on_events(&[boom()], 1.0);
+        assert_eq!(s.len(), 2);
+        let peak: f32 = s.gather(1.03).iter().map(|l| l.color[0]).sum();
+        let later: f32 = s.gather(1.3).iter().map(|l| l.color[0]).sum();
+        assert!(peak > later && later > 0.0, "{peak} {later}");
+        assert!(s.gather(2.0).is_empty());
+        assert!(s.is_empty(), "expired lights are dropped");
+    }
+
+    #[test]
+    fn light_count_is_capped_keeping_the_brightest() {
+        let mut s = LightState::default();
+        for i in 0..(MAX_LIGHTS + 10) {
+            s.push(PointLight {
+                pos: Vec2::ZERO,
+                radius: 10.0 + i as f32,
+                color: [1.0; 3],
+                born: 0.0,
+                life: f32::INFINITY,
+            });
+        }
+        let g = s.gather(0.5);
+        assert_eq!(g.len(), MAX_LIGHTS);
+        assert!(g.iter().all(|l| l.pos_radius[2] >= 20.0), "dimmest dropped");
+    }
+
+    #[test]
+    fn aberration_pulses_then_decays() {
+        let mut s = LightState::default();
+        assert_eq!(s.aberration(0.0), 0.0);
+        s.on_events(&[boom()], 2.0);
+        let a = s.aberration(2.0);
+        assert!(a > 0.5 && a <= 1.0, "{a}");
+        assert!(s.aberration(2.2) < a);
+        assert_eq!(s.aberration(2.0 + PULSE_S + 0.01), 0.0);
+        // A weaker event mid-pulse does not cut the stronger one short.
+        s.on_events(
+            &[SimEvent::Explosion {
+                pos: Vec2Fx::from_ints(0, 0),
+                radius: Fx::from_int(5),
+                shake: Fx::ZERO,
+            }],
+            2.01,
+        );
+        assert!(s.aberration(2.01) > 0.5);
+    }
+}

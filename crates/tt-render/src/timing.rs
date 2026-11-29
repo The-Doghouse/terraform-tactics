@@ -83,16 +83,23 @@ impl GpuTimer {
         &mut self,
         name: &'static str,
     ) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.reserve(name)
+            .map(|(query_set, b, e)| wgpu::RenderPassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(b),
+                end_of_pass_write_index: Some(e),
+            })
+    }
+
+    /// Reserve one timing entry spanning several passes: returns the query set and the
+    /// (begin, end) indices, to be written by the first and last pass of the span.
+    pub(crate) fn reserve(&mut self, name: &'static str) -> Option<(&wgpu::QuerySet, u32, u32)> {
         let i = self.names.len() as u32;
         if i >= MAX_PASSES {
             return None;
         }
         self.names.push(name);
-        Some(wgpu::RenderPassTimestampWrites {
-            query_set: &self.queries,
-            beginning_of_pass_write_index: Some(2 * i),
-            end_of_pass_write_index: Some(2 * i + 1),
-        })
+        Some((&self.queries, 2 * i, 2 * i + 1))
     }
 
     /// Resolve this frame's queries into the next free readback slot (skipped if all slots

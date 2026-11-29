@@ -191,8 +191,10 @@ impl Game {
             stats.sim_ms += t0.elapsed().as_secs_f64() * 1e3;
             stats.ticks += 1;
             for e in self.world.events.drain() {
-                if let tt_proto::SimEvent::TerrainCarved { radius, .. } = e {
-                    self.camera.add_trauma((radius as f32 / 120.0).min(0.6));
+                if let tt_proto::SimEvent::Explosion { pos, shake, .. } = e {
+                    let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+                    self.camera
+                        .on_explosion(Vec2::new(f(pos.x), f(pos.y)), f(shake));
                 }
                 self.frame_events.push(e);
             }
