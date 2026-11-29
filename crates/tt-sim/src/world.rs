@@ -381,7 +381,7 @@ impl World {
         crate::fires::step_all(self);
 
         // Environmental events.
-        crate::environment::step(self);
+        crate::environment::step(self, content);
 
         crate::turn::post_step(self);
         self.terrain.finish_tick();
@@ -665,5 +665,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x28f9_0b47_16e0_dca0_fa09_011f_f416_f33c;
+    const GOLDEN: u128 = 0x6f60_b7d1_538f_ecd2_f5b6_726e_0f40_15f5;
 }

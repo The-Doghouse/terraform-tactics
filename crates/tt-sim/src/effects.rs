@@ -5,7 +5,7 @@
 //! effect has one handler. Adding an effect means adding one variant in `tt-content` and one
 //! arm in [`apply`]. See `docs/behaviour-nodes.md`.
 //!
-//! `SpawnWeather` is still a stub (#42): an explicit no-op the validator warns about. Burn
+//! `SpawnWeather` starts an environmental event at once (supers). Burn
 //! scatters [`crate::fires`]; Poison and Freeze set worm status (ticked by the turn machine).
 //! Beam is applied instantly along the shot.
 //! `Homing` acts during flight (in [`crate::projectile`]) and does nothing on landing.
@@ -92,8 +92,11 @@ pub fn apply(
         EffectSpec::Poison(s) => poison(world, ctx, at, s),
         EffectSpec::Freeze(s) => freeze(world, ctx, at, s),
         EffectSpec::Beam(b) => beam(world, ctx, at, b),
-        // Stub until #42; the validator warns.
-        EffectSpec::SpawnWeather(_) => {}
+        EffectSpec::SpawnWeather(s) => {
+            if let Some(id) = content.effect_id(&s.event) {
+                crate::environment::start_now(world, id);
+            }
+        }
     }
 }
 
@@ -526,7 +529,10 @@ mod tests {
             );
             defs.push(parse_weapon(&src).expect(&src));
         }
-        Content::build(&defs).expect("valid test content").0
+        let effects = tt_content::load::read_effects(&root).expect("shipped effects");
+        Content::build_all(&defs, &[], &effects)
+            .expect("valid test content")
+            .0
     }
 
     /// Flat soil from y = 300 down.
@@ -1223,5 +1229,83 @@ mod tests {
             d.w.worms.get(me).expect("m").motion.mode,
             MovementMode::Walk
         );
+    }
+
+    fn use_super(id: &str) -> Duel {
+        let mut d = Duel::new(content(&[]));
+        // Supers are delayed: jump ahead past every delay for the test.
+        d.w.turn.turn_number = 40;
+        d.select(id);
+        assert_eq!(d.w.turn.weapon, d.c.weapons.id_of(id), "{id} selectable");
+        d
+    }
+
+    #[test]
+    fn tsunami_and_nuclear_test_raise_the_sea_and_the_nuke_poisons_all() {
+        let mut d = use_super("tsunami");
+        let w0 = d.w.terrain.water_level;
+        d.tick(Buttons::FIRE, None);
+        d.idle(200);
+        assert!(
+            w0 - d.w.terrain.water_level > Fx::from_int(78),
+            "{:?}",
+            d.w.terrain.water_level
+        );
+        let mut d = use_super("nuclear_test");
+        d.tick(Buttons::FIRE, None);
+        d.idle(5);
+        assert!(
+            d.w.worms.iter().all(|(_, w)| w.poison == Fx::from_int(5)),
+            "everyone"
+        );
+    }
+
+    #[test]
+    fn armageddon_rains_meteors_until_the_turn_ends() {
+        let mut d = use_super("armageddon");
+        d.tick(Buttons::FIRE, None);
+        d.idle(240);
+        let meteor = d.c.weapons.id_of("meteor").expect("m");
+        let spawned = d
+            .events
+            .iter()
+            .filter(
+                |e| matches!(e, SimEvent::ProjectileSpawned { weapon, .. } if *weapon == meteor),
+            )
+            .count();
+        assert!(spawned >= 15, "{spawned} meteors in 4 s");
+    }
+
+    #[test]
+    fn concrete_donkey_smashes_down_several_times() {
+        let mut d = use_super("concrete_donkey");
+        d.tick(
+            Buttons::empty(),
+            Some(Command::Target {
+                at: IVec2::new(250, 300),
+            }),
+        );
+        d.idle(400);
+        let booms: Vec<Fx> = d
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                SimEvent::Explosion { pos, .. } => Some(pos.y),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(booms.len(), 5, "five smashes");
+        assert!(
+            booms.windows(2).all(|w| w[1] > w[0]),
+            "each deeper: {booms:?}"
+        );
+    }
+
+    #[test]
+    fn earthquake_in_a_can_starts_an_earthquake() {
+        let mut d = use_super("earthquake_in_a_can");
+        d.tick(Buttons::FIRE, None);
+        d.idle(30);
+        assert!(d.events.iter().any(|e| matches!(e, SimEvent::Quake { .. })));
     }
 }

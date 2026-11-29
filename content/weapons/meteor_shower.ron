@@ -1,0 +1,17 @@
+// A lighter rain of rocks for two turns.
+Weapon(
+    id: "meteor_shower",
+    name: "Meteor Shower",
+    category: Super,
+    icon: "weapons/meteor_shower",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 3,
+    crate_probability: 0.05,
+    aim: None,
+    launch: Utility,
+    effects: [SpawnWeather(SpawnWeatherSpec(event: "meteor_shower"))],
+    sounds: (fire: "fire/super"),
+    tags: [Super],
+)

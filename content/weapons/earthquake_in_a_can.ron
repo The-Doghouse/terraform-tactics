@@ -1,0 +1,17 @@
+// Uncork a four-second earthquake (deferred from #112).
+Weapon(
+    id: "earthquake_in_a_can",
+    name: "Earthquake-in-a-Can",
+    category: TerrainTool,
+    icon: "weapons/earthquake_in_a_can",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 2,
+    crate_probability: 0.05,
+    aim: None,
+    launch: Utility,
+    effects: [SpawnWeather(SpawnWeatherSpec(event: "earthquake"))],
+    sounds: (fire: "fire/super"),
+    tags: [Terrain],
+)

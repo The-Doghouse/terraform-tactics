@@ -1,0 +1,17 @@
+// Meteors rain down for the rest of the turn.
+Weapon(
+    id: "armageddon",
+    name: "Armageddon",
+    category: Super,
+    icon: "weapons/armageddon",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 5,
+    crate_probability: 0.05,
+    aim: None,
+    launch: Utility,
+    effects: [SpawnWeather(SpawnWeatherSpec(event: "armageddon"))],
+    sounds: (fire: "fire/super"),
+    tags: [Super],
+)

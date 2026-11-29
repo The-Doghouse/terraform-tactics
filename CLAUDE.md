@@ -529,7 +529,15 @@ Terrain tools and teleport shipped with #30: girder and bridge kit (`TerrainPain
 at the cursor), drill missile (`Dig`), blowtorch (`Drill` plus `Beam`), pneumatic drill
 (`Drill { down: true }`) and teleport. Movement tools (ninja rope, bungee, jetpack, parachute, low gravity) shipped with
 #112. Kamikaze shipped with #102 (`LaunchKind::Dash`: the worm dies, and its body flies as
-the projectile, fused to its range). Earthquake-in-a-can waits on #42, and the supers on #110 (after #42). Status lives on the worm:
+the projectile, fused to its range). The supers shipped with #110:
+- **Tsunami** and **nuclear test** use `WaterRise`. The nuke also poisons everyone.
+- **Armageddon** and **meteor shower** use `MeteorShower`, which drops `meteor` bodies.
+- **Concrete donkey** is an air-dropped body with the `Smash { count }` impact, which goes
+  off at each contact and keeps falling.
+- **Earthquake-in-a-can** starts an earthquake.
+
+They all use the `SpawnWeather` effect, which starts a content event at once without
+telegraphing, since they are player actions. Status lives on the worm:
 `poison` ticks at every Deploy and never takes a worm below 1 HP, and `Heal` cures it.
 `frozen_turns` makes Deploy skip that worm's team. Burn flames are sim entities
 (`tt_sim::fires`, `World::fires`). They fall, stick and burn touching worms every 10
@@ -642,7 +650,8 @@ Shipped kinds:
 - **Tide:** the sea follows a sine around its level and returns to it at the end.
 - **LowGravity:** worms and projectiles via `World::env_gravity`.
 
-Acid rain, snow, sandstorm, fog, thaw and meteor shower come with #43, and eruption with
+`WaterRise` and `MeteorShower` (#110) are also kinds. Acid rain, snow, sandstorm, fog
+and thaw come with #43, and eruption with
 #44. `theme_bias` waits for themes (#41).
 
 ---

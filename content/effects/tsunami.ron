@@ -1,0 +1,2 @@
+// A great wave: the sea rises 80 px over three seconds.
+EnvEvent(id: "tsunami", name: "Tsunami!", kind: WaterRise(px: 80.0, ticks: 180))

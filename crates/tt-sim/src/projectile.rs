@@ -8,7 +8,8 @@
 //!   `Bounce` reflects off surfaces and `Stick` stops dead, both waiting for the fuse.
 //!   `Dig` flies on through terrain, carving a tunnel, until it has dug `depth` px. `Cluster`
 //!   detonates, then scatters bomblets. `Pierce` runs the effects on each of `count` worms
-//!   it passes, then detonates on the next worm or on terrain.
+//!   it passes, then detonates on the next worm or on terrain. `Smash` runs the effects at
+//!   every contact and keeps falling (the concrete donkey) until `count` smashes.
 //! - **Homing**: a weapon with a `Homing` effect steers towards the target recorded at
 //!   launch (the turn's cursor), turning `strength` of its velocity per tick after
 //!   `delay_ticks`.
@@ -297,6 +298,20 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
                     }
                     ImpactBehaviour::Dig { .. } if matches!(contact, Contact::Terrain(_)) => {
                         p.dug = Some(Fx::ZERO); // start tunnelling next tick
+                    }
+                    ImpactBehaviour::Smash { count } => {
+                        // Go off here and keep falling through the crater.
+                        let ctx = ctx_of(&p);
+                        effects::run(world, content, &ctx, at);
+                        p.pierced += 1;
+                        if p.pierced >= count {
+                            world.projectiles.remove(id);
+                            return;
+                        }
+                        p.vel = Vec2Fx::new(Fx::ZERO, p.vel.y.max(Fx::from_int(3)));
+                        if let Contact::Worm(w) = contact {
+                            p.last_hit = Some(w);
+                        }
                     }
                     ImpactBehaviour::Pierce { count } if p.pierced < count => {
                         if let Contact::Worm(w) = contact {
