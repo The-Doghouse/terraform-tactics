@@ -188,7 +188,6 @@ impl World {
 
     /// Advance exactly one tick (§4.1).
     pub fn step(&mut self, input: &TickInput, content: &Content) {
-        let _ = content; // systems read their tables from here as they land
         let sat_before = tt_fixed::saturation_count();
         if input.tick != self.tick {
             self.diagnostics.input_tick_mismatches += 1;
@@ -239,6 +238,9 @@ impl World {
                 &mut self.events,
             );
         }
+
+        // Projectiles (wind arrives with #21).
+        crate::projectile::step_all(self, content, Fx::ZERO);
 
         crate::turn::post_step(self);
         self.terrain.finish_tick();
@@ -503,5 +505,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x749d_5cd4_c67d_b036_e215_0f40_8e49_9fc5;
+    const GOLDEN: u128 = 0xa3a0_dd37_1733_2205_5149_e3bc_3205_8938;
 }

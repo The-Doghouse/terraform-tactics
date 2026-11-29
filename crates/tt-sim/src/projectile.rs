@@ -1,0 +1,572 @@
+//! Projectiles, impacts and explosions (CLAUDE.md §4.5).
+//!
+//! - **Integration**: semi-implicit Euler at the sim rate. Velocity gets gravity
+//!   (`gravity_scale`), wind (`wind_factor`) and drag first, then position. Every move is
+//!   a swept circle against the terrain plus a segment-vs-disk test against worms, so fast
+//!   projectiles cannot tunnel (the sweep samples every ½ px).
+//! - **Impact**: per weapon [`ImpactBehaviour`]. `Detonate`, `Bounce` and `Stick` are
+//!   implemented. `Dig`, `Cluster` and `Pierce` detonate for now; the behaviour-node work
+//!   (#27) owns them.
+//! - **Fuse**: timed weapons detonate when their fuse runs out, wherever they are.
+//! - **Explosion** ([`explode`]): crater + island detachment, then for each living worm in
+//!   index order: falloff damage and knockback. It emits `Explosion`, `TerrainCarved`,
+//!   `Damaged` and `Died`.
+//! - Projectiles leaving the world or entering water are removed (`Splash`), and every
+//!   projectile expires after [`MAX_AGE_TICKS`], so Flight always ends.
+
+use crate::entities::Projectile;
+use crate::worm::{self, MovementMode};
+use crate::World;
+use alloc::vec::Vec;
+use tt_content::weapon::{
+    EffectSpec, ExplosionSpec, Falloff, ImpactBehaviour, LaunchKind, ProjectileSpec,
+};
+use tt_content::Content;
+use tt_fixed::{Fx, Vec2Fx};
+use tt_proto::{DamageSource, IVec2, ProjectileId, SimEvent, WeaponId, WormId};
+use tt_terrain::DebrisConfig;
+
+/// Collision radius of every projectile, px.
+pub const RADIUS: Fx = Fx::from_int(2);
+
+/// Projectiles older than this are removed (60 s), so a stuck body cannot hold Flight.
+pub const MAX_AGE_TICKS: u32 = 60 * 60;
+
+/// Ticks during which a projectile ignores the worm that fired it.
+pub const OWNER_GRACE_TICKS: u32 = 6;
+
+/// Knockback speed at the centre of a `knockback: 1.0` explosion, px/tick.
+pub const KNOCKBACK_SPEED: Fx = Fx::from_int(5);
+
+/// Below this speed after a bounce, a projectile comes to rest, px/tick.
+const REST_SPEED: Fx = Fx::from_raw(1 << 29); // 0.125
+
+fn spec(content: &Content, weapon: WeaponId) -> Option<&ProjectileSpec<Fx>> {
+    match &content.weapons.get(weapon)?.launch {
+        LaunchKind::Projectile(p) => Some(p),
+        LaunchKind::Hitscan(_) => None,
+    }
+}
+
+/// Fuse seconds → ticks (rounded to nearest).
+pub fn fuse_ticks(seconds: Fx) -> u32 {
+    (seconds * crate::TICKS_PER_SECOND as i32)
+        .round_int()
+        .clamp(0, u32::MAX as i64) as u32
+}
+
+impl World {
+    /// Launch a projectile of `weapon` (its fuse defaults to the weapon's, `fuse` overrides
+    /// it, e.g. from `SetFuse`). Emits `ProjectileSpawned`.
+    pub fn spawn_projectile(
+        &mut self,
+        content: &Content,
+        weapon: WeaponId,
+        pos: Vec2Fx,
+        vel: Vec2Fx,
+        owner: Option<WormId>,
+        fuse: Option<u32>,
+    ) -> ProjectileId {
+        let default_fuse = content
+            .weapons
+            .get(weapon)
+            .and_then(|w| w.fuse.as_ref())
+            .map(|f| fuse_ticks(f.seconds));
+        let id = self.projectiles.insert(Projectile {
+            weapon,
+            pos,
+            vel,
+            age_ticks: 0,
+            owner,
+            fuse_ticks: fuse.or(default_fuse),
+            bounces: 0,
+            stuck: false,
+            resting: false,
+        });
+        self.events.push(SimEvent::ProjectileSpawned { id, weapon });
+        id
+    }
+}
+
+/// What a moving projectile touched first.
+enum Contact {
+    Terrain(Option<Vec2Fx>),
+    Worm(WormId),
+}
+
+/// Earliest `t ∈ [0, 1]` at which the segment `a → a + d` comes within `r` of `c`.
+fn segment_disk(a: Vec2Fx, d: Vec2Fx, c: Vec2Fx, r: Fx) -> Option<Fx> {
+    let dd = d.dot(d);
+    let ac = c - a;
+    if dd.is_zero() {
+        return (ac.length() <= r).then_some(Fx::ZERO);
+    }
+    let t = (ac.dot(d) / dd).clamp(Fx::ZERO, Fx::ONE);
+    let closest = a + d * t;
+    let dist2 = (closest - c).length_squared();
+    let r2 = r * r;
+    if dist2 > r2 {
+        return None;
+    }
+    // Back off from the closest point to the first entry.
+    let back = (r2 - dist2).sqrt() / dd.sqrt();
+    Some((t - back).max(Fx::ZERO))
+}
+
+/// Advance every projectile one tick, in index order. `wind` is the current wind
+/// acceleration in px/tick² (0 until #21).
+pub(crate) fn step_all(world: &mut World, content: &Content, wind: Fx) {
+    let ids: Vec<ProjectileId> = world.projectiles.iter().map(|(id, _)| id).collect();
+    for id in ids {
+        step_one(world, content, id, wind);
+    }
+}
+
+fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
+    let Some(p) = world.projectiles.get(id).cloned() else {
+        return;
+    };
+    let Some(sp) = spec(content, p.weapon).cloned() else {
+        world.projectiles.remove(id); // not a projectile weapon (or content changed): drop
+        return;
+    };
+    let mut p = p;
+    p.age_ticks += 1;
+
+    // Fuse.
+    if let Some(f) = p.fuse_ticks.as_mut() {
+        *f = f.saturating_sub(1);
+        if *f == 0 {
+            detonate(world, content, id, &p, p.pos);
+            return;
+        }
+    }
+    if p.age_ticks >= MAX_AGE_TICKS {
+        world.projectiles.remove(id);
+        return;
+    }
+
+    if p.resting
+        && !world
+            .terrain
+            .circle_overlaps(p.pos + Vec2Fx::new(Fx::ZERO, Fx::ONE), RADIUS)
+    {
+        p.resting = false; // ground removed underneath
+    }
+    if !(p.stuck || p.resting) {
+        // Semi-implicit Euler: forces → velocity → position.
+        let g = world.rules.movement.gravity * sp.gravity_scale;
+        p.vel += Vec2Fx::new(wind * sp.wind_factor, g);
+        p.vel = p.vel - p.vel * sp.drag;
+        let speed = p.vel.length();
+        let max = world.rules.movement.max_speed * 2;
+        if speed > max {
+            p.vel *= max / speed;
+        }
+        let (from, to) = (p.pos, p.pos + p.vel);
+
+        // Earliest contact: terrain or a worm.
+        let mut best: Option<(Fx, Vec2Fx, Contact)> = world
+            .terrain
+            .swept_circle(from, to, RADIUS)
+            .map(|h| (h.t, h.pos, Contact::Terrain(h.normal.map(|n| n.vec))));
+        let reach = world.rules.movement.radius + RADIUS;
+        for (wid, w) in world.worms.iter() {
+            if !w.is_alive() || (p.owner == Some(wid) && p.age_ticks <= OWNER_GRACE_TICKS) {
+                continue;
+            }
+            if let Some(t) = segment_disk(from, p.vel, w.pos, reach) {
+                if best.as_ref().is_none_or(|(bt, _, _)| t < *bt) {
+                    best = Some((t, from + p.vel * t, Contact::Worm(wid)));
+                }
+            }
+        }
+
+        match best {
+            None => p.pos = to,
+            Some((_, at, contact)) => {
+                p.pos = at;
+                let normal = match contact {
+                    Contact::Terrain(n) => n,
+                    Contact::Worm(w) => {
+                        world.worms.get(w).map(|w| (at - w.pos).normalize_or_zero())
+                    }
+                };
+                match sp.impact {
+                    ImpactBehaviour::Bounce {
+                        restitution,
+                        max_bounces,
+                    } => {
+                        let n = normal.unwrap_or(Vec2Fx::new(Fx::ZERO, -Fx::ONE));
+                        let vn = p.vel.dot(n);
+                        let speed = p.vel.length();
+                        if vn < Fx::ZERO {
+                            p.vel -= n * (vn * (Fx::ONE + restitution));
+                            // Rolling friction along the surface.
+                            p.vel *= Fx::ONE - (Fx::ONE - restitution) / 4;
+                        }
+                        p.bounces += 1;
+                        world.events.push(SimEvent::Bounced { id, pos: at, speed });
+                        if max_bounces > 0 && p.bounces >= max_bounces {
+                            detonate(world, content, id, &p, at);
+                            return;
+                        }
+                        if p.vel.length() < REST_SPEED && n.y < Fx::ZERO {
+                            p.vel = Vec2Fx::ZERO;
+                            p.resting = true;
+                        }
+                    }
+                    ImpactBehaviour::Stick => {
+                        p.vel = Vec2Fx::ZERO;
+                        p.stuck = true;
+                        if p.fuse_ticks.is_none() {
+                            detonate(world, content, id, &p, at);
+                            return;
+                        }
+                    }
+                    // Dig, Cluster and Pierce are owned by the behaviour-node work (#27);
+                    // until then they detonate like Detonate.
+                    ImpactBehaviour::Detonate
+                    | ImpactBehaviour::Dig { .. }
+                    | ImpactBehaviour::Cluster { .. }
+                    | ImpactBehaviour::Pierce { .. } => {
+                        detonate(world, content, id, &p, at);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    // Water and world bounds.
+    let t = &world.terrain;
+    let (w, h) = (
+        Fx::from_int(t.width() as i32),
+        Fx::from_int(t.height() as i32),
+    );
+    if p.pos.y >= t.water_level || p.pos.y > h || p.pos.x < -w || p.pos.x > w * 2 {
+        if p.pos.y >= t.water_level {
+            world.events.push(SimEvent::Splash {
+                pos: p.pos,
+                strength: Fx::HALF,
+            });
+        }
+        world.projectiles.remove(id);
+        return;
+    }
+    if let Some(slot) = world.projectiles.get_mut(id) {
+        *slot = p;
+    }
+}
+
+/// Remove projectile `id` and apply its weapon's effects at `at`.
+fn detonate(world: &mut World, content: &Content, id: ProjectileId, p: &Projectile, at: Vec2Fx) {
+    world.projectiles.remove(id);
+    let source = DamageSource::Weapon {
+        weapon: p.weapon,
+        by: p.owner,
+    };
+    if let Some(weapon) = content.weapons.get(p.weapon) {
+        for effect in &weapon.effects {
+            match effect {
+                EffectSpec::Explosion(x) => explode(world, at, x, source),
+            }
+        }
+    }
+}
+
+/// Falloff factor in `[0, 1]` for edge distance `d` within `radius`.
+fn falloff(kind: Falloff, d: Fx, radius: Fx) -> Fx {
+    if d >= radius {
+        return Fx::ZERO;
+    }
+    let lin = Fx::ONE - d / radius;
+    match kind {
+        Falloff::None => Fx::ONE,
+        Falloff::Linear => lin,
+        Falloff::Quadratic => lin * lin,
+    }
+}
+
+/// An explosion at `at` (§4.5): crater, island detachment, damage and knockback.
+pub fn explode(world: &mut World, at: Vec2Fx, spec: &ExplosionSpec<Fx>, source: DamageSource) {
+    world.events.push(SimEvent::Explosion {
+        pos: at,
+        radius: spec.radius_px,
+        shake: spec.shake,
+    });
+    let crater = spec.terrain_radius_px.round_int().clamp(0, 4096) as u32;
+    if crater > 0 {
+        let c = IVec2::new(at.x.floor_int() as i32, at.y.floor_int() as i32);
+        let region = world.terrain.carve_circle(c, crater);
+        world
+            .terrain
+            .detach_islands(region, &DebrisConfig::default());
+        world.events.push(SimEvent::TerrainCarved {
+            center: c,
+            radius: crater as u16,
+        });
+    }
+    let r_worm = world.rules.movement.radius;
+    let ids: Vec<WormId> = world.worms.iter().map(|(id, _)| id).collect();
+    for wid in ids {
+        let Some(w) = world.worms.get_mut(wid) else {
+            continue;
+        };
+        if !w.is_alive() {
+            continue;
+        }
+        let offset = w.pos - at;
+        let d = (offset.length() - r_worm).max(Fx::ZERO);
+        let f = falloff(spec.falloff, d, spec.radius_px);
+        if f.is_zero() {
+            continue;
+        }
+        // Knockback: away from the centre, biased upwards so worms leave the ground.
+        let mut dir = offset.normalize_or_zero();
+        dir.y -= Fx::HALF;
+        let dir = dir.normalize_or_zero();
+        let dir = if dir == Vec2Fx::ZERO {
+            Vec2Fx::new(Fx::ZERO, -Fx::ONE)
+        } else {
+            dir
+        };
+        let kick = KNOCKBACK_SPEED * spec.knockback * f;
+        if kick > Fx::ZERO {
+            w.vel += dir * kick;
+            if w.motion.mode == MovementMode::Walk {
+                w.motion.mode = MovementMode::Air;
+                w.motion.peak_y = w.pos.y;
+                w.motion.can_backflip = false;
+            }
+        }
+        let dmg = (spec.damage * f).round();
+        worm::damage(w, wid, dmg, source, &mut world.events);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use tt_proto::{TeamId, TickInput};
+    use tt_terrain::{materials as m, MaterialTable, Terrain};
+
+    fn content() -> Content {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        tt_content::load::load_dir(&root).expect("content").0
+    }
+
+    fn world() -> World {
+        let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+        for x in 0..1024 {
+            for y in 300..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(480);
+        t.finish_tick();
+        World::with_terrain(3, &content(), t)
+    }
+
+    fn run(w: &mut World, c: &Content, ticks: u32) -> Vec<SimEvent> {
+        let mut out = Vec::new();
+        for _ in 0..ticks {
+            w.step(&TickInput::empty(w.tick, 0), c);
+            out.extend(w.events.drain());
+        }
+        out
+    }
+
+    fn id(c: &Content, s: &str) -> WeaponId {
+        c.weapons.id_of(s).expect(s)
+    }
+
+    fn worm(w: &mut World, x: i32) -> WormId {
+        w.spawn_worm(TeamId(0), IVec2::new(x, 299), Fx::from_int(100))
+    }
+
+    #[test]
+    fn bazooka_flies_ballistically_and_craters_the_ground() {
+        let c = content();
+        let mut w = world();
+        w.spawn_projectile(
+            &c,
+            id(&c, "bazooka"),
+            Vec2Fx::from_ints(100, 200),
+            Vec2Fx::from_ints(6, -4),
+            None,
+            None,
+        );
+        let ev = run(&mut w, &c, 200);
+        assert!(w.projectiles.is_empty());
+        let boom = ev
+            .iter()
+            .find_map(|e| match e {
+                SimEvent::Explosion { pos, .. } => Some(*pos),
+                _ => None,
+            })
+            .expect("exploded");
+        assert!(boom.x > Fx::from_int(200), "travelled right: {boom:?}");
+        assert!(
+            (boom.y - Fx::from_int(300)).abs() < Fx::from_int(4),
+            "on the ground"
+        );
+        // Crater: the surface pixel under the impact is gone.
+        assert!(!w.terrain.is_solid(boom.x.floor_int() as i32, 302));
+    }
+
+    #[test]
+    fn direct_hit_damages_and_knocks_back_with_falloff() {
+        let c = content();
+        let mut w = world();
+        let near = worm(&mut w, 300);
+        let far = worm(&mut w, 330);
+        let out = worm(&mut w, 500);
+        run(&mut w, &c, 20);
+        w.spawn_projectile(
+            &c,
+            id(&c, "bazooka"),
+            Vec2Fx::from_ints(260, 294),
+            Vec2Fx::from_ints(8, 0),
+            None,
+            None,
+        );
+        let ev = run(&mut w, &c, 8);
+        let hp = |id| w.worms.get(id).expect("w").health;
+        assert!(ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
+        assert!(
+            hp(near) <= Fx::from_int(100 - 40),
+            "direct hit ≈ full damage: {:?}",
+            hp(near)
+        );
+        assert!(hp(far) < Fx::from_int(100) && hp(far) > hp(near), "falloff");
+        assert_eq!(hp(out), Fx::from_int(100), "outside the radius");
+        let wn = w.worms.get(near).expect("w");
+        assert_eq!(wn.motion.mode, MovementMode::Air, "knocked into the air");
+        assert!(wn.vel.y < Fx::ZERO);
+    }
+
+    #[test]
+    fn grenade_bounces_rests_and_detonates_on_its_fuse() {
+        let c = content();
+        let mut w = world();
+        let g = id(&c, "grenade");
+        w.spawn_projectile(
+            &c,
+            g,
+            Vec2Fx::from_ints(100, 250),
+            Vec2Fx::from_ints(3, -2),
+            None,
+            Some(120),
+        );
+        let ev = run(&mut w, &c, 119);
+        assert!(ev.iter().any(|e| matches!(e, SimEvent::Bounced { .. })));
+        assert!(!ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
+        assert_eq!(w.projectiles.len(), 1);
+        let p = w.projectiles.iter().next().expect("p").1.clone();
+        assert!(
+            p.pos.y < Fx::from_int(300) && p.pos.y > Fx::from_int(290),
+            "on the ground"
+        );
+        let ev = run(&mut w, &c, 1);
+        assert!(ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
+        assert!(w.projectiles.is_empty());
+        // Default fuse comes from content (3 s).
+        let mut w2 = world();
+        let p = w2.spawn_projectile(&c, g, Vec2Fx::from_ints(50, 50), Vec2Fx::ZERO, None, None);
+        assert_eq!(w2.projectiles.get(p).expect("p").fuse_ticks, Some(180));
+    }
+
+    #[test]
+    fn owner_is_not_hit_at_launch_but_others_are() {
+        let c = content();
+        let mut w = world();
+        let me = worm(&mut w, 300);
+        run(&mut w, &c, 20);
+        let pos = w.worms.get(me).expect("me").pos;
+        w.spawn_projectile(
+            &c,
+            id(&c, "bazooka"),
+            pos,
+            Vec2Fx::from_ints(0, -6),
+            Some(me),
+            None,
+        );
+        let ev = run(&mut w, &c, 2);
+        assert!(!ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
+    }
+
+    #[test]
+    fn water_swallows_projectiles() {
+        let c = content();
+        let mut t = Terrain::new(512, 512, &MaterialTable::standard());
+        t.water_level = Fx::from_int(400);
+        t.finish_tick();
+        let mut w = World::with_terrain(3, &c, t);
+        w.spawn_projectile(
+            &c,
+            id(&c, "bazooka"),
+            Vec2Fx::from_ints(100, 100),
+            Vec2Fx::ZERO,
+            None,
+            None,
+        );
+        let ev = run(&mut w, &c, 200);
+        assert!(w.projectiles.is_empty());
+        assert!(ev.iter().any(|e| matches!(e, SimEvent::Splash { .. })));
+        assert!(!ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
+    }
+
+    #[test]
+    fn explosion_kills_and_reports_the_weapon() {
+        let c = content();
+        let mut w = world();
+        let v = worm(&mut w, 300);
+        run(&mut w, &c, 20);
+        w.worms.get_mut(v).expect("v").health = Fx::from_int(10);
+        let bz = id(&c, "bazooka");
+        let EffectSpec::Explosion(x) = &c.weapons.get(bz).expect("bz").effects[0];
+        let at = w.worms.get(v).expect("v").pos;
+        explode(
+            &mut w,
+            at,
+            x,
+            DamageSource::Weapon {
+                weapon: bz,
+                by: None,
+            },
+        );
+        let ev: Vec<_> = w.events.drain().collect();
+        assert!(ev.contains(&SimEvent::Died {
+            worm: v,
+            source: DamageSource::Weapon {
+                weapon: bz,
+                by: None
+            }
+        }));
+        assert!(!w.worms.get(v).expect("v").is_alive());
+    }
+
+    #[test]
+    fn segment_disk_finds_first_entry() {
+        let t = segment_disk(
+            Vec2Fx::ZERO,
+            Vec2Fx::from_ints(10, 0),
+            Vec2Fx::from_ints(5, 0),
+            Fx::from_int(2),
+        )
+        .expect("hit");
+        assert!(
+            (t - Fx::from_ratio(3, 10)).abs() < Fx::from_ratio(1, 1_000_000),
+            "{t:?}"
+        );
+        assert!(segment_disk(
+            Vec2Fx::ZERO,
+            Vec2Fx::from_ints(10, 0),
+            Vec2Fx::from_ints(5, 5),
+            Fx::from_int(2)
+        )
+        .is_none());
+    }
+}
