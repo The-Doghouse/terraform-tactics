@@ -48,6 +48,9 @@ state, no filesystem, no GPU, no allocations whose count depends on pointer valu
    screen with the same validation rules as the HTTP API.
 6. **Readable at a glance.** Health bars, wind, timers, and weapon state must be legible in
    a screenshot. Keyboard-only play must be fully viable.
+7. **One game, many looks.** The player picks a graphics style (classic, 8-bit, vector,
+   flat, monochrome; §10.5) and can switch at any time. A style is purely presentation:
+   it never changes what happens, and every style keeps pillar 6.
 
 ### Non-goals (v1)
 
@@ -822,6 +825,39 @@ blast point. Both live only in `render_camera()`, and screen-space HUD never sha
 
 ---
 
+### 10.5 Graphics styles (#121–#125)
+
+The player chooses how the game looks. Styles are **presentation only**: the sim, replays,
+netcode and content hash never see them. Two players in one online match may use different
+styles, and switching mid-match is instant (no reload, no visible hitch).
+
+| Style | Look |
+| --- | --- |
+| `classic` | Today's renderer: procedural crust and fill terrain, painted sprites, HDR lighting, bloom, filmic tonemap. The default. |
+| `pixel8` | **8-bit.** The scene renders at a low virtual resolution (about 320 px tall), is upscaled with nearest-neighbour filtering, and is quantized to a fixed 16–32 colour palette with ordered (Bayer) dithering. Pixel-snapped camera and sprites, chunky square particles, bloom and aberration off, light approximated by palette steps. |
+| `vector` | **Vector art.** Crisp anti-aliased strokes on every silhouette (terrain from its SDF edge, sprites from outline variants), smooth gradient fills, no noise textures. Lines stay one screen-pixel weight at any zoom. Particles become simple geometric shapes. |
+| `flat` | **Flat.** Solid material colours with at most two tones (fill plus crust), no patterns, lighting or bloom, and a soft drop shadow at most. Icon-like sprites. |
+| `mono` | **Monochromatic.** Everything maps to one hue: luminance-preserving, with a user-chosen tint (default warm sepia) and contrast kept high. Team identity relies on the shape glyphs (§11.4) plus brightness steps, never hue. |
+
+Rules:
+- **One renderer.** A `GraphicsStyle` value (`tt_render::style`) drives a style uniform and
+  pipeline variants in the existing passes: terrain, background, sprites, particles,
+  lighting/post and tonemap. Styles are never forked renderers. Each pass picks its
+  variant at pipeline creation (cached per style) or branches on the uniform.
+- **Art per style is generated.** `cargo xtask assets --style <s>` produces each atlas
+  variant (`assets/generated/<style>/`), with the classic art as the fallback. Themes (§6.4)
+  may override per-style palettes. A theme × style must never be unreadable, and the
+  screenshot test enforces it.
+- **The HUD follows the style** (fonts, palette, panel shapes), but the §11.4 rules hold
+  in every style: 14 px minimum text, glyph-plus-colour team identity, and
+  colour-blind-safe contrast.
+- **Selection:** `settings.ron` `graphics.style` (plus `mono_tint`), a settings-screen
+  picker (#69), and a keyboard cycle key in debug builds. The app applies it with
+  `Renderer::set_style`.
+- **Verification:** a headless screenshot matrix (style × theme × a scripted scene) runs in
+  CI as a smoke test (renders, no validation errors, a luminance and contrast check). It
+  also produces images for review. Per-style frame time must stay within the §10.3 budgets.
+
 ## 11. UI/UX (`tt-ui`)
 
 ### 11.1 Split
@@ -1218,7 +1254,7 @@ Full OpenAPI surface, generated clients, scheme editor, map editor, swagger UI.
 
 **Phase 8 — Polish (ongoing)**
 Visual effects, accessibility pass, rebinding UI, tutorial, settings, performance budget,
-localization scaffolding.
+localization scaffolding, graphics styles (§10.5: classic, 8-bit, vector, flat, mono).
 
 ---
 
