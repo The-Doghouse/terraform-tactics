@@ -45,11 +45,14 @@
 
 extern crate alloc;
 
+pub mod cavern;
 pub mod classic_hills;
 mod error;
+pub mod multi_island;
 pub mod noise;
 mod params;
 mod spawn;
+pub mod tunnels;
 
 pub use classic_hills::ClassicHills;
 pub use error::{MapGenError, Rejection};
@@ -134,6 +137,9 @@ impl Registry {
     pub fn standard() -> Registry {
         let mut r = Registry::empty();
         r.register(Box::new(ClassicHills));
+        r.register(Box::new(multi_island::MultiIsland));
+        r.register(Box::new(cavern::Cavern));
+        r.register(Box::new(tunnels::Tunnels));
         r
     }
 
