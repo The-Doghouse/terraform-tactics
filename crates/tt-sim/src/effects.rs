@@ -112,6 +112,7 @@ pub fn carve_tunnel(world: &mut World, a: Vec2Fx, b: Vec2Fx, radius: Fx) {
     world
         .terrain
         .detach_islands(region, &DebrisConfig::default());
+    crate::liquid::wake_region(world, region);
     world.events.push(SimEvent::TerrainCarved {
         center: ib,
         radius: r as u16,

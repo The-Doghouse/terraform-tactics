@@ -422,6 +422,7 @@ pub fn explode(
         world
             .terrain
             .detach_islands(region, &DebrisConfig::default());
+        crate::liquid::wake_region(world, region);
         world.events.push(SimEvent::TerrainCarved {
             center: c,
             radius: crater as u16,

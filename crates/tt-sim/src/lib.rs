@@ -13,6 +13,7 @@
 //! - [`objects`] — proximity mines and oil barrels (§9.3).
 //! - [`crates`] — crate drops, parachutes and pickups (§9.1).
 //! - [`fires`] — `Burn` flames as deterministic entities.
+//! - [`liquid`] — lava/water pixels: a budgeted, deterministic cellular automaton.
 //! - [`environment`] — environmental events: scheduling, telegraphing, effects (§8).
 //! - [`turn`] — the turn state machine (§4.3) and match setup.
 //! - [`wind`] — per-turn wind with drift (§8.1).
@@ -35,6 +36,7 @@ pub mod entities;
 pub mod environment;
 pub mod fires;
 pub mod firing;
+pub mod liquid;
 pub mod objects;
 pub mod projectile;
 pub mod rng_domains;

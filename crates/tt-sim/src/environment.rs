@@ -99,6 +99,8 @@ pub struct EnvState {
     pub active: Vec<Active>,
     /// Next chunk row an earthquake re-checks.
     pub quake_row: u32,
+    /// Eruption vents (lava pours just above each), px.
+    pub vents: Vec<IVec2>,
 }
 
 impl World {
@@ -150,8 +152,26 @@ fn start(world: &mut World, event: u16, next_turn: u32) {
         | EnvKind::Thaw { turns, .. }
         | EnvKind::Sandstorm { turns, .. }
         | EnvKind::Fog { turns, .. }
+        | EnvKind::Eruption { turns, .. }
         | EnvKind::LowGravity { turns, .. } => (None, Some(next_turn + turns.max(1) - 1)),
     };
+    if let EnvKind::Eruption { vents, .. } = def.kind {
+        let mut rng = world.rng.fork(crate::rng_domains::ENVIRONMENT);
+        let w = world.terrain.width().max(1) as u64;
+        let mut found = Vec::new();
+        for _ in 0..vents * 4 {
+            if found.len() >= vents as usize {
+                break;
+            }
+            let x = rng.below(w) as i32;
+            if let Some(top) = top_solid(&world.terrain, x) {
+                if Fx::from_int(top) < world.terrain.water_level {
+                    found.push(IVec2::new(x, top));
+                }
+            }
+        }
+        world.env.vents = found;
+    }
     world.env.active.push(Active {
         event,
         started: world.tick,
@@ -169,6 +189,15 @@ pub fn start_now(world: &mut World, event: u16) {
 }
 
 fn end(world: &mut World, a: &Active) {
+    if let Some(EnvKind::Eruption { .. }) = world
+        .rules
+        .env
+        .events
+        .get(a.event as usize)
+        .map(|e| &e.kind)
+    {
+        world.env.vents.clear();
+    }
     if let Some(EnvKind::Tide { .. }) = world
         .rules
         .env
@@ -284,6 +313,22 @@ pub(crate) fn step(world: &mut World, content: &Content) {
                 world.terrain.water_level = a.base_water - amplitude_px * angle.sin();
             }
             EnvKind::LowGravity { .. } => {} // read through `World::env_gravity`
+            EnvKind::Eruption { rate, .. } => {
+                if world.tick.is_multiple_of(crate::liquid::CA_INTERVAL) {
+                    // Stack lava over each vent (3 px wide): the column's weight drives flow.
+                    for v in world.env.vents.clone() {
+                        for k in 0..rate as i32 {
+                            let x = v.x + k % 3 - 1;
+                            let y = (1..=24)
+                                .map(|d| v.y - d)
+                                .find(|&y| world.terrain.material_at(x, y) == mat::AIR);
+                            if let Some(y) = y {
+                                crate::liquid::pour(world, x, y, mat::LAVA);
+                            }
+                        }
+                    }
+                }
+            }
             // Read through `World::env_wind_bias` / `env_visibility`.
             EnvKind::Sandstorm { .. } | EnvKind::Fog { .. } => {}
             EnvKind::AcidRain {
@@ -716,5 +761,19 @@ mod tests {
         run(&mut w, &c, 40);
         let (_, p) = w.projectiles.iter().next().expect("flying");
         assert!(p.pos.x > Fx::from_int(505), "{:?}", p.pos.x);
+    }
+
+    #[test]
+    fn eruptions_pour_lava_from_vents() {
+        let c = content("blast_zone");
+        let mut w = world(&c);
+        start(&mut w, ev(&c, "eruption"), 1);
+        assert_eq!(w.env.vents.len(), 3);
+        run(&mut w, &c, 300);
+        let lava = (0..1024)
+            .flat_map(|x| (200..300).map(move |y| (x, y)))
+            .filter(|&(x, y)| w.terrain.material_at(x, y) == m::LAVA)
+            .count();
+        assert!(lava > 150, "{lava} lava pixels");
     }
 }
