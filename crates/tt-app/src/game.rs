@@ -7,6 +7,7 @@ use glam::Vec2;
 use tt_proto::{Command, IVec2, MapParams, MapSize, MapTypeId, ThemeId, TickInput};
 use tt_render::camera::{Camera, CameraController};
 use tt_sim::{Content, MapRequirements, World, TICKS_PER_SECOND};
+use tt_ui::input::{InputMapper, MapContext, Settings, UiAction};
 
 /// Fixed sim step in seconds.
 pub const STEP_S: f64 = 1.0 / TICKS_PER_SECOND as f64;
@@ -34,6 +35,8 @@ pub struct Game {
     pub camera: CameraController,
     /// Map parameters the match was generated from (theme drives the background).
     pub map: MapParams,
+    /// Local keyboard mapping (§11.3).
+    pub input: InputMapper,
     accumulator: f64,
     pending: Vec<Command>,
     time: f64,
@@ -68,6 +71,7 @@ impl Game {
             content,
             camera,
             map,
+            input: InputMapper::new(load_settings()),
             accumulator: 0.0,
             pending: Vec::new(),
             time: 0.0,
@@ -90,11 +94,23 @@ impl Game {
         let mut stats = FrameStats::default();
         while self.accumulator >= STEP_S {
             self.accumulator -= STEP_S;
-            let mut input = TickInput::empty(self.world.tick, 1);
-            // One command per player per tick; extra clicks wait for later ticks.
-            if !self.pending.is_empty() {
-                input.players[0].command = Some(self.pending.remove(0));
+            // Local input goes to whichever player controls the active worm (hot-seat: the
+            // keyboard plays every local team). One command per player per tick; the rest
+            // wait for later ticks.
+            let players = self
+                .world
+                .teams
+                .iter()
+                .map(|t| t.player.0 as usize + 1)
+                .max()
+                .unwrap_or(1);
+            let mut input = TickInput::empty(self.world.tick, players);
+            let slot = self.world.active.map_or(0, |a| a.player.0 as usize);
+            let mut mine = self.input.next_tick().input;
+            if mine.command.is_none() && !self.pending.is_empty() {
+                mine.command = Some(self.pending.remove(0));
             }
+            input.players[slot] = mine;
             let t0 = std::time::Instant::now();
             self.world.step(&input, &self.content);
             stats.sim_ms += t0.elapsed().as_secs_f64() * 1e3;
@@ -114,6 +130,32 @@ impl Game {
         tt_render::BackgroundTheme::builtin_or_default(&self.map.theme.0)
     }
 
+    /// Drain this frame's key presses: queue sim commands, return presentation actions.
+    pub fn ui_actions(&mut self) -> Vec<UiAction> {
+        let timed = self
+            .world
+            .turn
+            .weapon
+            .and_then(|w| self.content.weapons.get(w))
+            .and_then(|w| w.fuse.as_ref())
+            .is_some_and(|f| f.adjustable);
+        let ctx = MapContext {
+            timed_weapon: timed,
+            weapons: Some(&self.content.weapons),
+        };
+        let actions = self.input.take_ui_actions(&ctx);
+        for a in &actions {
+            if *a == UiAction::CenterCamera {
+                if let Some(w) = self.world.active.and_then(|a| self.world.worms.get(a.worm)) {
+                    let p = w.pos;
+                    let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+                    self.camera.camera.center = Vec2::new(f(p.x), f(p.y));
+                }
+            }
+        }
+        actions
+    }
+
     /// Frame parameters for the renderer.
     pub fn frame_params(&self) -> tt_render::FrameParams {
         tt_render::FrameParams {
@@ -122,6 +164,18 @@ impl Game {
             ..Default::default()
         }
     }
+}
+
+/// `~/.terraform-tactics/settings.ron`, or defaults (a broken file is reported, not fatal).
+fn load_settings() -> Settings {
+    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
+        return Settings::default();
+    };
+    let path = std::path::Path::new(&home).join(".terraform-tactics/settings.ron");
+    Settings::load_or_default(&path).unwrap_or_else(|e| {
+        eprintln!("settings: {}: {e}; using defaults", path.display());
+        Settings::default()
+    })
 }
 
 #[cfg(test)]

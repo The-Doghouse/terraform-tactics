@@ -746,6 +746,12 @@ Utility         Z             centre camera on active worm
 ```
 
 Rebinding lives in `settings.ron`, with a conflict-detecting UI. Gamepad mapping mirrors this.
+Implemented in `tt_ui::input`. Keys use winit `KeyCode` names, and the file is
+`~/.terraform-tactics/settings.ron` (missing fields take defaults). Bindings clash only
+within an action group, so digits can mean fuse seconds while a timed weapon is selected and
+categories otherwise. Quick slots F1–F3 default to bazooka/grenade/shotgun. The mapper emits
+held `Buttons` plus at most one queued `Command` per tick, and `LocalEcho` is the §12.4
+presentation-only prediction.
 
 ### 11.4 UX requirements
 
