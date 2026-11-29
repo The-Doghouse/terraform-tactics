@@ -518,6 +518,10 @@ Per-weapon knobs exposed in the UI: `ammo`, `damage`, `radius`, `power`, `delay_
   `scheme.wind_range`, optionally drifting mid-turn (`scheme.wind_drift`).
 - Affects projectiles by `wind_factor`, particles, flame spread, rain angle, and the HUD
   wind bar.
+- Implemented in `tt_sim::wind`. Strength is in `[-range, range]` (±1 = full; the HUD shows
+  it directly). It is re-rolled at Deploy, eases at `change_rate` per tick, and drifts only
+  during a turn. Projectiles get `current × max_accel × wind_factor`. `Wind` owns an RNG
+  seeded once from the `WIND` stream, so other systems' draws can't shift it.
 
 ### 8.2 Environmental events
 

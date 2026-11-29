@@ -3,7 +3,8 @@
 use crate::arena::Arena;
 use crate::checksum::Fnv128;
 use crate::entities::{Projectile, Team, Worm};
-use crate::turn::{TurnRules, TurnState};
+use crate::turn::{TurnPhase, TurnRules, TurnState};
+use crate::wind::{Wind, WindRules};
 use crate::worm::{Intent, MovementParams};
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub struct Rules {
     pub movement: MovementParams,
     /// Turn timers (§4.3).
     pub turn: TurnRules,
+    /// Wind range, drift and strength (§8.1).
+    pub wind: WindRules,
 }
 
 /// Which worm a player is controlling. Set by the turn state machine (#18); `None` between
@@ -109,6 +112,8 @@ pub struct World {
     pub tick: u64,
     /// Root RNG. Systems derive sub-streams from it (see [`crate::rng_domains`]).
     pub rng: Pcg64,
+    /// Wind (§8.1).
+    pub wind: Wind,
     /// Teams.
     pub teams: Vec<Team>,
     /// Worms.
@@ -151,10 +156,12 @@ impl World {
     pub fn with_terrain(match_seed: u64, content: &Content, terrain: Terrain) -> World {
         let h = content.hash;
         let folded = match_seed ^ (h as u64) ^ ((h >> 64) as u64).rotate_left(17);
+        let rng = Pcg64::from_seed(folded);
         World {
             sim_version: SIM_VERSION,
             tick: 0,
-            rng: Pcg64::from_seed(folded),
+            wind: Wind::new(&rng),
+            rng,
             teams: Vec::new(),
             worms: Arena::new(),
             projectiles: Arena::new(),
@@ -239,8 +246,21 @@ impl World {
             );
         }
 
-        // Projectiles (wind arrives with #21).
-        crate::projectile::step_all(self, content, Fx::ZERO);
+        // Wind drifts only while a turn is being played.
+        let drifting = matches!(
+            self.turn.phase,
+            TurnPhase::Aim
+                | TurnPhase::Charge
+                | TurnPhase::Fire
+                | TurnPhase::Flight
+                | TurnPhase::Settle { .. }
+                | TurnPhase::Retreat { .. }
+        );
+        self.wind.step(&self.rules.wind, drifting);
+
+        // Projectiles.
+        let wind = self.wind.accel(&self.rules.wind);
+        crate::projectile::step_all(self, content, wind);
 
         crate::turn::post_step(self);
         self.terrain.finish_tick();
@@ -272,6 +292,7 @@ impl World {
             sim_version: u32,
             tick: u64,
             rng: &'a Pcg64,
+            wind: &'a Wind,
             teams: &'a Vec<Team>,
             worms: &'a Arena<tt_proto::WormId, Worm>,
             projectiles: &'a Arena<ProjectileId, Projectile>,
@@ -285,6 +306,7 @@ impl World {
             sim_version,
             tick,
             rng,
+            wind,
             teams,
             worms,
             projectiles,
@@ -301,6 +323,7 @@ impl World {
             sim_version: *sim_version,
             tick: *tick,
             rng,
+            wind,
             teams,
             worms,
             projectiles,
@@ -402,6 +425,9 @@ mod tests {
         let mut w = populated(1);
         w.rng.next_u64();
         assert_ne!(w.checksum(), base, "rng state");
+        let mut w = populated(1);
+        w.wind.current += Fx::EPSILON;
+        assert_ne!(w.checksum(), base, "wind");
         // Side channels are excluded.
         let mut w = populated(1);
         w.events.push(SimEvent::MatchEnded { winner: None });
@@ -505,5 +531,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xa3a0_dd37_1733_2205_5149_e3bc_3205_8938;
+    const GOLDEN: u128 = 0x333e_3fe1_1e53_9c65_0eee_910b_c6cb_2ffc;
 }
