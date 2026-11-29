@@ -170,10 +170,11 @@ This section is law.
   checksum matches the stored one. **This runs on every PR and must stay green.**
 - `tests/replays/` grows by one case per shipped bug. A desync bug is not fixed until a
   replay reproducing it exists.
-- Tooling: `cargo xtask new-replay <name> [--ticks N --seed S --players P] [--demo | --match]` records a
+- Tooling: `cargo xtask new-replay <name> [--ticks N --seed S --players P] [--demo | --match [--weapon ID] | --bot]` records a
   fixture; `cargo xtask bless-replays <names|--all> --reason "..."` re-records checksums after
   an **intentional** sim change (with a `SIM_VERSION` bump, reason copied into the PR body).
-  `cargo xtask ci` runs `verify-replays` too. Format and API: `tt-replay` crate docs.
+  `cargo xtask ci` runs `verify-replays` too. `cargo xtask verify-replay <file>` checks any single
+  replay, such as a match the game auto-saved. Format and API: `tt-replay` crate docs.
 
 ---
 
@@ -981,6 +982,9 @@ Presets to ship: `beginner`, `intermediate`, `pro`, `shopper`, `crazy_crates`, `
 ## 15. Replays & persistence
 
 - A replay is `{ header(content_hash, scheme, map_params, seed, players), input_log, checksum_log }`.
+- `tt-app` builds every local match from a `ReplayHeader` via `tt_replay::initial_world`, the
+  same path replays use. It records inputs and checksums live and auto-saves to
+  `~/.terraform-tactics/replays/` when the match ends or on quit.
   Tiny — minutes of play in a few KB.
 - Container: length-prefixed `postcard` frames, zstd-compressed, magic `TTRP`, versioned.
 - Playback supports seek (replay from tick 0 at speed, with periodic snapshots every 30 s for
