@@ -26,6 +26,7 @@ pub mod fixed;
 #[cfg(feature = "std")]
 pub mod load;
 pub mod scheme;
+pub mod theme;
 pub mod validate;
 pub mod weapon;
 
@@ -34,12 +35,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use scheme::{OverrideLayer, Scheme, SchemeRules};
 use serde::Serialize;
+use tt_fixed::Fx;
 use tt_proto::WeaponId;
 use validate::Report;
 use weapon::{ResolveError, ResolvedWeapon, WeaponDef};
-
-// Pre-wired dependency edge (CLAUDE.md §2). Remove once materials load from content.
-use tt_terrain as _;
 
 /// Version of the content hash's canonical encoding; bump if [`Content::hash`] would change
 /// for the same files (e.g. a field is added to a resolved table).
@@ -114,6 +113,11 @@ pub struct Content {
     pub effects: Vec<env::ResolvedEnvEvent>,
     /// The match scheme, set by [`Content::for_match`]; `None` = built-in default rules.
     pub scheme: Option<MatchScheme>,
+    /// Themes by id (`content/themes/`, §6.4), added by [`Content::add_themes`].
+    /// Presentation, except their weather multipliers ([`Content::theme_weather`]).
+    pub themes: BTreeMap<String, theme::Theme>,
+    /// Each theme's weather multipliers by event id, resolved to [`Fx`]. In the hash.
+    pub theme_weather: BTreeMap<String, BTreeMap<String, Fx>>,
 }
 
 /// The scheme a match runs under.
@@ -192,6 +196,8 @@ impl Content {
             defs: self.defs.clone(),
             schemes: self.schemes.clone(),
             effects: self.effects.clone(),
+            themes: self.themes.clone(),
+            theme_weather: self.theme_weather.clone(),
             scheme: Some(MatchScheme {
                 id: scheme.id.clone(),
                 def: scheme.clone(),
@@ -352,9 +358,59 @@ impl Content {
                 schemes: by_id,
                 effects: resolved_fx,
                 scheme: None,
+                themes: BTreeMap::new(),
+                theme_weather: BTreeMap::new(),
             },
             report,
         ))
+    }
+}
+
+impl Content {
+    /// Validate and add themes (§6.4). Their weather multipliers join [`Content::hash`]
+    /// (only when some theme has any, so content without weather keeps its hash); the rest
+    /// is presentation and is not hashed.
+    pub fn add_themes(&mut self, themes: &[theme::Theme]) -> Result<Report, BuildError> {
+        let table = tt_terrain::MaterialTable::standard();
+        let materials: Vec<&str> = (0..table.len())
+            .filter_map(|i| table.get(tt_proto::MaterialId(i as u8)))
+            .map(|m| m.name.as_str())
+            .collect();
+        let events: Vec<&str> = self.effects.iter().map(|e| e.id.as_str()).collect();
+        let mut report = Report::default();
+        let mut by_id = BTreeMap::new();
+        let mut weather = BTreeMap::new();
+        for t in themes {
+            report.merge(theme::validate_theme(t, &materials, &events));
+            match theme::resolve_weather(t) {
+                Ok(w) => {
+                    weather.insert(t.id.clone(), w);
+                }
+                Err(e) => report.errors.push(e),
+            }
+            if by_id.insert(t.id.clone(), t.clone()).is_some() {
+                report.errors.push(validate::Issue {
+                    path: alloc::format!("{}.id", t.id),
+                    message: String::from("duplicate theme id"),
+                });
+            }
+        }
+        report.ok = report.errors.is_empty();
+        if !report.ok {
+            return Err(BuildError::Invalid(report));
+        }
+        weather.retain(|_, w: &mut BTreeMap<String, Fx>| !w.is_empty());
+        if !weather.is_empty() {
+            let mut bytes = self.hash.to_le_bytes().to_vec();
+            bytes.extend(
+                postcard::to_allocvec(&weather)
+                    .unwrap_or_else(|_| b"<unencodable theme weather>".to_vec()),
+            );
+            self.hash = fnv128(&bytes);
+        }
+        self.themes = by_id;
+        self.theme_weather = weather;
+        Ok(report)
     }
 }
 

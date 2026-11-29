@@ -1,0 +1,27 @@
+// Grassland theme (CLAUDE.md §6.4). Presentation except `weather` (§8.3 themeBias).
+Theme(
+    id: "grassland",
+    name: "Grassland",
+    sky: (top: "#2a5fa8", bottom: "#bcd9ef", sun: Some((x: 0.78, y: 0.16, radius: 0.045, color: "#fff2c8"))),
+    layers: [
+        (shape: Clouds, color: "#ffffff", haze: 0.35, opacity: 0.75, parallax: 0.05, base_y: -420.0, amplitude: 80.0, wavelength: 360.0, seed: 11, drift: 6.0),
+        (shape: Mountains, color: "#8fa9c4", haze: 0.45, parallax: 0.12, base_y: -40.0, amplitude: 260.0, wavelength: 520.0, seed: 23),
+        (shape: Hills, color: "#6d8f7a", haze: 0.25, parallax: 0.25, base_y: 80.0, amplitude: 180.0, wavelength: 380.0, seed: 37),
+        (shape: Hills, color: "#4e7a45", haze: 0.1, parallax: 0.42, base_y: 150.0, amplitude: 150.0, wavelength: 300.0, seed: 41),
+    ],
+    materials: {
+        "soil": (base: "#9a6a3c", dark: "#5e3b1f", accent: "#5fae2e", crust: 6.0, grass: 1.0),
+        "rock": (base: "#8c8577", dark: "#4f4a42", accent: "#6b9e3a", crust: 4.0, grass: 1.0),
+        "bedrock": (base: "#4a4e5c", dark: "#23252d", accent: "#2e313b", crust: 2.0, grass: 0.0),
+        "ice": (base: "#bfe6f5", dark: "#6fb0d0", accent: "#ffffff", crust: 3.0, grass: 0.0),
+        "snow": (base: "#f2f6fa", dark: "#bccbdc", accent: "#ffffff", crust: 3.0, grass: 0.0),
+        "lava": (base: "#ff6a10", dark: "#a01800", accent: "#ffd040", crust: 0.0, grass: 0.0, emissive: 2.2),
+        "water": (base: "#2f7fc0", dark: "#123a66", accent: "#9fd8ff", crust: 0.0, grass: 0.0),
+        "girder": (base: "#c0603a", dark: "#6a2e18", accent: "#e89a70", crust: 0.0, grass: 0.0),
+        "concrete": (base: "#a8a8a0", dark: "#6c6c66", accent: "#c8c8c0", crust: 2.0, grass: 0.0),
+    },
+    outline: "#1c120a",
+    ambience: "ambience/meadow",
+    particle_tint: "#9a7a50",
+    weather: {"rain": 1.5},
+)

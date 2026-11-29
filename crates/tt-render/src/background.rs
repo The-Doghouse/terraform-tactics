@@ -11,8 +11,9 @@
 //! are in layer pixels relative to an anchor (by default the terrain's centre, set by
 //! [`crate::Renderer::set_terrain`]).
 //!
-//! The built-in themes are placeholders until theme content files land (#41); those files
-//! should convert into this struct rather than add a second background path.
+//! Themes are content (`content/themes/*.ron`, §6.4): [`BackgroundTheme::from_theme`]
+//! converts one. The built-ins remain as the fallback when no content is loaded (tools,
+//! tests) and match the shipped files.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -73,7 +74,7 @@ pub struct ParallaxLayer {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackgroundTheme {
     /// Theme id, e.g. `"grassland"` (matches `tt_proto::ThemeId`).
-    pub id: &'static str,
+    pub id: String,
     /// Linear sky colour at the top of the screen.
     pub sky_top: [f32; 3],
     /// Linear sky colour at the horizon / bottom of the screen.
@@ -259,7 +260,7 @@ impl BackgroundTheme {
             41,
         ));
         Some(BackgroundTheme {
-            id: BUILTIN_THEMES.iter().copied().find(|t| *t == id)?,
+            id: BUILTIN_THEMES.iter().copied().find(|t| *t == id)?.into(),
             sky_top,
             sky_bottom,
             sun_pos: [0.78, 0.16],
@@ -267,6 +268,54 @@ impl BackgroundTheme {
             sun_color: lin(sun).map(|c| c * 3.0),
             layers,
         })
+    }
+
+    /// Convert a content theme (§6.4). Invalid colours (which content validation already
+    /// rejects) render as magenta, so they are obvious rather than fatal.
+    pub fn from_theme(t: &tt_content::theme::Theme) -> BackgroundTheme {
+        use tt_content::theme::LayerShape as S;
+        let c = |c: &tt_content::theme::Color| lin(c.rgb().unwrap_or(0xff00ff));
+        let sky_bottom = c(&t.sky.bottom);
+        let layers = t
+            .layers
+            .iter()
+            .take(MAX_LAYERS)
+            .map(|l| ParallaxLayer {
+                shape: match l.shape {
+                    S::Hills => LayerShape::Hills,
+                    S::Mountains => LayerShape::Mountains,
+                    S::Skyline => LayerShape::Skyline,
+                    S::Canopy => LayerShape::Canopy,
+                    S::Clouds => LayerShape::Clouds,
+                },
+                // Aerial perspective, mixed in linear space like the built-ins.
+                color: mix3(c(&l.color), sky_bottom, l.haze as f32),
+                opacity: l.opacity as f32,
+                parallax: l.parallax as f32,
+                base_y: l.base_y as f32,
+                amplitude: l.amplitude as f32,
+                wavelength: l.wavelength as f32,
+                seed: l.seed,
+                drift: l.drift as f32,
+            })
+            .collect();
+        let (sun_pos, sun_radius, sun_color) = match &t.sky.sun {
+            Some(s) => (
+                [s.x as f32, s.y as f32],
+                s.radius as f32,
+                c(&s.color).map(|v| v * s.intensity as f32),
+            ),
+            None => ([0.0; 2], 0.0, [0.0; 3]),
+        };
+        BackgroundTheme {
+            id: t.id.clone(),
+            sky_top: c(&t.sky.top),
+            sky_bottom,
+            sun_pos,
+            sun_radius,
+            sun_color,
+            layers,
+        }
     }
 
     /// The built-in for `id`, falling back to `grassland` for unknown ids (presentation
@@ -278,7 +327,7 @@ impl BackgroundTheme {
     /// The default placeholder theme.
     pub fn grassland() -> BackgroundTheme {
         Self::builtin("grassland").unwrap_or_else(|| BackgroundTheme {
-            id: "grassland",
+            id: "grassland".into(),
             sky_top: [0.06, 0.16, 0.42],
             sky_bottom: [0.62, 0.78, 0.95],
             sun_pos: [0.0; 2],
@@ -380,6 +429,69 @@ mod tests {
             assert_eq!(t.id, id);
             t.validate().unwrap_or_else(|e| panic!("{id}: {e}"));
             assert!(t.layer_count() >= 3, "{id}");
+        }
+    }
+
+    #[test]
+    fn shipped_theme_files_match_the_builtins() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let (c, _) = tt_content::load::load_dir(&root).expect("content");
+        let close = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-3);
+        for id in BUILTIN_THEMES {
+            let file = BackgroundTheme::from_theme(&c.themes[id]);
+            let built = BackgroundTheme::builtin(id).expect("builtin");
+            file.validate().expect("valid");
+            assert!(close(&file.sky_top, &built.sky_top), "{id} sky_top");
+            assert!(
+                close(&file.sky_bottom, &built.sky_bottom),
+                "{id} sky_bottom"
+            );
+            assert!(close(&file.sun_color, &built.sun_color), "{id} sun");
+            assert_eq!(file.layers.len(), built.layers.len(), "{id} layers");
+            for (i, (a, b)) in file.layers.iter().zip(&built.layers).enumerate() {
+                assert!(close(&a.color, &b.color), "{id} layer {i} colour");
+                assert_eq!((a.shape, a.seed), (b.shape, b.seed), "{id} layer {i}");
+                assert!(close(
+                    &[
+                        a.opacity,
+                        a.parallax,
+                        a.base_y,
+                        a.amplitude,
+                        a.wavelength,
+                        a.drift
+                    ],
+                    &[
+                        b.opacity,
+                        b.parallax,
+                        b.base_y,
+                        b.amplitude,
+                        b.wavelength,
+                        b.drift
+                    ]
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn theme_palettes_override_named_materials() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let (c, _) = tt_content::load::load_dir(&root).expect("content");
+        let grass = crate::terrain::TerrainPalette::grassland();
+        let desert = crate::terrain::TerrainPalette::from_theme(&c.themes["desert"]);
+        let soil = tt_terrain::materials::SOIL.0 as usize;
+        assert_ne!(desert.looks[soil].base, grass.looks[soil].base);
+        assert_eq!(
+            desert.looks[soil].params[0], grass.looks[soil].params[0],
+            "pattern kept"
+        );
+        let from_file = crate::terrain::TerrainPalette::from_theme(&c.themes["grassland"]);
+        for (a, b) in from_file.looks.iter().zip(&grass.looks) {
+            assert!(a
+                .base
+                .iter()
+                .zip(&b.base)
+                .all(|(x, y)| (x - y).abs() < 1e-4));
         }
     }
 

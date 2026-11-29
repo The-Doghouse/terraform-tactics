@@ -1,0 +1,27 @@
+// Jungle theme (CLAUDE.md §6.4). Presentation except `weather` (§8.3 themeBias).
+Theme(
+    id: "jungle",
+    name: "Jungle",
+    sky: (top: "#3f7d8c", bottom: "#cfe8c0", sun: Some((x: 0.78, y: 0.16, radius: 0.045, color: "#fff6d0"))),
+    layers: [
+        (shape: Clouds, color: "#ffffff", haze: 0.35, opacity: 0.75, parallax: 0.05, base_y: -420.0, amplitude: 80.0, wavelength: 360.0, seed: 11, drift: 6.0),
+        (shape: Mountains, color: "#7fa88a", haze: 0.45, parallax: 0.12, base_y: -40.0, amplitude: 260.0, wavelength: 520.0, seed: 23),
+        (shape: Hills, color: "#3f7a4a", haze: 0.25, parallax: 0.25, base_y: 80.0, amplitude: 180.0, wavelength: 380.0, seed: 37),
+        (shape: Canopy, color: "#24562e", haze: 0.1, parallax: 0.42, base_y: 150.0, amplitude: 150.0, wavelength: 160.0, seed: 41),
+    ],
+    materials: {
+        "soil": (base: "#6a4a2a", dark: "#3a2814", accent: "#3f9a2a", crust: 7.0, grass: 1.0),
+        "rock": (base: "#5a6a52", dark: "#323c2e", accent: "#4f8a30", crust: 5.0, grass: 1.0),
+        "bedrock": (base: "#4a4e5c", dark: "#23252d", accent: "#2e313b", crust: 2.0, grass: 0.0),
+        "ice": (base: "#bfe6f5", dark: "#6fb0d0", accent: "#ffffff", crust: 3.0, grass: 0.0),
+        "snow": (base: "#f2f6fa", dark: "#bccbdc", accent: "#ffffff", crust: 3.0, grass: 0.0),
+        "lava": (base: "#ff6a10", dark: "#a01800", accent: "#ffd040", crust: 0.0, grass: 0.0, emissive: 2.2),
+        "water": (base: "#2f7fc0", dark: "#123a66", accent: "#9fd8ff", crust: 0.0, grass: 0.0),
+        "girder": (base: "#c0603a", dark: "#6a2e18", accent: "#e89a70", crust: 0.0, grass: 0.0),
+        "concrete": (base: "#a8a8a0", dark: "#6c6c66", accent: "#c8c8c0", crust: 2.0, grass: 0.0),
+    },
+    outline: "#0c1a08",
+    ambience: "ambience/jungle",
+    particle_tint: "#6a8a40",
+    weather: {"rain": 3.0, "fog": 2.0, "snow": 0.0, "sandstorm": 0.0},
+)

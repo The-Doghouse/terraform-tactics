@@ -48,7 +48,8 @@ fn srgb(c: u32) -> [f32; 4] {
     [ch(16), ch(8), ch(0), 1.0]
 }
 
-/// The terrain palette: one [`MaterialLook`] per material id (themes, #40, replace this).
+/// The terrain palette: one [`MaterialLook`] per material id. Built from a content theme
+/// with [`TerrainPalette::from_theme`]; [`TerrainPalette::grassland`] is the fallback.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct TerrainPalette {
@@ -61,6 +62,31 @@ pub struct TerrainPalette {
 }
 
 impl TerrainPalette {
+    /// Convert a content theme (§6.4): each named material's look replaces the
+    /// grassland default; materials the theme leaves out keep it.
+    pub fn from_theme(t: &tt_content::theme::Theme) -> TerrainPalette {
+        let mut p = TerrainPalette::grassland();
+        let table = tt_terrain::MaterialTable::standard();
+        let c = |c: &tt_content::theme::Color| srgb(c.rgb().unwrap_or(0xff00ff));
+        for i in 0..table.len().min(PALETTE_SLOTS) {
+            let Some(name) = table.get(tt_proto::MaterialId(i as u8)).map(|m| &m.name) else {
+                continue;
+            };
+            if let Some(l) = t.materials.get(name) {
+                let slot = &mut p.looks[i];
+                slot.base = c(&l.base);
+                slot.dark = c(&l.dark);
+                slot.accent = c(&l.accent);
+                // params: [pattern (kept: it is per material, not per theme), emissive, crust, grass]
+                slot.params[1] = l.emissive as f32;
+                slot.params[2] = l.crust as f32;
+                slot.params[3] = l.grass as f32;
+            }
+        }
+        p.outline = c(&t.outline);
+        p
+    }
+
     /// A temperate "grassland" placeholder theme.
     pub fn grassland() -> TerrainPalette {
         let look =

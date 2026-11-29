@@ -536,6 +536,34 @@ mod tests {
     }
 
     #[test]
+    fn theme_bias_scales_scheme_weights_only_when_on() {
+        let c = content("blast_zone");
+        let weight = |r: &crate::Rules, id: &str| {
+            let e = ev(&c, id);
+            r.env.weights.iter().find(|(i, _)| *i == e).map(|(_, w)| *w)
+        };
+        let base = crate::Rules::for_content(&c);
+        let mut volcanic = base.clone();
+        volcanic.apply_theme_bias(&c, "volcanic");
+        let x4 = weight(&base, "eruption").expect("weighted") * Fx::from_int(4);
+        assert_eq!(weight(&volcanic, "eruption"), Some(x4));
+        let mut arctic = base.clone();
+        arctic.apply_theme_bias(&c, "arctic");
+        assert_eq!(weight(&arctic, "eruption"), Some(Fx::ZERO));
+        // Unknown themes and schemes without themeBias leave the weights alone.
+        let mut unknown = base.clone();
+        unknown.apply_theme_bias(&c, "no_such_theme");
+        assert_eq!(unknown.env.weights, base.env.weights);
+        let mut off = c.clone();
+        if let Some(s) = off.scheme.as_mut() {
+            s.def.environment.theme_bias = false;
+        }
+        let mut r = crate::Rules::for_content(&off);
+        r.apply_theme_bias(&off, "volcanic");
+        assert_eq!(r.env.weights, base.env.weights);
+    }
+
+    #[test]
     fn events_are_telegraphed_then_start_on_schedule() {
         let c = content("blast_zone");
         let play = || {

@@ -463,6 +463,17 @@ weather weights. Themes: `grassland`, `desert`, `arctic`, `volcanic`, `urban`, `
 `alien`, `underwater`. **Theme and map type are independent axes** — arctic caverns and
 volcanic islands must both work.
 
+Implemented in `tt_content::theme` (#41), with the 8 themes in `content/themes/`. Colours
+are `#rrggbb`. Only `weather` is in the content hash; the rest is presentation, as with
+graphics styles.
+- **Rendering:** `BackgroundTheme::from_theme` and `TerrainPalette::from_theme` convert a
+  theme. `Renderer::set_palette` keeps the palette across terrain re-creation.
+- **Weather bias:** with `themeBias`, `Rules::apply_theme_bias` multiplies the scheme's
+  event weights in `World::generate`.
+- **App:** `tt-app --map <type> --theme <id>` overrides the scheme's map section.
+- **Not yet wired:** `ambience` and `particleTint` are loaded and validated, but audio and
+  particles don't use them yet.
+
 ---
 
 ## 7. Weapons (`tt-content` + `tt-sim::weapons`)
@@ -712,7 +723,7 @@ cellular automaton:
 - A moved cell wakes ±8 px around where it was, and craters wake their region.
 - Lava burns worms at 10 HP/s.
 - Bench: `cargo bench -p tt-sim --bench liquid`, about 2.5 ms per full-budget step., and eruption with
-#44. `theme_bias` waits for themes (#41).
+#44. `theme_bias` applies theme weather (#41).
 
 ---
 
