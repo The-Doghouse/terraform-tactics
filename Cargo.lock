@@ -842,6 +842,10 @@ dependencies = [
 name = "tt-sim"
 version = "0.1.0"
 dependencies = [
+ "criterion",
+ "postcard",
+ "proptest",
+ "serde",
  "tt-content",
  "tt-fixed",
  "tt-mapgen",
