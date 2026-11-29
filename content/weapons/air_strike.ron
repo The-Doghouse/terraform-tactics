@@ -1,0 +1,35 @@
+// Five missiles in a line onto the cursor (Ctrl + arrows, Space to confirm; or click).
+Weapon(
+    id: "air_strike",
+    name: "Air Strike",
+    category: Air,
+    icon: "weapons/air_strike",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 1,
+    crate_probability: 0.4,
+    aim: FreeCursor,
+    launch: AirStrike(AirStrikeSpec(
+        projectile: ProjectileSpec(
+            sprite: "proj/rocket",
+            mass: 1.0,
+            drag: 0.002,
+            wind_factor: 1.0,
+            gravity_scale: 1.0,
+            impact: Detonate,
+            trail: Some("smoke"),
+        ),
+        count: 5,
+        spacing_px: 18.0,
+        speed: 3.0,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 30, radius_px: 34, falloff: Linear, knockback: 0.9,
+            terrain_radius_px: 30, shake: 0.5,
+        )),
+    ],
+    sounds: (fire: "air/plane", impact: "explode/medium"),
+    tags: [Standard, WindAffected],
+)

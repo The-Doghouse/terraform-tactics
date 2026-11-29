@@ -7,6 +7,13 @@
 //! - [`InputMapper`]: tracks held keys. Each sim tick it produces one [`PlayerInput`] (held
 //!   actions → [`Buttons`], pressed actions → at most one queued [`Command`]) plus the
 //!   [`UiAction`]s for presentation (camera, menus).
+//! - **Targeting** (§11.4, keyboard-complete): when the selected weapon aims with a cursor
+//!   ([`CursorMode`]), holding `Cursor` (Ctrl) turns the arrow keys into cursor movement
+//!   (Shift: ¼ speed). The arrows then stop reaching the worm. A `FreeCursor` weapon fires
+//!   on `Fire` (Space) or `ConfirmTarget`, which sends `Command::Target`. A `Trajectory`
+//!   weapon (homing) commits the target when Ctrl is released, then charges and fires as
+//!   usual. A mouse click ([`InputMapper::click_target`]) places and confirms in one step.
+//!   The cursor is presentation state; only the `Target` command reaches the sim.
 //! - [`LocalEcho`]: presentation-only prediction of the local player's aim/facing between
 //!   sim ticks (§12.4). **It never touches `World`.**
 //!
@@ -284,11 +291,39 @@ pub struct TickOutput {
     pub input: PlayerInput,
 }
 
+/// How the selected weapon uses the targeting cursor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorMode {
+    /// No cursor.
+    #[default]
+    None,
+    /// The cursor is the shot: confirming it fires (air strikes, teleport, girders).
+    Free,
+    /// The cursor picks a homing target; firing is separate.
+    Trajectory,
+}
+
+impl CursorMode {
+    /// Cursor mode for a weapon's aim mode.
+    pub fn of<N>(aim: &tt_content::weapon::AimMode<N>) -> CursorMode {
+        match aim {
+            tt_content::weapon::AimMode::FreeCursor => CursorMode::Free,
+            tt_content::weapon::AimMode::Trajectory => CursorMode::Trajectory,
+            _ => CursorMode::None,
+        }
+    }
+}
+
+/// Cursor speed with Ctrl + arrows, world px per second (Shift: a quarter).
+pub const CURSOR_SPEED: f32 = 480.0;
+
 /// Context the mapper needs to turn presses into commands.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MapContext<'a> {
     /// The selected weapon has an adjustable fuse (digits mean fuse seconds).
     pub timed_weapon: bool,
+    /// How the selected weapon uses the cursor.
+    pub cursor: CursorMode,
     /// Resolves weapon ids for quick slots.
     pub weapons: Option<&'a tt_content::WeaponTable>,
 }
@@ -301,6 +336,10 @@ pub struct InputMapper {
     held: BTreeSet<KeyName>,
     pressed: Vec<Action>,
     commands: VecDeque<Command>,
+    /// Targeting cursor (world px) while the selected weapon uses one.
+    cursor: Option<[f32; 2]>,
+    /// The cursor moved since the target was last committed (Trajectory).
+    cursor_dirty: bool,
 }
 
 impl InputMapper {
@@ -335,12 +374,65 @@ impl InputMapper {
         self.commands.push_back(c);
     }
 
-    /// Buttons currently held.
-    pub fn held_buttons(&self) -> Buttons {
+    fn raw_buttons(&self) -> Buttons {
         self.held
             .iter()
             .flat_map(|k| self.settings.bindings.actions_for(k))
             .fold(Buttons::empty(), |b, a| b | a.button())
+    }
+
+    /// Buttons currently held, as the sim sees them: while `Cursor` is held the arrows
+    /// steer the cursor, not the worm.
+    pub fn held_buttons(&self) -> Buttons {
+        let b = self.raw_buttons();
+        if b.contains(Buttons::CURSOR) {
+            b - (Buttons::LEFT | Buttons::RIGHT | Buttons::UP | Buttons::DOWN)
+        } else {
+            b
+        }
+    }
+
+    /// The targeting cursor (world px), if the selected weapon uses one.
+    pub fn cursor(&self) -> Option<[f32; 2]> {
+        self.cursor
+    }
+
+    /// Per-frame cursor update: shows it at `anchor` (the active worm) when a cursor weapon
+    /// is selected, moves it with Ctrl + arrows, and commits a Trajectory target on Ctrl
+    /// release. `dt` is wall-clock seconds.
+    pub fn update_cursor(&mut self, dt: f32, ctx: &MapContext<'_>, anchor: [f32; 2]) {
+        if ctx.cursor == CursorMode::None {
+            self.cursor = None;
+            self.cursor_dirty = false;
+            return;
+        }
+        let b = self.raw_buttons();
+        let c = self.cursor.get_or_insert(anchor);
+        if b.contains(Buttons::CURSOR) {
+            let speed = CURSOR_SPEED * if b.contains(Buttons::FINE) { 0.25 } else { 1.0 };
+            let dx = b.contains(Buttons::RIGHT) as i32 - b.contains(Buttons::LEFT) as i32;
+            let dy = b.contains(Buttons::DOWN) as i32 - b.contains(Buttons::UP) as i32;
+            if dx != 0 || dy != 0 {
+                c[0] += dx as f32 * speed * dt;
+                c[1] += dy as f32 * speed * dt;
+                self.cursor_dirty = true;
+            }
+        } else if self.cursor_dirty && ctx.cursor == CursorMode::Trajectory {
+            let at = target_at(*c);
+            self.commands.push_back(at);
+            self.cursor_dirty = false;
+        }
+    }
+
+    /// Mouse click at `world` (px): place the cursor there and confirm it (fires a
+    /// `FreeCursor` weapon, sets a `Trajectory` target). Ignored without a cursor weapon.
+    pub fn click_target(&mut self, world: [f32; 2], ctx: &MapContext<'_>) {
+        if ctx.cursor == CursorMode::None {
+            return;
+        }
+        self.cursor = Some(world);
+        self.cursor_dirty = false;
+        self.commands.push_back(target_at(world));
     }
 
     /// Drain presses since the last call into UI actions, queuing sim commands. Call once
@@ -349,6 +441,15 @@ impl InputMapper {
         let mut ui = Vec::new();
         for a in std::mem::take(&mut self.pressed) {
             match a {
+                // Confirming the cursor: Space fires a FreeCursor weapon at it.
+                Action::Fire | Action::ConfirmTarget
+                    if ctx.cursor == CursorMode::Free && self.cursor.is_some() =>
+                {
+                    if let Some(c) = self.cursor {
+                        self.commands.push_back(target_at(c));
+                    }
+                    ui.push(UiAction::ConfirmTarget);
+                }
                 Action::Fuse(s) if ctx.timed_weapon => {
                     self.commands.push_back(Command::SetFuse { seconds: s })
                 }
@@ -391,6 +492,13 @@ impl InputMapper {
                 command: self.commands.pop_front(),
             },
         }
+    }
+}
+
+fn target_at(c: [f32; 2]) -> Command {
+    let clamp = |v: f32| v.floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    Command::Target {
+        at: tt_proto::IVec2::new(clamp(c[0]), clamp(c[1])),
     }
 }
 
@@ -490,6 +598,7 @@ mod tests {
         let ui = m.take_ui_actions(&MapContext {
             timed_weapon: true,
             weapons: None,
+            cursor: CursorMode::None,
         });
         assert!(ui.is_empty());
         assert_eq!(
@@ -525,6 +634,7 @@ mod tests {
         m.take_ui_actions(&MapContext {
             timed_weapon: false,
             weapons: Some(&content.weapons),
+            cursor: CursorMode::None,
         });
         let grenade = content.weapons.id_of("grenade").expect("grenade");
         assert_eq!(
@@ -556,5 +666,99 @@ mod tests {
         };
         assert_eq!(fine.predicted_aim(0.0, 1.0, 1.0, -90.0, 90.0), -0.25);
         assert_eq!(fine.predicted_facing(1), 1);
+    }
+
+    fn ctx(cursor: CursorMode) -> MapContext<'static> {
+        MapContext {
+            cursor,
+            ..MapContext::default()
+        }
+    }
+
+    fn target(m: &mut InputMapper) -> Option<(i32, i32)> {
+        match m.next_tick().input.command {
+            Some(Command::Target { at }) => Some((at.x, at.y)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn keyboard_cursor_moves_without_walking_and_space_confirms() {
+        let mut m = InputMapper::default();
+        let c = ctx(CursorMode::Free);
+        m.update_cursor(0.016, &c, [100.0, 200.0]);
+        assert_eq!(m.cursor(), Some([100.0, 200.0]), "appears on the worm");
+        m.key_down("ControlLeft".into());
+        m.key_down("ArrowRight".into());
+        m.key_down("ArrowUp".into());
+        assert!(
+            !m.held_buttons().intersects(Buttons::RIGHT | Buttons::UP),
+            "arrows steer the cursor, not the worm"
+        );
+        m.update_cursor(0.5, &c, [0.0, 0.0]);
+        assert_eq!(
+            m.cursor(),
+            Some([100.0 + CURSOR_SPEED * 0.5, 200.0 - CURSOR_SPEED * 0.5])
+        );
+        m.key_down("ShiftLeft".into());
+        let before = m.cursor().expect("c");
+        m.update_cursor(0.5, &c, [0.0, 0.0]);
+        assert_eq!(
+            m.cursor().expect("c")[0] - before[0],
+            CURSOR_SPEED * 0.125,
+            "fine"
+        );
+        for k in ["ControlLeft", "ArrowRight", "ArrowUp", "ShiftLeft"] {
+            m.key_up(&k.into());
+        }
+        assert!(target(&mut m).is_none(), "moving alone does not fire");
+        m.key_down("Space".into());
+        assert_eq!(m.take_ui_actions(&c), [UiAction::ConfirmTarget]);
+        let x = (100.0 + CURSOR_SPEED * 0.5 + CURSOR_SPEED * 0.125).floor() as i32;
+        assert_eq!(
+            target(&mut m),
+            Some((
+                x,
+                (200.0 - CURSOR_SPEED * 0.5 - CURSOR_SPEED * 0.125) as i32
+            ))
+        );
+    }
+
+    #[test]
+    fn trajectory_commits_on_ctrl_release_and_space_still_fires() {
+        let mut m = InputMapper::default();
+        let c = ctx(CursorMode::Trajectory);
+        m.update_cursor(0.016, &c, [10.0, 10.0]);
+        m.key_down("ControlLeft".into());
+        m.key_down("ArrowDown".into());
+        m.update_cursor(0.1, &c, [0.0, 0.0]);
+        assert!(target(&mut m).is_none());
+        m.key_up(&"ArrowDown".into());
+        m.key_up(&"ControlLeft".into());
+        m.update_cursor(0.016, &c, [0.0, 0.0]);
+        assert_eq!(
+            target(&mut m),
+            Some((10, (10.0 + CURSOR_SPEED * 0.1) as i32))
+        );
+        m.update_cursor(0.016, &c, [0.0, 0.0]);
+        assert!(target(&mut m).is_none(), "committed once");
+        m.key_down("Space".into());
+        assert!(m.take_ui_actions(&c).is_empty());
+        assert!(
+            m.held_buttons().contains(Buttons::FIRE),
+            "charging works as usual"
+        );
+    }
+
+    #[test]
+    fn click_places_and_confirms_only_for_cursor_weapons() {
+        let mut m = InputMapper::default();
+        m.click_target([5.5, 7.9], &ctx(CursorMode::None));
+        assert!(target(&mut m).is_none());
+        m.update_cursor(0.016, &ctx(CursorMode::None), [0.0, 0.0]);
+        assert_eq!(m.cursor(), None);
+        m.click_target([5.5, 7.9], &ctx(CursorMode::Free));
+        assert_eq!(target(&mut m), Some((5, 7)));
+        assert_eq!(m.cursor(), Some([5.5, 7.9]));
     }
 }

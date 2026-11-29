@@ -15,7 +15,7 @@ use tt_render::scene::{Echo, SceneSnapshot};
 use tt_replay::{PlayerInfo, ReplayHeader, ReplayWriter};
 use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
-use tt_ui::input::{InputMapper, MapContext, Settings, UiAction};
+use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
 
 /// Fixed sim step in seconds.
 pub const STEP_S: f64 = 1.0 / TICKS_PER_SECOND as f64;
@@ -260,19 +260,51 @@ impl Game {
         tt_render::BackgroundTheme::builtin_or_default(&self.map.theme.0)
     }
 
+    /// What the input mapper needs to know about the selected weapon. The cursor is only
+    /// live while the local player may aim (Aim phase with a controlled worm).
+    fn map_context<'a>(world: &World, content: &'a Content) -> MapContext<'a> {
+        let weapon = world.turn.weapon.and_then(|w| content.weapons.get(w));
+        let aiming = world.active.is_some() && world.turn.phase == TurnPhase::Aim;
+        MapContext {
+            timed_weapon: weapon
+                .and_then(|w| w.fuse.as_ref())
+                .is_some_and(|f| f.adjustable),
+            weapons: Some(&content.weapons),
+            cursor: match weapon {
+                Some(w) if aiming => CursorMode::of(&w.aim),
+                _ => CursorMode::None,
+            },
+        }
+    }
+
+    /// Advance the targeting cursor by `dt` seconds (Ctrl + arrows), starting on the active
+    /// worm. Call once per frame before [`Game::update`].
+    pub fn update_cursor(&mut self, dt: f32) {
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let anchor = self
+            .world
+            .active
+            .and_then(|a| self.world.worms.get(a.worm))
+            .map_or([0.0, 0.0], |w| [f(w.pos.x), f(w.pos.y)]);
+        let ctx = Self::map_context(&self.world, &self.content);
+        self.input.update_cursor(dt, &ctx, anchor);
+    }
+
+    /// Left click at screen `pos`: confirm the targeting cursor there if the selected weapon
+    /// uses one. Returns whether it did (otherwise the click is free for other uses).
+    pub fn click_target(&mut self, screen: Vec2) -> bool {
+        let w = self.camera.render_camera().screen_to_world(screen);
+        let ctx = Self::map_context(&self.world, &self.content);
+        if ctx.cursor == CursorMode::None {
+            return false;
+        }
+        self.input.click_target([w.x, w.y], &ctx);
+        true
+    }
+
     /// Drain this frame's key presses: queue sim commands, return presentation actions.
     pub fn ui_actions(&mut self) -> Vec<UiAction> {
-        let timed = self
-            .world
-            .turn
-            .weapon
-            .and_then(|w| self.content.weapons.get(w))
-            .and_then(|w| w.fuse.as_ref())
-            .is_some_and(|f| f.adjustable);
-        let ctx = MapContext {
-            timed_weapon: timed,
-            weapons: Some(&self.content.weapons),
-        };
+        let ctx = Self::map_context(&self.world, &self.content);
         let actions = self.input.take_ui_actions(&ctx);
         for a in &actions {
             if *a == UiAction::CenterCamera {
@@ -327,6 +359,15 @@ impl Game {
             self.last_dt,
             tt_ui::hud::HudStyle::default(),
         );
+        if let Some([x, y]) = self.input.cursor() {
+            tt_ui::hud::target_cursor(
+                batch,
+                &camera,
+                Vec2::new(x, y),
+                self.time as f32,
+                tt_ui::hud::HudStyle::default(),
+            );
+        }
     }
 
     /// Time in seconds since start (animation clock).

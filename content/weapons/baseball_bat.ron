@@ -1,0 +1,22 @@
+// Aim the swing: little damage, a very long flight for whoever is hit.
+Weapon(
+    id: "baseball_bat",
+    name: "Baseball Bat",
+    category: Melee,
+    icon: "weapons/baseball_bat",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.3,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Melee(MeleeSpec(reach_px: 12.0)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 15, radius_px: 12, falloff: None, knockback: 0.0,
+            terrain_radius_px: 0, shake: 0.4,
+        )),
+        Push(PushSpec(radius_px: 12, force: 5.0, falloff: None, directional: true)),
+    ],
+    sounds: (fire: "melee/swing", impact: "hit/bat"),
+    tags: [Standard],
+)

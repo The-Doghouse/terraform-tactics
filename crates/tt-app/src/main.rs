@@ -307,8 +307,11 @@ impl ApplicationHandler for App {
                 st.cursor = p;
             }
             WindowEvent::MouseInput { state, button, .. } => match (button, state) {
-                (MouseButton::Left, ElementState::Pressed) if st.game.header.debug_input => {
-                    st.game.click(st.cursor)
+                (MouseButton::Left, ElementState::Pressed) => {
+                    // Cursor weapons take the click (§11.3); otherwise debug carve if enabled.
+                    if !st.game.click_target(st.cursor) && st.game.header.debug_input {
+                        st.game.click(st.cursor)
+                    }
                 }
                 (MouseButton::Right | MouseButton::Middle, s) => {
                     st.dragging = s == ElementState::Pressed
@@ -356,6 +359,7 @@ impl ApplicationHandler for App {
                         Err(e) => eprintln!("new match: {e}"),
                     }
                 }
+                st.game.update_cursor(dt as f32);
                 let stats = st.game.update(dt);
                 st.renderer.sync_terrain(&st.gpu, &st.game.world.terrain);
                 prepare_scene(&mut st.renderer, &mut st.game);

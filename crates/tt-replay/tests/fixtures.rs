@@ -80,6 +80,14 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-minigun.ttrp", "minigun", 2),
         ("weapon-longbow.ttrp", "longbow", 3),
         ("weapon-railgun.ttrp", "railgun", 1),
+        ("weapon-fire-punch.ttrp", "fire_punch", 3),
+        ("weapon-dragon-ball.ttrp", "dragon_ball", 2),
+        ("weapon-baseball-bat.ttrp", "baseball_bat", 1),
+        ("weapon-prod.ttrp", "prod", 3),
+        ("weapon-dynamite.ttrp", "dynamite", 1),
+        ("weapon-air-strike.ttrp", "air_strike", 1),
+        ("weapon-carpet-bomb.ttrp", "carpet_bomb", 1),
+        ("weapon-mail-strike.ttrp", "mail_strike", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
@@ -92,10 +100,20 @@ fn weapon_fixtures_fire_their_weapon() {
             .filter(|e| matches!(e, SimEvent::Explosion { .. }))
             .count();
         assert!(fired >= min_shots, "{name}: fired {fired}");
-        assert!(
-            booms >= fired / 2,
-            "{name}: {booms} explosions for {fired} shots"
-        );
+        // The prod only pushes; everything else makes explosions.
+        if weapon != "prod" {
+            assert!(
+                booms >= fired / 2,
+                "{name}: {booms} explosions for {fired} shots"
+            );
+        }
+        // Air strikes drop five bodies per call.
+        if weapon.ends_with("_strike") || weapon == "carpet_bomb" {
+            assert!(
+                booms >= fired * 3,
+                "{name}: {booms} explosions for {fired} strikes"
+            );
+        }
         // Cluster weapons scatter fragments (which may still splash into the sea).
         let fragment = match weapon {
             "mortar" | "cluster_bomb" => Some("cluster_fragment"),

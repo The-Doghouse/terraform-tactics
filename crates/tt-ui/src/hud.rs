@@ -44,6 +44,40 @@ pub fn team_name(palette: u8) -> String {
     format!("Team {}", palette + 1)
 }
 
+/// The targeting crosshair at `world` (§11.4): four ticks around a gap and a centre dot,
+/// white over a dark outline so it reads on sky and terrain alike, with a gentle pulse.
+pub fn target_cursor(
+    batch: &mut HudBatch,
+    camera: &Camera,
+    world: Vec2,
+    time: f32,
+    style: HudStyle,
+) {
+    let u = (camera.viewport.y / 1080.0).max(0.5) * style.scale;
+    let c = camera.world_to_screen(world);
+    let gap = (7.0 + (time * 5.0).sin() * 1.5) * u;
+    let len = 10.0 * u;
+    let w = 2.0 * u;
+    let o = 1.0 * u; // outline
+    let arms = [
+        (Vec2::new(-gap - len, -w / 2.0), Vec2::new(len, w)),
+        (Vec2::new(gap, -w / 2.0), Vec2::new(len, w)),
+        (Vec2::new(-w / 2.0, -gap - len), Vec2::new(w, len)),
+        (Vec2::new(-w / 2.0, gap), Vec2::new(w, len)),
+        (Vec2::new(-w / 2.0, -w / 2.0), Vec2::new(w, w)),
+    ];
+    for (off, size) in arms {
+        batch.rect(
+            c + off - Vec2::splat(o),
+            size + Vec2::splat(2.0 * o),
+            [0.0, 0.0, 0.0, 0.7],
+        );
+    }
+    for (off, size) in arms {
+        batch.rect(c + off, size, WHITE);
+    }
+}
+
 /// Animation state that survives between frames.
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
