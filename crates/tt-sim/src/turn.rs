@@ -16,7 +16,8 @@
 //!   no falling debris) **or** `settle_timeout_ticks` pass, so an oscillating body cannot hang
 //!   the match.
 //! - **Retreat**: the shooter may move for `retreat_ticks`, then a final Settle.
-//! - **EndTurn**: win check, then the stub phases (#32, #42 and sudden death fill them), then
+//! - **EndTurn**: win check, SuddenDeathCheck (stub), CrateDrop (`crate::crates`), EnvironmentalTick
+//!   (stub, #42), then
 //!   Deploy picks the next living team and that team's next living worm (sequential order).
 //!
 //! The machine does not know who is controlling: hot-seat, AI and remote players all arrive
@@ -414,7 +415,10 @@ fn transitions(world: &mut World) {
                 };
             }
             TurnPhase::SuddenDeathCheck => world.turn.phase = TurnPhase::CrateDrop,
-            TurnPhase::CrateDrop => world.turn.phase = TurnPhase::EnvironmentalTick,
+            TurnPhase::CrateDrop => {
+                crate::crates::drop_phase(world);
+                world.turn.phase = TurnPhase::EnvironmentalTick;
+            }
             TurnPhase::EnvironmentalTick => {
                 world.turn.phase = match world.next_living_team(world.turn.team) {
                     Some(team) => TurnPhase::Deploy { team },

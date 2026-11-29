@@ -651,6 +651,12 @@ pub struct SchemeRules {
     pub mine_dud_chance: Fx,
     /// Mine trigger radius, px.
     pub mine_trigger_px: Fx,
+    /// Crate drop chance per turn end.
+    pub crate_rate: Fx,
+    /// HP in a health crate.
+    pub crate_health: Fx,
+    /// Chance a crate is a trap.
+    pub crate_trap_chance: Fx,
 }
 
 fn fx(path: &str, v: f64, r: &mut Report) -> Fx {
@@ -724,6 +730,17 @@ impl Scheme {
             mine_trigger_px: fx(
                 &format!("{id}.mines.triggerRadiusPx"),
                 self.mines.trigger_radius_px,
+                &mut r,
+            ),
+            crate_rate: fx(&format!("{id}.crates.rate"), self.crates.rate, &mut r),
+            crate_health: fx(
+                &format!("{id}.crates.healthAmount"),
+                self.crates.health_amount,
+                &mut r,
+            ),
+            crate_trap_chance: fx(
+                &format!("{id}.crates.trapChance"),
+                self.crates.trap_chance,
                 &mut r,
             ),
         };

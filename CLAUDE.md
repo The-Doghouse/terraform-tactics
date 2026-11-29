@@ -613,6 +613,15 @@ before they land — surprise global damage is bad game feel and worse netcode U
 - Weapon crate contents are weighted by each weapon's `crate_probability`, with the scheme's
   `crate_exclusions` removed.
 - `CrateShower` is an EnvEvent-adjacent effect for chaotic schemes.
+- Implemented in `tt_sim::crates` (`World::crates`), dropped in the turn machine's
+  `CrateDrop` phase. The `CRATES` stream rolls `crates.rate`, then the contents: a trap
+  (`trapChance`, which runs the `crate_trap` blast weapon), health (3 in 10), or a weapon
+  weighted by `crate_probability`. `Fragment` weapons and `crates.exclusions` are skipped,
+  and the weights are resolved into `Rules::crates` from the match content. A crate lands
+  on a random column's top surface above water, parachuting down at 1.25 px/tick. Blasts
+  knock it loose. Any living worm touching it collects it (`CrateCollected` with
+  contents). Crates never hold a turn. Matches without a scheme drop no crates. Still to
+  do: utility/fuel/vehicle-only crates, crate pings (§11.2), and parachute art (#72).
 
 ### 9.2 Vehicles
 
