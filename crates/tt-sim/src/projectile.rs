@@ -95,7 +95,7 @@ enum Contact {
 }
 
 /// Earliest `t ∈ [0, 1]` at which the segment `a → a + d` comes within `r` of `c`.
-fn segment_disk(a: Vec2Fx, d: Vec2Fx, c: Vec2Fx, r: Fx) -> Option<Fx> {
+pub(crate) fn segment_disk(a: Vec2Fx, d: Vec2Fx, c: Vec2Fx, r: Fx) -> Option<Fx> {
     let dd = d.dot(d);
     let ac = c - a;
     if dd.is_zero() {

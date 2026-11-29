@@ -160,7 +160,7 @@ fn main() -> Result<()> {
                 "                             generate placeholder art + pack atlases (assets/generated/)"
             );
             eprintln!(
-                "  new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match]"
+                "  new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match [--weapon ID]]"
             );
             eprintln!(
                 "                             record an idle-input fixture into tests/replays/"
@@ -385,7 +385,7 @@ fn bless_replays(args: &[String]) -> Result<()> {
 fn new_replay(args: &[String]) -> Result<()> {
     let Some(name) = args.first().filter(|a| !a.starts_with("--")) else {
         bail!(
-            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match]"
+            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match [--weapon ID]]"
         );
     };
     let ticks: u64 = flag(args, "--ticks").unwrap_or("600").parse()?;
@@ -405,6 +405,15 @@ fn new_replay(args: &[String]) -> Result<()> {
     let mut header = header;
     let demo = args.iter().any(|a| a == "--demo");
     let full_match = args.iter().any(|a| a == "--match");
+    let weapon = match flag(args, "--weapon") {
+        Some(id) => Some(
+            content
+                .weapons
+                .id_of(id)
+                .ok_or_else(|| anyhow::anyhow!("unknown weapon {id:?}"))?,
+        ),
+        None => None,
+    };
     if demo || full_match {
         // Generated map + periodic debug carves: exercises mapgen, carving, island
         // detachment and debris under the replay gate.
@@ -437,7 +446,27 @@ fn new_replay(args: &[String]) -> Result<()> {
                     320..=360 => B::LEFT,
                     _ => B::empty(),
                 };
-                let command = (t % 400 == 399).then_some(tt_proto::Command::SkipTurn);
+                let mut b = b;
+                let mut command = (t % 400 == 399).then_some(tt_proto::Command::SkipTurn);
+                if let Some(wid) = weapon {
+                    // Select, set a fuse, aim (30° up when charged, else 15° down), then fire: a
+                    // 40-tick charge (released
+                    // at 91) for charge weapons, taps at 50 and 250 for fixed-power ones.
+                    let charged = content.weapons.get(wid).is_some_and(|w| w.charge.is_some());
+                    b = match t % 400 {
+                        10..=39 if charged => B::UP,
+                        10..=24 => B::DOWN,
+                        50..=90 => B::FIRE,
+                        250 => B::FIRE,
+                        _ => B::empty(),
+                    };
+                    command = match t % 400 {
+                        5 => Some(tt_proto::Command::SelectWeapon { weapon: wid }),
+                        6 => Some(tt_proto::Command::SetFuse { seconds: 2 }),
+                        399 => Some(tt_proto::Command::SkipTurn),
+                        _ => None,
+                    };
+                }
                 for p in &mut input.players {
                     p.buttons = b;
                     p.command = command.clone();

@@ -48,3 +48,49 @@ fn hotseat_match_plays_turns_with_movement() {
     assert!(!matches!(world.turn.phase, TurnPhase::Idle));
     assert_eq!(world.diagnostics.saturations, 0);
 }
+
+/// Run a fixture and collect every event.
+fn events_of(name: &str) -> (tt_sim::World, Vec<SimEvent>) {
+    let replay = fixture(name);
+    let content = content();
+    let mut world = tt_replay::initial_world(&replay.header, &content);
+    let mut out = Vec::new();
+    for input in &replay.inputs {
+        world.step(input, &content);
+        out.extend(world.events.drain());
+    }
+    (world, out)
+}
+
+#[test]
+fn weapon_fixtures_fire_their_weapon() {
+    let content = content();
+    for (name, weapon, min_shots) in [
+        ("weapon-bazooka.ttrp", "bazooka", 3),
+        ("weapon-grenade.ttrp", "grenade", 3),
+        ("weapon-shotgun.ttrp", "shotgun", 4),
+    ] {
+        let wid = content.weapons.id_of(weapon).expect(weapon);
+        let (world, ev) = events_of(name);
+        let fired = ev
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Fired { weapon, .. } if *weapon == wid))
+            .count();
+        let booms = ev
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Explosion { .. }))
+            .count();
+        assert!(fired >= min_shots, "{name}: fired {fired}");
+        assert!(
+            booms >= fired / 2,
+            "{name}: {booms} explosions for {fired} shots"
+        );
+        if weapon == "grenade" {
+            assert!(
+                ev.iter().any(|e| matches!(e, SimEvent::Bounced { .. })),
+                "{name}: bounced"
+            );
+        }
+        assert_eq!(world.diagnostics.saturations, 0, "{name}");
+    }
+}
