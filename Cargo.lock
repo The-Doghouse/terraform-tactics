@@ -2502,10 +2502,13 @@ dependencies = [
 name = "tt-ai"
 version = "0.1.0"
 dependencies = [
+ "tt-content",
  "tt-fixed",
  "tt-proto",
+ "tt-replay",
  "tt-rng",
  "tt-sim",
+ "tt-terrain",
 ]
 
 [[package]]
@@ -2514,6 +2517,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glam",
+ "tt-ai",
  "tt-audio",
  "tt-content",
  "tt-fixed",

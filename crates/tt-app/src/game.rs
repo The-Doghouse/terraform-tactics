@@ -50,6 +50,10 @@ pub struct MatchConfig {
     pub map_type: Option<String>,
     /// Theme id (§6.4); `None` = the scheme's theme.
     pub theme: Option<String>,
+    /// How many teams (the last ones) the AI plays (§9.4).
+    pub ai_teams: u8,
+    /// AI difficulty, 1–5.
+    pub ai_level: u8,
 }
 
 /// The running game.
@@ -83,6 +87,8 @@ pub struct Game {
     accumulator: f64,
     pending: Vec<Command>,
     time: f64,
+    /// AI-controlled players (§9.4).
+    ai: Vec<(tt_proto::PlayerId, tt_ai::AiPlayer)>,
 }
 
 impl Game {
@@ -162,6 +168,17 @@ impl Game {
             accumulator: 0.0,
             pending: Vec::new(),
             time: 0.0,
+            ai: (0..teams)
+                .rev()
+                .take(cfg.ai_teams.min(teams.saturating_sub(1)) as usize)
+                .map(|t| {
+                    let profile = tt_ai::Profile::for_difficulty(cfg.ai_level);
+                    (
+                        tt_proto::PlayerId(t),
+                        tt_ai::AiPlayer::new(profile, seed ^ (0xA1 + t as u64)),
+                    )
+                })
+                .collect(),
         })
     }
 
@@ -203,7 +220,18 @@ impl Game {
             if mine.command.is_none() && !self.pending.is_empty() {
                 mine.command = Some(self.pending.remove(0));
             }
-            input.players[slot] = mine;
+            // AI players answer for themselves; the keyboard only drives human teams.
+            let mut ai_slot = false;
+            for (p, ai) in &mut self.ai {
+                let i = p.0 as usize;
+                if i < players {
+                    input.players[i] = ai.input(&self.world, &self.content, *p, players);
+                    ai_slot |= i == slot;
+                }
+            }
+            if !ai_slot {
+                input.players[slot] = mine;
+            }
             if let Some(r) = self.recorder.as_mut() {
                 if r.input(&input).is_err() {
                     self.recorder = None; // in-memory; cannot really fail
@@ -565,6 +593,8 @@ mod tests {
             // Pinned, so the tests don't depend on the preset's map section.
             map_type: Some("classic_hills".into()),
             theme: Some("grassland".into()),
+            ai_teams: 0,
+            ai_level: 3,
         }
     }
 

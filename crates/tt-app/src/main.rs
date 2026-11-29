@@ -48,6 +48,8 @@ struct Args {
     scheme: String,
     map_type: Option<String>,
     theme: Option<String>,
+    ai_teams: u8,
+    ai_level: u8,
 }
 
 impl Args {
@@ -60,6 +62,8 @@ impl Args {
             scheme: self.scheme.clone(),
             map_type: self.map_type.clone(),
             theme: self.theme.clone(),
+            ai_teams: self.ai_teams,
+            ai_level: self.ai_level,
         }
     }
 }
@@ -77,6 +81,8 @@ fn parse_args() -> Result<Args> {
         scheme: "intermediate".into(),
         map_type: None,
         theme: None,
+        ai_teams: 0,
+        ai_level: 3,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -91,6 +97,8 @@ fn parse_args() -> Result<Args> {
             "--scheme" => a.scheme = it.next().context("--scheme ID")?,
             "--map" => a.map_type = Some(it.next().context("--map TYPE")?),
             "--theme" => a.theme = Some(it.next().context("--theme ID")?),
+            "--ai" => a.ai_teams = it.next().context("--ai N")?.parse()?,
+            "--ai-level" => a.ai_level = it.next().context("--ai-level 1-5")?.parse()?,
             "--size" => {
                 a.size = match it
                     .next()
@@ -111,6 +119,7 @@ fn parse_args() -> Result<Args> {
                 println!(
                     "                  [--map TYPE] [--theme grassland|desert|arctic|volcanic|urban|jungle|alien|underwater]"
                 );
+                println!("                  [--ai N (the last N teams are AI)] [--ai-level 1-5]");
                 println!("                  [--no-vsync] [--debug-carve] [--headless [--frames N] [--out FILE]]");
                 std::process::exit(0);
             }

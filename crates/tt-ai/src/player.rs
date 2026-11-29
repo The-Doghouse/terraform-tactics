@@ -1,0 +1,213 @@
+//! [`AiPlayer`]: plans a shot whenever its worm may aim, then feeds the plan's inputs.
+
+use crate::profile::Profile;
+use crate::search::{self, Scored};
+use crate::shot::{Executor, Shot, Step};
+use tt_content::Content;
+use tt_fixed::Fx;
+use tt_proto::{Command, PlayerId, PlayerInput};
+use tt_rng::Pcg64;
+use tt_sim::turn::TurnPhase;
+use tt_sim::World;
+
+/// What the last decision looked at (for tests, logs and tuning).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    /// The shot chosen, before error was applied.
+    pub chosen: Shot,
+    /// The shot planned, after aim and power error.
+    pub planned: Shot,
+    /// Its score (forward model if it was simulated, else the filter's).
+    pub score: Fx,
+    /// Candidates enumerated.
+    pub candidates: usize,
+    /// Candidates played through the forward model.
+    pub simulated: usize,
+    /// Forward-simulated ticks spent.
+    pub ticks: u64,
+}
+
+/// An AI-controlled player. Feed it the world every tick; it answers with that player's
+/// input. Deterministic for a given seed, world and profile.
+pub struct AiPlayer {
+    /// Difficulty settings.
+    pub profile: Profile,
+    rng: Pcg64,
+    exec: Option<Executor>,
+    deadline: Option<Box<dyn FnMut() -> bool + Send>>,
+    /// The most recent decision.
+    pub last: Option<Decision>,
+}
+
+impl core::fmt::Debug for AiPlayer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AiPlayer")
+            .field("profile", &self.profile)
+            .field("last", &self.last)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AiPlayer {
+    /// A new AI with `profile`, seeded for its own choices and jitter.
+    pub fn new(profile: Profile, seed: u64) -> AiPlayer {
+        AiPlayer {
+            profile,
+            rng: Pcg64::from_seed(seed),
+            exec: None,
+            deadline: None,
+            last: None,
+        }
+    }
+
+    /// Stop the forward-model search early once `expired()` returns `true` (for hosts that
+    /// enforce `scheme.ai_think_ms` in wall time). The filter still runs, so a shot is
+    /// always chosen.
+    pub fn with_deadline(mut self, expired: impl FnMut() -> bool + Send + 'static) -> AiPlayer {
+        self.deadline = Some(Box::new(expired));
+        self
+    }
+
+    /// This tick's input for `player` (one of `players` in the match).
+    pub fn input(
+        &mut self,
+        world: &World,
+        content: &Content,
+        player: PlayerId,
+        players: usize,
+    ) -> PlayerInput {
+        let Some(active) = world.active.filter(|a| a.player == player) else {
+            self.exec = None;
+            return PlayerInput::EMPTY;
+        };
+        match world.turn.phase {
+            TurnPhase::Aim => {
+                if self.exec.as_ref().is_none_or(Executor::is_done) {
+                    match self.decide(world, content, player, players) {
+                        Some(d) => self.exec = Some(Executor::new(self.steps(&d.planned))),
+                        None => {
+                            self.exec = None;
+                            return PlayerInput {
+                                command: Some(Command::SkipTurn),
+                                ..PlayerInput::EMPTY
+                            };
+                        }
+                    }
+                }
+            }
+            TurnPhase::Charge | TurnPhase::Fire => {}
+            _ => {
+                self.exec = None;
+                return PlayerInput::EMPTY;
+            }
+        }
+        match &mut self.exec {
+            Some(e) => e.next(world, active.worm),
+            None => PlayerInput::EMPTY,
+        }
+    }
+
+    /// The shot's steps with a reaction delay before each.
+    fn steps(&mut self, shot: &Shot) -> Vec<Step> {
+        let (lo, hi) = self.profile.reaction;
+        let mut out = Vec::new();
+        for s in shot.steps() {
+            let wait = lo + self.rng.below(u64::from(hi.saturating_sub(lo)) + 1) as u32;
+            out.push(Step::Wait(wait));
+            out.push(s);
+        }
+        out
+    }
+
+    /// Plan one shot for the active worm of `player` (§9.4 steps 1–4) and apply the
+    /// difficulty's error. `None` if there is nothing it can do (then it skips the turn).
+    pub fn decide(
+        &mut self,
+        world: &World,
+        content: &Content,
+        player: PlayerId,
+        players: usize,
+    ) -> Option<Decision> {
+        let me = world.active.filter(|a| a.player == player)?.worm;
+        let team = world.worms.get(me)?.team;
+        let shots = search::candidates(world, content, team);
+        let candidates = shots.len();
+        let mut scored: Vec<Scored> = shots
+            .into_iter()
+            .map(|shot| Scored {
+                score: search::estimate(world, content, me, &shot, self.profile.wind_aware),
+                shot,
+            })
+            .collect();
+        if scored.is_empty() {
+            return None;
+        }
+        // Best first; ties keep enumeration order (stable sort), so this is deterministic.
+        scored.sort_by_key(|s| core::cmp::Reverse(s.score));
+        let (mut simulated, mut ticks) = (0, 0);
+        if self.profile.sim_budget > 0 && self.profile.keep > 0 {
+            scored.truncate(self.profile.keep);
+            for s in scored.iter_mut() {
+                if ticks >= self.profile.sim_budget || self.deadline.as_mut().is_some_and(|d| d()) {
+                    break;
+                }
+                let (score, used) = search::simulate(world, content, player, players, me, &s.shot);
+                s.score = score;
+                ticks += used;
+                simulated += 1;
+            }
+            // Only shots the forward model has seen compete.
+            scored.truncate(simulated.max(1));
+        } else {
+            scored.truncate(self.profile.keep.max(8));
+        }
+        let chosen = search::choose(&scored, self.profile.temperature, &mut self.rng)?;
+        let score = scored
+            .iter()
+            .find(|s| s.shot == chosen)
+            .map_or(Fx::ZERO, |s| s.score);
+        let planned = self.with_error(content, chosen);
+        let d = Decision {
+            chosen,
+            planned,
+            score,
+            candidates,
+            simulated,
+            ticks,
+        };
+        self.last = Some(d.clone());
+        Some(d)
+    }
+
+    /// Nudge aim and charge by the profile's error (cursor targets by up to 1 px per
+    /// 0.1° of aim error).
+    fn with_error(&mut self, content: &Content, mut s: Shot) -> Shot {
+        let e = self.profile.aim_error_cdeg.max(0);
+        let jitter = |rng: &mut Pcg64, max: i32| -> i32 {
+            if max == 0 {
+                0
+            } else {
+                rng.below(2 * max as u64 + 1) as i32 - max
+            }
+        };
+        if let Some(t) = s.target.as_mut() {
+            t.x += jitter(&mut self.rng, e / 10);
+        } else {
+            let aim = s.aim_cdeg as i32 + jitter(&mut self.rng, e);
+            s.aim_cdeg = aim.clamp(-9000, 9000) as i16;
+        }
+        if let Some(c) = content
+            .weapons
+            .get(s.weapon)
+            .and_then(|w| w.charge.as_ref())
+        {
+            if s.hold > 0 {
+                let max = (self.profile.power_error * Fx::from_int(c.charge_ticks as i32))
+                    .floor_int() as i32;
+                let hold = s.hold as i32 + jitter(&mut self.rng, max);
+                s.hold = hold.clamp(1, c.charge_ticks as i32) as u32;
+            }
+        }
+        s
+    }
+}
