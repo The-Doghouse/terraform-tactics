@@ -405,7 +405,8 @@ mod tests {
                 },
             );
             client.poll(now).unwrap();
-            while client.step(&mut sim).unwrap().is_some() {}
+            // Frames can arrive in a burst; stop at the target instead of draining them all.
+            while sim.tick < 120 && client.step(&mut sim).unwrap().is_some() {}
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(sim.tick, 120, "stepped in time");
