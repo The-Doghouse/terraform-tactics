@@ -1,4 +1,4 @@
-//! #37/#38: the non-classic generators produce valid maps without falling back, across
+//! #37/#38/#39: the non-classic generators produce valid maps without falling back, across
 //! sizes and seeds, deterministically. (The full 200-seed sweep is #40.)
 
 use tt_fixed::Fx;
@@ -6,7 +6,9 @@ use tt_mapgen::{generate_map, Registry, Requirements};
 use tt_proto::{MapParams, MapSize, MapTypeId, ThemeId};
 use tt_terrain::MaterialTable;
 
-const TYPES: [&str; 7] = [
+const TYPES: [&str; 9] = [
+    "ice_shelf",
+    "volcano",
     "multi_island",
     "cavern",
     "tunnels",

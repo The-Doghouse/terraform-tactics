@@ -268,11 +268,13 @@ fn failing_generator_falls_back_to_classic_hills() {
             "cavern",
             "classic_hills",
             "floating_platforms",
+            "ice_shelf",
             "maze",
             "multi_island",
             "sky_arena",
             "tunnels",
-            "void"
+            "void",
+            "volcano"
         ]
     );
     let p = MapParams {
