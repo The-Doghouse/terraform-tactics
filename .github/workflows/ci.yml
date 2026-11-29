@@ -40,8 +40,6 @@ jobs:
           toolchain: "1.100.0"
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
-      - name: Determinism gate (CLAUDE.md §3.4)
-        run: cargo xtask verify-replays
 
   sim-purity:
     name: tt-sim no_std / wasm32 purity build
@@ -54,3 +52,57 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p tt-sim --no-default-features --target wasm32-unknown-unknown
+
+  # CLAUDE.md §3.4 / §17: the same replays must produce identical checksums on every target.
+  determinism:
+    name: determinism (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-latest, i686: false }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, i686: false }
+          - { name: macos-aarch64, os: macos-latest, i686: false }
+          # 32-bit: different pointer width and i128 lowering — where fixed-point drifts.
+          - { name: linux-i686, os: ubuntu-latest, i686: true }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: ${{ !matrix.i686 }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+      - if: ${{ !matrix.i686 }}
+        uses: Swatinem/rust-cache@v2
+      - name: Golden tests + replay gate (native)
+        if: ${{ !matrix.i686 }}
+        run: |
+          cargo test -p tt-fixed -p tt-rng -p tt-proto -p tt-sim -p tt-replay
+          cargo xtask verify-replays
+          cargo xtask replay-digest --out digest-${{ matrix.name }}.txt
+      - name: Golden tests + replay gate (32-bit x86 container)
+        if: ${{ matrix.i686 }}
+        run: cargo xtask determinism-i686 --out digest-${{ matrix.name }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.name }}
+          path: digest-${{ matrix.name }}.txt
+
+  determinism-compare:
+    name: determinism (cross-platform compare)
+    needs: determinism
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+      - name: All platforms must agree
+        run: |
+          set -eu
+          ls -1 digest-*.txt
+          first=$(ls digest-*.txt | head -1)
+          for f in digest-*.txt; do
+            diff -u "$first" "$f" || { echo "::error::$f disagrees with $first"; exit 1; }
+          done
+          echo "All $(ls digest-*.txt | wc -l) platforms produce identical replay checksums."

@@ -939,7 +939,7 @@ Presets to ship: `beginner`, `intermediate`, `pro`, `shopper`, `crazy_crates`, `
 | `tt-mapgen` | every type × every size × 200 seeds must pass validation | PR (nightly for the full sweep) |
 | `tt-sim` | unit tests per weapon effect; golden replays | PR |
 | Determinism | `xtask verify-replays` on x86-64 + aarch64 (macOS + Linux) runners | PR, **blocking** |
-| Cross-platform | the same replay must produce an identical checksum on all CI targets | PR, blocking |
+| Cross-platform | the same replay must produce an identical checksum on all CI targets (linux x86-64/aarch64, macOS aarch64, linux i686); locally: `cargo xtask determinism-i686` (docker) | PR, blocking |
 | `tt-net` | loopback matches with injected latency/loss (`turmoil`-style harness) | PR |
 | API | schema diff check + contract tests against generated client | PR |
 | Fuzz | `cargo-fuzz` on content deserialization and replay parsing | nightly |
