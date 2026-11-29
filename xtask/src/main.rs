@@ -135,6 +135,8 @@ fn main() -> Result<()> {
         Some("verify-replays") => verify_replays(),
         Some("bless-replays") => bless_replays(&args[1..]),
         Some("new-replay") => new_replay(&args[1..]),
+        Some("replay-digest") => replay_digest(&args[1..]),
+        Some("determinism-i686") => determinism_i686(&args[1..]),
         _ => {
             eprintln!("usage: cargo xtask <command>");
             eprintln!(
@@ -400,6 +402,86 @@ fn new_replay(args: &[String]) -> Result<()> {
         "new-replay: wrote {} ({} bytes, {ticks} ticks)",
         path.display(),
         bytes.len()
+    );
+    Ok(())
+}
+
+fn replay_digest(args: &[String]) -> Result<()> {
+    use std::fmt::Write as _;
+    let content = fixture_content();
+    let mut out = String::new();
+    for path in replay_files()? {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let replay = tt_replay::read(std::fs::File::open(&path)?)?;
+        let mut world = tt_replay::initial_world(&replay.header, &content);
+        for input in &replay.inputs[..replay.final_tick as usize] {
+            world.step(input, &content);
+        }
+        writeln!(
+            out,
+            "{name} tick={} checksum={:#034x}",
+            world.tick,
+            world.checksum()
+        )?;
+    }
+    match flag(args, "--out") {
+        Some(file) => std::fs::write(file, &out)?,
+        None => print!("{out}"),
+    }
+    Ok(())
+}
+
+/// Cross-platform determinism check that works without CI: runs the deterministic crates'
+/// tests and the replay gate natively on 32-bit x86 (docker `linux/386`, no emulation needed
+/// on x86-64 hosts), then compares the replay digest with this host's.
+fn determinism_i686(args: &[String]) -> Result<()> {
+    let root = workspace_root();
+    let out_dir = root.join("target").join("determinism");
+    std::fs::create_dir_all(&out_dir)?;
+    let script = "set -e; uname -m; \
+        cargo test -q -p tt-fixed -p tt-rng -p tt-proto -p tt-sim -p tt-replay; \
+        cargo run -q -p xtask -- verify-replays; \
+        cargo run -q -p xtask -- replay-digest --out /out/digest-i686.txt";
+    let status = Command::new("docker")
+        .args(["run", "--rm", "--platform", "linux/386"])
+        .arg("-v")
+        .arg(format!("{}:/src:ro", root.display()))
+        .arg("-v")
+        .arg(format!("{}:/out", out_dir.display()))
+        .args([
+            "-w",
+            "/src",
+            "-e",
+            "CARGO_TARGET_DIR=/tmp/target",
+            "rust:1.100-slim",
+            "sh",
+            "-c",
+            script,
+        ])
+        .status()
+        .context("running docker (is it installed and running?)")?;
+    if !status.success() {
+        bail!("determinism checks failed inside the i686 container");
+    }
+    let theirs = std::fs::read_to_string(out_dir.join("digest-i686.txt"))?;
+    replay_digest(&[
+        "--out".into(),
+        out_dir.join("digest-host.txt").display().to_string(),
+    ])?;
+    let ours = std::fs::read_to_string(out_dir.join("digest-host.txt"))?;
+    if theirs != ours {
+        bail!("DESYNC: i686 digest differs from host\n--- host\n{ours}--- i686\n{theirs}");
+    }
+    if let Some(file) = flag(args, "--out") {
+        std::fs::write(file, &theirs)?;
+    }
+    println!(
+        "determinism-i686: i686 and host agree on {} replay(s)",
+        theirs.lines().count()
     );
     Ok(())
 }
