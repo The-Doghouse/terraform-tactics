@@ -7,7 +7,10 @@
 //!     `Fragment` weapons and the scheme's `crates.exclusions` are never picked. The weights
 //!     are resolved from the match content into [`CrateRules::weights`] once, at match start.
 //!   - **Landing spot:** the top surface of a random column, above water and clear of the
-//!     map edge. The crate starts above the map and parachutes straight down to it.
+//!     map edge, **in the area most living worms can reach** (`tt_mapgen::ReachField`,
+//!     §6.3), so crates don't land on islands or ledges nobody can get to. The field is
+//!     built only when a crate actually drops. After 16 misses, any top surface will do.
+//!     The crate starts above the map and parachutes straight down to it.
 //! - **Fall:** under a parachute the crate drifts down at [`PARACHUTE_SPEED`]. Once it
 //!   lands, or is knocked by a blast, it falls like any body. Water drowns it.
 //! - **Pickup:** the first living worm (index order) touching a crate collects it. A weapon
@@ -122,17 +125,39 @@ pub(crate) fn drop_phase(world: &mut World) {
             CrateContents::Weapon(chosen)
         }
     };
-    // A landing column: its topmost surface, above the sea.
+    // A landing column: its topmost surface, above the sea, preferably where the worms are.
     let t = &world.terrain;
     let (w, h) = (t.width() as i32, t.height() as i32);
     let water = t.water_level.floor_int().clamp(0, h as i64) as i32;
     let span = (w - 2 * EDGE_MARGIN).max(1) as u64;
-    for _ in 0..16 {
+    let reach = tt_mapgen::ReachRules {
+        max_step: world.rules.movement.max_step_px as u32,
+        ..Default::default()
+    };
+    let field = tt_mapgen::ReachField::new(t, &reach);
+    let r = world.rules.movement.radius;
+    let feet: Vec<tt_proto::IVec2> = world
+        .worms
+        .iter()
+        .filter(|(_, wm)| wm.is_alive())
+        .map(|(_, wm)| {
+            tt_proto::IVec2::new(
+                wm.pos.x.floor_int() as i32,
+                (wm.pos.y + r).floor_int() as i32 - 1,
+            )
+        })
+        .collect();
+    let main = field.main_component(&feet).map(|(c, _)| c);
+    for attempt in 0..32 {
         let x = EDGE_MARGIN + rng.below(span) as i32;
         let Some(top) = (0..h).find(|&y| t.is_solid(x, y)) else {
             continue;
         };
         if top <= 0 || top >= water - 4 {
+            continue;
+        }
+        let reachable = field.component_at(tt_proto::IVec2::new(x, top - 1)) == main;
+        if attempt < 16 && main.is_some() && !reachable {
             continue;
         }
         let pos = Vec2Fx::new(Fx::from_int(x) + Fx::HALF, -Fx::from_int(START_ABOVE));
@@ -358,6 +383,48 @@ mod tests {
             landed.pos
         );
         assert!(w.is_quiet(), "crates never hold the turn");
+    }
+
+    #[test]
+    fn crates_land_where_the_worms_can_reach() {
+        let c = base();
+        // A sea channel too wide to jump splits the map; every worm is on the left.
+        let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+        for x in 0..1024 {
+            if (400..600).contains(&x) {
+                continue;
+            }
+            for y in 300..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(450);
+        t.finish_tick();
+        let mut landed = alloc::vec::Vec::new();
+        for seed in 0..24 {
+            let mut w = World::with_terrain(seed, &c, t.clone());
+            w.spawn_worm(
+                tt_proto::TeamId(0),
+                tt_proto::IVec2::new(100, 299),
+                Fx::from_int(100),
+            );
+            w.spawn_worm(
+                tt_proto::TeamId(1),
+                tt_proto::IVec2::new(300, 299),
+                Fx::from_int(100),
+            );
+            w.rules.crates.rate = Fx::ONE;
+            w.rules.crates.health = Fx::from_int(25);
+            drop_phase(&mut w);
+            let x = w
+                .crates
+                .iter()
+                .next()
+                .map(|(_, c)| c.pos.x)
+                .expect("dropped");
+            landed.push(x.floor_int());
+        }
+        assert!(landed.iter().all(|&x| x < 400), "{landed:?}");
     }
 
     #[test]

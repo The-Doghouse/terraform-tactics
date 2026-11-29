@@ -742,7 +742,10 @@ cellular automaton:
   (`trapChance`, which runs the `crate_trap` blast weapon), health (3 in 10), or a weapon
   weighted by `crate_probability`. `Fragment` weapons and `crates.exclusions` are skipped,
   and the weights are resolved into `Rules::crates` from the match content. A crate lands
-  on a random column's top surface above water, parachuting down at 1.25 px/tick. Blasts
+  on a random column's top surface above water, parachuting down at 1.25 px/tick.
+  The column's surface must be in the `ReachField` area holding the most living worms
+  (#131). The field is built only when a crate drops, which takes 3–60 ms depending on map
+  type and size. After 16 misses, any top surface will do. Blasts
   knock it loose. Any living worm touching it collects it (`CrateCollected` with
   contents). Crates never hold a turn. Matches without a scheme drop no crates. Still to
   do: utility/fuel/vehicle-only crates, crate pings (§11.2), and parachute art (#72).
