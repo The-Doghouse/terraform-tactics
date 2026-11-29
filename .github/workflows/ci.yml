@@ -40,6 +40,8 @@ jobs:
           toolchain: "1.100.0"
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - name: Determinism gate (CLAUDE.md §3.4)
+        run: cargo xtask verify-replays
 
   sim-purity:
     name: tt-sim no_std / wasm32 purity build
