@@ -16,7 +16,8 @@ the effects skip (`immune`, which melee uses for the attacker).
 
 ## What exists
 
-- **Launch:** `Projectile`, `Hitscan` (with `pierce`), `Melee`, `Placed`, `AirStrike`, `Utility`.
+- **Launch:** `Projectile`, `Hitscan` (with `pierce`), `Melee`, `Placed`, `AirStrike`, `Utility`,
+  `Dash` (self-sacrificing worm body).
   `Summon` and `VehicleEntry` are stubs: the shot is spent and nothing happens.
 - **Impact:** `Detonate`, `Bounce`, `Stick`, `Dig`, `Cluster`, `Pierce`.
 - **Effect:** `Explosion`, `Cluster`, `Push`, `Teleport`, `Heal` (also cures poison),

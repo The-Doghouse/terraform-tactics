@@ -1095,4 +1095,64 @@ mod tests {
         }
         assert!(!d.w.terrain.is_solid(290, 240), "only the girders");
     }
+
+    #[test]
+    fn kamikaze_sacrifices_the_worm_and_blows_up_where_it_hits() {
+        let mut d = Duel::new(content(&[]));
+        let (me, other) = (d.me(), d.other());
+        let toward = if d.w.worms.get(me).expect("m").pos.x < d.w.worms.get(other).expect("o").pos.x
+        {
+            Buttons::RIGHT
+        } else {
+            Buttons::LEFT
+        };
+        d.tick(toward, None);
+        d.tick(Buttons::empty(), None);
+        d.select("kamikaze");
+        // Level: skims the flat ground towards the other worm, 200 px away.
+        d.tick(Buttons::FIRE, None);
+        assert!(
+            !d.w.worms.get(me).expect("m").is_alive(),
+            "the user dies at once"
+        );
+        assert_eq!(d.w.projectiles.iter().count(), 1, "its body flies");
+        d.idle(120);
+        assert!(d.w.projectiles.is_empty());
+        let booms = d
+            .events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Explosion { .. }))
+            .count();
+        assert_eq!(booms, 1);
+        assert!(
+            d.w.worms.get(other).expect("o").health < Fx::from_int(100),
+            "hit"
+        );
+    }
+
+    #[test]
+    fn kamikaze_goes_off_by_itself_after_its_range() {
+        let mut d = Duel::new(content(&[]));
+        let me = d.me();
+        d.select("kamikaze");
+        for _ in 0..90 {
+            d.tick(Buttons::UP, None); // straight up, into the empty sky
+        }
+        let y0 = d.w.worms.get(me).expect("m").pos.y;
+        d.tick(Buttons::FIRE, None);
+        d.idle(80);
+        let at = d
+            .events
+            .iter()
+            .find_map(|e| match e {
+                SimEvent::Explosion { pos, .. } => Some(*pos),
+                _ => None,
+            })
+            .expect("went off");
+        let flown = y0 - at.y;
+        assert!(
+            (flown - Fx::from_int(300)).abs() < Fx::from_int(10),
+            "{flown:?}"
+        );
+    }
 }

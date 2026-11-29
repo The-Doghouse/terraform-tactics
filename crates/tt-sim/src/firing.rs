@@ -19,6 +19,7 @@
 //!     at each hit. A ray passes through up to `pierce` worms, hitting each.
 //!   - `Melee` runs the effects `reachPx` along the aim, with the attacker immune.
 //!   - `Utility` runs the effects on the worm itself (or at the target for `FreeCursor`).
+//!   - `Dash` kills the firing worm and launches its body along the aim (kamikaze).
 //!   - `Summon` and `VehicleEntry` are stubs: the shot is spent, nothing happens yet.
 //!
 //!   Effects run through [`crate::effects::run`].
@@ -366,7 +367,32 @@ fn fire(
             };
             effects::run(world, content, &ctx, at);
         }
-        // Stubs until #33 / #55: the shot is spent.
+        LaunchKind::Dash(d) => {
+            // The worm gives itself: it dies here, and its body flies as the projectile.
+            let start = world.worms.get(worm_id).map_or(muzzle, |w| w.pos);
+            if let Some(w) = world.worms.get_mut(worm_id) {
+                let hp = w.health;
+                let source = tt_proto::DamageSource::Weapon {
+                    weapon: wid,
+                    by: Some(worm_id),
+                };
+                crate::worm::damage(w, worm_id, hp, source, &mut world.events);
+            }
+            let ticks = if d.speed > Fx::ZERO {
+                (d.range_px / d.speed).ceil_int().clamp(1, u32::MAX as i64) as u32
+            } else {
+                1
+            };
+            world.spawn_projectile(
+                content,
+                wid,
+                start,
+                dir * d.speed,
+                Some(worm_id),
+                Some(ticks),
+            );
+        }
+        // Stubs until #55: the shot is spent.
         LaunchKind::Summon(_) | LaunchKind::VehicleEntry(_) => {}
     }
 

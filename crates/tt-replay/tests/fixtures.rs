@@ -105,6 +105,7 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-blowtorch.ttrp", "blowtorch", 1),
         ("weapon-pneumatic-drill.ttrp", "pneumatic_drill", 1),
         ("weapon-teleport.ttrp", "teleport", 1),
+        ("weapon-kamikaze.ttrp", "kamikaze", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
