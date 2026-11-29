@@ -155,6 +155,22 @@ pub enum SimEvent {
         /// What kind of line.
         cue: SpeechCue,
     },
+    /// A worm regained health.
+    Healed {
+        /// Who.
+        worm: WormId,
+        /// HP restored (after any cap).
+        amount: u16,
+    },
+    /// A worm was teleported.
+    Teleported {
+        /// Who.
+        worm: WormId,
+        /// Where it was.
+        from: Vec2Fx,
+        /// Where it is now.
+        to: Vec2Fx,
+    },
     /// The match ended.
     MatchEnded {
         /// Winning team, or `None` for a draw.

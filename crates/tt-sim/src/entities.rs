@@ -90,6 +90,14 @@ pub struct Projectile {
     pub stuck: bool,
     /// Came to rest on the ground after bouncing; waits for its fuse.
     pub resting: bool,
+    /// `Dig` impact: tunnel length carved so far, once it has hit terrain.
+    pub dug: Option<Fx>,
+    /// `Pierce` impact: worms passed through so far.
+    pub pierced: u32,
+    /// Last worm passed through (ignored for contact until it is clear of it).
+    pub last_hit: Option<WormId>,
+    /// Homing target (the turn's cursor target when it was fired), px.
+    pub target: Option<Vec2Fx>,
 }
 
 impl Projectile {
@@ -105,6 +113,10 @@ impl Projectile {
             bounces: 0,
             stuck: false,
             resting: false,
+            dug: None,
+            pierced: 0,
+            last_hit: None,
+            target: None,
         }
     }
 }

@@ -8,28 +8,44 @@
 //! - **Fire:** charge weapons move Aim → Charge on the `FIRE` press, build power over
 //!   `charge_ticks`, and fire on release or at full charge. Fixed-power weapons fire on the
 //!   press.
-//! - **Launch:** `Projectile` weapons spawn through [`World::spawn_projectile`]. `Hitscan`
-//!   weapons cast `rays` (spread from the `WEAPON_SPREAD` stream) against terrain and worms
-//!   and apply the weapon's effects at each hit.
+//! - **Target:** the `Target` command records the turn's cursor target. A `FreeCursor`
+//!   weapon fires on it at once (fixed power); `Trajectory` weapons keep it for homing and
+//!   fire as usual.
+//! - **Launch** (one arm per [`LaunchKind`]):
+//!   - `Projectile` spawns a body at the muzzle through [`World::spawn_projectile`].
+//!   - `Placed` spawns a body at the worm's feet with no launch speed.
+//!   - `AirStrike` drops `count` bodies from above the map onto the target.
+//!   - `Hitscan` casts `rays` (spread from the `WEAPON_SPREAD` stream) and runs the effects
+//!     at each hit. A ray passes through up to `pierce` worms, hitting each.
+//!   - `Melee` runs the effects `reachPx` along the aim, with the attacker immune.
+//!   - `Utility` runs the effects on the worm itself (or at the target for `FreeCursor`).
+//!   - `Summon` and `VehicleEntry` are stubs: the shot is spent, nothing happens yet.
+//!
+//!   Effects run through [`crate::effects::run`].
 //! - **Ammo / uses:** limited ammo counts down per team. After a shot, [`crate::turn::fired`]
 //!   is told whether the weapon has uses left this turn.
 //!
 //! [`Worm::aim`]: crate::entities::Worm::aim
 
-use crate::projectile::{explode, segment_disk};
+use crate::effects::{self, EffectCtx};
+use crate::projectile::segment_disk;
 use crate::turn::{self, TurnPhase};
 use crate::worm::MovementMode;
 use crate::World;
-use tt_content::weapon::{AimMode, Ammo, EffectSpec, LaunchKind, ResolvedWeapon};
+use alloc::vec::Vec;
+use tt_content::weapon::{AimMode, Ammo, LaunchKind, ResolvedWeapon};
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
-use tt_proto::{Buttons, Command, DamageSource, SimEvent, TickInput, WeaponId, WormId};
+use tt_proto::{Buttons, Command, SimEvent, TickInput, WeaponId, WormId};
 
 /// Launch speed at full power when a weapon does not set `launch_speed`, px/tick.
 pub const STANDARD_LAUNCH_SPEED: Fx = Fx::from_int(12);
 
 /// Aim speed, degrees per tick (`FINE`: a quarter of it).
 pub const AIM_DEG_PER_TICK: Fx = Fx::ONE;
+
+/// Height above the top of the map that air strikes start from, px.
+const AIRSTRIKE_START: i32 = 32;
 
 /// Muzzle distance beyond the worm's radius, px.
 const MUZZLE_GAP: Fx = Fx::from_int(4);
@@ -102,7 +118,9 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
         {
             world.turn.weapon = Some(*weapon);
             world.turn.fuse_seconds = 0;
+            world.turn.target = None;
         }
+        Some(Command::Target { at }) => world.turn.target = Some(*at),
         Some(Command::SetFuse { seconds }) if (1..=5).contains(seconds) => {
             let adjustable = world
                 .turn
@@ -150,6 +168,17 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
 
     // Fire.
     let grounded = worm.motion.mode == MovementMode::Walk;
+    let cursor = weapon.aim == AimMode::FreeCursor;
+    if cursor {
+        // Cursor weapons fire when the target is confirmed.
+        if grounded
+            && world.turn.phase == TurnPhase::Aim
+            && matches!(me.command, Some(Command::Target { .. }))
+        {
+            fire(world, content, active.worm, team, wid, Fx::ONE);
+        }
+        return;
+    }
     match (&weapon.charge, world.turn.phase) {
         (Some(_), TurnPhase::Aim) if pressed.contains(Buttons::FIRE) && grounded => {
             world.turn.phase = TurnPhase::Charge;
@@ -197,12 +226,22 @@ fn fire(
         dir: dir * power,
     });
 
+    let target = world
+        .turn
+        .target
+        .map(|t| Vec2Fx::from_ints(t.x, t.y) + Vec2Fx::new(Fx::HALF, Fx::HALF));
+    let ctx = EffectCtx {
+        weapon: wid,
+        owner: Some(worm_id),
+        dir,
+        immune: None,
+    };
     match &weapon.launch {
         LaunchKind::Projectile(p) => {
             let speed = p.launch_speed.unwrap_or(STANDARD_LAUNCH_SPEED);
             let fuse = (world.turn.fuse_seconds > 0)
                 .then(|| world.turn.fuse_seconds as u32 * crate::TICKS_PER_SECOND);
-            world.spawn_projectile(
+            let id = world.spawn_projectile(
                 content,
                 wid,
                 muzzle,
@@ -210,6 +249,39 @@ fn fire(
                 Some(worm_id),
                 fuse,
             );
+            if let Some(pr) = world.projectiles.get_mut(id) {
+                pr.target = target;
+            }
+        }
+        LaunchKind::Placed(_) => {
+            let facing = world
+                .worms
+                .get(worm_id)
+                .map_or(1, |w| w.motion.facing.sign());
+            let at = world.worms.get(worm_id).map_or(muzzle, |w| w.pos)
+                + Vec2Fx::new(Fx::from_int(facing * 2), Fx::ZERO);
+            let fuse = (world.turn.fuse_seconds > 0)
+                .then(|| world.turn.fuse_seconds as u32 * crate::TICKS_PER_SECOND);
+            world.spawn_projectile(content, wid, at, Vec2Fx::ZERO, Some(worm_id), fuse);
+        }
+        LaunchKind::AirStrike(a) => {
+            let Some(t) = target else {
+                return; // unreachable: cursor weapons fire only with a target
+            };
+            let n = a.count.max(1) as i32;
+            for i in 0..n {
+                // Centred on the target: offsets -(n-1)/2 .. (n-1)/2 spacings.
+                let k = Fx::from_ratio(2 * i as i64 - (n as i64 - 1), 2);
+                let at = Vec2Fx::new(t.x + a.spacing_px * k, -Fx::from_int(AIRSTRIKE_START));
+                world.spawn_projectile(
+                    content,
+                    wid,
+                    at,
+                    Vec2Fx::new(Fx::ZERO, a.speed),
+                    Some(worm_id),
+                    None,
+                );
+            }
         }
         LaunchKind::Hitscan(h) => {
             let mut rng = world.rng.fork(crate::rng_domains::WEAPON_SPREAD);
@@ -224,24 +296,38 @@ fn fire(
                     .worms
                     .get(worm_id)
                     .map_or(1, |w| w.motion.facing.sign());
-                let d = aim_dir(a, facing) * h.range_px;
-                if let Some(at) = ray_hit(world, muzzle, d, worm_id) {
-                    for e in &weapon.effects {
-                        match e {
-                            EffectSpec::Explosion(x) => explode(
-                                world,
-                                at,
-                                x,
-                                DamageSource::Weapon {
-                                    weapon: wid,
-                                    by: Some(worm_id),
-                                },
-                            ),
-                        }
-                    }
+                let ray = aim_dir(a, facing);
+                let ctx = EffectCtx { dir: ray, ..ctx };
+                for at in ray_hits(world, muzzle, ray * h.range_px, worm_id, h.pierce) {
+                    effects::run(world, content, &ctx, at);
                 }
             }
         }
+        LaunchKind::Melee(m) => {
+            let at = world.worms.get(worm_id).map_or(muzzle, |w| w.pos) + dir * m.reach_px;
+            let ctx = EffectCtx {
+                immune: Some(worm_id),
+                ..ctx
+            };
+            effects::run(world, content, &ctx, at);
+        }
+        LaunchKind::Utility => {
+            let at = match (weapon.aim == AimMode::FreeCursor, target) {
+                (true, Some(t)) => t,
+                _ => world.worms.get(worm_id).map_or(muzzle, |w| w.pos),
+            };
+            let ctx = EffectCtx {
+                dir: if weapon.aim == AimMode::FreeCursor {
+                    Vec2Fx::ZERO
+                } else {
+                    dir
+                },
+                ..ctx
+            };
+            effects::run(world, content, &ctx, at);
+        }
+        // Stubs until #33 / #55: the shot is spent.
+        LaunchKind::Summon(_) | LaunchKind::VehicleEntry(_) => {}
     }
 
     // Ammo and uses.
@@ -258,11 +344,12 @@ fn fire(
     turn::fired(world, more);
 }
 
-/// First thing a ray from `from` along `d` hits: terrain or a living worm other than the
-/// shooter. Returns the hit point.
-fn ray_hit(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId) -> Option<Vec2Fx> {
+/// Where a ray from `from` along `d` hits: each living worm other than the shooter it passes
+/// (at most `pierce + 1`, nearest first), up to the first terrain. If the ray stops at
+/// terrain before using up its hits, the terrain point is included last.
+fn ray_hits(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId, pierce: u32) -> Vec<Vec2Fx> {
     let len = d.length();
-    let mut best: Option<Fx> = world.terrain.first_solid_along_fx(from, from + d).map(|h| {
+    let wall: Option<Fx> = world.terrain.first_solid_along_fx(from, from + d).map(|h| {
         let p = Vec2Fx::from_ints(h.before.x, h.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF);
         if len.is_zero() {
             Fx::ZERO
@@ -271,17 +358,35 @@ fn ray_hit(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId) -> Option<Ve
         }
     });
     let r = world.rules.movement.radius;
-    for (id, w) in world.worms.iter() {
-        if id == shooter || !w.is_alive() {
-            continue;
-        }
-        if let Some(t) = segment_disk(from, d, w.pos, r) {
-            if best.is_none_or(|b| t < b) {
-                best = Some(t);
-            }
+    let mut worms: Vec<(Fx, u32)> = world
+        .worms
+        .iter()
+        .filter(|(id, w)| *id != shooter && w.is_alive())
+        .filter_map(|(id, w)| segment_disk(from, d, w.pos, r).map(|t| (t, id.0.index)))
+        .filter(|(t, _)| wall.is_none_or(|b| *t < b))
+        .collect();
+    // Nearest first; ties by worm index (deterministic).
+    worms.sort();
+    let max = pierce as usize + 1;
+    let mut out: Vec<Vec2Fx> = worms.iter().take(max).map(|(t, _)| from + d * *t).collect();
+    if out.len() < max {
+        if let Some(t) = wall {
+            out.push(from + d * t);
         }
     }
-    best.map(|t| from + d * t)
+    out
+}
+
+/// Test hook for [`ray_hits`].
+#[cfg(test)]
+pub(crate) fn tests_ray_hits(
+    world: &World,
+    from: Vec2Fx,
+    d: Vec2Fx,
+    shooter: WormId,
+    pierce: u32,
+) -> Vec<Vec2Fx> {
+    ray_hits(world, from, d, shooter, pierce)
 }
 
 #[cfg(test)]

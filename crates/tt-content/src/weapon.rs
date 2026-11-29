@@ -1,4 +1,4 @@
-//! Weapon schema (CLAUDE.md §7.1–7.2).
+//! Weapon schema: the behaviour-node taxonomy (CLAUDE.md §7.1–7.2).
 //!
 //! Every type is generic over its number type `N`:
 //! - [`WeaponDef`] = `Weapon<f64>`: the authoring form (RON on disk, JSON over the API).
@@ -6,15 +6,22 @@
 //! - [`ResolvedWeapon`] = `Weapon<Fx>`: what the sim reads, produced **once** at load by
 //!   [`WeaponDef::resolve`] using [`crate::fixed::decimal_to_fx`].
 //!
+//! A weapon is composed from four node kinds, and the sim walks them:
+//! [`LaunchKind`] (how it leaves the worm), [`ImpactBehaviour`] (what a launched body does
+//! on contact), [`EffectSpec`] (what happens where it lands, in list order) and [`AimMode`].
+//! `docs/behaviour-nodes.md` explains how to add a node.
+//!
 //! Field names are `camelCase` over JSON (§13.3); the `snake_case` spelling of §7.1 is
 //! accepted as an alias so RON files read naturally. Enums use serde's default external
-//! tagging (postcard-compatible; see `tt-proto`).
+//! tagging (postcard-compatible; see `tt-proto`). Adding a variant is backwards compatible
+//! for existing files.
 //!
-//! The behaviour-node taxonomy is deliberately partial here: launch kinds, impacts and effects
-//! needed by the first weapons (#20). #27 adds the remaining variants; adding a variant is
-//! backwards compatible for existing files.
+//! Every node's decimal fields are listed once, in its `map` function: [`Weapon::map`] turns
+//! a `Weapon<N>` into a `Weapon<M>` given a per-field function that also receives the field's
+//! JSON path. Resolve maps `f64 → Fx`, and the validator maps to `()` to enumerate fields.
 
 use crate::fixed::{decimal_to_fx, ConvError};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
@@ -126,11 +133,12 @@ pub enum AimMode<N> {
         #[serde(alias = "max_deg")]
         max_deg: N,
     },
-    /// Cursor anywhere on the map (air strikes, teleport).
+    /// Cursor anywhere on the map (air strikes, teleport, girders). The `Target` command
+    /// places the cursor and fires.
     FreeCursor,
-    /// Left or right only.
+    /// Left or right only (the crosshair stays level).
     DirectionOnly,
-    /// Pick a target for homing.
+    /// Angular aim plus a target picked with `Target` before firing (homing weapons).
     Trajectory,
     /// No aiming.
     None,
@@ -147,14 +155,39 @@ pub struct Fuse<N> {
     pub adjustable: bool,
 }
 
-/// How a weapon is launched (§7.2). More kinds land with #27.
+/// How a weapon is launched (§7.2).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(bound(deserialize = "N: Deserialize<'de> + Default"))]
 pub enum LaunchKind<N> {
-    /// A simulated body (§4.5).
+    /// A simulated body fired from the muzzle (§4.5).
     Projectile(ProjectileSpec<N>),
-    /// Instant swept ray (§4.5).
+    /// Instant swept rays from the muzzle (§4.5).
     Hitscan(HitscanSpec<N>),
+    /// A strike at arm's length: effects run `reachPx` in front of the worm, which is
+    /// immune to its own blow.
+    Melee(MeleeSpec<N>),
+    /// A body dropped at the worm's feet with no launch speed (dynamite, mines).
+    Placed(ProjectileSpec<N>),
+    /// Bodies dropped from above the map onto the cursor target (needs `FreeCursor` aim).
+    AirStrike(AirStrikeSpec<N>),
+    /// Summon a creature or object. **Not simulated yet** (entities land with #33).
+    Summon(SummonSpec),
+    /// No launch: effects run on the worm itself, or at the cursor with `FreeCursor` aim
+    /// (health boost, skip go, teleport, girder).
+    Utility,
+    /// Board a vehicle. **Not simulated yet** (vehicles land with #55).
+    VehicleEntry(VehicleEntrySpec),
+}
+
+impl<N> LaunchKind<N> {
+    /// The body this launch spawns, for kinds that spawn projectiles.
+    pub fn projectile_spec(&self) -> Option<&ProjectileSpec<N>> {
+        match self {
+            LaunchKind::Projectile(p) | LaunchKind::Placed(p) => Some(p),
+            LaunchKind::AirStrike(a) => Some(&a.projectile),
+            _ => None,
+        }
+    }
 }
 
 /// A launched body.
@@ -196,13 +229,54 @@ pub struct HitscanSpec<N> {
     /// Rays per use.
     #[serde(default = "one")]
     pub rays: u32,
-    /// Rays that pass through worms/terrain before stopping (0 = stop at first hit).
+    /// Worms a ray passes through (hitting each) before it stops (0 = stop at the first).
     #[serde(default)]
     pub pierce: u32,
 }
 
 fn one() -> u32 {
     1
+}
+
+/// A melee strike.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeleeSpec<N> {
+    /// Distance from the worm's centre to the strike point along the aim, px.
+    #[serde(alias = "reach_px")]
+    pub reach_px: N,
+}
+
+/// Bombs from the sky.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "N: Deserialize<'de> + Default"))]
+pub struct AirStrikeSpec<N> {
+    /// The dropped body.
+    pub projectile: ProjectileSpec<N>,
+    /// Bodies dropped.
+    pub count: u32,
+    /// Horizontal gap between bodies, px (centred on the target).
+    #[serde(alias = "spacing_px")]
+    pub spacing_px: N,
+    /// Initial downward speed, px per tick.
+    pub speed: N,
+}
+
+/// Summoned entity (stub; see [`LaunchKind::Summon`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SummonSpec {
+    /// Entity kind id.
+    pub entity: String,
+}
+
+/// Vehicle boarding (stub; see [`LaunchKind::VehicleEntry`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VehicleEntrySpec {
+    /// Vehicle kind id.
+    pub vehicle: String,
 }
 
 /// Collision response of a projectile (§4.5).
@@ -221,31 +295,99 @@ pub enum ImpactBehaviour<N> {
     },
     /// Stick to whatever it hits; the fuse detonates it.
     Stick,
-    /// Burrow `depth` px before detonating.
+    /// On hitting terrain, keep flying through it, carving a tunnel, for `depth` px, then
+    /// detonate. Hitting a worm detonates at once.
     Dig {
         /// Tunnel length, px.
         depth: N,
+        /// Tunnel width, px (default 12).
+        #[serde(default, alias = "width_px")]
+        width_px: Option<N>,
     },
-    /// Detonate and spawn `count` copies of weapon `spawn`.
+    /// Detonate, then scatter `count` bodies of weapon `spawn` (see [`ClusterSpec`] for the
+    /// effect form, which also sets speed and spread).
     Cluster {
         /// Weapon id of the bomblets.
         spawn: String,
         /// How many.
         count: u32,
     },
-    /// Pass through `count` worms before detonating.
+    /// Pass through `count` worms, running the effects on each, then detonate on the next
+    /// worm or on terrain.
     Pierce {
         /// Worms passed through.
         count: u32,
     },
 }
 
-/// What a weapon does when it goes off (§7.2). More effects land with #27.
+/// What a weapon does where it lands (§7.2), applied in list order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(bound(deserialize = "N: Deserialize<'de> + Default"))]
 pub enum EffectSpec<N> {
     /// Damage, knockback and a crater.
     Explosion(ExplosionSpec<N>),
+    /// Scatter bodies of another weapon.
+    Cluster(ClusterSpec<N>),
+    /// Set worms on fire. **Not simulated yet** (status effects land with #31).
+    Burn(StatusSpec<N>),
+    /// Poison worms. **Not simulated yet** (#31).
+    Poison(StatusSpec<N>),
+    /// Freeze worms. **Not simulated yet** (#31).
+    Freeze(StatusSpec<N>),
+    /// Knockback without damage or crater.
+    Push(PushSpec<N>),
+    /// Move the firing worm to the effect point (nearest free spot).
+    Teleport,
+    /// Restore health.
+    Heal(HealSpec<N>),
+    /// Add terrain (girders, bridges).
+    TerrainPaint(PaintSpec<N>),
+    /// Spawn mines, barrels and the like. **Not simulated yet** (#33).
+    SpawnEntity(SpawnEntitySpec),
+    /// In flight: steer towards the picked target (needs `Trajectory` or `FreeCursor` aim).
+    /// Does nothing on landing.
+    Homing(HomingSpec<N>),
+    /// Carve a tunnel along the shot direction.
+    Drill(DrillSpec<N>),
+    /// Continuous ray. **Not simulated yet** (#31).
+    Beam(BeamSpec<N>),
+    /// Start an environmental event. **Not simulated yet** (#42).
+    SpawnWeather(SpawnWeatherSpec),
+}
+
+impl<N> EffectSpec<N> {
+    /// Effects the sim does not run yet (warned about by the validator).
+    pub fn is_stub(&self) -> bool {
+        matches!(
+            self,
+            EffectSpec::Burn(_)
+                | EffectSpec::Poison(_)
+                | EffectSpec::Freeze(_)
+                | EffectSpec::SpawnEntity(_)
+                | EffectSpec::Beam(_)
+                | EffectSpec::SpawnWeather(_)
+        )
+    }
+
+    /// Variant name (paths and messages).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            EffectSpec::Explosion(_) => "Explosion",
+            EffectSpec::Cluster(_) => "Cluster",
+            EffectSpec::Burn(_) => "Burn",
+            EffectSpec::Poison(_) => "Poison",
+            EffectSpec::Freeze(_) => "Freeze",
+            EffectSpec::Push(_) => "Push",
+            EffectSpec::Teleport => "Teleport",
+            EffectSpec::Heal(_) => "Heal",
+            EffectSpec::TerrainPaint(_) => "TerrainPaint",
+            EffectSpec::SpawnEntity(_) => "SpawnEntity",
+            EffectSpec::Homing(_) => "Homing",
+            EffectSpec::Drill(_) => "Drill",
+            EffectSpec::Beam(_) => "Beam",
+            EffectSpec::SpawnWeather(_) => "SpawnWeather",
+        }
+    }
 }
 
 /// An explosion.
@@ -269,6 +411,154 @@ pub struct ExplosionSpec<N> {
     /// Screen shake `0..=1` (presentation hint).
     #[serde(default)]
     pub shake: N,
+}
+
+/// Bomblets.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusterSpec<N> {
+    /// Weapon id of the bomblets (must launch a body).
+    pub spawn: String,
+    /// How many.
+    pub count: u32,
+    /// Launch speed, px per tick.
+    pub speed: N,
+    /// Fan half-angle around straight up, degrees.
+    #[serde(alias = "spread_deg")]
+    pub spread_deg: N,
+}
+
+/// Status effects on worms in a radius (stub).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusSpec<N> {
+    /// Affected radius, px.
+    #[serde(alias = "radius_px")]
+    pub radius_px: N,
+    /// Damage per turn (Burn, Poison), HP.
+    #[serde(default)]
+    pub amount: N,
+    /// Turns it lasts (0 = until cured).
+    #[serde(default)]
+    pub turns: u32,
+}
+
+/// Knockback only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushSpec<N> {
+    /// Affected radius, px (measured from the worm's edge).
+    #[serde(alias = "radius_px")]
+    pub radius_px: N,
+    /// Knockback multiplier (as [`ExplosionSpec::knockback`]).
+    pub force: N,
+    /// Falloff from centre to edge.
+    #[serde(default)]
+    pub falloff: Falloff,
+    /// Push along the shot direction instead of away from the centre.
+    #[serde(default)]
+    pub directional: bool,
+}
+
+/// Healing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealSpec<N> {
+    /// HP restored.
+    pub amount: N,
+    /// Worms within this radius are healed; 0 = only the firing worm.
+    #[serde(default, alias = "radius_px")]
+    pub radius_px: N,
+}
+
+/// Terrain deposition.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaintSpec<N> {
+    /// Material name from the material table (`"girder"`, `"concrete"`, …).
+    pub material: String,
+    /// Shape, centred on the effect point.
+    pub shape: PaintShape<N>,
+    /// Material id for `material`, filled in by [`WeaponDef::resolve`] (not serialized).
+    #[serde(skip)]
+    pub material_id: u8,
+}
+
+/// Painted shape.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all_fields = "camelCase")]
+pub enum PaintShape<N> {
+    /// A disk.
+    Circle {
+        /// Radius, px.
+        #[serde(alias = "radius_px")]
+        radius_px: N,
+    },
+    /// A bar along the shot direction (horizontal for cursor weapons).
+    Bar {
+        /// Length, px.
+        #[serde(alias = "length_px")]
+        length_px: N,
+        /// Thickness, px.
+        #[serde(alias = "thickness_px")]
+        thickness_px: N,
+    },
+}
+
+/// Entities to spawn (stub).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpawnEntitySpec {
+    /// Entity kind id.
+    pub entity: String,
+    /// How many.
+    pub count: u32,
+}
+
+/// Homing flight.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomingSpec<N> {
+    /// Fraction of the velocity turned towards the target each tick, `0..=1`.
+    pub strength: N,
+    /// Ticks of plain ballistic flight before homing starts.
+    #[serde(default, alias = "delay_ticks")]
+    pub delay_ticks: u32,
+}
+
+/// A tunnel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrillSpec<N> {
+    /// Tunnel length from the effect point, px.
+    #[serde(alias = "length_px")]
+    pub length_px: N,
+    /// Tunnel radius, px.
+    #[serde(alias = "radius_px")]
+    pub radius_px: N,
+}
+
+/// A continuous ray (stub).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeamSpec<N> {
+    /// Range, px.
+    #[serde(alias = "range_px")]
+    pub range_px: N,
+    /// Damage per tick while the beam touches a worm, HP.
+    #[serde(alias = "damage_per_tick")]
+    pub damage_per_tick: N,
+    /// Ticks the beam lasts.
+    #[serde(alias = "duration_ticks")]
+    pub duration_ticks: u32,
+}
+
+/// Environmental event to start (stub).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpawnWeatherSpec {
+    /// Event id (`"earthquake"`, …).
+    pub event: String,
 }
 
 /// Damage falloff curve.
@@ -309,120 +599,185 @@ pub enum Tag {
     Terrain,
 }
 
-// ------------------------------------------------------------------------------ resolve
+// ------------------------------------------------------------------------------ mapping
 
-/// A field that failed float→fixed conversion.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResolveError {
-    /// Path of the field, e.g. `bazooka.charge.maxPower`.
-    pub path: String,
-    /// Why.
-    pub error: ConvError,
+/// Per-field function used by [`Weapon::map`]: `(json path, value) → new value`.
+pub type MapFn<'a, N, M> = dyn FnMut(&str, N) -> M + 'a;
+
+fn at(path: &str, field: &str) -> String {
+    format!("{path}.{field}")
 }
 
-struct Cx<'a> {
-    id: &'a str,
-    errors: Vec<ResolveError>,
-}
-
-impl Cx<'_> {
-    fn fx(&mut self, field: &str, v: f64) -> Fx {
-        decimal_to_fx(v).unwrap_or_else(|error| {
-            self.errors.push(ResolveError {
-                path: alloc::format!("{}.{field}", self.id),
-                error,
-            });
-            Fx::ZERO
-        })
+impl<N: Copy> ProjectileSpec<N> {
+    fn map<M>(&self, p: &str, f: &mut MapFn<'_, N, M>) -> ProjectileSpec<M> {
+        ProjectileSpec {
+            sprite: self.sprite.clone(),
+            mass: f(&at(p, "mass"), self.mass),
+            drag: f(&at(p, "drag"), self.drag),
+            wind_factor: f(&at(p, "windFactor"), self.wind_factor),
+            gravity_scale: f(&at(p, "gravityScale"), self.gravity_scale),
+            launch_speed: self.launch_speed.map(|v| f(&at(p, "launchSpeed"), v)),
+            impact: match &self.impact {
+                ImpactBehaviour::Detonate => ImpactBehaviour::Detonate,
+                ImpactBehaviour::Bounce {
+                    restitution,
+                    max_bounces,
+                } => ImpactBehaviour::Bounce {
+                    restitution: f(&at(p, "impact.restitution"), *restitution),
+                    max_bounces: *max_bounces,
+                },
+                ImpactBehaviour::Stick => ImpactBehaviour::Stick,
+                ImpactBehaviour::Dig { depth, width_px } => ImpactBehaviour::Dig {
+                    depth: f(&at(p, "impact.depth"), *depth),
+                    width_px: width_px.map(|v| f(&at(p, "impact.widthPx"), v)),
+                },
+                ImpactBehaviour::Cluster { spawn, count } => ImpactBehaviour::Cluster {
+                    spawn: spawn.clone(),
+                    count: *count,
+                },
+                ImpactBehaviour::Pierce { count } => ImpactBehaviour::Pierce { count: *count },
+            },
+            trail: self.trail.clone(),
+        }
     }
 }
 
-impl WeaponDef {
-    /// Convert every decimal to [`Fx`] (round-half-to-even; see [`crate::fixed`]). Run
-    /// [`crate::validate`] first; this only reports values that cannot be represented.
-    pub fn resolve(&self) -> Result<ResolvedWeapon, Vec<ResolveError>> {
-        let mut cx = Cx {
-            id: &self.id,
-            errors: Vec::new(),
-        };
+impl<N: Copy> LaunchKind<N> {
+    fn map<M>(&self, f: &mut MapFn<'_, N, M>) -> LaunchKind<M> {
+        let p = "launch";
+        match self {
+            LaunchKind::Projectile(s) => LaunchKind::Projectile(s.map(p, f)),
+            LaunchKind::Placed(s) => LaunchKind::Placed(s.map(p, f)),
+            LaunchKind::Hitscan(h) => LaunchKind::Hitscan(HitscanSpec {
+                range_px: f(&at(p, "rangePx"), h.range_px),
+                spread_deg: f(&at(p, "spreadDeg"), h.spread_deg),
+                rays: h.rays,
+                pierce: h.pierce,
+            }),
+            LaunchKind::Melee(m) => LaunchKind::Melee(MeleeSpec {
+                reach_px: f(&at(p, "reachPx"), m.reach_px),
+            }),
+            LaunchKind::AirStrike(a) => LaunchKind::AirStrike(AirStrikeSpec {
+                projectile: a.projectile.map("launch.projectile", f),
+                count: a.count,
+                spacing_px: f(&at(p, "spacingPx"), a.spacing_px),
+                speed: f(&at(p, "speed"), a.speed),
+            }),
+            LaunchKind::Summon(s) => LaunchKind::Summon(s.clone()),
+            LaunchKind::Utility => LaunchKind::Utility,
+            LaunchKind::VehicleEntry(v) => LaunchKind::VehicleEntry(v.clone()),
+        }
+    }
+}
+
+impl<N: Copy> StatusSpec<N> {
+    fn map<M>(&self, p: &str, f: &mut MapFn<'_, N, M>) -> StatusSpec<M> {
+        StatusSpec {
+            radius_px: f(&at(p, "radiusPx"), self.radius_px),
+            amount: f(&at(p, "amount"), self.amount),
+            turns: self.turns,
+        }
+    }
+}
+
+impl<N: Copy> EffectSpec<N> {
+    fn map<M>(&self, p: &str, f: &mut MapFn<'_, N, M>) -> EffectSpec<M> {
+        match self {
+            EffectSpec::Explosion(x) => EffectSpec::Explosion(ExplosionSpec {
+                damage: f(&at(p, "damage"), x.damage),
+                radius_px: f(&at(p, "radiusPx"), x.radius_px),
+                falloff: x.falloff,
+                knockback: f(&at(p, "knockback"), x.knockback),
+                terrain_radius_px: f(&at(p, "terrainRadiusPx"), x.terrain_radius_px),
+                shake: f(&at(p, "shake"), x.shake),
+            }),
+            EffectSpec::Cluster(c) => EffectSpec::Cluster(ClusterSpec {
+                spawn: c.spawn.clone(),
+                count: c.count,
+                speed: f(&at(p, "speed"), c.speed),
+                spread_deg: f(&at(p, "spreadDeg"), c.spread_deg),
+            }),
+            EffectSpec::Burn(s) => EffectSpec::Burn(s.map(p, f)),
+            EffectSpec::Poison(s) => EffectSpec::Poison(s.map(p, f)),
+            EffectSpec::Freeze(s) => EffectSpec::Freeze(s.map(p, f)),
+            EffectSpec::Push(s) => EffectSpec::Push(PushSpec {
+                radius_px: f(&at(p, "radiusPx"), s.radius_px),
+                force: f(&at(p, "force"), s.force),
+                falloff: s.falloff,
+                directional: s.directional,
+            }),
+            EffectSpec::Teleport => EffectSpec::Teleport,
+            EffectSpec::Heal(h) => EffectSpec::Heal(HealSpec {
+                amount: f(&at(p, "amount"), h.amount),
+                radius_px: f(&at(p, "radiusPx"), h.radius_px),
+            }),
+            EffectSpec::TerrainPaint(t) => EffectSpec::TerrainPaint(PaintSpec {
+                material: t.material.clone(),
+                material_id: t.material_id,
+                shape: match &t.shape {
+                    PaintShape::Circle { radius_px } => PaintShape::Circle {
+                        radius_px: f(&at(p, "shape.radiusPx"), *radius_px),
+                    },
+                    PaintShape::Bar {
+                        length_px,
+                        thickness_px,
+                    } => PaintShape::Bar {
+                        length_px: f(&at(p, "shape.lengthPx"), *length_px),
+                        thickness_px: f(&at(p, "shape.thicknessPx"), *thickness_px),
+                    },
+                },
+            }),
+            EffectSpec::SpawnEntity(s) => EffectSpec::SpawnEntity(s.clone()),
+            EffectSpec::Homing(h) => EffectSpec::Homing(HomingSpec {
+                strength: f(&at(p, "strength"), h.strength),
+                delay_ticks: h.delay_ticks,
+            }),
+            EffectSpec::Drill(d) => EffectSpec::Drill(DrillSpec {
+                length_px: f(&at(p, "lengthPx"), d.length_px),
+                radius_px: f(&at(p, "radiusPx"), d.radius_px),
+            }),
+            EffectSpec::Beam(b) => EffectSpec::Beam(BeamSpec {
+                range_px: f(&at(p, "rangePx"), b.range_px),
+                damage_per_tick: f(&at(p, "damagePerTick"), b.damage_per_tick),
+                duration_ticks: b.duration_ticks,
+            }),
+            EffectSpec::SpawnWeather(s) => EffectSpec::SpawnWeather(s.clone()),
+        }
+    }
+}
+
+impl<N: Copy> Weapon<N> {
+    /// Map every decimal field through `f(path, value)` (paths are relative to the weapon,
+    /// e.g. `launch.impact.restitution`, `effects[0].damage`). Non-numeric fields are cloned.
+    pub fn map<M>(&self, f: &mut MapFn<'_, N, M>) -> Weapon<M> {
+        let crate_probability = f("crateProbability", self.crate_probability);
         let charge = self.charge.as_ref().map(|c| Charge {
-            min_power: cx.fx("charge.minPower", c.min_power),
-            max_power: cx.fx("charge.maxPower", c.max_power),
+            min_power: f("charge.minPower", c.min_power),
+            max_power: f("charge.maxPower", c.max_power),
             charge_ticks: c.charge_ticks,
         });
         let aim = match &self.aim {
             AimMode::Angular { min_deg, max_deg } => AimMode::Angular {
-                min_deg: cx.fx("aim.minDeg", *min_deg),
-                max_deg: cx.fx("aim.maxDeg", *max_deg),
+                min_deg: f("aim.minDeg", *min_deg),
+                max_deg: f("aim.maxDeg", *max_deg),
             },
             AimMode::FreeCursor => AimMode::FreeCursor,
             AimMode::DirectionOnly => AimMode::DirectionOnly,
             AimMode::Trajectory => AimMode::Trajectory,
             AimMode::None => AimMode::None,
         };
-        let fuse = self.fuse.as_ref().map(|f| Fuse {
-            seconds: cx.fx("fuse.seconds", f.seconds),
-            adjustable: f.adjustable,
+        let fuse = self.fuse.as_ref().map(|x| Fuse {
+            seconds: f("fuse.seconds", x.seconds),
+            adjustable: x.adjustable,
         });
-        let launch = match &self.launch {
-            LaunchKind::Projectile(p) => LaunchKind::Projectile(ProjectileSpec {
-                sprite: p.sprite.clone(),
-                mass: cx.fx("launch.mass", p.mass),
-                drag: cx.fx("launch.drag", p.drag),
-                wind_factor: cx.fx("launch.windFactor", p.wind_factor),
-                gravity_scale: cx.fx("launch.gravityScale", p.gravity_scale),
-                launch_speed: p.launch_speed.map(|v| cx.fx("launch.launchSpeed", v)),
-                impact: match &p.impact {
-                    ImpactBehaviour::Detonate => ImpactBehaviour::Detonate,
-                    ImpactBehaviour::Bounce {
-                        restitution,
-                        max_bounces,
-                    } => ImpactBehaviour::Bounce {
-                        restitution: cx.fx("launch.impact.restitution", *restitution),
-                        max_bounces: *max_bounces,
-                    },
-                    ImpactBehaviour::Stick => ImpactBehaviour::Stick,
-                    ImpactBehaviour::Dig { depth } => ImpactBehaviour::Dig {
-                        depth: cx.fx("launch.impact.depth", *depth),
-                    },
-                    ImpactBehaviour::Cluster { spawn, count } => ImpactBehaviour::Cluster {
-                        spawn: spawn.clone(),
-                        count: *count,
-                    },
-                    ImpactBehaviour::Pierce { count } => ImpactBehaviour::Pierce { count: *count },
-                },
-                trail: p.trail.clone(),
-            }),
-            LaunchKind::Hitscan(h) => LaunchKind::Hitscan(HitscanSpec {
-                range_px: cx.fx("launch.rangePx", h.range_px),
-                spread_deg: cx.fx("launch.spreadDeg", h.spread_deg),
-                rays: h.rays,
-                pierce: h.pierce,
-            }),
-        };
+        let launch = self.launch.map(f);
         let effects = self
             .effects
             .iter()
             .enumerate()
-            .map(|(i, e)| match e {
-                EffectSpec::Explosion(x) => {
-                    let mut f = |name: &str, v| cx.fx(&alloc::format!("effects[{i}].{name}"), v);
-                    EffectSpec::Explosion(ExplosionSpec {
-                        damage: f("damage", x.damage),
-                        radius_px: f("radiusPx", x.radius_px),
-                        falloff: x.falloff,
-                        knockback: f("knockback", x.knockback),
-                        terrain_radius_px: f("terrainRadiusPx", x.terrain_radius_px),
-                        shake: f("shake", x.shake),
-                    })
-                }
-            })
+            .map(|(i, e)| e.map(&format!("effects[{i}]"), f))
             .collect();
-        let crate_probability = cx.fx("crateProbability", self.crate_probability);
-        if !cx.errors.is_empty() {
-            return Err(cx.errors);
-        }
-        Ok(Weapon {
+        Weapon {
             id: self.id.clone(),
             name: self.name.clone(),
             category: self.category,
@@ -439,6 +794,58 @@ impl WeaponDef {
             effects,
             sounds: self.sounds.clone(),
             tags: self.tags.clone(),
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------ resolve
+
+/// A field that failed float→fixed conversion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolveError {
+    /// Path of the field, e.g. `bazooka.charge.maxPower`.
+    pub path: String,
+    /// Why.
+    pub error: ConvError,
+}
+
+/// Id of a material name in the standard table, if it exists.
+pub fn material_id(name: &str) -> Option<u8> {
+    let table = tt_terrain::MaterialTable::standard();
+    (0..table.len())
+        .find(|&i| {
+            table
+                .get(tt_proto::MaterialId(i as u8))
+                .is_some_and(|m| m.name == name)
         })
+        .map(|i| i as u8)
+}
+
+impl WeaponDef {
+    /// Convert every decimal to [`Fx`] (round-half-to-even; see [`crate::fixed`]) and look up
+    /// material names. Run [`crate::validate`] first; this only reports values that cannot
+    /// be represented.
+    pub fn resolve(&self) -> Result<ResolvedWeapon, Vec<ResolveError>> {
+        let mut errors = Vec::new();
+        let mut w = self.map(&mut |path, v| {
+            decimal_to_fx(v).unwrap_or_else(|error| {
+                errors.push(ResolveError {
+                    path: format!("{}.{path}", self.id),
+                    error,
+                });
+                Fx::ZERO
+            })
+        });
+        for e in &mut w.effects {
+            if let EffectSpec::TerrainPaint(p) = e {
+                // Unknown names are validation errors; air (0) is a harmless fallback.
+                p.material_id = material_id(&p.material).unwrap_or(0);
+            }
+        }
+        if errors.is_empty() {
+            Ok(w)
+        } else {
+            Err(errors)
+        }
     }
 }

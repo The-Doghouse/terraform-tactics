@@ -8,7 +8,7 @@
 //! Paths use the JSON (camelCase) field names: `bazooka.charge.maxPower`.
 
 use crate::weapon::*;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -143,57 +143,23 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
             v.error("fuse.seconds", format!("{} is outside (0, 30]", f.seconds));
         }
     }
+    let fused = w.fuse.is_some();
     match &w.launch {
-        LaunchKind::Projectile(p) => {
-            if p.sprite.is_empty() {
-                v.warn(
-                    "launch.sprite",
-                    "no sprite: the projectile will be invisible",
+        LaunchKind::Projectile(p) | LaunchKind::Placed(p) => {
+            projectile(&mut v, "launch", p, &w.id, fused)
+        }
+        LaunchKind::AirStrike(a) => {
+            projectile(&mut v, "launch.projectile", &a.projectile, &w.id, fused);
+            if !(1..=32).contains(&a.count) {
+                v.error("launch.count", format!("{} is outside 1..=32", a.count));
+            }
+            v.range("launch.spacingPx", a.spacing_px, 0.0, 512.0);
+            v.range("launch.speed", a.speed, 0.0, 64.0);
+            if w.aim != AimMode::FreeCursor {
+                v.error(
+                    "aim",
+                    "AirStrike needs FreeCursor aim (it drops on the target)",
                 );
-            }
-            v.positive("launch.mass", p.mass);
-            v.range("launch.drag", p.drag, 0.0, 0.999);
-            v.range("launch.windFactor", p.wind_factor, -10.0, 10.0);
-            v.range("launch.gravityScale", p.gravity_scale, -10.0, 10.0);
-            if let Some(s) = p.launch_speed {
-                v.range("launch.launchSpeed", s, 0.001, 256.0);
-            }
-            let fused = w.fuse.is_some();
-            match &p.impact {
-                ImpactBehaviour::Detonate => {}
-                ImpactBehaviour::Bounce {
-                    restitution,
-                    max_bounces,
-                } => {
-                    v.range("launch.impact.restitution", *restitution, 0.0, 1.0);
-                    if *max_bounces == 0 && !fused {
-                        v.error(
-                            "launch.impact",
-                            "Bounce with maxBounces 0 and no fuse never detonates",
-                        );
-                    }
-                }
-                ImpactBehaviour::Stick => {
-                    if !fused {
-                        v.error("launch.impact", "Stick without a fuse never detonates");
-                    }
-                }
-                ImpactBehaviour::Dig { depth } => {
-                    v.range("launch.impact.depth", *depth, 1.0, 4096.0)
-                }
-                ImpactBehaviour::Cluster { spawn, count } => {
-                    if spawn == &w.id {
-                        v.error("launch.impact.spawn", "a cluster cannot spawn itself");
-                    }
-                    if !(1..=32).contains(count) {
-                        v.error("launch.impact.count", format!("{count} is outside 1..=32"));
-                    }
-                }
-                ImpactBehaviour::Pierce { count } => {
-                    if *count == 0 {
-                        v.error("launch.impact.count", "must be at least 1");
-                    }
-                }
             }
         }
         LaunchKind::Hitscan(h) => {
@@ -202,24 +168,105 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
             if !(1..=64).contains(&h.rays) {
                 v.error("launch.rays", format!("{} is outside 1..=64", h.rays));
             }
+            if h.pierce > 64 {
+                v.error("launch.pierce", format!("{} is outside 0..=64", h.pierce));
+            }
         }
+        LaunchKind::Melee(m) => v.range("launch.reachPx", m.reach_px, 0.0, 256.0),
+        LaunchKind::Utility => {}
+        LaunchKind::Summon(_) => v.warn("launch", "Summon is not simulated yet (#33)"),
+        LaunchKind::VehicleEntry(_) => v.warn("launch", "VehicleEntry is not simulated yet (#55)"),
     }
-    if w.effects.is_empty() {
+    if w.effects.is_empty() && !matches!(w.launch, LaunchKind::Utility) {
         v.warn(
             "effects",
             "no effects: the weapon does nothing when it lands",
         );
     }
     for (i, e) in w.effects.iter().enumerate() {
+        let f = |n: &str| format!("effects[{i}].{n}");
+        if e.is_stub() {
+            let issue = match e {
+                EffectSpec::SpawnEntity(_) => "#33",
+                EffectSpec::SpawnWeather(_) => "#42",
+                _ => "#31",
+            };
+            v.warn(
+                &format!("effects[{i}]"),
+                format!("{} is not simulated yet ({issue})", e.kind()),
+            );
+        }
         match e {
             EffectSpec::Explosion(x) => {
-                let f = |n: &str| format!("effects[{i}].{n}");
                 v.range(&f("damage"), x.damage, 0.0, 10_000.0);
                 v.range(&f("radiusPx"), x.radius_px, 1.0, 4096.0);
                 v.range(&f("terrainRadiusPx"), x.terrain_radius_px, 0.0, 4096.0);
                 v.range(&f("knockback"), x.knockback, 0.0, 100.0);
                 v.range(&f("shake"), x.shake, 0.0, 1.0);
             }
+            EffectSpec::Cluster(c) => {
+                cluster(&mut v, &format!("effects[{i}]"), &c.spawn, c.count, &w.id);
+                v.range(&f("speed"), c.speed, 0.0, 64.0);
+                v.range(&f("spreadDeg"), c.spread_deg, 0.0, 180.0);
+            }
+            EffectSpec::Burn(s) | EffectSpec::Poison(s) | EffectSpec::Freeze(s) => {
+                v.range(&f("radiusPx"), s.radius_px, 0.0, 4096.0);
+                v.range(&f("amount"), s.amount, 0.0, 10_000.0);
+            }
+            EffectSpec::Push(s) => {
+                v.range(&f("radiusPx"), s.radius_px, 1.0, 4096.0);
+                v.range(&f("force"), s.force, 0.0, 100.0);
+            }
+            EffectSpec::Teleport => {}
+            EffectSpec::Heal(h) => {
+                v.range(&f("amount"), h.amount, 0.0, 10_000.0);
+                v.range(&f("radiusPx"), h.radius_px, 0.0, 4096.0);
+            }
+            EffectSpec::TerrainPaint(t) => {
+                match material_id(&t.material) {
+                    None => v.error(&f("material"), format!("unknown material {:?}", t.material)),
+                    Some(0) => v.error(&f("material"), "painting air does nothing; use Drill"),
+                    Some(_) => {}
+                }
+                match t.shape {
+                    PaintShape::Circle { radius_px } => {
+                        v.range(&f("shape.radiusPx"), radius_px, 1.0, 512.0)
+                    }
+                    PaintShape::Bar {
+                        length_px,
+                        thickness_px,
+                    } => {
+                        v.range(&f("shape.lengthPx"), length_px, 1.0, 1024.0);
+                        v.range(&f("shape.thicknessPx"), thickness_px, 1.0, 256.0);
+                    }
+                }
+            }
+            EffectSpec::SpawnEntity(s) => {
+                if !(1..=32).contains(&s.count) {
+                    v.error(&f("count"), format!("{} is outside 1..=32", s.count));
+                }
+            }
+            EffectSpec::Homing(h) => {
+                v.range(&f("strength"), h.strength, 0.0, 1.0);
+                if w.launch.projectile_spec().is_none() {
+                    v.error(&format!("effects[{i}]"), "Homing needs a launched body");
+                }
+                if !matches!(w.aim, AimMode::Trajectory | AimMode::FreeCursor) {
+                    v.warn(
+                        &format!("effects[{i}]"),
+                        "Homing without Trajectory/FreeCursor aim has no target",
+                    );
+                }
+            }
+            EffectSpec::Drill(d) => {
+                v.range(&f("lengthPx"), d.length_px, 1.0, 4096.0);
+                v.range(&f("radiusPx"), d.radius_px, 1.0, 256.0);
+            }
+            EffectSpec::Beam(b) => {
+                v.range(&f("rangePx"), b.range_px, 1.0, 8192.0);
+                v.range(&f("damagePerTick"), b.damage_per_tick, 0.0, 1000.0);
+            }
+            EffectSpec::SpawnWeather(_) => {}
         }
     }
     // Catch anything Q32.32 could not hold (also covered by resolve, but report it here so
@@ -241,51 +288,81 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
 /// Every decimal field with its path (for blanket finiteness/range checks).
 fn numbers(w: &WeaponDef) -> Vec<(String, f64)> {
     let mut out = Vec::new();
-    let mut n = |p: &str, x: f64| out.push((p.to_string(), x));
-    n("crateProbability", w.crate_probability);
-    if let Some(c) = &w.charge {
-        n("charge.minPower", c.min_power);
-        n("charge.maxPower", c.max_power);
+    let _ = w.map(&mut |p, x| out.push((p.to_string(), x)));
+    out
+}
+
+fn projectile(v: &mut V<'_>, p: &str, s: &ProjectileSpec<f64>, id: &str, fused: bool) {
+    let f = |n: &str| format!("{p}.{n}");
+    if s.sprite.is_empty() {
+        v.warn(&f("sprite"), "no sprite: the projectile will be invisible");
     }
-    if let AimMode::Angular { min_deg, max_deg } = w.aim {
-        n("aim.minDeg", min_deg);
-        n("aim.maxDeg", max_deg);
+    v.positive(&f("mass"), s.mass);
+    v.range(&f("drag"), s.drag, 0.0, 0.999);
+    v.range(&f("windFactor"), s.wind_factor, -10.0, 10.0);
+    v.range(&f("gravityScale"), s.gravity_scale, -10.0, 10.0);
+    if let Some(x) = s.launch_speed {
+        v.range(&f("launchSpeed"), x, 0.001, 256.0);
     }
-    if let Some(f) = &w.fuse {
-        n("fuse.seconds", f.seconds);
-    }
-    match &w.launch {
-        LaunchKind::Projectile(p) => {
-            n("launch.mass", p.mass);
-            n("launch.drag", p.drag);
-            n("launch.windFactor", p.wind_factor);
-            n("launch.gravityScale", p.gravity_scale);
-            if let Some(s) = p.launch_speed {
-                n("launch.launchSpeed", s);
-            }
-            match &p.impact {
-                ImpactBehaviour::Bounce { restitution, .. } => {
-                    n("launch.impact.restitution", *restitution)
-                }
-                ImpactBehaviour::Dig { depth } => n("launch.impact.depth", *depth),
-                _ => {}
+    match &s.impact {
+        ImpactBehaviour::Detonate => {}
+        ImpactBehaviour::Bounce {
+            restitution,
+            max_bounces,
+        } => {
+            v.range(&f("impact.restitution"), *restitution, 0.0, 1.0);
+            if *max_bounces == 0 && !fused {
+                v.error(
+                    &f("impact"),
+                    "Bounce with maxBounces 0 and no fuse never detonates",
+                );
             }
         }
-        LaunchKind::Hitscan(h) => {
-            n("launch.rangePx", h.range_px);
-            n("launch.spreadDeg", h.spread_deg);
+        ImpactBehaviour::Stick => {
+            if !fused {
+                v.error(&f("impact"), "Stick without a fuse never detonates");
+            }
+        }
+        ImpactBehaviour::Dig { depth, width_px } => {
+            v.range(&f("impact.depth"), *depth, 1.0, 4096.0);
+            if let Some(x) = width_px {
+                v.range(&f("impact.widthPx"), *x, 1.0, 256.0);
+            }
+        }
+        ImpactBehaviour::Cluster { spawn, count } => cluster(v, &f("impact"), spawn, *count, id),
+        ImpactBehaviour::Pierce { count } => {
+            if *count == 0 {
+                v.error(&f("impact.count"), "must be at least 1");
+            }
+        }
+    }
+}
+
+fn cluster(v: &mut V<'_>, p: &str, spawn: &str, count: u32, id: &str) {
+    if spawn == id {
+        v.error(&format!("{p}.spawn"), "a cluster cannot spawn itself");
+    }
+    if !(1..=32).contains(&count) {
+        v.error(&format!("{p}.count"), format!("{count} is outside 1..=32"));
+    }
+}
+
+/// `(path, spawned weapon id)` for every cluster reference in `w`.
+fn cluster_refs(w: &WeaponDef) -> Vec<(String, &str)> {
+    let mut out = Vec::new();
+    if let Some(p) = w.launch.projectile_spec() {
+        if let ImpactBehaviour::Cluster { spawn, .. } = &p.impact {
+            let base = if matches!(w.launch, LaunchKind::AirStrike(_)) {
+                "launch.projectile"
+            } else {
+                "launch"
+            };
+            out.push((format!("{base}.impact.spawn"), spawn.as_str()));
         }
     }
     for (i, e) in w.effects.iter().enumerate() {
-        let EffectSpec::Explosion(x) = e;
-        for (name, val) in [
-            ("damage", x.damage),
-            ("radiusPx", x.radius_px),
-            ("terrainRadiusPx", x.terrain_radius_px),
-            ("knockback", x.knockback),
-            ("shake", x.shake),
-        ] {
-            n(&format!("effects[{i}].{name}"), val);
+        if let EffectSpec::Cluster(c) = e {
+            out.push((format!("effects[{i}].spawn"), c.spawn.as_str()));
         }
     }
     out
@@ -294,8 +371,28 @@ fn numbers(w: &WeaponDef) -> Vec<(String, f64)> {
 fn max_radius(w: &WeaponDef) -> f64 {
     w.effects
         .iter()
-        .map(|EffectSpec::Explosion(x)| x.radius_px)
+        .filter_map(|e| match e {
+            EffectSpec::Explosion(x) => Some(x.radius_px),
+            _ => None,
+        })
         .fold(0.0, f64::max)
+}
+
+fn cluster_cycle(start: &WeaponDef, by_id: &BTreeMap<&str, &WeaponDef>) -> bool {
+    let mut stack: Vec<&str> = cluster_refs(start).into_iter().map(|(_, s)| s).collect();
+    let mut seen = BTreeSet::new();
+    while let Some(id) = stack.pop() {
+        if id == start.id {
+            return true;
+        }
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(w) = by_id.get(id) {
+            stack.extend(cluster_refs(w).into_iter().map(|(_, s)| s));
+        }
+    }
+    false
 }
 
 /// Validate a whole set: each weapon, plus unique ids, cross-references and balance hints.
@@ -308,19 +405,30 @@ pub fn validate_weapons(weapons: &[WeaponDef]) -> Report {
             Report::push(&mut r.errors, format!("{}.id", w.id), "duplicate weapon id");
         }
     }
+    let by_id: BTreeMap<&str, &WeaponDef> = weapons.iter().map(|w| (w.id.as_str(), w)).collect();
     for w in weapons {
-        if let LaunchKind::Projectile(ProjectileSpec {
-            impact: ImpactBehaviour::Cluster { spawn, .. },
-            ..
-        }) = &w.launch
-        {
-            if !ids.contains(spawn.as_str()) {
-                Report::push(
+        for (path, spawn) in cluster_refs(w) {
+            match by_id.get(spawn) {
+                None => Report::push(
                     &mut r.errors,
-                    format!("{}.launch.impact.spawn", w.id),
+                    format!("{}.{path}", w.id),
                     format!("unknown weapon {spawn:?}"),
-                );
+                ),
+                Some(b) if b.launch.projectile_spec().is_none() => Report::push(
+                    &mut r.errors,
+                    format!("{}.{path}", w.id),
+                    format!("{spawn:?} does not launch a body"),
+                ),
+                Some(_) => {}
             }
+        }
+        // Cluster chains must end: a → b → a would multiply forever.
+        if cluster_cycle(w, &by_id) {
+            Report::push(
+                &mut r.errors,
+                format!("{}.effects", w.id),
+                "cluster spawns lead back to this weapon",
+            );
         }
         // "radius 400 px exceeds 3× the largest shipped weapon" (§13.4).
         let others = weapons
@@ -433,5 +541,248 @@ mod tests {
         let r = validate_weapons(&[bazooka(), nuke]);
         assert!(r.ok, "balance hints are never errors");
         assert_eq!(paths(&r.balance_hints), ["nuke.effects"]);
+    }
+
+    fn with(
+        launch: LaunchKind<f64>,
+        aim: AimMode<f64>,
+        effects: Vec<EffectSpec<f64>>,
+    ) -> WeaponDef {
+        let mut w = bazooka();
+        w.launch = launch;
+        w.aim = aim;
+        w.effects = effects;
+        w
+    }
+
+    fn body() -> ProjectileSpec<f64> {
+        match bazooka().launch {
+            LaunchKind::Projectile(p) => p,
+            _ => unreachable!(),
+        }
+    }
+
+    /// One weapon per launch kind and effect, all valid; stubs only warn.
+    fn every_node() -> Vec<WeaponDef> {
+        let boom = bazooka().effects;
+        let status = StatusSpec {
+            radius_px: 30.0,
+            amount: 5.0,
+            turns: 3,
+        };
+        let mut out = alloc::vec![
+            with(LaunchKind::Placed(body()), AimMode::None, boom.clone()),
+            with(
+                LaunchKind::AirStrike(AirStrikeSpec {
+                    projectile: body(),
+                    count: 5,
+                    spacing_px: 20.0,
+                    speed: 3.0,
+                }),
+                AimMode::FreeCursor,
+                boom.clone(),
+            ),
+            with(
+                LaunchKind::Melee(MeleeSpec { reach_px: 12.0 }),
+                AimMode::DirectionOnly,
+                boom.clone(),
+            ),
+            with(
+                LaunchKind::Utility,
+                AimMode::FreeCursor,
+                alloc::vec![EffectSpec::Teleport]
+            ),
+            with(
+                LaunchKind::Summon(SummonSpec {
+                    entity: "sheep".into(),
+                }),
+                AimMode::None,
+                boom.clone(),
+            ),
+            with(
+                LaunchKind::VehicleEntry(VehicleEntrySpec {
+                    vehicle: "tank".into(),
+                }),
+                AimMode::None,
+                Vec::new(),
+            ),
+        ];
+        let effects = alloc::vec![
+            EffectSpec::Cluster(ClusterSpec {
+                spawn: "bazooka".into(),
+                count: 4,
+                speed: 3.0,
+                spread_deg: 40.0,
+            }),
+            EffectSpec::Burn(status.clone()),
+            EffectSpec::Poison(status.clone()),
+            EffectSpec::Freeze(status),
+            EffectSpec::Push(PushSpec {
+                radius_px: 20.0,
+                force: 2.0,
+                falloff: Falloff::None,
+                directional: true,
+            }),
+            EffectSpec::Heal(HealSpec {
+                amount: 25.0,
+                radius_px: 0.0,
+            }),
+            EffectSpec::TerrainPaint(PaintSpec {
+                material: "girder".into(),
+                shape: PaintShape::Bar {
+                    length_px: 60.0,
+                    thickness_px: 6.0,
+                },
+                material_id: 0,
+            }),
+            EffectSpec::SpawnEntity(SpawnEntitySpec {
+                entity: "mine".into(),
+                count: 3,
+            }),
+            EffectSpec::Homing(HomingSpec {
+                strength: 0.1,
+                delay_ticks: 10,
+            }),
+            EffectSpec::Drill(DrillSpec {
+                length_px: 100.0,
+                radius_px: 8.0,
+            }),
+            EffectSpec::Beam(BeamSpec {
+                range_px: 500.0,
+                damage_per_tick: 1.0,
+                duration_ticks: 60,
+            }),
+            EffectSpec::SpawnWeather(SpawnWeatherSpec {
+                event: "earthquake".into(),
+            }),
+        ];
+        let mut w = with(
+            LaunchKind::Projectile(ProjectileSpec {
+                impact: ImpactBehaviour::Dig {
+                    depth: 50.0,
+                    width_px: Some(10.0),
+                },
+                ..body()
+            }),
+            AimMode::Trajectory,
+            effects,
+        );
+        w.id = "kitchen_sink".into();
+        out.push(w);
+        for (i, w) in out.iter_mut().enumerate().take(6) {
+            w.id = format!("node_{i}");
+        }
+        out.push(bazooka());
+        out
+    }
+
+    #[test]
+    fn every_node_validates_resolves_and_roundtrips() {
+        let set = every_node();
+        let r = validate_weapons(&set);
+        assert!(r.ok, "{:?}", r.errors);
+        let stubs: Vec<&str> = r.warnings.iter().map(|i| i.message.as_str()).collect();
+        for kind in [
+            "Summon",
+            "VehicleEntry",
+            "Burn",
+            "Poison",
+            "Freeze",
+            "SpawnEntity",
+            "Beam",
+            "SpawnWeather",
+        ] {
+            assert!(
+                stubs
+                    .iter()
+                    .any(|m| m.starts_with(kind) && m.contains("not simulated")),
+                "{kind}: {stubs:?}"
+            );
+        }
+        for w in &set {
+            let json = serde_json::to_string(w).expect("json");
+            let back: WeaponDef = serde_json::from_str(&json).expect(&json);
+            assert_eq!(&back, w);
+            let resolved = w.resolve().expect("resolves");
+            // Every decimal is visited exactly once by `map` (the resolve walk).
+            let mut n = 0;
+            let _ = w.map(&mut |_, _| n += 1);
+            let mut m = 0;
+            let _ = resolved.map(&mut |_, _| m += 1);
+            assert_eq!(n, m);
+        }
+        let sink = set.iter().find(|w| w.id == "kitchen_sink").expect("sink");
+        let EffectSpec::TerrainPaint(p) = &sink.resolve().expect("ok").effects[6] else {
+            panic!("paint");
+        };
+        assert_eq!(Some(p.material_id), crate::weapon::material_id("girder"));
+        assert_ne!(p.material_id, 0);
+    }
+
+    #[test]
+    fn node_rules() {
+        // AirStrike needs a cursor; unknown material; homing without a body.
+        let mut strike = every_node().remove(1);
+        strike.aim = AimMode::None;
+        assert_eq!(paths(&validate_weapon(&strike).errors), ["node_1.aim"]);
+        let paint = with(
+            LaunchKind::Utility,
+            AimMode::FreeCursor,
+            alloc::vec![EffectSpec::TerrainPaint(PaintSpec {
+                material: "cheese".into(),
+                shape: PaintShape::Circle { radius_px: 5.0 },
+                material_id: 0,
+            })],
+        );
+        assert_eq!(
+            paths(&validate_weapon(&paint).errors),
+            ["bazooka.effects[0].material"]
+        );
+        let homing = with(
+            LaunchKind::Utility,
+            AimMode::Trajectory,
+            alloc::vec![EffectSpec::Homing(HomingSpec {
+                strength: 0.5,
+                delay_ticks: 0,
+            })],
+        );
+        assert_eq!(
+            paths(&validate_weapon(&homing).errors),
+            ["bazooka.effects[0]"]
+        );
+        // Range checks reach nested nodes with their paths.
+        let mut deep = every_node().remove(1);
+        if let LaunchKind::AirStrike(a) = &mut deep.launch {
+            a.projectile.drag = 5.0;
+        }
+        assert_eq!(
+            paths(&validate_weapon(&deep).errors),
+            ["node_1.launch.projectile.drag"]
+        );
+    }
+
+    #[test]
+    fn cluster_cycles_and_bodiless_spawns_are_errors() {
+        let cluster_of = |id: &str, spawn: &str| {
+            let mut w = with(
+                LaunchKind::Projectile(body()),
+                AimMode::None,
+                alloc::vec![EffectSpec::Cluster(ClusterSpec {
+                    spawn: spawn.into(),
+                    count: 3,
+                    speed: 2.0,
+                    spread_deg: 30.0,
+                })],
+            );
+            w.id = id.into();
+            w
+        };
+        let r = validate_weapons(&[cluster_of("a", "b"), cluster_of("b", "a")]);
+        assert_eq!(paths(&r.errors), ["a.effects", "b.effects"]);
+        let mut util = bazooka();
+        util.id = "util".into();
+        util.launch = LaunchKind::Utility;
+        let r = validate_weapons(&[cluster_of("a", "util"), util]);
+        assert_eq!(paths(&r.errors), ["a.effects[0].spawn"]);
     }
 }

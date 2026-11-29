@@ -1,0 +1,852 @@
+//! The effect walker (CLAUDE.md §7.2): runs a weapon's [`EffectSpec`] list at a point.
+//!
+//! Every launch kind and impact ends here. A projectile detonating, a hitscan ray landing,
+//! a melee blow and a utility weapon all call [`run`] with an [`EffectCtx`], and each
+//! effect has one handler. Adding an effect means adding one variant in `tt-content` and one
+//! arm in [`apply`]. See `docs/behaviour-nodes.md`.
+//!
+//! Effects marked as stubs in `tt-content` (Burn, Poison, Freeze, SpawnEntity, Beam,
+//! SpawnWeather) are explicit no-ops until their issues land; the validator warns about them.
+//! `Homing` acts during flight (in [`crate::projectile`]) and does nothing on landing.
+
+use crate::projectile::{explode, falloff, KNOCKBACK_SPEED};
+use crate::worm::{self, MovementMode};
+use crate::World;
+use alloc::vec::Vec;
+use tt_content::weapon::{
+    ClusterSpec, EffectSpec, Falloff, HealSpec, PaintShape, PaintSpec, PushSpec,
+};
+use tt_content::Content;
+use tt_fixed::{Fx, Vec2Fx};
+use tt_proto::{DamageSource, IVec2, MaterialId, SimEvent, WeaponId, WormId};
+use tt_terrain::{DebrisConfig, PaintMode};
+
+/// Where effects come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectCtx {
+    /// The weapon whose effects run.
+    pub weapon: WeaponId,
+    /// The worm credited (and teleported/healed by self-targeted effects).
+    pub owner: Option<WormId>,
+    /// Unit direction of the shot (flight or aim); zero if none. Directional effects
+    /// (Drill, directional Push, Bar paint) use it.
+    pub dir: Vec2Fx,
+    /// A worm the effects do not touch (the attacker in melee).
+    pub immune: Option<WormId>,
+}
+
+impl EffectCtx {
+    /// Damage source for this context.
+    pub fn source(&self) -> DamageSource {
+        DamageSource::Weapon {
+            weapon: self.weapon,
+            by: self.owner,
+        }
+    }
+}
+
+/// Bomblet speed for the `Cluster` impact (the effect form sets its own), px/tick.
+pub const IMPACT_CLUSTER_SPEED: Fx = Fx::from_int(4);
+/// Fan half-angle for the `Cluster` impact, degrees.
+pub const IMPACT_CLUSTER_SPREAD: Fx = Fx::from_int(50);
+
+/// Run every effect of `ctx.weapon` at `at`, in list order.
+pub fn run(world: &mut World, content: &Content, ctx: &EffectCtx, at: Vec2Fx) {
+    let Some(weapon) = content.weapons.get(ctx.weapon) else {
+        return;
+    };
+    for effect in &weapon.effects {
+        apply(world, content, ctx, at, effect);
+    }
+}
+
+/// Run one effect.
+pub fn apply(
+    world: &mut World,
+    content: &Content,
+    ctx: &EffectCtx,
+    at: Vec2Fx,
+    effect: &EffectSpec<Fx>,
+) {
+    match effect {
+        EffectSpec::Explosion(x) => explode(world, at, x, ctx.source(), ctx.immune),
+        EffectSpec::Cluster(c) => cluster(world, content, ctx, at, c),
+        EffectSpec::Push(p) => push(world, ctx, at, p),
+        EffectSpec::Teleport => teleport(world, ctx, at),
+        EffectSpec::Heal(h) => heal(world, ctx, at, h),
+        EffectSpec::TerrainPaint(p) => paint(world, ctx, at, p),
+        EffectSpec::Drill(d) => {
+            let dir = if ctx.dir == Vec2Fx::ZERO {
+                Vec2Fx::new(Fx::ZERO, Fx::ONE)
+            } else {
+                ctx.dir
+            };
+            carve_tunnel(world, at, at + dir * d.length_px, d.radius_px);
+        }
+        // Acts during flight (see `projectile`).
+        EffectSpec::Homing(_) => {}
+        // Stubs until their issues land (#31, #33, #42); the validator warns.
+        EffectSpec::Burn(_)
+        | EffectSpec::Poison(_)
+        | EffectSpec::Freeze(_)
+        | EffectSpec::SpawnEntity(_)
+        | EffectSpec::Beam(_)
+        | EffectSpec::SpawnWeather(_) => {}
+    }
+}
+
+fn ipoint(v: Vec2Fx) -> IVec2 {
+    IVec2::new(v.x.floor_int() as i32, v.y.floor_int() as i32)
+}
+
+/// Carve a capsule from `a` to `b` (tunnels), detach islands and report it.
+pub fn carve_tunnel(world: &mut World, a: Vec2Fx, b: Vec2Fx, radius: Fx) {
+    let r = radius.round_int().clamp(1, 256) as u32;
+    let (ia, ib) = (ipoint(a), ipoint(b));
+    let region = world.terrain.carve_capsule(ia, ib, r);
+    world
+        .terrain
+        .detach_islands(region, &DebrisConfig::default());
+    world.events.push(SimEvent::TerrainCarved {
+        center: ib,
+        radius: r as u16,
+    });
+}
+
+/// Scatter `spec.count` bodies of `spec.spawn` in a fan around straight up, with a little
+/// jitter from the `CLUSTER` stream.
+pub fn cluster(
+    world: &mut World,
+    content: &Content,
+    ctx: &EffectCtx,
+    at: Vec2Fx,
+    spec: &ClusterSpec<Fx>,
+) {
+    let Some(spawn) = content.weapons.id_of(&spec.spawn) else {
+        return;
+    };
+    let mut rng = world.rng.fork(crate::rng_domains::CLUSTER);
+    let n = spec.count.max(1) as i64;
+    // Start slightly above the blast so bomblets do not begin inside fresh rubble.
+    let origin = at - Vec2Fx::new(Fx::ZERO, Fx::from_int(3));
+    for i in 0..n {
+        // Evenly fanned from -spread to +spread around +90° (up), then jittered.
+        let t = if n == 1 {
+            Fx::ZERO
+        } else {
+            Fx::from_ratio(2 * i, n - 1) - Fx::ONE
+        };
+        let jitter = rng.triangular(spec.spread_deg / (n as i32 + 1));
+        let angle = Fx::from_int(90) + spec.spread_deg * t + jitter;
+        let speed = spec.speed * (Fx::ONE + rng.triangular(Fx::from_ratio(15, 100)));
+        let dir = crate::firing::aim_dir(angle, 1);
+        let fuse_override = None;
+        world.spawn_projectile(
+            content,
+            spawn,
+            origin,
+            dir * speed,
+            ctx.owner,
+            fuse_override,
+        );
+    }
+}
+
+/// Apply knockback (and `damage`, if any) to every living worm within `radius` of `at`,
+/// measured from the worm's edge, in worm index order.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn blast(
+    world: &mut World,
+    at: Vec2Fx,
+    radius: Fx,
+    curve: Falloff,
+    damage: Fx,
+    knockback: Fx,
+    push_dir: Option<Vec2Fx>,
+    source: DamageSource,
+    immune: Option<WormId>,
+) {
+    let r_worm = world.rules.movement.radius;
+    let ids: Vec<WormId> = world.worms.iter().map(|(id, _)| id).collect();
+    for wid in ids {
+        if Some(wid) == immune {
+            continue;
+        }
+        let Some(w) = world.worms.get_mut(wid) else {
+            continue;
+        };
+        if !w.is_alive() {
+            continue;
+        }
+        let offset = w.pos - at;
+        let d = (offset.length() - r_worm).max(Fx::ZERO);
+        let f = falloff(curve, d, radius);
+        if f.is_zero() {
+            continue;
+        }
+        // Knockback: along `push_dir`, else away from the centre; biased upwards so worms
+        // leave the ground.
+        let mut dir = push_dir.unwrap_or_else(|| offset.normalize_or_zero());
+        dir.y -= Fx::HALF;
+        let dir = dir.normalize_or_zero();
+        let dir = if dir == Vec2Fx::ZERO {
+            Vec2Fx::new(Fx::ZERO, -Fx::ONE)
+        } else {
+            dir
+        };
+        let kick = KNOCKBACK_SPEED * knockback * f;
+        if kick > Fx::ZERO {
+            w.vel += dir * kick;
+            if w.motion.mode == MovementMode::Walk {
+                w.motion.mode = MovementMode::Air;
+                w.motion.peak_y = w.pos.y;
+                w.motion.can_backflip = false;
+            }
+        }
+        let dmg = (damage * f).round();
+        worm::damage(w, wid, dmg, source, &mut world.events);
+    }
+}
+
+fn push(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, p: &PushSpec<Fx>) {
+    let dir = (p.directional && ctx.dir != Vec2Fx::ZERO).then_some(ctx.dir);
+    blast(
+        world,
+        at,
+        p.radius_px,
+        p.falloff,
+        Fx::ZERO,
+        p.force,
+        dir,
+        ctx.source(),
+        ctx.immune,
+    );
+}
+
+fn heal(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, h: &HealSpec<Fx>) {
+    let r_worm = world.rules.movement.radius;
+    let targets: Vec<WormId> = if h.radius_px.is_zero() {
+        ctx.owner.into_iter().collect()
+    } else {
+        world
+            .worms
+            .iter()
+            .filter(|(_, w)| (w.pos - at).length() - r_worm <= h.radius_px)
+            .map(|(id, _)| id)
+            .collect()
+    };
+    for id in targets {
+        let Some(w) = world.worms.get_mut(id) else {
+            continue;
+        };
+        if !w.is_alive() || h.amount <= Fx::ZERO {
+            continue;
+        }
+        w.health += h.amount;
+        world.events.push(SimEvent::Healed {
+            worm: id,
+            amount: h.amount.ceil_int().clamp(0, u16::MAX as i64) as u16,
+        });
+    }
+}
+
+/// Highest search distance for a free spot when teleporting, px.
+const TELEPORT_SEARCH: i32 = 64;
+
+fn teleport(world: &mut World, ctx: &EffectCtx, at: Vec2Fx) {
+    let Some(id) = ctx.owner else {
+        return;
+    };
+    let r = world.rules.movement.radius;
+    // Nearest free spot: straight up first (the usual case: the cursor is on the ground),
+    // then left/right at increasing distance. Fixed order, so it is deterministic.
+    let free = |p: Vec2Fx| !world.terrain.circle_overlaps(p, r);
+    let mut spot = None;
+    'search: for d in 0..=TELEPORT_SEARCH {
+        let d = Fx::from_int(d);
+        for off in [
+            Vec2Fx::new(Fx::ZERO, -d),
+            Vec2Fx::new(-d, Fx::ZERO),
+            Vec2Fx::new(d, Fx::ZERO),
+        ] {
+            if free(at + off) {
+                spot = Some(at + off);
+                break 'search;
+            }
+        }
+    }
+    let Some(to) = spot else {
+        return; // fully enclosed: fizzle
+    };
+    let Some(w) = world.worms.get_mut(id) else {
+        return;
+    };
+    if !w.is_alive() {
+        return;
+    }
+    let from = w.pos;
+    w.pos = to;
+    w.vel = Vec2Fx::ZERO;
+    w.motion.mode = MovementMode::Air;
+    w.motion.peak_y = to.y; // no fall damage from the jump itself
+    world
+        .events
+        .push(SimEvent::Teleported { worm: id, from, to });
+}
+
+fn paint(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, p: &PaintSpec<Fx>) {
+    let m = MaterialId(p.material_id);
+    if m == tt_terrain::materials::AIR {
+        return;
+    }
+    match p.shape {
+        PaintShape::Circle { radius_px } => {
+            let r = radius_px.round_int().clamp(1, 512) as u32;
+            world
+                .terrain
+                .paint_circle(ipoint(at), r, m, PaintMode::OnlyAir);
+        }
+        PaintShape::Bar {
+            length_px,
+            thickness_px,
+        } => {
+            // Along the shot, or horizontal for cursor weapons.
+            let dir = if ctx.dir == Vec2Fx::ZERO {
+                Vec2Fx::new(Fx::ONE, Fx::ZERO)
+            } else {
+                ctx.dir
+            };
+            let half = dir * (length_px / 2);
+            let r = (thickness_px / 2).round_int().clamp(1, 128) as u32;
+            world.terrain.paint_capsule(
+                ipoint(at - half),
+                ipoint(at + half),
+                r,
+                m,
+                PaintMode::OnlyAir,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::turn::{TeamSetup, TurnPhase};
+    use std::format;
+    use std::path::Path;
+    use std::string::String;
+    use tt_content::load::{parse_weapon, read_weapons};
+    use tt_proto::{Buttons, Command, PlayerId, PlayerInput, TeamId, TickInput};
+    use tt_terrain::{materials as m, MaterialTable, Terrain};
+
+    fn body(impact: &str) -> String {
+        format!(
+            "ProjectileSpec(sprite: \"p\", mass: 1.0, drag: 0.0, wind_factor: 0.0, \
+             gravity_scale: 1.0, impact: {impact})"
+        )
+    }
+
+    const BOOM: &str =
+        "Explosion(ExplosionSpec(damage: 20.0, radius_px: 20.0, terrain_radius_px: 10.0, knockback: 1.0))";
+
+    /// Shipped weapons plus test weapons given as `(id, aim, launch, effects, extra fields)`.
+    fn content(extra: &[(&str, &str, &str, &str, &str)]) -> Content {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let mut defs = read_weapons(&root).expect("shipped weapons");
+        for (id, aim, launch, effects, more) in extra {
+            let src = format!(
+                "Weapon(id: \"{id}\", name: \"{id}\", category: Utility, ammo: Infinite, \
+                 uses_per_turn: 1, ends_turn: true, aim: {aim}, launch: {launch}, \
+                 effects: [{effects}], {more})"
+            );
+            defs.push(parse_weapon(&src).expect(&src));
+        }
+        Content::build(&defs).expect("valid test content").0
+    }
+
+    /// Flat soil from y = 300 down.
+    fn world(c: &Content) -> World {
+        let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+        for x in 0..1024 {
+            for y in 300..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(500);
+        t.finish_tick();
+        World::with_terrain(7, c, t)
+    }
+
+    fn run(w: &mut World, c: &Content, ticks: u32) -> Vec<SimEvent> {
+        let mut out = Vec::new();
+        for _ in 0..ticks {
+            w.step(&TickInput::empty(w.tick, 0), c);
+            out.extend(w.events.drain());
+        }
+        out
+    }
+
+    fn booms(ev: &[SimEvent]) -> Vec<Vec2Fx> {
+        ev.iter()
+            .filter_map(|e| match e {
+                SimEvent::Explosion { pos, .. } => Some(*pos),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn wid(c: &Content, s: &str) -> WeaponId {
+        c.weapons.id_of(s).expect(s)
+    }
+
+    fn worm_at(w: &mut World, x: i32) -> WormId {
+        w.spawn_worm(TeamId(0), IVec2::new(x, 294), Fx::from_int(100))
+    }
+
+    #[test]
+    fn cluster_impact_scatters_bomblets_deterministically() {
+        let c = content(&[
+            (
+                "blet",
+                "None",
+                &format!("Projectile({})", body("Detonate")),
+                BOOM,
+                "",
+            ),
+            (
+                "cbomb",
+                "None",
+                &format!("Projectile({})", body("Cluster(spawn: \"blet\", count: 5)")),
+                BOOM,
+                "",
+            ),
+        ]);
+        let go = || {
+            let mut w = world(&c);
+            w.spawn_projectile(
+                &c,
+                wid(&c, "cbomb"),
+                Vec2Fx::from_ints(500, 200),
+                Vec2Fx::from_ints(0, 2),
+                None,
+                None,
+            );
+            let ev = run(&mut w, &c, 300);
+            (booms(&ev), w.checksum())
+        };
+        let (b, sum) = go();
+        assert_eq!(b.len(), 6, "the bomb plus five bomblets");
+        let xs: Vec<i64> = b[1..].iter().map(|p| p.x.floor_int()).collect();
+        assert!(
+            xs.iter().any(|&x| x < 495) && xs.iter().any(|&x| x > 505),
+            "{xs:?}"
+        );
+        assert_eq!(go().1, sum, "deterministic");
+    }
+
+    #[test]
+    fn cluster_effect_uses_its_own_speed() {
+        let c = content(&[
+            (
+                "blet",
+                "None",
+                &format!("Projectile({})", body("Bounce(restitution: 0.1)")),
+                BOOM,
+                "fuse: Some(Fuse(seconds: 5.0)),",
+            ),
+            (
+                "fan",
+                "None",
+                &format!("Projectile({})", body("Detonate")),
+                "Cluster(ClusterSpec(spawn: \"blet\", count: 3, speed: 0.0, spread_deg: 0.0))",
+                "",
+            ),
+        ]);
+        let mut w = world(&c);
+        w.spawn_projectile(
+            &c,
+            wid(&c, "fan"),
+            Vec2Fx::from_ints(500, 290),
+            Vec2Fx::from_ints(0, 2),
+            None,
+            None,
+        );
+        run(&mut w, &c, 30);
+        let n = w.projectiles.iter().count();
+        assert_eq!(n, 3, "three bomblets resting on their fuses");
+    }
+
+    #[test]
+    fn dig_tunnels_then_detonates() {
+        let c = content(&[(
+            "drillbomb",
+            "None",
+            &format!(
+                "Projectile({})",
+                body("Dig(depth: 60.0, width_px: Some(10.0))")
+            ),
+            BOOM,
+            "",
+        )]);
+        let mut w = world(&c);
+        w.spawn_projectile(
+            &c,
+            wid(&c, "drillbomb"),
+            Vec2Fx::from_ints(500, 280),
+            Vec2Fx::from_ints(0, 4),
+            None,
+            None,
+        );
+        let ev = run(&mut w, &c, 120);
+        let b = booms(&ev);
+        assert_eq!(b.len(), 1);
+        assert!(b[0].y > Fx::from_int(350), "detonated deep: {:?}", b[0]);
+        assert!(!w.terrain.is_solid(500, 320), "tunnel carved");
+        assert!(w.terrain.is_solid(520, 320), "tunnel is narrow");
+    }
+
+    #[test]
+    fn pierce_hits_worms_on_the_way_then_detonates() {
+        let c = content(&[(
+            "arrow",
+            "None",
+            "Projectile(ProjectileSpec(sprite: \"p\", mass: 1.0, drag: 0.0, \
+                 wind_factor: 0.0, gravity_scale: 0.0, impact: Pierce(count: 2)))",
+            "Explosion(ExplosionSpec(damage: 10.0, radius_px: 10.0, falloff: None, \
+             terrain_radius_px: 0.0))",
+            "",
+        )]);
+        let mut w = world(&c);
+        let ws: Vec<WormId> = [400, 450, 500, 550]
+            .iter()
+            .map(|&x| worm_at(&mut w, x))
+            .collect();
+        run(&mut w, &c, 30); // settle
+        let y = w.worms.get(ws[0]).expect("w").pos.y;
+        w.spawn_projectile(
+            &c,
+            wid(&c, "arrow"),
+            Vec2Fx::new(Fx::from_int(350), y),
+            Vec2Fx::from_ints(6, 0),
+            None,
+            None,
+        );
+        run(&mut w, &c, 60);
+        let hp: Vec<i64> = ws
+            .iter()
+            .map(|id| w.worms.get(*id).expect("w").health.round_int())
+            .collect();
+        // Two passed through (hit), the third stops it, the fourth is untouched.
+        assert_eq!(hp, [90, 90, 90, 100]);
+        assert!(w.projectiles.is_empty());
+    }
+
+    #[test]
+    fn homing_steers_to_the_target() {
+        let c = content(&[(
+            "homer",
+            "Trajectory",
+            "Projectile(ProjectileSpec(sprite: \"p\", mass: 1.0, drag: 0.0, \
+                 wind_factor: 0.0, gravity_scale: 0.0, impact: Detonate))",
+            &format!("Homing(HomingSpec(strength: 0.2, delay_ticks: 5)), {BOOM}"),
+            "",
+        )]);
+        let mut w = world(&c);
+        let id = w.spawn_projectile(
+            &c,
+            wid(&c, "homer"),
+            Vec2Fx::from_ints(200, 150),
+            Vec2Fx::from_ints(0, -5), // straight up, away from the target
+            None,
+            None,
+        );
+        w.projectiles.get_mut(id).expect("p").target = Some(Vec2Fx::from_ints(700, 299));
+        let b = booms(&run(&mut w, &c, 600));
+        assert_eq!(b.len(), 1);
+        assert!(
+            (b[0].x - Fx::from_int(700)).abs() < Fx::from_int(12),
+            "{:?}",
+            b[0]
+        );
+    }
+
+    #[test]
+    fn push_heal_drill_and_paint_effects() {
+        let c = content(&[]);
+        let mut w = world(&c);
+        let a = worm_at(&mut w, 500);
+        run(&mut w, &c, 30);
+        let ctx = EffectCtx {
+            weapon: wid(&c, "bazooka"),
+            owner: Some(a),
+            dir: Vec2Fx::new(Fx::ONE, Fx::ZERO),
+            immune: None,
+        };
+        let at = w.worms.get(a).expect("a").pos;
+        apply(
+            &mut w,
+            &c,
+            &ctx,
+            at,
+            &EffectSpec::Heal(HealSpec {
+                amount: Fx::from_int(25),
+                radius_px: Fx::ZERO,
+            }),
+        );
+        assert_eq!(w.worms.get(a).expect("a").health, Fx::from_int(125));
+        apply(
+            &mut w,
+            &c,
+            &ctx,
+            at - Vec2Fx::from_ints(10, 0),
+            &EffectSpec::Push(PushSpec {
+                radius_px: Fx::from_int(30),
+                force: Fx::ONE,
+                falloff: Falloff::None,
+                directional: true,
+            }),
+        );
+        let wa = w.worms.get(a).expect("a");
+        assert!(
+            wa.vel.x > Fx::ZERO && wa.health == Fx::from_int(125),
+            "pushed, unhurt"
+        );
+        apply(
+            &mut w,
+            &c,
+            &ctx,
+            Vec2Fx::from_ints(100, 320),
+            &EffectSpec::Drill(tt_content::weapon::DrillSpec {
+                length_px: Fx::from_int(80),
+                radius_px: Fx::from_int(6),
+            }),
+        );
+        assert!(!w.terrain.is_solid(170, 320) && w.terrain.is_solid(190, 320));
+        let girder = tt_content::weapon::material_id("girder").expect("girder");
+        apply(
+            &mut w,
+            &c,
+            &EffectCtx {
+                dir: Vec2Fx::ZERO,
+                ..ctx
+            },
+            Vec2Fx::from_ints(800, 200),
+            &EffectSpec::TerrainPaint(PaintSpec {
+                material: "girder".into(),
+                material_id: girder,
+                shape: PaintShape::Bar {
+                    length_px: Fx::from_int(60),
+                    thickness_px: Fx::from_int(6),
+                },
+            }),
+        );
+        assert!(w.terrain.is_solid(775, 200) && w.terrain.is_solid(825, 200));
+        assert!(!w.terrain.is_solid(800, 210), "a thin bar");
+    }
+
+    // ------------------------------------------------------------ through the turn loop
+
+    struct Duel {
+        c: Content,
+        w: World,
+        events: Vec<SimEvent>,
+    }
+
+    impl Duel {
+        fn new(c: Content) -> Duel {
+            let mut w = world(&c);
+            let teams = [
+                TeamSetup {
+                    player: PlayerId(0),
+                    worms: 1,
+                },
+                TeamSetup {
+                    player: PlayerId(1),
+                    worms: 1,
+                },
+            ];
+            w.setup_match(
+                &teams,
+                &[IVec2::new(400, 299), IVec2::new(600, 299)],
+                Fx::from_int(100),
+            )
+            .expect("setup");
+            let mut d = Duel {
+                c,
+                w,
+                events: Vec::new(),
+            };
+            d.idle(30);
+            d
+        }
+        fn tick(&mut self, buttons: Buttons, command: Option<Command>) {
+            let mut i = TickInput::empty(self.w.tick, 2);
+            let me = self.w.active.map_or(0, |a| a.player.0 as usize);
+            i.players[me] = PlayerInput { buttons, command };
+            self.w.step(&i, &self.c);
+            self.events.extend(self.w.events.drain());
+        }
+        fn idle(&mut self, n: u32) {
+            for _ in 0..n {
+                self.tick(Buttons::empty(), None);
+            }
+        }
+        fn select(&mut self, id: &str) {
+            let weapon = self.c.weapons.id_of(id).expect(id);
+            self.tick(Buttons::empty(), Some(Command::SelectWeapon { weapon }));
+        }
+        fn me(&self) -> WormId {
+            self.w.active.expect("active").worm
+        }
+        fn other(&self) -> WormId {
+            let me = self.me();
+            self.w
+                .worms
+                .iter()
+                .map(|(id, _)| id)
+                .find(|&id| id != me)
+                .expect("other")
+        }
+    }
+
+    #[test]
+    fn cursor_teleport_moves_the_worm() {
+        let mut d = Duel::new(content(&[(
+            "tport",
+            "FreeCursor",
+            "Utility",
+            "Teleport",
+            "",
+        )]));
+        let me = d.me();
+        d.select("tport");
+        d.tick(
+            Buttons::empty(),
+            Some(Command::Target {
+                at: IVec2::new(800, 305), // inside the ground: lifted out
+            }),
+        );
+        let p = d.w.worms.get(me).expect("me").pos;
+        assert!((p.x - Fx::from_int(800)).abs() < Fx::ONE, "{p:?}");
+        assert!(p.y < Fx::from_int(300));
+        assert!(d
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Teleported { worm, .. } if *worm == me)));
+    }
+
+    #[test]
+    fn air_strike_drops_on_the_target() {
+        let mut d = Duel::new(content(&[(
+            "strike",
+            "FreeCursor",
+            &format!(
+                "AirStrike(AirStrikeSpec(projectile: {}, count: 3, spacing_px: 20.0, speed: 4.0))",
+                body("Detonate")
+            ),
+            BOOM,
+            "",
+        )]));
+        d.select("strike");
+        d.tick(Buttons::empty(), None); // no target yet: nothing happens
+        assert!(d.w.projectiles.is_empty());
+        d.tick(
+            Buttons::empty(),
+            Some(Command::Target {
+                at: IVec2::new(250, 300),
+            }),
+        );
+        assert_eq!(d.w.projectiles.iter().count(), 3);
+        d.idle(200);
+        let mut xs: Vec<i64> = booms(&d.events).iter().map(|p| p.x.floor_int()).collect();
+        xs.sort();
+        assert_eq!(xs, [230, 250, 270]);
+    }
+
+    #[test]
+    fn melee_hits_the_victim_not_the_attacker() {
+        let mut d = Duel::new(content(&[(
+            "punch",
+            "Angular(min_deg: -90.0, max_deg: 90.0)",
+            "Melee(MeleeSpec(reach_px: 12.0))",
+            "Explosion(ExplosionSpec(damage: 30.0, radius_px: 10.0, terrain_radius_px: 0.0, knockback: 2.0))",
+            "",
+        )]));
+        let (me, other) = (d.me(), d.other());
+        // Walk next to the other worm.
+        let toward = |d: &Duel| {
+            if d.w.worms.get(me).expect("me").pos.x < d.w.worms.get(other).expect("o").pos.x {
+                Buttons::RIGHT
+            } else {
+                Buttons::LEFT
+            }
+        };
+        for _ in 0..2000 {
+            let gap = (d.w.worms.get(me).expect("me").pos.x
+                - d.w.worms.get(other).expect("o").pos.x)
+                .abs();
+            if gap <= Fx::from_int(14) {
+                break;
+            }
+            let b = toward(&d);
+            d.tick(b, None);
+        }
+        d.idle(5);
+        d.select("punch");
+        d.tick(Buttons::FIRE, None);
+        d.idle(3);
+        assert_eq!(d.w.worms.get(me).expect("me").health, Fx::from_int(100));
+        assert!(d.w.worms.get(other).expect("o").health < Fx::from_int(100));
+    }
+
+    #[test]
+    fn placed_body_drops_at_the_feet_and_waits_for_its_fuse() {
+        let mut d = Duel::new(content(&[(
+            "dyn",
+            "None",
+            &format!("Placed({})", body("Bounce(restitution: 0.1)")),
+            BOOM,
+            "fuse: Some(Fuse(seconds: 2.0)),",
+        )]));
+        let me = d.me();
+        d.select("dyn");
+        d.tick(Buttons::FIRE, None);
+        let (_, p) = d.w.projectiles.iter().next().expect("placed");
+        let feet = d.w.worms.get(me).expect("me").pos;
+        assert!((p.pos - feet).length() < Fx::from_int(4));
+        assert!(
+            p.vel.x.is_zero() && p.vel.length() < Fx::ONE,
+            "dropped, not thrown"
+        );
+        d.idle(100);
+        assert_eq!(booms(&d.events).len(), 0);
+        d.idle(40);
+        assert_eq!(booms(&d.events).len(), 1);
+        assert!(
+            !matches!(d.w.turn.phase, TurnPhase::Aim) || d.w.active.map(|a| a.worm) != Some(me)
+        );
+    }
+
+    #[test]
+    fn hitscan_pierce_hits_each_worm_in_line() {
+        let c = content(&[(
+            "rail",
+            "Angular(min_deg: -90.0, max_deg: 90.0)",
+            "Hitscan(HitscanSpec(range_px: 2000.0, pierce: 3))",
+            "Explosion(ExplosionSpec(damage: 10.0, radius_px: 4.0, terrain_radius_px: 0.0))",
+            "",
+        )]);
+        let mut w = world(&c);
+        let shooter = worm_at(&mut w, 100);
+        let vs: Vec<WormId> = [200, 300].iter().map(|&x| worm_at(&mut w, x)).collect();
+        run(&mut w, &c, 30);
+        let pos = w.worms.get(shooter).expect("s").pos;
+        let d = Vec2Fx::from_ints(2000, 0);
+        let hits = crate::firing::tests_ray_hits(&w, pos, d, shooter, 3);
+        assert_eq!(hits.len(), 2, "two worms, then the ray leaves the map");
+        let hits = crate::firing::tests_ray_hits(&w, pos, d, shooter, 0);
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].x - w.worms.get(vs[0]).expect("v").pos.x).abs() < Fx::from_int(6));
+    }
+}
