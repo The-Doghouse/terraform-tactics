@@ -35,8 +35,13 @@ tt-audio   = { path = "crates/tt-audio" }
 #                      wgpu 30, winit 0.30, egui 0.37, bytemuck 1, kira 0.12,
 #                      tokio 1, quinn 0.11, axum 0.8, utoipa 6
 #   dev:               proptest 1, criterion 0.8
+serde      = { version = "1.0", default-features = false, features = ["derive"] }
 anyhow     = "1.0"
 serde_json = "1.0"
+# dev
+proptest   = "1.12"
+criterion  = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+postcard   = { version = "1.1", default-features = false, features = ["alloc"] }
 
 [profile.dev]
 opt-level = 1          # sim + render must be playable in debug builds

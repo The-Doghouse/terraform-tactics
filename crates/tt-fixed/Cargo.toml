@@ -8,6 +8,17 @@ publish = false
 rust-version.workspace = true
 
 [dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+serde_json = { workspace = true }
+postcard = { workspace = true }
+criterion = { workspace = true }
+
+[[bench]]
+name = "ops"
+harness = false
 
 [features]
 default = ["std"]
