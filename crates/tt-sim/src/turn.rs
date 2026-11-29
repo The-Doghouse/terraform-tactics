@@ -160,6 +160,44 @@ pub enum SetupError {
     AlreadyStarted,
 }
 
+/// Worms start at least this far apart (px) when the map has room; see [`spread_points`].
+pub const SPAWN_SPREAD_PX: i64 = 150;
+
+/// Choose `n` of `points` (already shuffled) spread as far apart as the map allows (#172).
+///
+/// Min-distance rejection in the given order, starting at [`SPAWN_SPREAD_PX`]. If not enough
+/// points pass, the distance shrinks by an eighth and the remaining points get another pass,
+/// keeping everything already accepted, down to 0 (which accepts anything). Measured against
+/// pure farthest-point sampling it spaces worms about as well, and it keeps the layout
+/// random. The order of acceptance is the order worms are dealt to teams, round-robin, so
+/// the first-accepted, widest-spaced points are shared out evenly. Integer-only and
+/// RNG-free: the randomness is the caller's shuffle.
+pub fn spread_points(points: &[IVec2], n: usize) -> Vec<IVec2> {
+    let mut taken = alloc::vec![false; points.len()];
+    let mut out: Vec<IVec2> = Vec::with_capacity(n.min(points.len()));
+    let mut d = SPAWN_SPREAD_PX;
+    loop {
+        let d2 = d * d;
+        for (i, p) in points.iter().enumerate() {
+            if out.len() >= n {
+                break;
+            }
+            let far = |q: &IVec2| {
+                let (dx, dy) = ((p.x - q.x) as i64, (p.y - q.y) as i64);
+                dx * dx + dy * dy >= d2
+            };
+            if !taken[i] && out.iter().all(far) {
+                taken[i] = true;
+                out.push(*p);
+            }
+        }
+        if out.len() >= n || d == 0 {
+            return out;
+        }
+        d = d * 7 / 8;
+    }
+}
+
 /// Highest phase transitions per tick (stub phases chain within one tick).
 const MAX_TRANSITIONS: u32 = 16;
 
@@ -167,6 +205,8 @@ impl World {
     /// Create teams and worms on shuffled spawn points and start the first turn.
     ///
     /// Spawn assignment and the starting team come from the `TURN_ORDER` RNG sub-stream.
+    /// Mapgen's candidates are dense (20 px apart), so worms are spread out: see
+    /// [`spread_points`].
     pub fn setup_match(
         &mut self,
         teams: &[TeamSetup],
@@ -186,6 +226,7 @@ impl World {
         let mut rng = self.rng.fork(crate::rng_domains::TURN_ORDER);
         let mut points: Vec<IVec2> = spawns.to_vec();
         rng.shuffle(&mut points);
+        let points = spread_points(&points, total);
         for (i, t) in teams.iter().enumerate() {
             self.teams.push(crate::entities::Team {
                 id: TeamId(i as u8),
@@ -510,6 +551,105 @@ mod tests {
     fn content() -> Content {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
         tt_content::load::load_dir(&root).expect("content").0
+    }
+
+    /// Closest pair of worms from different teams, and from the same team (px).
+    fn closest(w: &World) -> (i64, i64) {
+        let worms: Vec<_> = w.worms.iter().map(|(_, w)| (w.team, w.pos)).collect();
+        let (mut enemy, mut own) = (i64::MAX, i64::MAX);
+        for (i, a) in worms.iter().enumerate() {
+            for b in &worms[i + 1..] {
+                let (dx, dy) = ((a.1.x - b.1.x).floor_int(), (a.1.y - b.1.y).floor_int());
+                let d = ((dx * dx + dy * dy) as u64).isqrt() as i64;
+                if a.0 == b.0 {
+                    own = own.min(d);
+                } else {
+                    enemy = enemy.min(d);
+                }
+            }
+        }
+        (enemy, own)
+    }
+
+    #[test]
+    fn spread_points_spaces_them_out_and_never_repeats() {
+        let line: Vec<IVec2> = (0..100).map(|i| IVec2::new(i * 20, 0)).collect();
+        let gaps = |p: &[IVec2]| {
+            let mut xs: Vec<i32> = p.iter().map(|p| p.x).collect();
+            xs.sort();
+            xs.windows(2).map(|w| w[1] - w[0]).min().unwrap()
+        };
+        // 8 on a 1980 px line: optimal spacing is ~283 px; within ¾ of farthest-point.
+        let p = spread_points(&line, 8);
+        assert_eq!(p.len(), 8);
+        assert!(gaps(&p) >= 140, "gap {}", gaps(&p));
+        // 40: optimal is ~50 px.
+        let p = spread_points(&line, 40);
+        assert_eq!(p.len(), 40);
+        assert!(gaps(&p) >= 20);
+        // More than there are: all of them, none twice.
+        let all = spread_points(&line, 500);
+        assert_eq!(all.len(), 100);
+        assert_eq!(gaps(&all), 20);
+        // The shuffle decides: another order, another layout.
+        let mut rev = line.clone();
+        rev.reverse();
+        assert_ne!(spread_points(&rev, 8), spread_points(&line, 8));
+    }
+
+    #[test]
+    fn worms_spawn_spread_out_on_every_map_type() {
+        // #172: 4 × 4 worms on Small maps used to put enemies 20 px apart almost every match.
+        let c = content();
+        let teams: Vec<TeamSetup> = (0..4)
+            .map(|i| TeamSetup {
+                player: PlayerId(i),
+                worms: 4,
+            })
+            .collect();
+        let req = tt_mapgen::Requirements::for_match(4, 4);
+        for map_type in [
+            "classic_hills",
+            "multi_island",
+            "cavern",
+            "tunnels",
+            "floating_platforms",
+            "sky_arena",
+            "canyon",
+            "maze",
+            "ice_shelf",
+            "volcano",
+        ] {
+            let mut worst = (i64::MAX, i64::MAX);
+            for seed in 1..=6u64 {
+                let map = tt_proto::MapParams {
+                    map_type: tt_proto::MapTypeId(map_type.into()),
+                    theme: tt_proto::ThemeId("grassland".into()),
+                    size: tt_proto::MapSize::Small,
+                    seed,
+                    water_level: Fx::from_ratio(1, 10),
+                    cavern: false,
+                    object_density: Fx::ZERO,
+                    bridges: 0,
+                    custom: Default::default(),
+                };
+                let (mut w, spawns) = World::generate(seed, &c, &map, &req).expect("map");
+                w.setup_match(&teams, &spawns, Fx::from_int(100))
+                    .expect("setup");
+                let (e, o) = closest(&w);
+                worst = (worst.0.min(e), worst.1.min(o));
+            }
+            std::println!(
+                "{map_type}: closest enemy {} px, teammate {} px",
+                worst.0,
+                worst.1
+            );
+            if map_type == "multi_island" {
+                continue; // only ~20 candidates for 16 worms: nothing to spread (#193)
+            }
+            assert!(worst.0 >= 50, "{map_type}: enemies {} px apart", worst.0);
+            assert!(worst.1 >= 50, "{map_type}: teammates {} px apart", worst.1);
+        }
     }
 
     /// A projectile that never resolves on its own: stuck, no fuse.

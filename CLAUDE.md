@@ -240,7 +240,10 @@ EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next
 - Hot-seat, AI, and remote players all feed the same `TickInput`. The turn machine does not
   know who is controlling.
 - Implemented in `tt_sim::turn`: `World::turn` (state) and `Rules::turn` (timers).
-  `World::setup_match` places teams on spawn points shuffled with the `TURN_ORDER` stream.
+  `World::setup_match` places teams on spawn points shuffled with the `TURN_ORDER` stream,
+  then spread out by `turn::spread_points` (#172). That is a min-distance pick from 150 px,
+  relaxing by ⅛ until every worm fits, with worms dealt to teams round-robin. Most map types
+  start worms 80–150 px apart.
   Weapons enter Flight via `turn::fired(world, more_shots)`. "Quiet" means every living worm
   is grounded, no projectiles are in flight, and no debris is falling. The turn ends early
   when the active worm is hurt or at most one team is left. Replay worlds with a map set up
