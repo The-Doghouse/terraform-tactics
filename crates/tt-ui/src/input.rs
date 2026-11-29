@@ -230,13 +230,43 @@ impl Bindings {
 }
 
 /// User settings file (`settings.ron`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Key bindings.
     pub bindings: Bindings,
     /// Weapon ids on the F1–F12 quick slots.
     pub quick_slots: Vec<Option<String>>,
+    /// Per-bus volumes, linear `0..=1` (§16).
+    pub audio: AudioSettings,
+}
+
+/// Volume settings (`settings.ron`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioSettings {
+    /// Everything.
+    pub master: f32,
+    /// Weapons, explosions, pickups.
+    pub sfx: f32,
+    /// Speech.
+    pub voice: f32,
+    /// Music.
+    pub music: f32,
+    /// Ambient beds.
+    pub ambience: f32,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        AudioSettings {
+            master: 0.8,
+            sfx: 1.0,
+            voice: 0.8,
+            music: 0.6,
+            ambience: 0.5,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -248,6 +278,7 @@ impl Default for Settings {
         Settings {
             bindings: Bindings::default(),
             quick_slots,
+            audio: AudioSettings::default(),
         }
     }
 }

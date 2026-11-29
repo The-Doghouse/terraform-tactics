@@ -1,8 +1,27 @@
-//! kira-backed mixer driven by sim events.
+//! kira-backed mixer driven by sim events (CLAUDE.md §16).
+//!
+//! - [`plan`] — `SimEvent`s → [`plan::PlayRequest`]s: bus, cue, pan and distance gain from the
+//!   camera ([`plan::Listener`]). Pure and unit-tested, with no device.
+//! - [`engine`] — [`AudioEngine`]: kira with four buses (SFX, voice, music, ambience), per-bus
+//!   volumes, a looping wind ambience bed, and playback of plans. It runs silent without an
+//!   output device.
+//! - [`synth`] — placeholder sounds synthesized at startup. Recorded audio can replace them
+//!   later without changing cue names.
+//! - [`speech`] — team speech banks (`content/teams/*/speech.ron`), spoken as babble for now.
+//!
+//! Weapon cues come from content (`Weapon::sounds`). The app passes them in
+//! ([`plan::Context`]) because this crate depends only on `tt-proto` (CLAUDE.md §2). Audio is
+//! never in the determinism path.
 //!
 //! See CLAUDE.md §2 for this crate's place in the dependency graph.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-// Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
-use tt_proto as _;
+pub mod engine;
+pub mod plan;
+pub mod speech;
+pub mod synth;
+
+pub use engine::{AudioEngine, Volumes};
+pub use plan::{Bus, Context, Listener, PlayRequest};
+pub use speech::SpeechBank;

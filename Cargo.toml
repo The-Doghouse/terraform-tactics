@@ -49,6 +49,7 @@ rayon      = "1.11"
 winit      = "0.30"
 serde_json = "1.0"
 ron        = "0.12"
+kira       = { version = "0.12", default-features = false, features = ["cpal"] }
 # dev
 proptest   = "1.12"
 criterion  = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }

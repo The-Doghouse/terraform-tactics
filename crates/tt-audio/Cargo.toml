@@ -9,3 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 tt-proto = { workspace = true, features = ["std"] }
+kira = { workspace = true }
+serde = { workspace = true, features = ["std"] }
+ron = { workspace = true }
+thiserror = { workspace = true }

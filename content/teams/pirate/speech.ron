@@ -1,0 +1,15 @@
+SpeechBank(
+    name: "Pirate",
+    pitch: 0.8,
+    lines: {
+        turnStart: ["Arr, me turn", "Hoist the colours"],
+        fire: ["Fire the cannons!", "Broadside!"],
+        hurt: ["Shiver me timbers", "Argh"],
+        hit: ["Ha, landlubber", "Right in the hull"],
+        friendlyFire: ["Mutiny!"],
+        miss: ["Blast and barnacles"],
+        death: ["Davy Jones awaits", "Abandon ship"],
+        victory: ["The treasure be ours", "Yo ho ho"],
+        hurry: ["Make haste, ye dogs"],
+    },
+)

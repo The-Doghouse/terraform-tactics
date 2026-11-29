@@ -28,7 +28,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 // Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
-use tt_audio as _;
+use tt_audio::{AudioEngine, SpeechBank, Volumes};
 use tt_content as _;
 use tt_fixed as _;
 use tt_mapgen as _;
@@ -211,6 +211,8 @@ struct State {
     stat_frames: u32,
     stat_time: f64,
     stat_sim: f64,
+    /// Sound (silent without an output device).
+    audio: AudioEngine,
 }
 
 struct App {
@@ -260,6 +262,7 @@ impl App {
             stat_frames: 0,
             stat_time: 0.0,
             stat_sim: 0.0,
+            audio: new_audio(&game_settings_audio()),
         })
     }
 }
@@ -365,6 +368,9 @@ impl ApplicationHandler for App {
                 }
                 st.game.update_cursor(dt as f32);
                 let stats = st.game.update(dt);
+                let ctx = st.game.audio_context();
+                st.audio
+                    .on_events(&st.game.frame_events, &st.game.listener(), &ctx);
                 st.renderer.sync_terrain(&st.gpu, &st.game.world.terrain);
                 prepare_scene(&mut st.renderer, &mut st.game);
                 match st.surface.get_current_texture() {
@@ -474,6 +480,43 @@ fn load_sprites(renderer: &mut Renderer, gpu: &Gpu) {
 /// winit key code → binding name (`KeyCode` variant spelling, e.g. `"ArrowLeft"`).
 fn key_name(code: KeyCode) -> KeyName {
     KeyName(format!("{code:?}"))
+}
+
+/// Volumes from `settings.ron` (defaults if missing or unreadable).
+fn game_settings_audio() -> Volumes {
+    let s = tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
+        .unwrap_or_default()
+        .audio;
+    Volumes {
+        master: s.master,
+        sfx: s.sfx,
+        voice: s.voice,
+        music: s.music,
+        ambience: s.ambience,
+    }
+}
+
+/// The audio engine with the shipped team speech banks.
+fn new_audio(volumes: &Volumes) -> AudioEngine {
+    let roots = [
+        std::path::PathBuf::from("content"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+    ];
+    let speech = roots
+        .iter()
+        .find(|r| r.join("teams").is_dir())
+        .map(|r| {
+            SpeechBank::load_all(r).unwrap_or_else(|e| {
+                eprintln!("speech banks: {e}");
+                Vec::new()
+            })
+        })
+        .unwrap_or_default();
+    let engine = AudioEngine::new(speech, *volumes);
+    if !engine.is_live() {
+        eprintln!("audio: no output device, running silent");
+    }
+    engine
 }
 
 #[cfg(test)]
