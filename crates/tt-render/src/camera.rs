@@ -93,6 +93,10 @@ pub struct CameraController {
     pub punch_rate: f32,
     /// Bounds the centre is clamped to (world px), typically the map rectangle.
     pub bounds: Option<(Vec2, Vec2)>,
+    /// The player took the camera (pan or zoom): `target` is not followed until
+    /// [`CameraController::release`]. The game releases it on centre-camera, a new turn, or a
+    /// shot (§10.4).
+    pub manual: bool,
     shake_offset: Vec2,
     /// Current punch (extra zoom fraction) and the world point it zooms about.
     punch: (f32, Vec2),
@@ -119,6 +123,7 @@ impl CameraController {
             punch_zoom: 0.12,
             punch_rate: 5.0,
             bounds: None,
+            manual: false,
             shake_offset: Vec2::ZERO,
             punch: (0.0, Vec2::ZERO),
             rng: 0x9E37_79B9_7F4A_7C15,
@@ -145,14 +150,22 @@ impl CameraController {
         }
     }
 
-    /// Free pan by a screen-space delta (middle-drag). Clears the follow target.
+    /// Free pan by a screen-space delta (middle-drag). Takes the camera
+    /// ([`CameraController::manual`]).
     pub fn pan_screen(&mut self, delta_px: Vec2) {
-        self.target = None;
+        self.manual = true;
         self.camera.center -= delta_px / self.camera.zoom;
     }
 
-    /// Zoom by `factor` keeping the world point under `anchor_px` fixed (mouse wheel).
+    /// Hand the camera back to the follow target.
+    pub fn release(&mut self) {
+        self.manual = false;
+    }
+
+    /// Zoom by `factor` keeping the world point under `anchor_px` fixed (mouse wheel). Takes
+    /// the camera, or following would drag the anchor away.
     pub fn zoom_at(&mut self, factor: f32, anchor_px: Vec2) {
+        self.manual = true;
         let before = self.camera.screen_to_world(anchor_px);
         let z = (self.camera.zoom * factor).clamp(self.zoom_limits.0, self.zoom_limits.1);
         self.camera.zoom = z;
@@ -165,7 +178,7 @@ impl CameraController {
     pub fn update(&mut self, dt: f32) {
         self.time += dt;
         let ease = |rate: f32| 1.0 - (-rate * dt).exp();
-        if let Some(t) = self.target {
+        if let (Some(t), false) = (self.target, self.manual) {
             let goal = t + self.target_velocity * self.lookahead_s;
             self.camera.center += (goal - self.camera.center) * ease(self.follow_rate);
         }
@@ -247,6 +260,27 @@ mod tests {
             (tl.x + 1.0).abs() < 1e-5 && (tl.y - 1.0).abs() < 1e-5,
             "{tl}"
         );
+    }
+
+    #[test]
+    fn a_pan_holds_until_released() {
+        let mut c = CameraController::new(Camera::new(Vec2::ZERO, 1.0, Vec2::new(800.0, 600.0)));
+        c.target = Some(Vec2::ZERO);
+        c.pan_screen(Vec2::new(-400.0, 0.0));
+        let panned = c.camera.center;
+        assert_eq!(panned, Vec2::new(400.0, 0.0));
+        for _ in 0..120 {
+            c.target = Some(Vec2::ZERO); // the game keeps setting it every frame
+            c.update(1.0 / 60.0);
+        }
+        assert_eq!(c.camera.center, panned, "a free pan is not pulled back");
+        c.release();
+        for _ in 0..240 {
+            c.update(1.0 / 60.0);
+        }
+        assert!(c.camera.center.length() < 1.0, "released: follows again");
+        c.zoom_at(1.5, Vec2::new(100.0, 100.0));
+        assert!(c.manual, "zooming takes the camera too");
     }
 
     #[test]
