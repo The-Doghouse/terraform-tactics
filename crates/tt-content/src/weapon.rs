@@ -548,6 +548,9 @@ pub struct DrillSpec<N> {
     /// Tunnel radius, px.
     #[serde(alias = "radius_px")]
     pub radius_px: N,
+    /// Always dig straight down (pneumatic drill) instead of along the shot.
+    #[serde(default)]
+    pub down: bool,
 }
 
 /// A continuous ray (stub).
@@ -756,6 +759,7 @@ impl<N: Copy> EffectSpec<N> {
             EffectSpec::Drill(d) => EffectSpec::Drill(DrillSpec {
                 length_px: f(&at(p, "lengthPx"), d.length_px),
                 radius_px: f(&at(p, "radiusPx"), d.radius_px),
+                down: d.down,
             }),
             EffectSpec::Beam(b) => EffectSpec::Beam(BeamSpec {
                 range_px: f(&at(p, "rangePx"), b.range_px),

@@ -510,7 +510,10 @@ dragon ball, baseball bat, prod), dynamite, and air/carpet/mail strikes
 (`content/weapons/`). Each has a `tests/replays/weapon-<id>.ttrp` fixture. Mine weapons
 shipped with #33. Utility and elemental weapons shipped with #31: skip go, health
 boost, flamethrower, freeze ray, acid flask, lightning rod, lava bomb and napalm strike.
-Kamikaze waits on #102, and the supers on #110 (after #42). Status lives on the worm:
+Terrain tools and teleport shipped with #30: girder and bridge kit (`TerrainPaint` bars
+at the cursor), drill missile (`Dig`), blowtorch (`Drill` plus `Beam`), pneumatic drill
+(`Drill { down: true }`) and teleport. Kamikaze waits on #102, the movement modes and
+earthquake-in-a-can on #112, and the supers on #110 (after #42). Status lives on the worm:
 `poison` ticks at every Deploy and never takes a worm below 1 HP, and `Heal` cures it.
 `frozen_turns` makes Deploy skip that worm's team. Burn flames are sim entities
 (`tt_sim::fires`, `World::fires`). They fall, stick and burn touching worms every 10

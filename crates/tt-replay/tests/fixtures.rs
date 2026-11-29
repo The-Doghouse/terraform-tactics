@@ -99,6 +99,12 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-lightning-rod.ttrp", "lightning_rod", 1),
         ("weapon-lava-bomb.ttrp", "lava_bomb", 1),
         ("weapon-napalm-strike.ttrp", "napalm_strike", 1),
+        ("weapon-girder.ttrp", "girder", 1),
+        ("weapon-bridge-kit.ttrp", "bridge_kit", 1),
+        ("weapon-drill.ttrp", "drill", 1),
+        ("weapon-blowtorch.ttrp", "blowtorch", 1),
+        ("weapon-pneumatic-drill.ttrp", "pneumatic_drill", 1),
+        ("weapon-teleport.ttrp", "teleport", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
@@ -133,6 +139,10 @@ fn weapon_fixtures_fire_their_weapon() {
             "flamethrower",
             "freeze_ray",
             "napalm_strike",
+            "girder",
+            "bridge_kit",
+            "pneumatic_drill",
+            "teleport",
         ];
         if !no_blast.contains(&weapon) && !mines.contains(&weapon) {
             assert!(

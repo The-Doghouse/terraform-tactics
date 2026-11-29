@@ -693,6 +693,7 @@ mod tests {
             EffectSpec::Drill(DrillSpec {
                 length_px: 100.0,
                 radius_px: 8.0,
+                down: false,
             }),
             EffectSpec::Beam(BeamSpec {
                 range_px: 500.0,
