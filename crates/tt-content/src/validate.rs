@@ -183,6 +183,31 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
             }
         }
         LaunchKind::Melee(m) => v.range("launch.reachPx", m.reach_px, 0.0, 256.0),
+        LaunchKind::Movement(m) => match m {
+            MovementSpec::Rope {
+                max_length_px,
+                climb_speed,
+            } => {
+                v.range("launch.maxLengthPx", *max_length_px, 16.0, 1024.0);
+                v.range("launch.climbSpeed", *climb_speed, 0.1, 16.0);
+            }
+            MovementSpec::Bungee { rest_length_px } => {
+                v.range("launch.restLengthPx", *rest_length_px, 8.0, 1024.0)
+            }
+            MovementSpec::Jetpack { fuel_ticks, thrust } => {
+                if !(1..=3600).contains(fuel_ticks) {
+                    v.error(
+                        "launch.fuelTicks",
+                        format!("{fuel_ticks} is outside 1..=3600"),
+                    );
+                }
+                v.range("launch.thrust", *thrust, 0.01, 2.0);
+            }
+            MovementSpec::Parachute { fall_speed } => {
+                v.range("launch.fallSpeed", *fall_speed, 0.1, 8.0)
+            }
+            MovementSpec::LowGravity { scale } => v.range("launch.scale", *scale, 0.05, 1.0),
+        },
         LaunchKind::Dash(d) => {
             projectile(&mut v, "launch.projectile", &d.projectile, &w.id, fused);
             v.range("launch.speed", d.speed, 0.5, 64.0);
@@ -192,7 +217,7 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
         LaunchKind::Summon(_) => v.warn("launch", "Summon is not simulated yet (#33)"),
         LaunchKind::VehicleEntry(_) => v.warn("launch", "VehicleEntry is not simulated yet (#55)"),
     }
-    if w.effects.is_empty() && !matches!(w.launch, LaunchKind::Utility) {
+    if w.effects.is_empty() && !matches!(w.launch, LaunchKind::Utility | LaunchKind::Movement(_)) {
         v.warn(
             "effects",
             "no effects: the weapon does nothing when it lands",

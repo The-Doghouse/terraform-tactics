@@ -1,0 +1,15 @@
+// Arm a bungee cord: when you next leave the ground, it catches you. Jump lets go.
+Weapon(
+    id: "bungee",
+    name: "Bungee",
+    category: Movement,
+    icon: "weapons/bungee",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.3,
+    aim: None,
+    launch: Movement(Bungee(rest_length_px: 60.0)),
+    sounds: (fire: "place/bungee"),
+    tags: [Standard, Movement],
+)

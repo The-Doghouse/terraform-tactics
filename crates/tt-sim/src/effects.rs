@@ -1155,4 +1155,73 @@ mod tests {
             "{flown:?}"
         );
     }
+
+    #[test]
+    fn movement_tools_keep_the_turn_and_a_weapon_can_follow() {
+        let mut d = Duel::new(content(&[]));
+        let me = d.me();
+        // Low gravity: a jump goes much higher.
+        d.select("low_gravity");
+        d.tick(Buttons::FIRE, None);
+        assert_eq!(d.w.turn.phase, TurnPhase::Aim, "not a shot");
+        assert_eq!(d.w.turn.shots, 0);
+        assert!(d.w.turn.low_gravity.is_some());
+        let y0 = d.w.worms.get(me).expect("m").pos.y;
+        d.tick(Buttons::JUMP, None);
+        let mut top = y0;
+        for _ in 0..120 {
+            d.tick(Buttons::empty(), None);
+            top = top.min(d.w.worms.get(me).expect("m").pos.y);
+        }
+        assert!(
+            y0 - top > Fx::from_int(50),
+            "low-gravity jump: {:?}",
+            y0 - top
+        );
+        // Still this worm's turn: pick a bazooka and fire it.
+        d.select("bazooka");
+        assert_eq!(d.w.turn.weapon, d.c.weapons.id_of("bazooka"));
+        for _ in 0..20 {
+            d.tick(Buttons::FIRE, None);
+        }
+        d.tick(Buttons::empty(), None);
+        assert!(d
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Fired { weapon, .. }
+            if Some(*weapon) == d.c.weapons.id_of("bazooka"))));
+    }
+
+    #[test]
+    fn the_rope_catches_a_ceiling_through_the_turn_loop() {
+        let mut d = Duel::new(content(&[]));
+        let me = d.me();
+        let x = d.w.worms.get(me).expect("m").pos.x.floor_int() as i32;
+        for xx in (x - 60)..(x + 60) {
+            for y in 180..200 {
+                d.w.terrain.set(xx, y, m::ROCK);
+            }
+        }
+        d.w.terrain.finish_tick();
+        d.select("ninja_rope");
+        for _ in 0..90 {
+            d.tick(Buttons::UP, None); // aim straight up
+        }
+        d.tick(Buttons::FIRE, None);
+        let w = d.w.worms.get(me).expect("m");
+        assert_eq!(w.motion.mode, MovementMode::Rope);
+        assert_eq!(d.w.turn.phase, TurnPhase::Aim);
+        // Climb: ↑ shortens the line and lifts the worm off the ground.
+        for _ in 0..40 {
+            d.tick(Buttons::UP, None);
+        }
+        assert!(d.w.worms.get(me).expect("m").pos.y < Fx::from_int(260));
+        // Jump lets go; the worm falls back to the ground.
+        d.tick(Buttons::JUMP, None);
+        d.idle(120);
+        assert_eq!(
+            d.w.worms.get(me).expect("m").motion.mode,
+            MovementMode::Walk
+        );
+    }
 }

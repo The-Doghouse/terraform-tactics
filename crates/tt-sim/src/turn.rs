@@ -136,6 +136,8 @@ pub struct TurnState {
     pub shots: u32,
     /// Cursor target from the `Target` command (air strikes, teleport, homing), px.
     pub target: Option<tt_proto::IVec2>,
+    /// Low gravity for the active worm this turn (`LowGravity` tool), as a multiplier.
+    pub low_gravity: Option<Fx>,
 }
 
 /// One team in [`World::setup_match`].
@@ -409,6 +411,7 @@ impl World {
         self.turn.fuse_seconds = 0;
         self.turn.shots = 0;
         self.turn.target = None;
+        self.turn.low_gravity = None;
         self.wind.roll(&self.rules.wind);
         self.give_control();
         self.events.push(SimEvent::TurnStarted { team, worm });

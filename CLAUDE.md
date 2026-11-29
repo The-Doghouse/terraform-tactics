@@ -254,6 +254,21 @@ movement is a specific, tuned feel:
   contacts make it slide. Backflip is `JUMP` pressed again within `double_tap_ticks` of a
   jump. Constants live in `Rules::movement` (state). `World::active` names the one worm
   that receives input; the turn state machine sets it. Leaving the map or entering water drowns.
+- Movement tools (#112) are `LaunchKind::Movement` weapons that call `worm::enter_tool`.
+  Using one is not a shot: the turn stays in Aim, and a weapon can follow. The tool's
+  state is `Motion::tool`, one per worm. That replaces §4.2's `ropes` arena, since a worm
+  holds at most one rope.
+  - **Rope:** a hard constraint, with ←/→ to swing, ↑/↓ to climb, and Jump to let go
+    with momentum. It does not wrap around corners.
+  - **Bungee:** armed with `Motion::bungee`. It attaches as an elastic rope when the
+    worm next leaves the ground, including by jumping.
+  - **Jetpack:** fuel ticks, ↑ and ←/→ to thrust.
+  - **Parachute:** a capped fall speed, drift with ←/→.
+  - **Low gravity:** `TurnState::low_gravity`, applied to the active worm until the turn
+    ends.
+
+  None of them take fall damage while active. Losing control drops the rope or jetpack.
+  On a rope or jetpack, ↑/↓ don't change the aim.
 
 ### 4.5 Projectiles
 
@@ -512,9 +527,9 @@ shipped with #33. Utility and elemental weapons shipped with #31: skip go, healt
 boost, flamethrower, freeze ray, acid flask, lightning rod, lava bomb and napalm strike.
 Terrain tools and teleport shipped with #30: girder and bridge kit (`TerrainPaint` bars
 at the cursor), drill missile (`Dig`), blowtorch (`Drill` plus `Beam`), pneumatic drill
-(`Drill { down: true }`) and teleport. Kamikaze shipped with #102 (`LaunchKind::Dash`: the worm dies, and its body flies as
-the projectile, fused to its range). The movement modes and earthquake-in-a-can wait on
-#112, and the supers on #110 (after #42). Status lives on the worm:
+(`Drill { down: true }`) and teleport. Movement tools (ninja rope, bungee, jetpack, parachute, low gravity) shipped with
+#112. Kamikaze shipped with #102 (`LaunchKind::Dash`: the worm dies, and its body flies as
+the projectile, fused to its range). Earthquake-in-a-can waits on #42, and the supers on #110 (after #42). Status lives on the worm:
 `poison` ticks at every Deploy and never takes a worm below 1 HP, and `Heal` cures it.
 `frozen_turns` makes Deploy skip that worm's team. Burn flames are sim entities
 (`tt_sim::fires`, `World::fires`). They fall, stick and burn touching worms every 10

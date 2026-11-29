@@ -64,6 +64,8 @@ pub struct WormSnap {
     pub frozen: bool,
     /// Poisoned.
     pub poisoned: bool,
+    /// Rope or bungee anchor, world px, while hanging on one.
+    pub rope: Option<Vec2>,
 }
 
 /// One projectile as the renderer sees it.
@@ -207,6 +209,10 @@ impl SceneSnapshot {
                 health: fx(w.health),
                 frozen: w.frozen_turns > 0,
                 poisoned: w.poison > tt_fixed::Fx::ZERO,
+                rope: match w.motion.tool {
+                    tt_sim::worm::Tool::Rope { anchor, .. } => Some(v2(anchor)),
+                    _ => None,
+                },
             })
             .collect();
         let projectiles = world
@@ -686,6 +692,22 @@ impl SceneState {
             } else {
                 [1.0; 4]
             };
+            // Rope: small segments from the anchor to the worm's centre.
+            if let Some(a) = w.rope {
+                let d = pos - a;
+                let n = (d.length() / 4.0).clamp(1.0, 256.0) as usize;
+                for k in 0..=n {
+                    let mut seg = SpriteInstance::new(
+                        atlas.region("proj/pellet"),
+                        a + d * (k as f32 / n as f32),
+                        0.0,
+                        1.0,
+                        [0.45, 0.32, 0.2, 1.0],
+                    );
+                    seg.size = [seg.size[0] * 0.8, seg.size[1] * 0.8];
+                    self.instances[Layer::Back as usize].push(seg);
+                }
+            }
             // Status: icy blue when frozen, sickly green when poisoned.
             let tint = if w.frozen {
                 [tint[0] * 0.6, tint[1] * 0.85, tint[2] * 1.5, tint[3]]

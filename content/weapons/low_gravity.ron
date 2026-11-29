@@ -1,0 +1,15 @@
+// Gravity drops to 40% for your worm for the rest of the turn: huge jumps.
+Weapon(
+    id: "low_gravity",
+    name: "Low Gravity",
+    category: Movement,
+    icon: "weapons/low_gravity",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.3,
+    aim: None,
+    launch: Movement(LowGravity(scale: 0.4)),
+    sounds: (fire: "fire/zap"),
+    tags: [Standard, Movement],
+)

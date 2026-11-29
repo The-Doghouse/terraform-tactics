@@ -177,6 +177,9 @@ pub enum LaunchKind<N> {
     Utility,
     /// Board a vehicle. **Not simulated yet** (vehicles land with #55).
     VehicleEntry(VehicleEntrySpec),
+    /// A movement tool (§4.4): puts the worm into a movement mode. Using one does not count
+    /// as a shot: the worm keeps control and may still pick a weapon this turn.
+    Movement(MovementSpec<N>),
     /// The worm sacrifices itself: it dies on the spot, and its body flies along the aim
     /// as `projectile` at `speed`, going off on contact or after `rangePx` (kamikaze).
     Dash(DashSpec<N>),
@@ -265,6 +268,49 @@ pub struct AirStrikeSpec<N> {
     pub spacing_px: N,
     /// Initial downward speed, px per tick.
     pub speed: N,
+}
+
+/// Movement tools (§7.3 movement family).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all_fields = "camelCase")]
+pub enum MovementSpec<N> {
+    /// Ninja rope: shoot along the aim, swing with ←/→, climb with ↑/↓, release with Jump.
+    Rope {
+        /// Longest rope, px.
+        #[serde(alias = "max_length_px")]
+        max_length_px: N,
+        /// Climb speed, px per tick.
+        #[serde(alias = "climb_speed")]
+        climb_speed: N,
+    },
+    /// Bungee: armed on use; when the worm next falls, an elastic cord from where it left
+    /// the ground catches it. Jump releases.
+    Bungee {
+        /// Cord length before it stretches, px.
+        #[serde(alias = "rest_length_px")]
+        rest_length_px: N,
+    },
+    /// Jetpack: ↑ thrusts up, ←/→ sideways, each thrusting tick burns fuel. Jump or landing
+    /// ends it.
+    Jetpack {
+        /// Thrust ticks available.
+        #[serde(alias = "fuel_ticks")]
+        fuel_ticks: u32,
+        /// Upward acceleration while thrusting, px/tick².
+        thrust: N,
+    },
+    /// Parachute: fall no faster than `fallSpeed`, drift with ←/→, no fall damage. Jump
+    /// closes it.
+    Parachute {
+        /// Maximum descent, px per tick.
+        #[serde(alias = "fall_speed")]
+        fall_speed: N,
+    },
+    /// Low gravity for the active worm for the rest of the turn.
+    LowGravity {
+        /// Gravity multiplier.
+        scale: N,
+    },
 }
 
 /// A self-sacrificing dash.
@@ -702,6 +748,28 @@ impl<N: Copy> LaunchKind<N> {
             LaunchKind::Summon(s) => LaunchKind::Summon(s.clone()),
             LaunchKind::Utility => LaunchKind::Utility,
             LaunchKind::VehicleEntry(v) => LaunchKind::VehicleEntry(v.clone()),
+            LaunchKind::Movement(m) => LaunchKind::Movement(match m {
+                MovementSpec::Rope {
+                    max_length_px,
+                    climb_speed,
+                } => MovementSpec::Rope {
+                    max_length_px: f(&at(p, "maxLengthPx"), *max_length_px),
+                    climb_speed: f(&at(p, "climbSpeed"), *climb_speed),
+                },
+                MovementSpec::Bungee { rest_length_px } => MovementSpec::Bungee {
+                    rest_length_px: f(&at(p, "restLengthPx"), *rest_length_px),
+                },
+                MovementSpec::Jetpack { fuel_ticks, thrust } => MovementSpec::Jetpack {
+                    fuel_ticks: *fuel_ticks,
+                    thrust: f(&at(p, "thrust"), *thrust),
+                },
+                MovementSpec::Parachute { fall_speed } => MovementSpec::Parachute {
+                    fall_speed: f(&at(p, "fallSpeed"), *fall_speed),
+                },
+                MovementSpec::LowGravity { scale } => MovementSpec::LowGravity {
+                    scale: f(&at(p, "scale"), *scale),
+                },
+            }),
             LaunchKind::Dash(d) => LaunchKind::Dash(DashSpec {
                 projectile: d.projectile.map("launch.projectile", f),
                 speed: f(&at(p, "speed"), d.speed),

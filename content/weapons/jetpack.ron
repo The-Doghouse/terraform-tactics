@@ -1,0 +1,15 @@
+// Fly: ↑ thrusts, ←/→ steer, five seconds of fuel. Jump or landing switches it off.
+Weapon(
+    id: "jetpack",
+    name: "Jetpack",
+    category: Movement,
+    icon: "weapons/jetpack",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.4,
+    aim: None,
+    launch: Movement(Jetpack(fuel_ticks: 300, thrust: 0.2)),
+    sounds: (fire: "fire/jet"),
+    tags: [Standard, Movement],
+)

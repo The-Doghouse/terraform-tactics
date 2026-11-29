@@ -199,13 +199,23 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     } else {
         AIM_DEG_PER_TICK
     };
-    if me.buttons.contains(Buttons::UP) {
+    // On a rope or jetpack, ↑/↓ climb and thrust instead of aiming.
+    let steering = matches!(worm.motion.mode, MovementMode::Rope | MovementMode::Jetpack);
+    if me.buttons.contains(Buttons::UP) && !steering {
         worm.aim += step;
     }
-    if me.buttons.contains(Buttons::DOWN) {
+    if me.buttons.contains(Buttons::DOWN) && !steering {
         worm.aim -= step;
     }
     worm.aim = worm.aim.clamp(lo, hi);
+
+    // Movement tools: used on the press, also mid-air, and never count as a shot.
+    if let LaunchKind::Movement(m) = &weapon.launch {
+        if pressed.contains(Buttons::FIRE) && world.turn.phase == TurnPhase::Aim {
+            use_tool(world, content, active.worm, team, wid, m);
+        }
+        return;
+    }
 
     // Fire.
     let grounded = worm.motion.mode == MovementMode::Walk;
@@ -394,6 +404,8 @@ fn fire(
         }
         // Stubs until #55: the shot is spent.
         LaunchKind::Summon(_) | LaunchKind::VehicleEntry(_) => {}
+        // Handled by `use_tool` (never fired as a shot).
+        LaunchKind::Movement(_) => {}
     }
 
     // Ammo and uses.
@@ -408,6 +420,65 @@ fn fire(
     let ammo_left = world.ammo(content, team, wid) != Some(0);
     let more = !weapon.ends_turn || (world.turn.shots < weapon.uses_per_turn && ammo_left);
     turn::fired(world, more);
+}
+
+/// Use a movement tool (§7.3): enter its mode and spend one ammo. The turn stays in Aim with
+/// the worm under control, so a weapon can still be chosen and fired afterwards.
+fn use_tool(
+    world: &mut World,
+    content: &Content,
+    worm_id: WormId,
+    team: tt_proto::TeamId,
+    wid: WeaponId,
+    spec: &tt_content::weapon::MovementSpec<Fx>,
+) {
+    use crate::worm::ToolUse;
+    use tt_content::weapon::MovementSpec as M;
+    let Some(w) = world.worms.get(worm_id) else {
+        return;
+    };
+    let (pos, dir) = (w.pos, aim_dir(w.aim, w.motion.facing.sign()));
+    let tool = match spec {
+        M::Rope {
+            max_length_px,
+            climb_speed,
+        } => {
+            let anchor = world
+                .terrain
+                .first_solid_along_fx(pos, pos + dir * *max_length_px)
+                .map(|h| {
+                    Vec2Fx::from_ints(h.before.x, h.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF)
+                });
+            Some(ToolUse::Rope {
+                anchor,
+                max: *max_length_px,
+                climb: *climb_speed,
+            })
+        }
+        M::Bungee { rest_length_px } => Some(ToolUse::Bungee(*rest_length_px)),
+        M::Jetpack { fuel_ticks, thrust } => Some(ToolUse::Jetpack {
+            fuel: *fuel_ticks,
+            thrust: *thrust,
+        }),
+        M::Parachute { fall_speed } => Some(ToolUse::Parachute(*fall_speed)),
+        M::LowGravity { scale } => {
+            world.turn.low_gravity = Some(*scale);
+            None
+        }
+    };
+    if let (Some(t), Some(w)) = (tool, world.worms.get_mut(worm_id)) {
+        crate::worm::enter_tool(w, t);
+    }
+    world.events.push(SimEvent::Fired {
+        worm: worm_id,
+        weapon: wid,
+        pos,
+        dir,
+    });
+    let _ = world.ammo(content, team, wid);
+    if let Some(Some(n)) = world.teams[team.0 as usize].ammo.get_mut(wid.0 as usize) {
+        *n = n.saturating_sub(1);
+    }
 }
 
 /// Where a ray from `from` along `d` hits: each living worm other than the shooter it passes
