@@ -45,6 +45,7 @@ struct Args {
     vsync: bool,
     teams: u8,
     debug_carve: bool,
+    scheme: String,
 }
 
 impl Args {
@@ -54,6 +55,7 @@ impl Args {
             size: self.size,
             teams: self.teams,
             debug_carve: self.debug_carve || self.headless,
+            scheme: self.scheme.clone(),
         }
     }
 }
@@ -68,6 +70,7 @@ fn parse_args() -> Result<Args> {
         vsync: true,
         teams: 2,
         debug_carve: false,
+        scheme: "intermediate".into(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -79,6 +82,7 @@ fn parse_args() -> Result<Args> {
             "--seed" => a.seed = it.next().context("--seed S")?.parse()?,
             "--teams" => a.teams = it.next().context("--teams N")?.parse()?,
             "--debug-carve" => a.debug_carve = true,
+            "--scheme" => a.scheme = it.next().context("--scheme ID")?,
             "--size" => {
                 a.size = match it
                     .next()
@@ -94,7 +98,7 @@ fn parse_args() -> Result<Args> {
             }
             "-h" | "--help" => {
                 println!(
-                    "terraform-tactics [--seed S] [--size small|medium|large|huge] [--teams 2-8]"
+                    "terraform-tactics [--seed S] [--size small|medium|large|huge] [--teams 2-8] [--scheme ID]"
                 );
                 println!("                  [--no-vsync] [--debug-carve] [--headless [--frames N] [--out FILE]]");
                 std::process::exit(0);

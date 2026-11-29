@@ -4,10 +4,14 @@
 //!   (resolved).
 //! - [`fixed`] — the one float→fixed conversion (round-half-to-even, integer-exact).
 //! - [`validate`] — the single validator shared by loader, editors and API.
+//! - [`scheme`] — schemes (§14): rules, weapon override layers, presets.
 //! - [`load`] (feature `std`) — RON parsing and `content/` directory loading.
 //!
-//! [`Content`] is immutable for a match. Its [`Content::hash`] covers every resolved table and
-//! is folded into the match seed (§4.2), so peers with different content desync immediately.
+//! [`Content`] is immutable for a match. Its [`Content::hash`] covers every loaded table
+//! (weapons and scheme presets) and is folded into the match seed (§4.2), so peers with
+//! different content desync immediately. [`Content::for_match`] derives the match content
+//! for one scheme: overridden weapons, [`scheme::SchemeRules`] and the scheme hash that peers
+//! and replays compare before a match starts (§7.4).
 //!
 //! See CLAUDE.md §2 for this crate's place in the dependency graph.
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -19,12 +23,14 @@ extern crate alloc;
 pub mod fixed;
 #[cfg(feature = "std")]
 pub mod load;
+pub mod scheme;
 pub mod validate;
 pub mod weapon;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use scheme::{OverrideLayer, Scheme, SchemeRules};
 use serde::Serialize;
 use tt_proto::WeaponId;
 use validate::Report;
@@ -94,8 +100,127 @@ pub struct Content {
     /// Hash of all loaded content, folded into the match seed so peers with different
     /// content desync immediately and loudly (§4.2).
     pub hash: u128,
-    /// Resolved weapon table (scheme overrides are applied later, #34).
+    /// Resolved weapon table: the base content, or with [`Content::for_match`] the table
+    /// after every override layer.
     pub weapons: WeaponTable,
+    /// Authoring weapon definitions, sorted by id (override layers re-resolve from these).
+    pub defs: Vec<WeaponDef>,
+    /// Scheme presets by id (`content/schemes/`).
+    pub schemes: BTreeMap<String, Scheme>,
+    /// The match scheme, set by [`Content::for_match`]; `None` = built-in default rules.
+    pub scheme: Option<MatchScheme>,
+}
+
+/// The scheme a match runs under.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatchScheme {
+    /// Scheme id.
+    pub id: String,
+    /// The scheme as given (replays record it to rebuild the match).
+    pub def: Scheme,
+    /// The lobby override layer, if any.
+    pub lobby: Option<OverrideLayer>,
+    /// What the sim reads.
+    pub rules: SchemeRules,
+    /// Hash of the scheme, the lobby layer and the resolved weapon table (§7.4).
+    pub hash: u128,
+}
+
+impl Content {
+    /// The scheme hash (0 without a scheme).
+    pub fn scheme_hash(&self) -> u128 {
+        self.scheme.as_ref().map_or(0, |s| s.hash)
+    }
+
+    /// Derive the content for a match under `scheme`, with an optional lobby override layer.
+    /// Overrides resolve in the order base → theme (none yet, #41) → scheme → lobby, are
+    /// validated like shipped content and resolved once into a flat table (§7.4).
+    pub fn for_match(
+        &self,
+        scheme: &Scheme,
+        lobby: Option<&OverrideLayer>,
+    ) -> Result<Content, BuildError> {
+        let report = scheme::validate_scheme(scheme, &self.defs);
+        if !report.ok {
+            return Err(BuildError::Invalid(report));
+        }
+        let empty = OverrideLayer::new();
+        let scheme_label = alloc::format!("{}.weapons", scheme.id);
+        let (defs, mut r) = scheme::apply_layers(
+            &self.defs,
+            &[
+                ("theme", &empty),
+                (&scheme_label, &scheme.weapons),
+                ("lobby", lobby.unwrap_or(&empty)),
+            ],
+        );
+        if r.ok {
+            r.merge(validate::validate_weapons(&defs));
+        }
+        if !r.ok {
+            return Err(BuildError::Invalid(r));
+        }
+        let weapons = WeaponTable::new(resolve_all(&defs)?);
+        let rules = scheme.rules().map_err(BuildError::Invalid)?;
+        #[derive(Serialize)]
+        struct Canonical<'a> {
+            format: u32,
+            scheme: &'a Scheme,
+            lobby: Option<&'a OverrideLayer>,
+            weapons: &'a [ResolvedWeapon],
+        }
+        let hash = fnv128(
+            &postcard::to_allocvec(&Canonical {
+                format: CONTENT_FORMAT,
+                scheme,
+                lobby,
+                weapons: &weapons.weapons,
+            })
+            .unwrap_or_else(|_| b"<unencodable scheme>".to_vec()),
+        );
+        Ok(Content {
+            hash: self.hash,
+            weapons,
+            defs: self.defs.clone(),
+            schemes: self.schemes.clone(),
+            scheme: Some(MatchScheme {
+                id: scheme.id.clone(),
+                def: scheme.clone(),
+                lobby: lobby.cloned(),
+                rules,
+                hash,
+            }),
+        })
+    }
+
+    /// [`Content::for_match`] with the preset `id`.
+    pub fn for_preset(&self, id: &str) -> Result<Content, BuildError> {
+        let s = self.schemes.get(id).ok_or_else(|| {
+            let mut r = Report::default();
+            r.errors.push(validate::Issue {
+                path: String::from(id),
+                message: String::from("unknown scheme preset"),
+            });
+            BuildError::Invalid(r)
+        })?;
+        self.for_match(s, None)
+    }
+}
+
+fn resolve_all(defs: &[WeaponDef]) -> Result<Vec<ResolvedWeapon>, BuildError> {
+    let mut resolved = Vec::with_capacity(defs.len());
+    let mut errors = Vec::new();
+    for w in defs {
+        match w.resolve() {
+            Ok(r) => resolved.push(r),
+            Err(e) => errors.extend(e),
+        }
+    }
+    if errors.is_empty() {
+        Ok(resolved)
+    } else {
+        Err(BuildError::Resolve(errors))
+    }
 }
 
 /// Why a definition set could not become [`Content`].
@@ -132,6 +257,14 @@ impl Content {
     /// Validate, resolve and hash a set of definitions. On success also returns the report
     /// (warnings and balance hints).
     pub fn build(weapons: &[WeaponDef]) -> Result<(Content, Report), BuildError> {
+        Content::build_with_schemes(weapons, &[])
+    }
+
+    /// [`Content::build`] plus scheme presets, each validated against the weapons.
+    pub fn build_with_schemes(
+        weapons: &[WeaponDef],
+        schemes: &[Scheme],
+    ) -> Result<(Content, Report), BuildError> {
         if weapons.len() > u16::MAX as usize {
             let mut r = Report::default();
             r.errors.push(validate::Issue {
@@ -140,49 +273,70 @@ impl Content {
             });
             return Err(BuildError::Invalid(r));
         }
-        let report = validate::validate_weapons(weapons);
+        let mut report = validate::validate_weapons(weapons);
+        let mut by_id = BTreeMap::new();
+        for sc in schemes {
+            report.merge(scheme::validate_scheme(sc, weapons));
+            if by_id.insert(sc.id.clone(), sc.clone()).is_some() {
+                report.errors.push(validate::Issue {
+                    path: alloc::format!("{}.id", sc.id),
+                    message: String::from("duplicate scheme id"),
+                });
+            }
+        }
+        report.ok = report.errors.is_empty();
         if !report.ok {
             return Err(BuildError::Invalid(report));
         }
-        let mut resolved = Vec::with_capacity(weapons.len());
-        let mut errors = Vec::new();
-        for w in weapons {
-            match w.resolve() {
-                Ok(r) => resolved.push(r),
-                Err(e) => errors.extend(e),
-            }
-        }
-        if !errors.is_empty() {
-            return Err(BuildError::Resolve(errors));
-        }
-        let weapons = WeaponTable::new(resolved);
-        let hash = hash_tables(&weapons);
-        Ok((Content { hash, weapons }, report))
+        let mut defs = weapons.to_vec();
+        defs.sort_by(|a, b| a.id.cmp(&b.id));
+        let weapons = WeaponTable::new(resolve_all(&defs)?);
+        let hash = hash_tables(&weapons, &by_id);
+        Ok((
+            Content {
+                hash,
+                weapons,
+                defs,
+                schemes: by_id,
+                scheme: None,
+            },
+            report,
+        ))
     }
 }
 
 const FNV128_OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
 const FNV128_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 
-/// FNV-1a-128 over the canonical (postcard) encoding of the resolved tables. Hashing the
-/// *resolved* form means formatting, comments and field order in files do not matter, but
-/// every value the sim can see does.
-fn hash_tables(weapons: &WeaponTable) -> u128 {
+fn fnv128(bytes: &[u8]) -> u128 {
+    bytes.iter().fold(FNV128_OFFSET, |h, &b| {
+        (h ^ b as u128).wrapping_mul(FNV128_PRIME)
+    })
+}
+
+/// FNV-1a-128 over the canonical (postcard) encoding of the resolved weapon table and the
+/// scheme presets. Hashing the *resolved* form means formatting, comments and field order in
+/// files do not matter, but every value the sim can see does. Without presets the encoding
+/// is the weapons-only one, so weapon-only content keeps its hash.
+fn hash_tables(weapons: &WeaponTable, schemes: &BTreeMap<String, Scheme>) -> u128 {
     #[derive(Serialize)]
     struct Canonical<'a> {
         format: u32,
         weapons: &'a [ResolvedWeapon],
     }
-    let bytes = postcard::to_allocvec(&Canonical {
+    let mut bytes = postcard::to_allocvec(&Canonical {
         format: CONTENT_FORMAT,
         weapons: &weapons.weapons,
     })
     // Resolved tables use only postcard-supported serde features (see tt-proto's tagging
     // rule); failure is a programming error, made loud by hashing a marker instead.
     .unwrap_or_else(|_| b"<unencodable content>".to_vec());
-    bytes.iter().fold(FNV128_OFFSET, |h, &b| {
-        (h ^ b as u128).wrapping_mul(FNV128_PRIME)
-    })
+    if !schemes.is_empty() {
+        bytes.extend(
+            postcard::to_allocvec(schemes).unwrap_or_else(|_| b"<unencodable schemes>".to_vec()),
+        );
+    }
+    fnv128(&bytes)
 }
 
 #[cfg(test)]

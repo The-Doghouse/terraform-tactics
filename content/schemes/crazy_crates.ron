@@ -1,0 +1,12 @@
+Scheme(
+    id: "crazy_crates",
+    name: "Crazy Crates",
+    description: "A crate every turn, lots of traps, and the big weapons are common.",
+    crates: (rate: 1.0, health_amount: 50.0, trap_chance: 0.25),
+    weapons: {
+        "holy_hand_grenade": (crate_probability: 0.6, delay_turns: 0),
+        "banana_bomb": (crate_probability: 0.6, delay_turns: 0),
+        "carpet_bomb": (crate_probability: 0.6, delay_turns: 0),
+        "railgun": (crate_probability: 0.5),
+    },
+)

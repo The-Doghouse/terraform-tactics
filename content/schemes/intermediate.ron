@@ -1,0 +1,6 @@
+// The reference feel: every section at its default.
+Scheme(
+    id: "intermediate",
+    name: "Intermediate",
+    description: "Standard rules: 45 s turns, full wind, 100 HP worms.",
+)

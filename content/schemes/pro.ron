@@ -1,0 +1,19 @@
+// §7.4 example, extended: short turns, drifting wind, scarce power weapons.
+Scheme(
+    id: "pro",
+    name: "Pro",
+    description: "30 s turns, drifting wind, scarce power weapons, few crates.",
+    match: (turn_time_s: 30.0, retreat_time_s: 3.0),
+    physics: (wind_drift: 0.1),
+    crates: (rate: 0.1, trap_chance: 0.1),
+    sudden_death: (trigger_turn: 30),
+    misc: (worm_select: Manual),
+    weapons: {
+        "bazooka": (ammo: Infinite, damage_scale: 1.0, radius_scale: 1.0),
+        "holy_hand_grenade": (ammo: Limited(1), delay_turns: 5, crate_probability: 0.02),
+        "banana_bomb": (ammo: Limited(2), damage: 50.0, cluster_count: 5),
+        "homing_missile": (ammo: Limited(1)),
+        "minigun": (ammo: Limited(1)),
+        "railgun": (ammo: Limited(0), crate_probability: 0.05),
+    },
+)

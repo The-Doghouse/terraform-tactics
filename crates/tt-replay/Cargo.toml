@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 tt-proto = { workspace = true, features = ["std"] }
 tt-sim = { workspace = true, features = ["std"] }
+tt-content = { workspace = true, features = ["std"] }
 serde = { workspace = true, features = ["std"] }
 postcard = { workspace = true, features = ["use-std"] }
 zstd = { workspace = true }
@@ -17,4 +18,3 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
-tt-content = { workspace = true, features = ["std"] }

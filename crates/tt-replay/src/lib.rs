@@ -10,6 +10,9 @@
 //!   Frame::Checksum interleaved: checksum of the world after `tick` ticks
 //!   Frame::End      once, last
 //! ```
+//! Format 3 added the match scheme and lobby override layer to the header (§15). Format 2
+//! files still read, as matches with no scheme.
+//!
 //! Frames make the file an append-only log: a match can be recorded live, and a crash leaves
 //! a readable prefix. The reader treats input as untrusted (size caps, order validation) and
 //! never panics on malformed data.
@@ -19,6 +22,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
+use tt_content::scheme::{OverrideLayer, Scheme};
 use tt_proto::{MapParams, PlayerId, TeamId, TickInput, PROTOCOL_VERSION, SIM_VERSION};
 use tt_sim::turn::TeamSetup;
 use tt_sim::{Content, World};
@@ -26,7 +30,9 @@ use tt_sim::{Content, World};
 /// File magic.
 pub const MAGIC: &[u8; 4] = b"TTRP";
 /// Container format version.
-pub const FORMAT_VERSION: u16 = 2;
+pub const FORMAT_VERSION: u16 = 3;
+/// Oldest container version this build still reads.
+pub const OLDEST_FORMAT_VERSION: u16 = 2;
 /// Largest accepted frame (a `TickInput` is tens of bytes; headers are small).
 pub const MAX_FRAME_BYTES: usize = 1 << 20;
 
@@ -41,7 +47,7 @@ pub struct PlayerInfo {
 }
 
 /// Everything needed to reconstruct the initial world.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplayHeader {
     /// `SIM_VERSION` that recorded this replay.
@@ -60,16 +66,80 @@ pub struct ReplayHeader {
     pub players: Vec<PlayerInfo>,
     /// `Rules::debug_input` (debug carve demo replays).
     pub debug_input: bool,
+    /// The scheme the match ran under (`None` = built-in default rules).
+    pub scheme: Option<Scheme>,
+    /// The lobby override layer on top of the scheme.
+    pub lobby: Option<OverrideLayer>,
+}
+
+/// Format-2 header (no scheme), read for migration.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeaderV2 {
+    sim_version: u32,
+    protocol_version: u32,
+    content_hash: u128,
+    scheme_hash: u128,
+    map_params: Option<MapParams>,
+    seed: u64,
+    players: Vec<PlayerInfo>,
+    debug_input: bool,
+}
+
+/// Format-2 frame.
+#[derive(Deserialize)]
+enum FrameV2 {
+    Header(HeaderV2),
+    Input(TickInput),
+    Checksum {
+        tick: u64,
+        value: u128,
+    },
+    End {
+        final_tick: u64,
+        final_checksum: u128,
+    },
+}
+
+impl From<FrameV2> for Frame {
+    fn from(f: FrameV2) -> Frame {
+        match f {
+            FrameV2::Header(h) => Frame::Header(Box::new(ReplayHeader {
+                sim_version: h.sim_version,
+                protocol_version: h.protocol_version,
+                content_hash: h.content_hash,
+                scheme_hash: h.scheme_hash,
+                map_params: h.map_params,
+                seed: h.seed,
+                players: h.players,
+                debug_input: h.debug_input,
+                scheme: None,
+                lobby: None,
+            })),
+            FrameV2::Input(t) => Frame::Input(t),
+            FrameV2::Checksum { tick, value } => Frame::Checksum { tick, value },
+            FrameV2::End {
+                final_tick,
+                final_checksum,
+            } => Frame::End {
+                final_tick,
+                final_checksum,
+            },
+        }
+    }
 }
 
 impl ReplayHeader {
-    /// A header for the current build.
+    /// A header for the current build. `content` is the match content: its scheme (from
+    /// [`Content::for_match`]) and lobby layer are recorded, so the match can be rebuilt.
     pub fn new(content: &Content, seed: u64, players: Vec<PlayerInfo>) -> Self {
         ReplayHeader {
             sim_version: SIM_VERSION,
             protocol_version: PROTOCOL_VERSION,
             content_hash: content.hash,
-            scheme_hash: 0,
+            scheme_hash: content.scheme_hash(),
+            scheme: content.scheme.as_ref().map(|s| s.def.clone()),
+            lobby: content.scheme.as_ref().and_then(|s| s.lobby.clone()),
             map_params: None,
             seed,
             players,
@@ -79,10 +149,10 @@ impl ReplayHeader {
 }
 
 /// One container frame.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Frame {
-    /// First frame.
-    Header(ReplayHeader),
+    /// First frame (boxed: far larger than the per-tick frames; same encoding).
+    Header(Box<ReplayHeader>),
     /// The input for `input.tick`.
     Input(TickInput),
     /// `World::checksum()` after `tick` ticks have been simulated.
@@ -102,7 +172,7 @@ pub enum Frame {
 }
 
 /// A fully loaded replay.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Replay {
     /// Setup.
     pub header: ReplayHeader,
@@ -126,7 +196,7 @@ pub enum ReplayError {
     #[error("not a replay file (bad magic)")]
     BadMagic,
     /// Container version we can't read.
-    #[error("unsupported replay format version {0} (this build reads {FORMAT_VERSION})")]
+    #[error("unsupported replay format version {0} (this build reads {OLDEST_FORMAT_VERSION}–{FORMAT_VERSION})")]
     UnsupportedFormat(u16),
     /// Frame could not be decoded.
     #[error("corrupt frame #{index}: {reason}")]
@@ -163,7 +233,7 @@ impl<W: Write> ReplayWriter<W> {
             buf: Vec::with_capacity(256),
             next_tick: 0,
         };
-        w.frame(&Frame::Header(header.clone()))?;
+        w.frame(&Frame::Header(Box::new(header.clone())))?;
         Ok(w)
     }
 
@@ -258,7 +328,7 @@ pub fn read(mut input: impl Read) -> Result<Replay, ReplayError> {
         return Err(ReplayError::BadMagic);
     }
     let version = u16::from_le_bytes([head[4], head[5]]);
-    if version != FORMAT_VERSION {
+    if !(OLDEST_FORMAT_VERSION..=FORMAT_VERSION).contains(&version) {
         return Err(ReplayError::UnsupportedFormat(version));
     }
     let mut dec = io::BufReader::new(zstd::stream::read::Decoder::new(input)?);
@@ -279,7 +349,12 @@ pub fn read(mut input: impl Read) -> Result<Replay, ReplayError> {
         }
         buf.resize(len, 0);
         dec.read_exact(&mut buf)?;
-        let frame: Frame = postcard::from_bytes(&buf).map_err(|e| ReplayError::Corrupt {
+        let frame: Frame = if version == 2 {
+            postcard::from_bytes::<FrameV2>(&buf).map(Frame::from)
+        } else {
+            postcard::from_bytes(&buf)
+        }
+        .map_err(|e| ReplayError::Corrupt {
             index,
             reason: e.to_string(),
         })?;
@@ -287,7 +362,7 @@ pub fn read(mut input: impl Read) -> Result<Replay, ReplayError> {
             return Err(ReplayError::Malformed("frames after End".into()));
         }
         match (frame, &header) {
-            (Frame::Header(h), None) => header = Some(h),
+            (Frame::Header(h), None) => header = Some(*h),
             (Frame::Header(_), Some(_)) => {
                 return Err(ReplayError::Malformed("second Header".into()))
             }
@@ -387,6 +462,40 @@ pub enum VerifyError {
         /// Loaded.
         loaded: u128,
     },
+    /// The recorded scheme does not build against this content.
+    #[error("scheme does not build: {0}")]
+    Scheme(String),
+    /// The rebuilt scheme/weapon table differs from the recorded one (§7.4).
+    #[error("scheme hash mismatch: replay {replay:#x}, rebuilt {rebuilt:#x}")]
+    SchemeHash {
+        /// Replay's.
+        replay: u128,
+        /// Rebuilt from the header's scheme and this content.
+        rebuilt: u128,
+    },
+}
+
+/// The match content for `header`: `base` with the recorded scheme and lobby layer applied
+/// ([`Content::for_match`]), checked against the recorded scheme hash. This is the
+/// match-start table check of §7.4: a mismatch means the peers (or this build) disagree on
+/// the rules and the match must not start.
+pub fn match_content(header: &ReplayHeader, base: &Content) -> Result<Content, VerifyError> {
+    let content = match &header.scheme {
+        Some(s) => base
+            .for_match(s, header.lobby.as_ref())
+            .map_err(|e| VerifyError::Scheme(e.to_string()))?,
+        None => Content {
+            scheme: None,
+            ..base.clone()
+        },
+    };
+    if content.scheme_hash() != header.scheme_hash {
+        return Err(VerifyError::SchemeHash {
+            replay: header.scheme_hash,
+            rebuilt: content.scheme_hash(),
+        });
+    }
+    Ok(content)
 }
 
 /// Build the initial world for a replay. Single place to extend as match setup grows
@@ -395,23 +504,33 @@ pub enum VerifyError {
 ///
 /// Falls back to the empty world if map generation fails, so verification reports a
 /// checksum mismatch rather than aborting.
+///
+/// `content` is the **match** content ([`match_content`]): its scheme sets worms per team
+/// and their health (built-in: 4 worms of 100 HP).
 pub fn initial_world(header: &ReplayHeader, content: &Content) -> World {
+    let (per_team, health) = content
+        .scheme
+        .as_ref()
+        .map_or((WORMS_PER_TEAM, tt_proto::Fx::from_int(100)), |s| {
+            (s.rules.worms_per_team as u32, s.rules.worm_health)
+        });
     let mut world = match &header.map_params {
         Some(map) => {
             let teams = header.players.len().max(1) as u32;
-            match World::generate(header.seed, content, map, &tt_mapgen_requirements(teams)) {
+            let req = tt_sim::MapRequirements::for_match(teams, per_team);
+            match World::generate(header.seed, content, map, &req) {
                 Ok((mut w, spawns)) => {
                     // One team of WORMS_PER_TEAM per player (hot-seat/multi-team players
                     // arrive with lobby config, #26/#49).
                     let setup: Vec<TeamSetup> = (0..header.players.len())
                         .map(|p| TeamSetup {
                             player: PlayerId(p as u8),
-                            worms: WORMS_PER_TEAM as u8,
+                            worms: per_team as u8,
                         })
                         .collect();
                     if setup.len() >= 2 {
                         // Failure leaves an idle world; verification then reports mismatches.
-                        let _ = w.setup_match(&setup, &spawns, tt_proto::Fx::from_int(100));
+                        let _ = w.setup_match(&setup, &spawns, health);
                     }
                     w
                 }
@@ -424,14 +543,11 @@ pub fn initial_world(header: &ReplayHeader, content: &Content) -> World {
     world
 }
 
-/// Worms per team in replay-built matches.
+/// Worms per team in replay-built matches without a scheme.
 pub const WORMS_PER_TEAM: u32 = 4;
 
-fn tt_mapgen_requirements(teams: u32) -> tt_sim::MapRequirements {
-    tt_sim::MapRequirements::for_match(teams, WORMS_PER_TEAM)
-}
-
-/// Re-simulate `replay` and compare every recorded checksum (§3.4).
+/// Re-simulate `replay` and compare every recorded checksum (§3.4). `content` is the base
+/// content; the match content is rebuilt from the header ([`match_content`]).
 pub fn verify(replay: &Replay, content: &Content) -> Result<VerifyReport, VerifyError> {
     if replay.header.sim_version != SIM_VERSION {
         return Err(VerifyError::SimVersion {
@@ -445,6 +561,7 @@ pub fn verify(replay: &Replay, content: &Content) -> Result<VerifyReport, Verify
             loaded: content.hash,
         });
     }
+    let content = &match_content(&replay.header, content)?;
     let mut world = initial_world(&replay.header, content);
     let expected: Vec<(u64, u128)> = replay
         .checksums
@@ -491,6 +608,7 @@ pub fn verify(replay: &Replay, content: &Content) -> Result<VerifyReport, Verify
 
 /// Simulate `inputs` from the header's initial world and write a replay with checksums every
 /// `interval` ticks. Used to record test cases and to re-bless after an intentional sim change.
+/// `content` is the base content; the header's scheme is applied ([`match_content`]).
 pub fn record<W: Write>(
     out: W,
     header: &ReplayHeader,
@@ -499,6 +617,8 @@ pub fn record<W: Write>(
     interval: u64,
 ) -> Result<W, ReplayError> {
     let interval = interval.max(1);
+    let content =
+        &match_content(header, content).map_err(|e| ReplayError::Malformed(e.to_string()))?;
     let mut world = initial_world(header, content);
     let mut w = ReplayWriter::new(out, header)?;
     w.checksum(0, world.checksum())?;
@@ -520,6 +640,13 @@ pub fn rebless(replay: &Replay, content: &Content, interval: u64) -> Result<Vec<
     header.sim_version = SIM_VERSION;
     header.protocol_version = PROTOCOL_VERSION;
     header.content_hash = content.hash;
+    // Re-derive the scheme hash: the weapon table it covers may have changed.
+    if let Some(s) = &header.scheme {
+        header.scheme_hash = content
+            .for_match(s, header.lobby.as_ref())
+            .map_err(|e| ReplayError::Malformed(format!("scheme does not build: {e}")))?
+            .scheme_hash();
+    }
     record(
         Vec::new(),
         &header,
@@ -570,6 +697,79 @@ mod tests {
 
     fn recorded(n: u64) -> Vec<u8> {
         record(Vec::new(), &header(), &inputs(n), &Content::default(), 30).unwrap()
+    }
+
+    /// A format-2 file (no scheme in the header) still reads, as a scheme-less match.
+    #[test]
+    fn format_2_replays_migrate() {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct H2 {
+            sim_version: u32,
+            protocol_version: u32,
+            content_hash: u128,
+            scheme_hash: u128,
+            map_params: Option<MapParams>,
+            seed: u64,
+            players: Vec<PlayerInfo>,
+            debug_input: bool,
+        }
+        #[derive(Serialize)]
+        enum F2 {
+            Header(H2),
+            Input(TickInput),
+            #[allow(dead_code)]
+            Checksum {
+                tick: u64,
+                value: u128,
+            },
+            End {
+                final_tick: u64,
+                final_checksum: u128,
+            },
+        }
+        let h = header();
+        let frames = [
+            F2::Header(H2 {
+                sim_version: h.sim_version,
+                protocol_version: h.protocol_version,
+                content_hash: h.content_hash,
+                scheme_hash: 0,
+                map_params: None,
+                seed: h.seed,
+                players: h.players.clone(),
+                debug_input: false,
+            }),
+            F2::Input(TickInput::empty(0, 2)),
+            F2::End {
+                final_tick: 1,
+                final_checksum: 7,
+            },
+        ];
+        let mut out = Vec::from(&MAGIC[..]);
+        out.extend_from_slice(&2u16.to_le_bytes());
+        let mut enc = zstd::stream::write::Encoder::new(out, 3).unwrap();
+        for f in &frames {
+            let bytes = postcard::to_allocvec(f).unwrap();
+            let mut v = [0u8; 10];
+            let n = write_varint(bytes.len() as u64, &mut v);
+            enc.write_all(&v[..n]).unwrap();
+            enc.write_all(&bytes).unwrap();
+        }
+        let file = enc.finish().unwrap();
+        let r = read(file.as_slice()).expect("v2 reads");
+        assert_eq!(r.header.scheme, None);
+        assert_eq!(r.header.lobby, None);
+        assert_eq!(r.header.seed, h.seed);
+        assert_eq!(r.inputs.len(), 1);
+        assert_eq!((r.final_tick, r.final_checksum), (1, 7));
+        // Unknown future versions are still refused.
+        let mut bad = file.clone();
+        bad[4..6].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
+        assert!(matches!(
+            read(bad.as_slice()),
+            Err(ReplayError::UnsupportedFormat(_))
+        ));
     }
 
     #[test]

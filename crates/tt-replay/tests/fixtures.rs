@@ -52,7 +52,7 @@ fn hotseat_match_plays_turns_with_movement() {
 /// Run a fixture and collect every event.
 fn events_of(name: &str) -> (tt_sim::World, Vec<SimEvent>) {
     let replay = fixture(name);
-    let content = content();
+    let content = tt_replay::match_content(&replay.header, &content()).expect("match content");
     let mut world = tt_replay::initial_world(&replay.header, &content);
     let mut out = Vec::new();
     for input in &replay.inputs {
@@ -166,4 +166,72 @@ fn full_match_is_won_by_eliminating_a_team() {
         .iter()
         .all(|&w| !world.worms.get(w).expect("w").is_alive()));
     assert_eq!(world.diagnostics.saturations, 0);
+}
+
+#[test]
+fn scheme_fixtures_run_under_their_scheme() {
+    let base = content();
+    // Pro: 30 s turns, drifting wind, banana bomb overridden to 50 damage and 5 fragments.
+    let replay = fixture("scheme-pro-banana.ttrp");
+    assert_eq!(
+        replay.header.scheme.as_ref().map(|s| s.id.as_str()),
+        Some("pro")
+    );
+    let mc = tt_replay::match_content(&replay.header, &base).expect("scheme builds");
+    let world = tt_replay::initial_world(&replay.header, &mc);
+    assert_eq!(world.rules.turn.turn_ticks, 30 * 60);
+    assert!(world.rules.wind.drift > tt_proto::Fx::ZERO);
+    let banana = mc.weapons.id_of("banana_bomb").expect("banana");
+    assert_eq!(
+        banana,
+        base.weapons.id_of("banana_bomb").expect("b"),
+        "ids stable"
+    );
+    let damage = mc
+        .weapons
+        .get(banana)
+        .expect("b")
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            tt_content::weapon::EffectSpec::Explosion(x) => Some(x.damage),
+            _ => None,
+        });
+    assert_eq!(damage, Some(tt_proto::Fx::from_int(50)));
+    let (_, ev) = events_of("scheme-pro-banana.ttrp");
+    let fired = ev
+        .iter()
+        .filter(|e| matches!(e, SimEvent::Fired { weapon, .. } if *weapon == banana))
+        .count();
+    let frag = mc.weapons.id_of("banana_fragment").expect("f");
+    let spawned = ev
+        .iter()
+        .filter(|e| matches!(e, SimEvent::ProjectileSpawned { weapon, .. } if *weapon == frag))
+        .count();
+    assert!(fired >= 1);
+    assert_eq!(spawned, fired * 5, "cluster_count override");
+
+    // Survivor: four teams of one 200-HP worm.
+    let replay = fixture("scheme-survivor-4p.ttrp");
+    let mc = tt_replay::match_content(&replay.header, &base).expect("scheme builds");
+    let world = tt_replay::initial_world(&replay.header, &mc);
+    assert_eq!(world.teams.len(), 4);
+    assert_eq!(world.worms.iter().count(), 4);
+    assert!(world
+        .worms
+        .iter()
+        .all(|(_, w)| w.health == tt_proto::Fx::from_int(200)));
+}
+
+#[test]
+fn a_tampered_scheme_is_refused() {
+    let base = content();
+    let mut replay = fixture("scheme-pro-banana.ttrp");
+    if let Some(s) = &mut replay.header.scheme {
+        s.rules.turn_time_s = 90.0; // a peer with different rules
+    }
+    assert!(matches!(
+        tt_replay::match_content(&replay.header, &base),
+        Err(tt_replay::VerifyError::SchemeHash { .. })
+    ));
 }

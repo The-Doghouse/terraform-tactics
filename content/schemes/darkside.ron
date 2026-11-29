@@ -1,0 +1,10 @@
+Scheme(
+    id: "darkside",
+    name: "Darkside",
+    description: "Low gravity, no wind, floating arenas over a long drop.",
+    physics: (gravity: 0.5, wind_range: 0.0, fall_damage_scale: 0.5),
+    map: (map_type: "sky_arena", theme: "alien", size: large),
+    weapons: {
+        "mail_strike": (ammo: Limited(0), crate_probability: 0.0),
+    },
+)

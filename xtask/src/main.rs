@@ -164,7 +164,7 @@ fn main() -> Result<()> {
                 "                             generate placeholder art + pack atlases (assets/generated/)"
             );
             eprintln!(
-                "  new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match [--weapon ID]]"
+                "  new-replay <name> [--ticks N] [--seed S] [--players P] [--scheme ID] [--demo | --match [--weapon ID] | --bot]"
             );
             eprintln!(
                 "                             record an idle-input fixture into tests/replays/"
@@ -401,15 +401,22 @@ fn bless_replays(args: &[String]) -> Result<()> {
 fn new_replay(args: &[String]) -> Result<()> {
     let Some(name) = args.first().filter(|a| !a.starts_with("--")) else {
         bail!(
-            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--demo | --match [--weapon ID] | --bot]"
+            "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--scheme ID] [--demo | --match [--weapon ID] | --bot]"
         );
     };
     let ticks: u64 = flag(args, "--ticks").unwrap_or("600").parse()?;
     let seed: u64 = flag(args, "--seed").unwrap_or("1").parse()?;
     let players: u8 = flag(args, "--players").unwrap_or("2").parse()?;
     let content = fixture_content()?;
+    // `--scheme ID`: record under a preset (the header carries the scheme, §15).
+    let match_content = match flag(args, "--scheme") {
+        Some(id) => content
+            .for_preset(id)
+            .map_err(|e| anyhow::anyhow!("scheme {id:?}: {e}"))?,
+        None => content.clone(),
+    };
     let header = tt_replay::ReplayHeader::new(
-        &content,
+        &match_content,
         seed,
         (0..players)
             .map(|p| tt_replay::PlayerInfo {
@@ -461,7 +468,7 @@ fn new_replay(args: &[String]) -> Result<()> {
             bridges: 0,
             custom: Default::default(),
         });
-        let inputs = bot_match(&header, &content, players as usize, ticks)?;
+        let inputs = bot_match(&header, &match_content, players as usize, ticks)?;
         return write_fixture(name, &header, &inputs, &content);
     }
     let mut lcg = seed.wrapping_mul(6364136223846793005).wrapping_add(1);

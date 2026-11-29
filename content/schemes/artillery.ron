@@ -1,0 +1,9 @@
+Scheme(
+    id: "artillery",
+    name: "Artillery",
+    description: "Worms cannot move: aim, fire, hope. No movement weapons, no fall damage.",
+    match: (turn_time_s: 30.0, retreat_time_s: 0.0),
+    physics: (fall_damage_scale: 0.0),
+    crates: (rate: 0.2),
+    misc: (artillery_mode: true),
+)

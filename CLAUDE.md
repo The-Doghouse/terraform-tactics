@@ -1008,6 +1008,17 @@ misc:     artillery_mode, worm_select(Random|Sequential|Manual), place_worms_man
 Presets to ship: `beginner`, `intermediate`, `pro`, `shopper`, `crazy_crates`, `artillery`,
 `darkside`, `vehicles_only`, `survivor`, `blast_zone`.
 
+Implemented in `tt_content::scheme`, with the presets in `content/schemes/*.ron`.
+`Content::for_match(scheme, lobby)` (or `for_preset(id)`) builds the **match content**:
+weapon overrides resolved base → theme → scheme → lobby into a flat table, the sim-facing
+`SchemeRules`, and the scheme hash. `World` takes its `Rules` from that content
+(`Rules::for_content`) and folds the scheme hash into the seed. Gravity and fall damage
+are multipliers on the built-in values. The sim reads only match timers, worm health and
+count, gravity, wind range and drift, fall damage and step height; the other sections are
+validated and hashed, waiting for their systems. Scheme RON uses `implicit_some`, so
+override fields take bare values. `tt-app --scheme <id>` (default `intermediate`) and
+`new-replay --scheme <id>` pick a preset. See `docs/adr/0002-schemes-and-match-content.md`.
+
 ---
 
 ## 15. Replays & persistence
@@ -1017,7 +1028,9 @@ Presets to ship: `beginner`, `intermediate`, `pro`, `shopper`, `crazy_crates`, `
   same path replays use. It records inputs and checksums live and auto-saves to
   `~/.terraform-tactics/replays/` when the match ends or on quit.
   Tiny — minutes of play in a few KB.
-- Container: length-prefixed `postcard` frames, zstd-compressed, magic `TTRP`, versioned.
+- Container: length-prefixed `postcard` frames, zstd-compressed, magic `TTRP`, versioned. Format 3 headers carry the scheme and lobby
+  override layer. `tt_replay::match_content` rebuilds the match content and refuses a
+  scheme-hash mismatch, and format-2 files still read as scheme-less.
 - Playback supports seek (replay from tick 0 at speed, with periodic snapshots every 30 s for
   coarse seeking), speed control, free camera, and per-tick stepping.
 - `tt-replay::verify` re-simulates and compares `checksum_log` — this is the determinism test
