@@ -1,6 +1,42 @@
-//! Map generators, one module per map type.
+//! Map generators, one module per map type (CLAUDE.md §6).
 //!
-//! See CLAUDE.md §2 for this crate's place in the dependency graph.
+//! # Usage
+//! ```
+//! use tt_mapgen::{generate_map, Registry, Requirements};
+//! # use tt_proto::{MapParams, MapSize, MapTypeId, ThemeId};
+//! # use tt_terrain::MaterialTable;
+//! # use tt_fixed::Fx;
+//! let params = MapParams {
+//!     map_type: MapTypeId("classic_hills".into()),
+//!     theme: ThemeId("grassland".into()),
+//!     size: MapSize::Small,
+//!     seed: 42,
+//!     water_level: Fx::from_ratio(1, 10),
+//!     cavern: false,
+//!     object_density: Fx::ZERO,
+//!     bridges: 0,
+//!     custom: Default::default(),
+//! };
+//! let map = generate_map(
+//!     &Registry::standard(),
+//!     &params,
+//!     &MaterialTable::standard(),
+//!     &Requirements::for_match(2, 4),
+//! )
+//! .unwrap();
+//! assert!(map.spawn_points.len() >= 8);
+//! ```
+//!
+//! # Pipeline (§6.2)
+//! [`generate_map`] checks the common [`MapParams`] fields, resolves the generator's
+//! [`ParamSchema`], then runs up to [`MAX_ATTEMPTS`] attempts. Each attempt gets its own RNG
+//! forked from `Pcg64::from_seed(params.seed)`, runs [`MapGenerator::generate`], solves spawn
+//! points and validates. If every attempt fails, the same is tried with `classic_hills` and
+//! default parameters (§6.3). Everything is a pure function of the inputs.
+//!
+//! Not yet part of the pipeline (later issues): theme material assignment and object
+//! placement (`theme`, `object_density`, `bridges` are accepted but ignored), and full
+//! reachability validation (#40).
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
@@ -8,8 +44,291 @@
 
 extern crate alloc;
 
-// Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
-use tt_fixed as _;
-use tt_proto as _;
-use tt_rng as _;
-use tt_terrain as _;
+pub mod classic_hills;
+mod error;
+pub mod noise;
+mod params;
+mod spawn;
+
+pub use classic_hills::ClassicHills;
+pub use error::{MapGenError, Rejection};
+pub use params::{ParamDef, ParamKind, ParamSchema, ResolvedParams};
+pub use spawn::{solve_spawn_points, SpawnRules};
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use tt_fixed::Fx;
+use tt_proto::{IVec2, MapParams, MapSize, MapTypeId};
+use tt_rng::Pcg64;
+use tt_terrain::{MaterialTable, Terrain};
+
+/// Attempts per generator before falling back (§6.3).
+pub const MAX_ATTEMPTS: u32 = 8;
+
+/// Smallest supported map (one 256×128 strip is the least a 2-worm match needs).
+pub const MIN_SIZE: (u32, u32) = (256, 128);
+
+/// RNG domain for per-attempt generators: FNV-1a 64 of `"mapgen_attempt"`, the same scheme
+/// as `tt-sim::rng_domains`. Never change: it changes every map.
+pub const ATTEMPT_DOMAIN: u64 = fnv1a64("mapgen_attempt");
+
+const fn fnv1a64(name: &str) -> u64 {
+    let b = name.as_bytes();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < b.len() {
+        h = (h ^ b[i] as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    h
+}
+
+/// Everything a generator reads besides its RNG.
+#[derive(Clone, Copy, Debug)]
+pub struct GenContext<'a> {
+    /// The request (size, water level, cavern flag, …), already validated.
+    pub params: &'a MapParams,
+    /// `params.custom` resolved against the generator's schema (defaults filled in).
+    pub custom: &'a ResolvedParams,
+    /// Material table for the new [`Terrain`]. Generators use the ids in
+    /// [`tt_terrain::materials`], so a content-supplied table must keep those ids.
+    pub materials: &'a MaterialTable,
+}
+
+/// One map type (§6).
+pub trait MapGenerator: Send + Sync {
+    /// Stable id, e.g. `"classic_hills"` (the value of [`MapParams::map_type`]).
+    fn id(&self) -> &'static str;
+    /// Display name.
+    fn name(&self) -> &'static str;
+    /// Parameters read from [`MapParams::custom`]; drives validation, UI and OpenAPI.
+    fn params_schema(&self) -> &'static ParamSchema;
+    /// Produce terrain. Must be a pure function of `ctx` and the draws from `rng`, and must
+    /// size the terrain to `ctx.params.size.dims()`. Validation happens in the pipeline.
+    fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain;
+}
+
+/// The set of available generators, ordered by id.
+pub struct Registry {
+    gens: Vec<Box<dyn MapGenerator>>,
+}
+
+impl core::fmt::Debug for Registry {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list()
+            .entries(self.gens.iter().map(|g| g.id()))
+            .finish()
+    }
+}
+
+impl Registry {
+    /// No generators.
+    pub fn empty() -> Registry {
+        Registry { gens: Vec::new() }
+    }
+
+    /// Every shipped generator.
+    pub fn standard() -> Registry {
+        let mut r = Registry::empty();
+        r.register(Box::new(ClassicHills));
+        r
+    }
+
+    /// Add `generator`, replacing one with the same id. Returns the replaced generator.
+    pub fn register(&mut self, generator: Box<dyn MapGenerator>) -> Option<Box<dyn MapGenerator>> {
+        match self.gens.binary_search_by(|g| g.id().cmp(generator.id())) {
+            Ok(i) => Some(core::mem::replace(&mut self.gens[i], generator)),
+            Err(i) => {
+                self.gens.insert(i, generator);
+                None
+            }
+        }
+    }
+
+    /// Generator by id.
+    pub fn get(&self, id: &str) -> Option<&dyn MapGenerator> {
+        self.gens
+            .binary_search_by(|g| g.id().cmp(id))
+            .ok()
+            .map(|i| &*self.gens[i])
+    }
+
+    /// All generators, ordered by id.
+    pub fn iter(&self) -> impl Iterator<Item = &dyn MapGenerator> {
+        self.gens.iter().map(|g| &**g)
+    }
+}
+
+/// What a generated map must offer to be accepted (§6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Requirements {
+    /// Minimum number of spawn points (`teams * worms_per_team`).
+    pub min_spawn_points: u32,
+    /// Spawn geometry.
+    pub spawn: SpawnRules,
+    /// Inclusive band for the non-air pixel fraction.
+    pub solid_fraction: (Fx, Fx),
+}
+
+impl Requirements {
+    /// Requirements for a match with `teams × worms_per_team` worms.
+    pub fn for_match(teams: u32, worms_per_team: u32) -> Requirements {
+        Requirements {
+            min_spawn_points: teams.saturating_mul(worms_per_team),
+            ..Requirements::default()
+        }
+    }
+}
+
+impl Default for Requirements {
+    /// 4 teams × 4 worms, default spawn rules, solid fraction `[0.12, 0.75]`.
+    fn default() -> Self {
+        Requirements {
+            min_spawn_points: 16,
+            spawn: SpawnRules::default(),
+            solid_fraction: (Fx::from_ratio(12, 100), Fx::from_ratio(75, 100)),
+        }
+    }
+}
+
+/// Measurements of a generated map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapStats {
+    /// Generator that produced the map (differs from the request after a fallback).
+    pub map_type: MapTypeId,
+    /// `true` if the requested generator failed and `classic_hills` was used.
+    pub fell_back: bool,
+    /// Total attempts, including failed ones.
+    pub attempts: u32,
+    /// Non-air pixels / all pixels.
+    pub solid_fraction: Fx,
+}
+
+/// A validated map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeneratedMap {
+    /// The terrain, water level and borders set.
+    pub terrain: Terrain,
+    /// Valid spawn positions (worm feet), column-major order; see [`solve_spawn_points`].
+    pub spawn_points: Vec<IVec2>,
+    /// Measurements.
+    pub stats: MapStats,
+}
+
+/// Non-air pixel fraction (from chunk metadata: no grid walk).
+pub fn solid_fraction(t: &Terrain) -> Fx {
+    let solid: u64 = t.chunks().iter().map(|c| c.solid_count as u64).sum();
+    let total = t.width() as i64 * t.height() as i64;
+    Fx::from_ratio(solid as i64, total)
+}
+
+fn check_common(p: &MapParams) -> Result<(), MapGenError> {
+    let (w, h) = p.size.dims();
+    let (max_w, max_h) = MapSize::MAX;
+    if w < MIN_SIZE.0 || h < MIN_SIZE.1 || w > max_w || h > max_h {
+        return Err(MapGenError::InvalidSize {
+            width: w,
+            height: h,
+        });
+    }
+    let unit = |key: &str, v: Fx| {
+        if v < Fx::ZERO || v > Fx::ONE {
+            Err(MapGenError::InvalidParam {
+                key: key.to_string(),
+                reason: "must be in [0, 1]",
+            })
+        } else {
+            Ok(())
+        }
+    };
+    unit("waterLevel", p.water_level)?;
+    unit("objectDensity", p.object_density)
+}
+
+/// Run one generator for up to [`MAX_ATTEMPTS`] attempts.
+fn attempts(
+    gen: &dyn MapGenerator,
+    params: &MapParams,
+    custom: &ResolvedParams,
+    materials: &MaterialTable,
+    req: &Requirements,
+    made: &mut u32,
+) -> Result<(Terrain, Vec<IVec2>, Fx), Rejection> {
+    let ctx = GenContext {
+        params,
+        custom,
+        materials,
+    };
+    let mut base = Pcg64::from_seed(params.seed);
+    let mut last = Rejection::SolidFraction(Fx::ZERO);
+    for _ in 0..MAX_ATTEMPTS {
+        *made += 1;
+        let mut rng = base.fork(ATTEMPT_DOMAIN);
+        let terrain = gen.generate(&ctx, &mut rng);
+        debug_assert_eq!((terrain.width(), terrain.height()), params.size.dims());
+        let frac = solid_fraction(&terrain);
+        if frac < req.solid_fraction.0 || frac > req.solid_fraction.1 {
+            last = Rejection::SolidFraction(frac);
+            continue;
+        }
+        let spawns = solve_spawn_points(&terrain, &req.spawn);
+        if (spawns.len() as u64) < req.min_spawn_points as u64 {
+            last = Rejection::TooFewSpawnPoints {
+                found: spawns.len() as u32,
+                required: req.min_spawn_points,
+            };
+            continue;
+        }
+        return Ok((terrain, spawns, frac));
+    }
+    Err(last)
+}
+
+/// Generate and validate a map (§6.2–6.3). See the [crate docs](crate) for the pipeline.
+pub fn generate_map(
+    registry: &Registry,
+    params: &MapParams,
+    materials: &MaterialTable,
+    req: &Requirements,
+) -> Result<GeneratedMap, MapGenError> {
+    check_common(params)?;
+    let gen = registry
+        .get(&params.map_type.0)
+        .ok_or_else(|| MapGenError::UnknownMapType(params.map_type.0.clone()))?;
+    let custom = gen.params_schema().resolve(&params.custom)?;
+    let mut made = 0;
+    let done = |(terrain, spawn_points, solid_fraction), id: &str, made, fell_back| GeneratedMap {
+        terrain,
+        spawn_points,
+        stats: MapStats {
+            map_type: MapTypeId(String::from(id)),
+            fell_back,
+            attempts: made,
+            solid_fraction,
+        },
+    };
+    let mut last = match attempts(gen, params, &custom, materials, req, &mut made) {
+        Ok(m) => return Ok(done(m, gen.id(), made, false)),
+        Err(r) => r,
+    };
+    if gen.id() != classic_hills::ID {
+        if let Some(fallback) = registry.get(classic_hills::ID) {
+            let fb_params = MapParams {
+                map_type: MapTypeId(String::from(classic_hills::ID)),
+                custom: BTreeMap::new(),
+                ..params.clone()
+            };
+            let fb_custom = fallback.params_schema().resolve(&fb_params.custom)?;
+            match attempts(fallback, &fb_params, &fb_custom, materials, req, &mut made) {
+                Ok(m) => return Ok(done(m, fallback.id(), made, true)),
+                Err(r) => last = r,
+            }
+        }
+    }
+    Err(MapGenError::Unplayable {
+        attempts: made,
+        last,
+    })
+}

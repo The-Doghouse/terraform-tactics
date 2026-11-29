@@ -1,0 +1,105 @@
+//! Render generated maps to PNG for eyeballing.
+//!
+//! `cargo run -p tt-mapgen --example preview -- <out.png> [type] [seed] [size] [key=value…]`
+//!
+//! `size` is `small|medium|large|huge`; `key=value` sets a custom parameter (integers as
+//! `peakCount=6`, fixed-point as thousandths: `roughness=800m` → 0.8), plus the special keys
+//! `water=<thousandths>` and `cavern=1`. Spawn points are drawn as red ticks.
+
+use std::collections::BTreeMap;
+use tt_fixed::Fx;
+use tt_mapgen::{generate_map, Registry, Requirements};
+use tt_proto::{MapParams, MapSize, MapTypeId, ParamValue, ThemeId};
+use tt_terrain::{materials as m, MaterialTable};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let out = args.first().cloned().unwrap_or_else(|| "map.png".into());
+    let map_type = args
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| "classic_hills".into());
+    let seed: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let size = match args.get(3).map(String::as_str) {
+        Some("medium") => MapSize::Medium,
+        Some("large") => MapSize::Large,
+        Some("huge") => MapSize::Huge,
+        _ => MapSize::Small,
+    };
+    let mut custom = BTreeMap::new();
+    let (mut water, mut cavern) = (Fx::from_ratio(1, 10), false);
+    for kv in args.iter().skip(4) {
+        let (k, v) = kv.split_once('=').expect("key=value");
+        let val = if let Some(milli) = v.strip_suffix('m') {
+            ParamValue::Fx(Fx::from_ratio(milli.parse().expect("number"), 1000))
+        } else {
+            ParamValue::Int(v.parse().expect("integer"))
+        };
+        match (k, val) {
+            ("water", ParamValue::Int(n)) => water = Fx::from_ratio(n, 1000),
+            ("cavern", ParamValue::Int(n)) => cavern = n != 0,
+            (k, val) => {
+                custom.insert(k.to_string(), val);
+            }
+        }
+    }
+    let params = MapParams {
+        map_type: MapTypeId(map_type),
+        theme: ThemeId("grassland".into()),
+        size,
+        seed,
+        water_level: water,
+        cavern,
+        object_density: Fx::ZERO,
+        bridges: 0,
+        custom,
+    };
+    let t0 = std::time::Instant::now();
+    let map = generate_map(
+        &Registry::standard(),
+        &params,
+        &MaterialTable::standard(),
+        &Requirements::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let dt = t0.elapsed();
+    let t = &map.terrain;
+    let (w, h) = (t.width(), t.height());
+    let water_y = t.water_level.floor_int();
+    let mut px = vec![0u8; (w * h * 3) as usize];
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let c: [u8; 3] = match t.material_at(x, y) {
+                m::AIR if y as i64 >= water_y => [40, 70, 150],
+                m::AIR => [150, 190, 230],
+                m::SOIL => [120, 85, 50],
+                m::ROCK => [90, 90, 95],
+                _ => [255, 0, 255],
+            };
+            let i = ((y as u32 * w + x as u32) * 3) as usize;
+            px[i..i + 3].copy_from_slice(&c);
+        }
+    }
+    for p in &map.spawn_points {
+        for dy in 0..10 {
+            let (x, y) = (p.x as u32, (p.y - dy).max(0) as u32);
+            let i = ((y * w + x) * 3) as usize;
+            px[i..i + 3].copy_from_slice(&[230, 20, 20]);
+        }
+    }
+    let file = std::fs::File::create(&out).expect("create");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&px).unwrap();
+    println!(
+        "{out}: {}×{} {} attempts={} solid={} spawns={} hash={:032x} in {dt:?}",
+        w,
+        h,
+        map.stats.map_type.0,
+        map.stats.attempts,
+        map.stats.solid_fraction,
+        map.spawn_points.len(),
+        t.state_hash()
+    );
+}

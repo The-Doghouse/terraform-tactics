@@ -12,6 +12,10 @@ tt-fixed = { workspace = true, default-features = false }
 tt-rng = { workspace = true, default-features = false }
 tt-proto = { workspace = true, default-features = false }
 tt-terrain = { workspace = true, default-features = false }
+serde = { workspace = true }
+
+[dev-dependencies]
+png = { workspace = true }
 
 [features]
 default = ["std"]
