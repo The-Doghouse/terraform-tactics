@@ -7,7 +7,12 @@
 //!     `Fragment` weapons and the scheme's `crates.exclusions` are never picked. The weights
 //!     are resolved from the match content into [`CrateRules::weights`] once, at match start.
 //!   - **Landing spot:** the top surface of a random column, above water and clear of the
-//!     map edge. The crate starts above the map and parachutes straight down to it.
+//!     map edge, that the living worms can get to (§9.1). When the drop roll passes, a
+//!     [`ReachField`] is built over the current terrain (≤ ~17 ms on Huge maps, see #131)
+//!     and the candidate must lie in the area holding the most living, grounded worms. If
+//!     no worm stands on reachable ground, or [`REACH_TRIES`] candidates miss, the first
+//!     candidate that passed the basic rule is used instead. The crate starts above the
+//!     map and parachutes straight down to it.
 //! - **Fall:** under a parachute the crate drifts down at [`PARACHUTE_SPEED`]. Once it
 //!   lands, or is knocked by a blast, it falls like any body. Water drowns it.
 //! - **Pickup:** the first living worm (index order) touching a crate collects it. A weapon
@@ -23,7 +28,8 @@ use serde::{Deserialize, Serialize};
 use tt_content::weapon::Tag;
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
-use tt_proto::{CrateContents, CrateId, SimEvent, WeaponId};
+use tt_mapgen::{ReachField, ReachRules};
+use tt_proto::{CrateContents, CrateId, IVec2, SimEvent, WeaponId};
 
 /// Crate collision radius, px.
 pub const RADIUS: Fx = Fx::from_int(7);
@@ -36,6 +42,9 @@ const START_ABOVE: i32 = 24;
 
 /// Landing spots stay this far from the left/right edges, px.
 const EDGE_MARGIN: i32 = 32;
+
+/// Candidate columns tried for a reachable landing spot before falling back.
+pub const REACH_TRIES: u32 = 32;
 
 /// Crate tuning (state; from the scheme and the match content).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -122,12 +131,56 @@ pub(crate) fn drop_phase(world: &mut World) {
             CrateContents::Weapon(chosen)
         }
     };
-    // A landing column: its topmost surface, above the sea.
+    let Some(x) = landing_column(world, &mut rng) else {
+        return;
+    };
+    let pos = Vec2Fx::new(Fx::from_int(x) + Fx::HALF, -Fx::from_int(START_ABOVE));
+    let id = world.crates.insert(CratePickup {
+        pos,
+        vel: Vec2Fx::ZERO,
+        resting: false,
+        parachute: true,
+        contents,
+    });
+    world.events.push(SimEvent::CrateDropped { id, pos });
+}
+
+/// Feet of every living worm, for the reachability check (airborne worms simply miss the
+/// field's ground nodes and are ignored).
+fn living_feet(world: &World) -> Vec<IVec2> {
+    let r = world.rules.movement.radius;
+    world
+        .worms
+        .iter()
+        .filter(|(_, w)| w.is_alive())
+        .map(|(_, w)| {
+            IVec2::new(
+                w.pos.x.floor_int() as i32,
+                (w.pos.y + r).floor_int() as i32 - 1,
+            )
+        })
+        .collect()
+}
+
+/// A column whose top surface is a valid landing spot: above the sea, below the map top,
+/// and (preferably) reachable by the living worms. See the module docs.
+fn landing_column(world: &World, rng: &mut tt_rng::Pcg64) -> Option<i32> {
     let t = &world.terrain;
     let (w, h) = (t.width() as i32, t.height() as i32);
     let water = t.water_level.floor_int().clamp(0, h as i64) as i32;
     let span = (w - 2 * EDGE_MARGIN).max(1) as u64;
-    for _ in 0..16 {
+    let feet = living_feet(world);
+    let reach = ReachRules {
+        max_step: world.rules.movement.max_step_px as u32,
+        ..ReachRules::default()
+    };
+    let field = (!feet.is_empty()).then(|| ReachField::new(t, &reach));
+    let main = field
+        .as_ref()
+        .and_then(|f| f.main_component(&feet))
+        .map(|(c, _)| c);
+    let mut fallback = None;
+    for _ in 0..REACH_TRIES {
         let x = EDGE_MARGIN + rng.below(span) as i32;
         let Some(top) = (0..h).find(|&y| t.is_solid(x, y)) else {
             continue;
@@ -135,17 +188,15 @@ pub(crate) fn drop_phase(world: &mut World) {
         if top <= 0 || top >= water - 4 {
             continue;
         }
-        let pos = Vec2Fx::new(Fx::from_int(x) + Fx::HALF, -Fx::from_int(START_ABOVE));
-        let id = world.crates.insert(CratePickup {
-            pos,
-            vel: Vec2Fx::ZERO,
-            resting: false,
-            parachute: true,
-            contents,
-        });
-        world.events.push(SimEvent::CrateDropped { id, pos });
-        return;
+        let (Some(f), Some(main)) = (&field, main) else {
+            return Some(x); // nobody to reach: the basic rule decides
+        };
+        if f.component_at(IVec2::new(x, top - 1)) == Some(main) {
+            return Some(x);
+        }
+        fallback.get_or_insert(x);
     }
+    fallback
 }
 
 /// Fall, sink and pickup for every crate, in index order.
@@ -327,6 +378,114 @@ mod tests {
             .all(|(id, _)| c2.weapons.get(*id).expect("w").id != "banana_bomb"));
         // No scheme: no crates at all.
         assert_eq!(world(&base()).rules.crates.rate, Fx::ZERO);
+    }
+
+    /// Two islands, 400 px of sea apart (well past any jump), worms on one of them.
+    fn two_islands(c: &Content, worms_on_left: bool) -> World {
+        let mut t = Terrain::new(2048, 512, &MaterialTable::standard());
+        for x in (0..900).chain(1300..2048) {
+            for y in 300..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(450);
+        t.finish_tick();
+        let mut w = World::with_terrain(5, c, t);
+        w.rules.crates.rate = Fx::ONE;
+        w.rules.crates.health = Fx::from_int(25);
+        for k in 0..4 {
+            let x = if worms_on_left {
+                100 + 200 * k
+            } else {
+                1400 + 150 * k
+            };
+            w.spawn_worm(TeamId(k as u8 % 2), IVec2::new(x, 299), Fx::from_int(100));
+        }
+        run(&mut w, c, 30); // settle
+        w
+    }
+
+    /// `n` drops; the landing column of each.
+    fn drops(w: &mut World, n: u32) -> Vec<i32> {
+        (0..n)
+            .filter_map(|_| {
+                let before = w.crates.len();
+                drop_phase(w);
+                (w.crates.len() > before).then(|| {
+                    let (_, cr) = w.crates.iter().last().expect("new crate");
+                    cr.pos.x.floor_int() as i32
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn crates_land_where_the_worms_can_reach() {
+        let c = base();
+        for left in [true, false] {
+            let mut w = two_islands(&c, left);
+            let xs = drops(&mut w, 60);
+            assert_eq!(xs.len(), 60, "every roll drops a crate");
+            for x in xs {
+                if left {
+                    assert!(x < 900, "crate at {x} on the far island");
+                } else {
+                    assert!(x >= 1300, "crate at {x} on the far island");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_grounded_living_worms_the_basic_rule_decides() {
+        let c = base();
+        // Dead worms do not count: crates land on both islands.
+        let mut w = two_islands(&c, true);
+        let ids: Vec<_> = w.worms.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            w.worms.get_mut(id).expect("w").motion.mode = crate::worm::MovementMode::Dead;
+        }
+        let xs = drops(&mut w, 60);
+        assert_eq!(xs.len(), 60);
+        assert!(xs.iter().any(|&x| x < 900) && xs.iter().any(|&x| x >= 1300));
+        // No worms at all: same.
+        let mut w = world(&c);
+        w.rules.crates.rate = Fx::ONE;
+        w.rules.crates.health = Fx::from_int(25);
+        assert_eq!(drops(&mut w, 10).len(), 10);
+    }
+
+    #[test]
+    fn unreachable_tops_fall_back_instead_of_skipping_the_drop() {
+        // Worms live in a sealed bunker under a thick roof: no column's top surface is in
+        // their area, so the drop falls back to the basic rule (lands on the roof).
+        let c = base();
+        let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+        for x in 0..1024 {
+            for y in 100..512 {
+                let bunker = (300..700).contains(&x) && (200..260).contains(&y);
+                if !bunker {
+                    t.set(x, y, m::SOIL);
+                }
+            }
+        }
+        t.water_level = Fx::from_int(500);
+        t.finish_tick();
+        let mut w = World::with_terrain(9, &c, t);
+        w.rules.crates.rate = Fx::ONE;
+        w.rules.crates.health = Fx::from_int(25);
+        w.spawn_worm(TeamId(0), IVec2::new(400, 259), Fx::from_int(100));
+        w.spawn_worm(TeamId(1), IVec2::new(600, 259), Fx::from_int(100));
+        run(&mut w, &c, 30);
+        assert_eq!(drops(&mut w, 8).len(), 8);
+    }
+
+    #[test]
+    fn reachable_landing_is_deterministic() {
+        let c = base();
+        let (mut a, mut b) = (two_islands(&c, true), two_islands(&c, true));
+        assert_eq!(drops(&mut a, 20), drops(&mut b, 20));
+        assert_eq!(a.checksum(), b.checksum());
     }
 
     #[test]

@@ -22,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use tt_fixed::Fx;
 use tt_proto::{IVec2, MaterialId};
-use tt_terrain::{MaterialFlags, Terrain};
+use tt_terrain::{MaterialFlags, Terrain, CHUNK};
 
 /// Movement envelope. Defaults match the sim's default worm (§4.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,51 +84,186 @@ fn union(parent: &mut [u32], a: u32, b: u32) {
     }
 }
 
+/// Pixel class for the node scan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Air,
+    /// Solid ground; `true` if hazardous (never a node).
+    Solid(bool),
+    /// Liquid; `true` if hazardous (lava: its surface is a node).
+    Liquid(bool),
+}
+
+/// Standable nodes per column, scanning rows `0..limit` (above the sea).
+///
+/// Returns `(col_start, ys, opens)`: `col_start[x]..col_start[x + 1]` indexes column `x`,
+/// `ys` is each node's ground row (ascending within a column) and `opens` the number of
+/// consecutive air pixels directly above it. Walks chunk tiles in storage order, skipping
+/// all-air chunks, so it touches each stored byte once.
+fn scan_nodes(t: &Terrain, head: i32, limit: i32) -> (Vec<u32>, Vec<i32>, Vec<i32>) {
+    let w = t.width() as i32;
+    let mut lut = [Class::Air; 256];
+    for (m, slot) in lut.iter_mut().enumerate().skip(1) {
+        let f = t.material_flags(MaterialId(m as u8));
+        let hazard = f.contains(MaterialFlags::HAZARD);
+        *slot = if f.contains(MaterialFlags::SOLID) {
+            Class::Solid(hazard)
+        } else {
+            Class::Liquid(hazard)
+        };
+    }
+    let c = CHUNK as i32;
+    let mut open = vec![0i32; w as usize];
+    let mut cols: Vec<Vec<(i32, i32)>> = vec![Vec::new(); w as usize];
+    for cy in 0..t.chunks_y() as i32 {
+        let y0 = cy * c;
+        let rows = (limit - y0).min(c);
+        if rows <= 0 {
+            break;
+        }
+        for cx in 0..t.chunks_x() as i32 {
+            let x0 = cx * c;
+            let cols_here = (w - x0).min(c);
+            let idx = (cy as u32 * t.chunks_x() + cx as u32) as usize;
+            if t.chunks()[idx].is_empty() {
+                for o in &mut open[x0 as usize..(x0 + cols_here) as usize] {
+                    *o += rows;
+                }
+                continue;
+            }
+            let px = t.chunk_pixels(idx);
+            for ly in 0..rows {
+                let y = y0 + ly;
+                let row = &px[(ly * c) as usize..(ly * c + cols_here) as usize];
+                for (lx, &m) in row.iter().enumerate() {
+                    let x = x0 as usize + lx;
+                    match lut[m as usize] {
+                        Class::Air => open[x] += 1,
+                        Class::Solid(hazard) => {
+                            if open[x] >= head && !hazard {
+                                cols[x].push((y, open[x]));
+                            }
+                            open[x] = 0;
+                        }
+                        Class::Liquid(hazard) => {
+                            if open[x] >= head && hazard {
+                                cols[x].push((y, open[x]));
+                            }
+                            open[x] = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let n: usize = cols.iter().map(Vec::len).sum();
+    let (mut col_start, mut ys, mut opens) = (
+        Vec::with_capacity(w as usize + 1),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
+    for col in &cols {
+        col_start.push(ys.len() as u32);
+        for &(y, o) in col {
+            ys.push(y);
+            opens.push(o);
+        }
+    }
+    (col_start, ys, opens)
+}
+
+/// Nodes bucketed by position (CSR), for jump-candidate queries.
+struct Buckets {
+    bw: i32,
+    bh: i32,
+    nx: i32,
+    ny: i32,
+    start: Vec<u32>,
+    /// `(node, x, y)`, grouped by bucket.
+    items: Vec<(u32, i32, i32)>,
+}
+
+impl Buckets {
+    const W: i32 = 64;
+    const H: i32 = 32;
+
+    fn new(col_start: &[u32], ys: &[i32], w: i32, h: i32) -> Buckets {
+        let (bw, bh) = (Self::W, Self::H);
+        let (nx, ny) = ((w + bw - 1) / bw, (h + bh - 1) / bh);
+        let cell = |x: i32, y: i32| ((y / bh) * nx + x / bw) as usize;
+        let mut count = vec![0u32; (nx * ny) as usize + 1];
+        for x in 0..w {
+            for j in col_start[x as usize]..col_start[x as usize + 1] {
+                count[cell(x, ys[j as usize]) + 1] += 1;
+            }
+        }
+        for k in 1..count.len() {
+            count[k] += count[k - 1];
+        }
+        let start = count.clone();
+        let mut fill = count;
+        let mut items = vec![(0u32, 0i32, 0i32); ys.len()];
+        for x in 0..w {
+            for j in col_start[x as usize]..col_start[x as usize + 1] {
+                let y = ys[j as usize];
+                let c = cell(x, y);
+                items[fill[c] as usize] = (j, x, y);
+                fill[c] += 1;
+            }
+        }
+        Buckets {
+            bw,
+            bh,
+            nx,
+            ny,
+            start,
+            items,
+        }
+    }
+
+    /// Call `f(node, x, y)` for every node with `x0 <= x <= x1` and `y0 <= y < y1` (and
+    /// possibly a few just outside; callers filter exactly).
+    fn for_each_in(&self, x0: i32, x1: i32, y0: i32, y1: i32, mut f: impl FnMut(u32, i32, i32)) {
+        if y1 <= y0 {
+            return;
+        }
+        let bx0 = (x0.max(0) / self.bw).min(self.nx - 1);
+        let bx1 = (x1.max(0) / self.bw).min(self.nx - 1);
+        let by0 = (y0.max(0) / self.bh).min(self.ny - 1);
+        let by1 = ((y1 - 1).max(0) / self.bh).min(self.ny - 1);
+        for by in by0..=by1 {
+            for bx in bx0..=bx1 {
+                let c = (by * self.nx + bx) as usize;
+                for &(j, x, y) in &self.items[self.start[c] as usize..self.start[c + 1] as usize] {
+                    if x >= x0 && x <= x1 && y >= y0 && y < y1 {
+                        f(j, x, y);
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl ReachField {
     /// Build the field. Pure and deterministic.
+    ///
+    /// Cost is one pass over the grid's chunks (all-air chunks are skipped) plus the jump
+    /// search over nodes; see `benches`/the crate-drop notes in `tt-sim`.
     pub fn new(t: &Terrain, rules: &ReachRules) -> ReachField {
         let (w, h) = (t.width() as i32, t.height() as i32);
         let water_y = t.water_level.floor_int().clamp(0, h as i64) as i32;
         let head = rules.headroom as i32;
-        let air = |x: i32, y: i32| t.material_at(x, y) == MaterialId::AIR;
-        let mut col_start = Vec::with_capacity(w as usize + 1);
-        let mut ys = Vec::new();
-        for x in 0..w {
-            col_start.push(ys.len() as u32);
-            // Scan down; `open` counts consecutive air pixels above `y`.
-            let mut open = 0;
-            for y in 0..h.min(water_y + 1) {
-                if t.is_solid(x, y) {
-                    let hazard = t
-                        .material_flags(t.material_at(x, y))
-                        .contains(MaterialFlags::HAZARD);
-                    if open >= head && !hazard {
-                        ys.push(y);
-                    }
-                    open = 0;
-                } else if air(x, y) {
-                    open += 1;
-                } else {
-                    // Liquid: lava's surface can be waded across; water cannot.
-                    let hazard = t
-                        .material_flags(t.material_at(x, y))
-                        .contains(MaterialFlags::HAZARD);
-                    if open >= head && hazard {
-                        ys.push(y);
-                    }
-                    open = 0;
-                }
-            }
-        }
+        let (mut col_start, ys, opens) = scan_nodes(t, head, h.min(water_y + 1));
         col_start.push(ys.len() as u32);
         let n = ys.len();
         let mut parent: Vec<u32> = (0..n as u32).collect();
         let col = |x: i32| -> core::ops::Range<usize> {
             col_start[x as usize] as usize..col_start[x as usize + 1] as usize
         };
-        // Is the column above node (x, g) open for another `up` px over its headroom?
-        let clear_above =
-            |x: i32, g: i32, up: i32| ((g - up - head).max(0)..g - head).all(|y| air(x, y));
+        // Is the column above node `i` (ground `g`) open for another `up` px over its
+        // headroom? The scan recorded the run of air above every node, and the map top
+        // counts as open.
+        let clear_above = |i: usize, g: i32, up: i32| opens[i] >= g.min(up + head);
         let step = rules.max_step as i32;
         for x in 0..w - 1 {
             for i in col(x) {
@@ -154,40 +289,43 @@ impl ReachField {
                 }
             }
         }
-        // Jumps: from each node up to a higher node within the envelope.
+        // Jumps: from each node up to a higher node within the envelope. A node `i` at
+        // `(x, g)` joins every node `j` at `(tx, yj)`, `tx != x`, with
+        // `g - max_up(dx) <= yj < g - step`, where `max_up` is `flip_up` within `flip_reach`
+        // for a node with backflip headroom, else `jump_up` within `jump_reach`. Candidates
+        // come from a bucket grid, so the cost scales with nodes near each jump, not with
+        // the columns it spans.
         let (ju, jr) = (rules.jump_up as i32, rules.jump_reach as i32);
         let (fu, fr) = (rules.flip_up as i32, rules.flip_reach as i32);
+        let reach = jr.max(fr);
+        let grid = Buckets::new(&col_start, &ys, w, h);
         for x in 0..w {
             for i in col(x) {
                 let g = ys[i];
-                let tall = clear_above(x, g, fu);
-                if !tall && !clear_above(x, g, ju) {
+                let tall = clear_above(i, g, fu);
+                if !tall && !clear_above(i, g, ju) {
                     continue;
                 }
-                let reach = jr.max(fr);
-                for tx in (x - reach).max(0)..=(x + reach).min(w - 1) {
-                    if tx == x {
-                        continue;
-                    }
-                    let dx = (tx - x).abs();
-                    let max_up = if tall && dx <= fr {
+                let max_up = |dx: i32| {
+                    if tall && dx <= fr {
                         fu
                     } else if dx <= jr {
                         ju
                     } else {
                         0
-                    };
-                    if max_up <= step {
-                        continue;
                     }
-                    // Targets higher than a step and at most `max_up` up (ys ascend).
-                    let c = col(tx);
-                    let lo = c.start + ys[c.clone()].partition_point(|&y| y < g - max_up);
-                    let hi = c.start + ys[c.clone()].partition_point(|&y| y < g - step);
-                    for j in lo..hi {
-                        union(&mut parent, i as u32, j as u32);
-                    }
+                };
+                let up = if tall { fu.max(ju) } else { ju };
+                if up <= step {
+                    continue;
                 }
+                grid.for_each_in(x - reach, x + reach, g - up, g - step, |j, tx, yj| {
+                    let dx = (tx - x).abs();
+                    let mu = max_up(dx);
+                    if tx != x && dx <= reach && mu > step && yj >= g - mu && yj < g - step {
+                        union(&mut parent, i as u32, j);
+                    }
+                });
             }
         }
         let comp = (0..n as u32).map(|i| find(&mut parent, i)).collect();
@@ -249,5 +387,190 @@ impl ReachField {
             s[c as usize] += 1;
         }
         s
+    }
+}
+
+/// The original column-by-column implementation, kept as the oracle for [`ReachField::new`].
+#[cfg(test)]
+mod reference {
+    use super::*;
+
+    impl ReachField {
+        pub(super) fn build(t: &Terrain, rules: &ReachRules) -> ReachField {
+            let (w, h) = (t.width() as i32, t.height() as i32);
+            let water_y = t.water_level.floor_int().clamp(0, h as i64) as i32;
+            let head = rules.headroom as i32;
+            let air = |x: i32, y: i32| t.material_at(x, y) == MaterialId::AIR;
+            let mut col_start = Vec::with_capacity(w as usize + 1);
+            let mut ys = Vec::new();
+            for x in 0..w {
+                col_start.push(ys.len() as u32);
+                // Scan down; `open` counts consecutive air pixels above `y`.
+                let mut open = 0;
+                for y in 0..h.min(water_y + 1) {
+                    if t.is_solid(x, y) {
+                        let hazard = t
+                            .material_flags(t.material_at(x, y))
+                            .contains(MaterialFlags::HAZARD);
+                        if open >= head && !hazard {
+                            ys.push(y);
+                        }
+                        open = 0;
+                    } else if air(x, y) {
+                        open += 1;
+                    } else {
+                        // Liquid: lava's surface can be waded across; water cannot.
+                        let hazard = t
+                            .material_flags(t.material_at(x, y))
+                            .contains(MaterialFlags::HAZARD);
+                        if open >= head && hazard {
+                            ys.push(y);
+                        }
+                        open = 0;
+                    }
+                }
+            }
+            col_start.push(ys.len() as u32);
+            let n = ys.len();
+            let mut parent: Vec<u32> = (0..n as u32).collect();
+            let col = |x: i32| -> core::ops::Range<usize> {
+                col_start[x as usize] as usize..col_start[x as usize + 1] as usize
+            };
+            // Is the column above node (x, g) open for another `up` px over its headroom?
+            let clear_above =
+                |x: i32, g: i32, up: i32| ((g - up - head).max(0)..g - head).all(|y| air(x, y));
+            let step = rules.max_step as i32;
+            for x in 0..w - 1 {
+                for i in col(x) {
+                    let g = ys[i];
+                    // Walk to the right (left is the same edge from the other side).
+                    let mut walked = false;
+                    for j in col(x + 1) {
+                        if (ys[j] - g).abs() <= step {
+                            union(&mut parent, i as u32, j as u32);
+                            walked = true;
+                        }
+                    }
+                    // Drop: no step-able ground, so fall to the first node below, either side.
+                    if !walked {
+                        if let Some(j) = col(x + 1).find(|&j| ys[j] > g + step) {
+                            union(&mut parent, i as u32, j as u32);
+                        }
+                    }
+                    if x > 0 && !col(x - 1).any(|j| (ys[j] - g).abs() <= step) {
+                        if let Some(j) = col(x - 1).find(|&j| ys[j] > g + step) {
+                            union(&mut parent, i as u32, j as u32);
+                        }
+                    }
+                }
+            }
+            // Jumps: from each node up to a higher node within the envelope.
+            let (ju, jr) = (rules.jump_up as i32, rules.jump_reach as i32);
+            let (fu, fr) = (rules.flip_up as i32, rules.flip_reach as i32);
+            for x in 0..w {
+                for i in col(x) {
+                    let g = ys[i];
+                    let tall = clear_above(x, g, fu);
+                    if !tall && !clear_above(x, g, ju) {
+                        continue;
+                    }
+                    let reach = jr.max(fr);
+                    for tx in (x - reach).max(0)..=(x + reach).min(w - 1) {
+                        if tx == x {
+                            continue;
+                        }
+                        let dx = (tx - x).abs();
+                        let max_up = if tall && dx <= fr {
+                            fu
+                        } else if dx <= jr {
+                            ju
+                        } else {
+                            0
+                        };
+                        if max_up <= step {
+                            continue;
+                        }
+                        // Targets higher than a step and at most `max_up` up (ys ascend).
+                        let c = col(tx);
+                        let lo = c.start + ys[c.clone()].partition_point(|&y| y < g - max_up);
+                        let hi = c.start + ys[c.clone()].partition_point(|&y| y < g - step);
+                        for j in lo..hi {
+                            union(&mut parent, i as u32, j as u32);
+                        }
+                    }
+                }
+            }
+            let comp = (0..n as u32).map(|i| find(&mut parent, i)).collect();
+            ReachField {
+                col_start,
+                ys,
+                comp,
+            }
+        }
+    }
+
+    #[test]
+    fn fast_field_matches_reference() {
+        use crate::{generate_map, Registry, Requirements};
+        use tt_proto::{MapParams, MapSize, MapTypeId, ThemeId};
+        use tt_terrain::MaterialTable;
+        let reg = Registry::standard();
+        let sizes = [
+            MapSize::Small,
+            MapSize::Custom {
+                width: 1000,
+                height: 333,
+            }, // partial chunks on both axes
+            MapSize::Medium,
+        ];
+        let rules = [
+            ReachRules::default(),
+            ReachRules {
+                headroom: 3,
+                max_step: 0,
+                jump_up: 90,
+                jump_reach: 5,
+                flip_up: 1,
+                flip_reach: 100,
+            },
+        ];
+        let mut checked = 0;
+        for size in sizes {
+            for g in reg.iter() {
+                for seed in 0..4 {
+                    for water in [Fx::ZERO, Fx::from_ratio(1, 10), Fx::from_ratio(45, 100)] {
+                        let p = MapParams {
+                            map_type: MapTypeId(g.id().into()),
+                            theme: ThemeId("grassland".into()),
+                            size,
+                            seed,
+                            water_level: water,
+                            cavern: seed % 2 == 1,
+                            object_density: Fx::ZERO,
+                            bridges: 0,
+                            custom: Default::default(),
+                        };
+                        let Ok(m) = generate_map(
+                            &reg,
+                            &p,
+                            &MaterialTable::standard(),
+                            &Requirements::default(),
+                        ) else {
+                            continue;
+                        };
+                        for r in &rules {
+                            assert_eq!(
+                                ReachField::new(&m.terrain, r),
+                                ReachField::build(&m.terrain, r),
+                                "{} {size:?} seed {seed}",
+                                g.id()
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 300, "{checked}");
     }
 }
