@@ -7,6 +7,8 @@ struct Globals {
     exposure: f32,
     sky_top: vec4<f32>,
     sky_bottom: vec4<f32>,
+    // xy: camera centre (world px), z: zoom (screen px per world px)
+    cam: vec4<f32>,
     // x: 1 = output needs manual sRGB encoding (non-sRGB swapchain format)
     flags: vec4<u32>,
 };
@@ -31,4 +33,9 @@ fn vs_fullscreen(@builtin(vertex_index) i: u32) -> FullscreenOut {
 // Interleaved gradient noise (Jimenez): cheap, stable per-pixel dither.
 fn ign(p: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Screen pixel -> world pixel.
+fn screen_to_world(p: vec2<f32>) -> vec2<f32> {
+    return (p - g.viewport * 0.5) / g.cam.z + g.cam.xy;
 }
