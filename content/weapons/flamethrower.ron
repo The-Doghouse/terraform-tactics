@@ -1,0 +1,19 @@
+// A short jet of flame: sets the ground and whoever is on it alight, with a shove.
+Weapon(
+    id: "flamethrower",
+    name: "Flamethrower",
+    category: Elemental,
+    icon: "weapons/flamethrower",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.4,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Melee(MeleeSpec(reach_px: 28.0)),
+    effects: [
+        Push(PushSpec(radius_px: 18, force: 1.2, falloff: Linear, directional: true)),
+        Burn(StatusSpec(radius_px: 60, amount: 12)),
+    ],
+    sounds: (fire: "fire/flame"),
+    tags: [Standard, Fire],
+)

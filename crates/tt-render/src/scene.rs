@@ -60,6 +60,10 @@ pub struct WormSnap {
     pub palette: u8,
     /// Hit points.
     pub health: f32,
+    /// Frozen (skipping turns).
+    pub frozen: bool,
+    /// Poisoned.
+    pub poisoned: bool,
 }
 
 /// One projectile as the renderer sees it.
@@ -132,6 +136,8 @@ pub struct SceneSnapshot {
     pub object_radius: f32,
     /// Crates in arena order.
     pub crates: Vec<CrateSnap>,
+    /// Burning flames, world px (arena order).
+    pub fires: Vec<Vec2>,
     /// Crate collision radius, px.
     pub crate_radius: f32,
     /// The controlled worm, if any.
@@ -199,6 +205,8 @@ impl SceneSnapshot {
                 aim_deg: fx(w.aim),
                 palette: palette(w.team),
                 health: fx(w.health),
+                frozen: w.frozen_turns > 0,
+                poisoned: w.poison > tt_fixed::Fx::ZERO,
             })
             .collect();
         let projectiles = world
@@ -323,6 +331,7 @@ impl SceneSnapshot {
                 })
                 .collect(),
             crate_radius: fx(tt_sim::crates::RADIUS),
+            fires: world.fires.iter().map(|(_, f)| v2(f.pos)).collect(),
             active,
             worm_radius: fx(world.rules.movement.radius),
             wind: fx(world.wind.current),
@@ -677,6 +686,14 @@ impl SceneState {
             } else {
                 [1.0; 4]
             };
+            // Status: icy blue when frozen, sickly green when poisoned.
+            let tint = if w.frozen {
+                [tint[0] * 0.6, tint[1] * 0.85, tint[2] * 1.5, tint[3]]
+            } else if w.poisoned {
+                [tint[0] * 0.75, tint[1] * 1.25, tint[2] * 0.6, tint[3]]
+            } else {
+                tint
+            };
             let tint = if atlas.has("worm/idle/0") {
                 tint
             } else {
@@ -730,6 +747,22 @@ impl SceneState {
                 1.0,
                 tint,
             ));
+        }
+
+        // Flames: hot HDR sprites (they bloom) with a cheap per-flame flicker, plus sparks.
+        for (i, &p) in cur.fires.iter().enumerate() {
+            let phase = time * 23.0 + i as f32 * 1.7;
+            let flick = 1.0 + 0.25 * phase.sin() + 0.15 * (phase * 2.3).sin();
+            let mut flame = SpriteInstance::new(
+                atlas.region("proj/pellet"),
+                p - Vec2::new(0.0, 2.0),
+                0.0,
+                1.0,
+                [3.5 * flick, 1.5 * flick, 0.35, 1.0],
+            );
+            let k = 1.8 * flick;
+            flame.size = [flame.size[0] * k, flame.size[1] * k * 1.3];
+            self.instances[Layer::Main as usize].push(flame);
         }
 
         // Crates (pivot at the base; a gentle sway while parachuting until #72 adds a canopy).

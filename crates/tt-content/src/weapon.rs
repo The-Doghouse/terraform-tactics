@@ -328,11 +328,12 @@ pub enum EffectSpec<N> {
     Explosion(ExplosionSpec<N>),
     /// Scatter bodies of another weapon.
     Cluster(ClusterSpec<N>),
-    /// Set worms on fire. **Not simulated yet** (status effects land with #31).
+    /// Scatter flames that burn worms they touch (`amount` HP/s; more flames with
+    /// `radiusPx`). The turn waits for them to burn out.
     Burn(StatusSpec<N>),
-    /// Poison worms. **Not simulated yet** (#31).
+    /// Poison worms in `radiusPx`: `amount` HP at every turn start until healed (≥ 1 HP).
     Poison(StatusSpec<N>),
-    /// Freeze worms. **Not simulated yet** (#31).
+    /// Freeze worms in `radiusPx` for `turns` of their own turns, which they skip.
     Freeze(StatusSpec<N>),
     /// Knockback without damage or crater.
     Push(PushSpec<N>),
@@ -349,7 +350,8 @@ pub enum EffectSpec<N> {
     Homing(HomingSpec<N>),
     /// Carve a tunnel along the shot direction.
     Drill(DrillSpec<N>),
-    /// Continuous ray. **Not simulated yet** (#31).
+    /// A ray from the effect point along the shot: every worm on it up to terrain takes
+    /// `damagePerTick × durationTicks`.
     Beam(BeamSpec<N>),
     /// Start an environmental event. **Not simulated yet** (#42).
     SpawnWeather(SpawnWeatherSpec),
@@ -358,14 +360,7 @@ pub enum EffectSpec<N> {
 impl<N> EffectSpec<N> {
     /// Effects the sim does not run yet (warned about by the validator).
     pub fn is_stub(&self) -> bool {
-        matches!(
-            self,
-            EffectSpec::Burn(_)
-                | EffectSpec::Poison(_)
-                | EffectSpec::Freeze(_)
-                | EffectSpec::Beam(_)
-                | EffectSpec::SpawnWeather(_)
-        )
+        matches!(self, EffectSpec::SpawnWeather(_))
     }
 
     /// Variant name (paths and messages).

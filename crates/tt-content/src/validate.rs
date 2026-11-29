@@ -196,10 +196,7 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
     for (i, e) in w.effects.iter().enumerate() {
         let f = |n: &str| format!("effects[{i}].{n}");
         if e.is_stub() {
-            let issue = match e {
-                EffectSpec::SpawnWeather(_) => "#42",
-                _ => "#31",
-            };
+            let issue = "#42";
             v.warn(
                 &format!("effects[{i}]"),
                 format!("{} is not simulated yet ({issue})", e.kind()),
@@ -732,15 +729,7 @@ mod tests {
         let r = validate_weapons(&set);
         assert!(r.ok, "{:?}", r.errors);
         let stubs: Vec<&str> = r.warnings.iter().map(|i| i.message.as_str()).collect();
-        for kind in [
-            "Summon",
-            "VehicleEntry",
-            "Burn",
-            "Poison",
-            "Freeze",
-            "Beam",
-            "SpawnWeather",
-        ] {
+        for kind in ["Summon", "VehicleEntry", "SpawnWeather"] {
             assert!(
                 stubs
                     .iter()

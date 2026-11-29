@@ -1,0 +1,19 @@
+// A bolt along your aim that hits every worm in line until it strikes ground.
+Weapon(
+    id: "lightning_rod",
+    name: "Lightning Rod",
+    category: Elemental,
+    icon: "weapons/lightning_rod",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 1,
+    crate_probability: 0.3,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Utility,
+    effects: [
+        Beam(BeamSpec(range_px: 900, damage_per_tick: 1, duration_ticks: 30)),
+    ],
+    sounds: (fire: "fire/zap"),
+    tags: [Standard],
+)

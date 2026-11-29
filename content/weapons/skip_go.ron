@@ -1,0 +1,14 @@
+// Pass: end the turn without doing anything.
+Weapon(
+    id: "skip_go",
+    name: "Skip Go",
+    category: Utility,
+    icon: "weapons/skip_go",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Utility,
+    effects: [],
+    tags: [Standard],
+)

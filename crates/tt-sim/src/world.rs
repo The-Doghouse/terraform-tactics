@@ -159,6 +159,8 @@ pub struct World {
     pub objects: Arena<tt_proto::ObjectId, crate::objects::MapObject>,
     /// Crates (§9.1).
     pub crates: Arena<tt_proto::CrateId, crate::crates::CratePickup>,
+    /// Burning flames (`Burn`).
+    pub fires: Arena<tt_proto::FireId, crate::fires::Flame>,
     /// Previous tick's input, for press-edge and double-tap detection (§4.4).
     pub prev_input: TickInput,
     /// The worm being controlled, if any.
@@ -213,6 +215,7 @@ impl World {
             projectiles: Arena::new(),
             objects: Arena::new(),
             crates: Arena::new(),
+            fires: Arena::new(),
             prev_input: TickInput::default(),
             active: None,
             turn: TurnState::default(),
@@ -350,6 +353,9 @@ impl World {
         // Crates: parachutes and pickups.
         crate::crates::step_all(self, content);
 
+        // Fire.
+        crate::fires::step_all(self);
+
         crate::turn::post_step(self);
         self.terrain.finish_tick();
 
@@ -386,6 +392,7 @@ impl World {
             projectiles: &'a Arena<ProjectileId, Projectile>,
             objects: &'a Arena<tt_proto::ObjectId, crate::objects::MapObject>,
             crates: &'a Arena<tt_proto::CrateId, crate::crates::CratePickup>,
+            fires: &'a Arena<tt_proto::FireId, crate::fires::Flame>,
             prev_input: &'a TickInput,
             active: &'a Option<ActiveWorm>,
             turn: &'a TurnState,
@@ -402,6 +409,7 @@ impl World {
             projectiles,
             objects,
             crates,
+            fires,
             prev_input,
             active,
             turn,
@@ -421,6 +429,7 @@ impl World {
             projectiles,
             objects,
             crates,
+            fires,
             prev_input,
             active,
             turn,
@@ -626,5 +635,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x234d_7966_26d2_04f3_e877_5d7c_1c60_174f;
+    const GOLDEN: u128 = 0xe264_20ec_a701_a982_0dfb_335a_8cee_4bb2;
 }

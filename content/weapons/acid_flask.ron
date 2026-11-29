@@ -1,0 +1,30 @@
+// Shatters into a poison cloud: 5 HP every turn until healed.
+Weapon(
+    id: "acid_flask",
+    name: "Acid Flask",
+    category: Elemental,
+    icon: "weapons/acid_flask",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.4,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/grenade",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Detonate,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 10, radius_px: 24, falloff: Linear, knockback: 0.4,
+            terrain_radius_px: 18, shake: 0.2,
+        )),
+        Poison(StatusSpec(radius_px: 45, amount: 5)),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/small"),
+    tags: [Standard],
+)

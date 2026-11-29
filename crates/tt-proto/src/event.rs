@@ -27,6 +27,8 @@ pub enum DamageSource {
     Environment,
     /// Sudden death.
     SuddenDeath,
+    /// Poison ticking at the start of a turn.
+    Poison,
 }
 
 /// Category of a speech line; speech banks (`content/teams/*/speech.ron`) map cues to clips.
@@ -189,6 +191,20 @@ pub enum SimEvent {
         id: ObjectId,
         /// Where.
         pos: Vec2Fx,
+    },
+    /// A worm was poisoned (or its poison got stronger).
+    Poisoned {
+        /// Who.
+        worm: WormId,
+        /// Damage per turn, HP.
+        per_turn: u16,
+    },
+    /// A worm was frozen for some of its turns.
+    Frozen {
+        /// Who.
+        worm: WormId,
+        /// Its turns still to skip.
+        turns: u32,
     },
     /// A worm regained health.
     Healed {
