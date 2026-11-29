@@ -104,6 +104,9 @@ pub struct Projectile {
     pub last_hit: Option<WormId>,
     /// Homing target (the turn's cursor target when it was fired), px.
     pub target: Option<Vec2Fx>,
+    /// Put down by a `Placed` launch (dynamite, mines): while its fuse burns it does not
+    /// hold the turn's Flight, so the placer can retreat (#141).
+    pub placed: bool,
 }
 
 impl Projectile {
@@ -123,6 +126,7 @@ impl Projectile {
             pierced: 0,
             last_hit: None,
             target: None,
+            placed: false,
         }
     }
 }

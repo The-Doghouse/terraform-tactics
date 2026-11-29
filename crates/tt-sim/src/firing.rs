@@ -313,7 +313,10 @@ fn fire(
                 + Vec2Fx::new(Fx::from_int(facing * 2), Fx::ZERO);
             let fuse = (world.turn.fuse_seconds > 0)
                 .then(|| world.turn.fuse_seconds as u32 * crate::TICKS_PER_SECOND);
-            world.spawn_projectile(content, wid, at, Vec2Fx::ZERO, Some(worm_id), fuse);
+            let id = world.spawn_projectile(content, wid, at, Vec2Fx::ZERO, Some(worm_id), fuse);
+            if let Some(p) = world.projectiles.get_mut(id) {
+                p.placed = true;
+            }
         }
         LaunchKind::AirStrike(a) => {
             let Some(t) = target else {

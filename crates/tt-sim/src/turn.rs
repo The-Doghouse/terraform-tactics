@@ -298,14 +298,23 @@ pub(crate) fn post_step(world: &mut World) {
             }
         }
         TurnPhase::Flight => {
-            if world.projectiles.is_empty() {
+            // Placed charges and charges at rest with a burning fuse (dynamite, a grenade that
+            // came to rest) don't hold the shooter: retreat runs while they tick down (#141).
+            if world.projectiles_waiting_only() {
                 let then = world.turn.after_flight;
                 world.settle(then);
             }
         }
         TurnPhase::Settle { ticks, then } => {
             let ticks = ticks + 1;
-            if world.is_quiet() || ticks >= world.rules.turn.settle_timeout_ticks {
+            // Before Retreat or another shot, fused charges at rest may still be ticking; the
+            // final Settle before the turn ends waits for them.
+            let quiet = if matches!(then, AfterSettle::EndTurn) {
+                world.is_quiet()
+            } else {
+                world.is_quiet_but_fuses()
+            };
+            if quiet || ticks >= world.rules.turn.settle_timeout_ticks {
                 world.turn.phase = match then {
                     AfterSettle::Aim if !world.active_worm_hurt() => TurnPhase::Aim,
                     AfterSettle::Retreat
@@ -338,6 +347,28 @@ pub(crate) fn post_step(world: &mut World) {
 }
 
 impl World {
+    /// Every projectile is a charge waiting on its fuse: placed, or at rest (resting or
+    /// stuck), with the fuse still burning.
+    fn projectiles_waiting_only(&self) -> bool {
+        self.projectiles
+            .iter()
+            .all(|(_, p)| (p.placed || p.resting || p.stuck) && p.fuse_ticks.is_some())
+    }
+
+    /// [`World::is_quiet`], except that charges at rest with a burning fuse don't count.
+    fn is_quiet_but_fuses(&self) -> bool {
+        self.projectiles_waiting_only()
+            && self.terrain.debris().is_empty()
+            && self.objects.iter().all(|(_, o)| o.is_quiet())
+            && self.fires.is_empty()
+            && self.worms.iter().all(|(_, w)| {
+                matches!(
+                    w.motion.mode,
+                    crate::worm::MovementMode::Walk | crate::worm::MovementMode::Dead
+                )
+            })
+    }
+
     /// At most one team is still in the game (the turn need not continue).
     fn decided(&self) -> bool {
         (0..self.teams.len() as u8)
@@ -522,6 +553,56 @@ mod tests {
         f(&mut i);
         w.step(&i, &content());
         w.events.drain().collect()
+    }
+
+    #[test]
+    fn placed_charges_let_the_shooter_retreat_during_the_fuse() {
+        let c = content();
+        let mut w = two_teams();
+        w.rules.turn.retreat_ticks = 240;
+        w.rules.turn.settle_timeout_ticks = 900;
+        while !matches!(w.turn.phase, TurnPhase::Aim) {
+            idle(&mut w, 1);
+        }
+        let active = w.active.expect("active");
+        let p = active.player.0 as usize;
+        let dynamite = c.weapons.id_of("dynamite").expect("dynamite");
+        tick(&mut w, cmd(p, Command::SelectWeapon { weapon: dynamite }));
+        tick(&mut w, |i| i.players[p].buttons = tt_proto::Buttons::FIRE);
+        let mut n = 0;
+        while !matches!(w.turn.phase, TurnPhase::Retreat { .. }) && n < 200 {
+            idle(&mut w, 1);
+            n += 1;
+        }
+        assert!(
+            matches!(w.turn.phase, TurnPhase::Retreat { .. }),
+            "no retreat: {:?}",
+            w.turn.phase
+        );
+        assert!(!w.projectiles.is_empty(), "the charge is still ticking");
+        // Run away from the charge (towards the far side of the map from the worm's start).
+        let x0 = w.worms.get(active.worm).expect("worm").pos.x;
+        let away = if x0 < Fx::from_int(512) {
+            tt_proto::Buttons::RIGHT
+        } else {
+            tt_proto::Buttons::LEFT
+        };
+        let mut boom = false;
+        while matches!(w.turn.phase, TurnPhase::Retreat { .. }) {
+            let ev = tick(&mut w, |i| i.players[p].buttons = away);
+            boom |= ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. }));
+        }
+        // The final settle waits for the charge.
+        let mut guard = 0;
+        while !w.projectiles.is_empty() && guard < 900 {
+            boom |= idle(&mut w, 1)
+                .iter()
+                .any(|e| matches!(e, SimEvent::Explosion { .. }));
+            guard += 1;
+        }
+        assert!(boom, "the dynamite went off");
+        let worm = w.worms.get(active.worm).expect("worm");
+        assert_eq!(worm.health, Fx::from_int(100), "the placer got away");
     }
 
     fn idle(w: &mut World, n: u32) -> Vec<SimEvent> {
