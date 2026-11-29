@@ -755,7 +755,11 @@ blast point. Both live only in `render_camera()`, and screen-space HUD never sha
 Implemented in `tt_ui::hud` (layout) and `tt_render::hud` (one-draw batcher: rects, atlas
 icons, SDF text). It is drawn in the UI pass after tonemap. Text comes from the generated SDF
 font (`assets/generated/font.*`). Team identity is the Okabe–Ito colour plus the `glyph/<n>`
-shape. Sizes scale with `HudStyle::scale` and never go below 14 px at 1080p.
+shape. The weapon grid is `tt_ui::weapon_grid`. Its rows are the §7.3 categories, so
+digit *d* is row *d* and Super has no digit. While it's open, the arrows move it, Enter or
+Space selects, and Esc closes. The input mapper keeps those keys from the worm. Locked
+weapons show their remaining rounds, ammo shows as `xN`, and `Fragment` weapons are hidden.
+Availability comes from `World::weapon_status`. Sizes scale with `HudStyle::scale` and never go below 14 px at 1080p.
 
 ### 11.3 Keyboard controls (defaults — fully rebindable)
 

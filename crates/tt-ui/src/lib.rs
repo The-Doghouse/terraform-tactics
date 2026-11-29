@@ -2,6 +2,7 @@
 //!
 //! - [`hud`] — in-match overlays (§11.2) laid out into a `tt_render::hud::HudBatch`.
 //! - [`input`] — rebindable keyboard → `PlayerInput` mapping, `settings.ron`, local echo.
+//! - [`weapon_grid`] — Tab weapon grid, hotbar digits and Q/E cycling (§11.2–11.3).
 //!
 //! See CLAUDE.md §2 for this crate's place in the dependency graph.
 #![forbid(unsafe_code)]
@@ -9,3 +10,4 @@
 
 pub mod hud;
 pub mod input;
+pub mod weapon_grid;

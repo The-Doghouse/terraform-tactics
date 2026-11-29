@@ -144,6 +144,12 @@ pub enum UiAction {
     Console,
     Bookmark,
     ConfirmTarget,
+    /// Weapon grid open: move its cursor `(dx, dy)`.
+    GridMove(i8, i8),
+    /// Weapon grid open: select the highlighted weapon (Enter/Space).
+    GridConfirm,
+    /// Weapon grid open: close it (Esc).
+    GridClose,
 }
 
 /// Action → keys.
@@ -340,6 +346,8 @@ pub struct InputMapper {
     cursor: Option<[f32; 2]>,
     /// The cursor moved since the target was last committed (Trajectory).
     cursor_dirty: bool,
+    /// The weapon grid is open: arrows, Enter, Space and Esc drive it, not the worm.
+    grid_open: bool,
 }
 
 impl InputMapper {
@@ -381,10 +389,26 @@ impl InputMapper {
             .fold(Buttons::empty(), |b, a| b | a.button())
     }
 
+    /// Tell the mapper whether the weapon grid is open (call each frame).
+    pub fn set_grid_open(&mut self, open: bool) {
+        self.grid_open = open;
+    }
+
     /// Buttons currently held, as the sim sees them: while `Cursor` is held the arrows
-    /// steer the cursor, not the worm.
+    /// steer the cursor, not the worm; while the weapon grid is open, movement, jumps and
+    /// fire drive the grid.
     pub fn held_buttons(&self) -> Buttons {
         let b = self.raw_buttons();
+        if self.grid_open {
+            return b
+                - (Buttons::LEFT
+                    | Buttons::RIGHT
+                    | Buttons::UP
+                    | Buttons::DOWN
+                    | Buttons::JUMP
+                    | Buttons::BACK_JUMP
+                    | Buttons::FIRE);
+        }
         if b.contains(Buttons::CURSOR) {
             b - (Buttons::LEFT | Buttons::RIGHT | Buttons::UP | Buttons::DOWN)
         } else {
@@ -440,6 +464,23 @@ impl InputMapper {
     pub fn take_ui_actions(&mut self, ctx: &MapContext<'_>) -> Vec<UiAction> {
         let mut ui = Vec::new();
         for a in std::mem::take(&mut self.pressed) {
+            if self.grid_open {
+                let grid = match a {
+                    Action::WalkLeft => Some(UiAction::GridMove(-1, 0)),
+                    Action::WalkRight => Some(UiAction::GridMove(1, 0)),
+                    Action::AimUp => Some(UiAction::GridMove(0, -1)),
+                    Action::AimDown => Some(UiAction::GridMove(0, 1)),
+                    Action::Jump | Action::Fire | Action::ConfirmTarget => {
+                        Some(UiAction::GridConfirm)
+                    }
+                    Action::Pause => Some(UiAction::GridClose),
+                    _ => None,
+                };
+                if let Some(g) = grid {
+                    ui.push(g);
+                    continue;
+                }
+            }
             match a {
                 // Confirming the cursor: Space fires a FreeCursor weapon at it.
                 Action::Fire | Action::ConfirmTarget
@@ -760,5 +801,31 @@ mod tests {
         m.click_target([5.5, 7.9], &ctx(CursorMode::Free));
         assert_eq!(target(&mut m), Some((5, 7)));
         assert_eq!(m.cursor(), Some([5.5, 7.9]));
+    }
+
+    #[test]
+    fn open_grid_takes_arrows_enter_and_esc_from_the_worm() {
+        let mut m = InputMapper::default();
+        m.set_grid_open(true);
+        for k in ["ArrowDown", "ArrowRight", "Enter", "Escape"] {
+            m.key_down(k.into());
+        }
+        assert!(
+            !m.held_buttons()
+                .intersects(Buttons::DOWN | Buttons::RIGHT | Buttons::JUMP),
+            "the worm does not move"
+        );
+        let ui = m.take_ui_actions(&MapContext::default());
+        assert_eq!(
+            ui,
+            [
+                UiAction::GridMove(0, 1),
+                UiAction::GridMove(1, 0),
+                UiAction::GridConfirm,
+                UiAction::GridClose
+            ]
+        );
+        m.set_grid_open(false);
+        assert!(m.held_buttons().contains(Buttons::DOWN | Buttons::RIGHT));
     }
 }

@@ -1,0 +1,407 @@
+//! The weapon grid (CLAUDE.md §11.2–11.3): Tab-opened, categorized, keyboard-navigable.
+//!
+//! Rows are weapon categories in §7.3 order, so the hotbar digit `d` is row `d`:
+//! 1 Projectile, 2 Hitscan, 3 Melee, 4 Placed, 5 Air, 6 Terrain tools, 7 Movement,
+//! 8 Utility, 9 Elemental. Super has no digit and is reachable in the grid and with Q/E.
+//!
+//! - **Tab** toggles the grid. While it is open, the arrow keys move its cursor, **Enter** or
+//!   **Space** selects and closes, and **Esc** closes. The input mapper withholds movement
+//!   and fire from the worm meanwhile ([`crate::input::InputMapper::set_grid_open`]).
+//! - **1–9** select the first usable weapon of that category, or the next one if the
+//!   current weapon is already in it. With the grid open they move the cursor to that row.
+//! - **Q / E** cycle within the current weapon's category.
+//! - Locked weapons (`delay_turns`) show the rounds left, and limited ammo shows a count.
+//!   Neither can be selected. `Fragment` weapons are never listed.
+//!
+//! The grid only *chooses*: selection goes to the sim as `Command::SelectWeapon`, and
+//! availability comes from the sim (`World::weapon_status`).
+
+use crate::input::UiAction;
+use glam::Vec2;
+use tt_content::weapon::Category;
+use tt_proto::WeaponId;
+use tt_render::hud::{HudBatch, Rgba};
+
+/// Rows in display order (= hotbar digit − 1).
+pub const ROWS: [Category; 10] = [
+    Category::Projectile,
+    Category::Hitscan,
+    Category::Melee,
+    Category::Placed,
+    Category::Air,
+    Category::TerrainTool,
+    Category::Movement,
+    Category::Utility,
+    Category::Elemental,
+    Category::Super,
+];
+
+/// Row label.
+pub fn row_name(c: Category) -> &'static str {
+    match c {
+        Category::Projectile => "Projectile",
+        Category::Hitscan => "Guns",
+        Category::Melee => "Melee",
+        Category::Placed => "Placed",
+        Category::Air => "Air",
+        Category::TerrainTool => "Terrain",
+        Category::Movement => "Movement",
+        Category::Utility => "Utility",
+        Category::Elemental => "Elemental",
+        Category::Super => "Super",
+    }
+}
+
+/// One selectable weapon as the grid shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridEntry {
+    /// The weapon.
+    pub weapon: WeaponId,
+    /// Display name.
+    pub name: String,
+    /// Grid row.
+    pub category: Category,
+    /// Uses left (`None` = infinite).
+    pub ammo: Option<u32>,
+    /// Rounds until unlocked (0 = available).
+    pub locked_rounds: u32,
+}
+
+impl GridEntry {
+    /// Selectable now.
+    pub fn usable(&self) -> bool {
+        self.locked_rounds == 0 && self.ammo != Some(0)
+    }
+}
+
+/// Grid state (presentation only).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WeaponGrid {
+    /// Shown.
+    pub open: bool,
+    /// Highlighted cell `(row, column)`.
+    pub cursor: (usize, usize),
+}
+
+/// Rows of `entries` (by [`ROWS`] order, then content order within a row).
+fn rows(entries: &[GridEntry]) -> Vec<Vec<&GridEntry>> {
+    ROWS.iter()
+        .map(|c| entries.iter().filter(|e| e.category == *c).collect())
+        .collect()
+}
+
+impl WeaponGrid {
+    /// React to a UI action. Returns a weapon to select (send `SelectWeapon`), if any.
+    /// `current` is the selected weapon.
+    pub fn handle(
+        &mut self,
+        action: UiAction,
+        entries: &[GridEntry],
+        current: Option<WeaponId>,
+    ) -> Option<WeaponId> {
+        let grid = rows(entries);
+        let find = |w: WeaponId| {
+            grid.iter()
+                .enumerate()
+                .find_map(|(r, row)| row.iter().position(|e| e.weapon == w).map(|c| (r, c)))
+        };
+        match action {
+            UiAction::WeaponGrid => {
+                self.open = !self.open;
+                if self.open {
+                    self.cursor = current
+                        .and_then(find)
+                        .or_else(|| first_cell(&grid))
+                        .unwrap_or((0, 0));
+                }
+                None
+            }
+            UiAction::GridClose => {
+                self.open = false;
+                None
+            }
+            UiAction::GridMove(dx, dy) if self.open => {
+                self.step(&grid, dx, dy);
+                None
+            }
+            UiAction::GridConfirm if self.open => {
+                let e = grid.get(self.cursor.0)?.get(self.cursor.1)?;
+                if e.usable() {
+                    self.open = false;
+                    Some(e.weapon)
+                } else {
+                    None
+                }
+            }
+            UiAction::Category(d) => {
+                let r = (d as usize).checked_sub(1)?;
+                let row = grid.get(r)?;
+                if self.open {
+                    if !row.is_empty() {
+                        self.cursor = (r, 0);
+                    }
+                    return None;
+                }
+                // Next usable after the current weapon if it is in this row, else the first.
+                let start = current
+                    .and_then(|w| row.iter().position(|e| e.weapon == w))
+                    .map_or(0, |i| i + 1);
+                (0..row.len())
+                    .map(|k| row[(start + k) % row.len()])
+                    .find(|e| e.usable())
+                    .map(|e| e.weapon)
+            }
+            UiAction::PrevWeapon | UiAction::NextWeapon => {
+                let (r, c) = current.and_then(find)?;
+                let row = &grid[r];
+                let n = row.len();
+                let fwd = action == UiAction::NextWeapon;
+                (1..n)
+                    .map(|k| if fwd { (c + k) % n } else { (c + n - k) % n })
+                    .map(|i| row[i])
+                    .find(|e| e.usable())
+                    .map(|e| e.weapon)
+            }
+            _ => None,
+        }
+    }
+
+    /// Move the cursor, skipping empty rows and clamping the column to the row length.
+    fn step(&mut self, grid: &[Vec<&GridEntry>], dx: i8, dy: i8) {
+        let (mut r, mut c) = self.cursor;
+        if dy != 0 {
+            let n = grid.len();
+            for _ in 0..n {
+                r = (r as isize + dy as isize).rem_euclid(n as isize) as usize;
+                if !grid[r].is_empty() {
+                    break;
+                }
+            }
+            c = c.min(grid[r].len().saturating_sub(1));
+        }
+        if dx != 0 {
+            let len = grid[r].len().max(1);
+            c = (c as isize + dx as isize).rem_euclid(len as isize) as usize;
+        }
+        self.cursor = (r, c);
+    }
+
+    /// The highlighted weapon.
+    pub fn highlighted<'a>(&self, entries: &'a [GridEntry]) -> Option<&'a GridEntry> {
+        rows(entries)
+            .get(self.cursor.0)?
+            .get(self.cursor.1)
+            .copied()
+    }
+
+    /// Draw the grid (if open) centred on screen. `scale` is the HUD scale (1 = 1080p).
+    pub fn draw(
+        &self,
+        batch: &mut HudBatch,
+        entries: &[GridEntry],
+        current: Option<WeaponId>,
+        viewport: Vec2,
+        scale: f32,
+    ) {
+        if !self.open {
+            return;
+        }
+        let u = (viewport.y / 1080.0).max(0.5) * scale;
+        let grid = rows(entries);
+        let shown: Vec<usize> = (0..grid.len()).filter(|&r| !grid[r].is_empty()).collect();
+        let cols = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
+        let text = (15.0 * u).max(14.0);
+        let small = (14.0 * u).max(14.0);
+        let label = |r: usize| {
+            if r < 9 {
+                format!("{} {}", r + 1, row_name(ROWS[r]))
+            } else {
+                row_name(ROWS[r]).to_string()
+            }
+        };
+        let (cw, ch, gap) = (118.0 * u, 46.0 * u, 4.0 * u);
+        let label_w = shown
+            .iter()
+            .map(|&r| HudBatch::text_width(&label(r), text))
+            .fold(0.0, f32::max)
+            + 6.0 * gap;
+        let w = label_w + cols as f32 * (cw + gap) + gap;
+        let h = shown.len() as f32 * (ch + gap) + gap + 34.0 * u;
+        let origin = (viewport - Vec2::new(w, h)) * 0.5;
+        batch.rect(origin, Vec2::new(w, h), [0.02, 0.03, 0.06, 0.92]);
+        batch.text(
+            "Weapons: arrows move, Enter selects, Esc closes",
+            origin + Vec2::new(gap * 2.0, 8.0 * u),
+            small,
+            MUTED,
+        );
+        for (i, &r) in shown.iter().enumerate() {
+            let y = origin.y + 34.0 * u + i as f32 * (ch + gap);
+            batch.text(
+                &label(r),
+                Vec2::new(origin.x + gap * 2.0, y + ch * 0.3),
+                text,
+                MUTED,
+            );
+            for (c, e) in grid[r].iter().enumerate() {
+                let min = Vec2::new(origin.x + label_w + c as f32 * (cw + gap), y);
+                let hl = self.cursor == (r, c);
+                let sel = current == Some(e.weapon);
+                let bg = if hl {
+                    [0.95, 0.85, 0.3, 0.95]
+                } else if sel {
+                    [0.3, 0.5, 0.85, 0.9]
+                } else {
+                    [0.15, 0.17, 0.22, 0.97]
+                };
+                batch.rect(min, Vec2::new(cw, ch), bg);
+                let fg: Rgba = if hl { [0.05, 0.05, 0.05, 1.0] } else { WHITE };
+                let fg = if e.usable() {
+                    fg
+                } else {
+                    [fg[0], fg[1], fg[2], 0.45]
+                };
+                let name = fit(&e.name, cw - 8.0 * u, text);
+                batch.text(&name, min + Vec2::new(5.0 * u, 4.0 * u), text, fg);
+                if e.locked_rounds > 0 {
+                    let t = format!("locked {}", e.locked_rounds);
+                    batch.text(
+                        &t,
+                        min + Vec2::new(5.0 * u, ch - small - 4.0 * u),
+                        small,
+                        LOCK,
+                    );
+                } else if let Some(n) = e.ammo {
+                    let t = format!("x{n}");
+                    let tw = HudBatch::text_width(&t, small);
+                    batch.text(
+                        &t,
+                        min + Vec2::new(cw - tw - 5.0 * u, ch - small - 4.0 * u),
+                        small,
+                        if n == 0 { LOCK } else { fg },
+                    );
+                }
+            }
+        }
+    }
+}
+
+const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
+const MUTED: Rgba = [0.8, 0.82, 0.88, 1.0];
+const LOCK: Rgba = [1.0, 0.45, 0.35, 1.0];
+
+/// Truncate `s` with "…" to fit `max_w` at `size`.
+fn fit(s: &str, max_w: f32, size: f32) -> String {
+    if HudBatch::text_width(s, size) <= max_w {
+        return s.to_string();
+    }
+    let mut out: String = s.to_string();
+    while !out.is_empty() && HudBatch::text_width(&format!("{out}."), size) > max_w {
+        out.pop();
+    }
+    format!("{}.", out.trim_end())
+}
+
+fn first_cell(grid: &[Vec<&GridEntry>]) -> Option<(usize, usize)> {
+    grid.iter().position(|r| !r.is_empty()).map(|r| (r, 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn e(i: u16, cat: Category, ammo: Option<u32>, locked: u32) -> GridEntry {
+        GridEntry {
+            weapon: WeaponId(i),
+            name: format!("w{i}"),
+            category: cat,
+            ammo,
+            locked_rounds: locked,
+        }
+    }
+
+    fn set() -> Vec<GridEntry> {
+        vec![
+            e(0, Category::Projectile, None, 0),
+            e(1, Category::Projectile, Some(0), 0), // out of ammo
+            e(2, Category::Projectile, Some(2), 0),
+            e(3, Category::Hitscan, None, 0),
+            e(4, Category::Air, Some(1), 2), // locked
+            e(5, Category::Air, Some(1), 0),
+        ]
+    }
+
+    #[test]
+    fn hotbar_selects_and_cycles_usable_weapons_in_a_category() {
+        let (mut g, s) = (WeaponGrid::default(), set());
+        assert_eq!(g.handle(UiAction::Category(1), &s, None), Some(WeaponId(0)));
+        // Again: next usable in the row, skipping the empty one.
+        assert_eq!(
+            g.handle(UiAction::Category(1), &s, Some(WeaponId(0))),
+            Some(WeaponId(2))
+        );
+        assert_eq!(
+            g.handle(UiAction::Category(1), &s, Some(WeaponId(2))),
+            Some(WeaponId(0))
+        );
+        // Air: the locked one is skipped.
+        assert_eq!(g.handle(UiAction::Category(5), &s, None), Some(WeaponId(5)));
+        // An empty category selects nothing.
+        assert_eq!(g.handle(UiAction::Category(7), &s, None), None);
+        // Q/E cycle within the current category.
+        assert_eq!(
+            g.handle(UiAction::NextWeapon, &s, Some(WeaponId(0))),
+            Some(WeaponId(2))
+        );
+        assert_eq!(
+            g.handle(UiAction::PrevWeapon, &s, Some(WeaponId(0))),
+            Some(WeaponId(2))
+        );
+        assert_eq!(
+            g.handle(UiAction::NextWeapon, &s, Some(WeaponId(3))),
+            None,
+            "alone"
+        );
+    }
+
+    #[test]
+    fn grid_is_keyboard_navigable() {
+        let (mut g, s) = (WeaponGrid::default(), set());
+        g.handle(UiAction::WeaponGrid, &s, Some(WeaponId(3)));
+        assert!(g.open);
+        assert_eq!(
+            g.highlighted(&s).map(|e| e.weapon),
+            Some(WeaponId(3)),
+            "opens on current"
+        );
+        // Down skips the empty Melee/Placed rows to Air.
+        g.handle(UiAction::GridMove(0, 1), &s, None);
+        assert_eq!(g.cursor.0, 4);
+        // The locked weapon cannot be confirmed; the next one can.
+        assert_eq!(g.handle(UiAction::GridConfirm, &s, None), None);
+        assert!(g.open);
+        g.handle(UiAction::GridMove(1, 0), &s, None);
+        assert_eq!(g.handle(UiAction::GridConfirm, &s, None), Some(WeaponId(5)));
+        assert!(!g.open);
+        // Wraps upward past the top; columns clamp.
+        g.handle(UiAction::WeaponGrid, &s, Some(WeaponId(2)));
+        g.handle(UiAction::GridMove(0, 1), &s, None);
+        assert_eq!(g.cursor, (1, 0));
+        g.handle(UiAction::GridMove(0, -1), &s, None);
+        g.handle(UiAction::GridMove(0, -1), &s, None);
+        assert_eq!(g.cursor.0, 4, "wrapped to the last non-empty row");
+        // Digits jump rows while open; Esc closes.
+        g.handle(UiAction::Category(2), &s, None);
+        assert_eq!(g.cursor, (1, 0));
+        g.handle(UiAction::GridClose, &s, None);
+        assert!(!g.open);
+    }
+
+    #[test]
+    fn long_names_are_truncated() {
+        let w = HudBatch::text_width("Holy Hand Grenade", 15.0);
+        let f = fit("Holy Hand Grenade", w * 0.6, 15.0);
+        assert!(f.ends_with('.') && HudBatch::text_width(&f, 15.0) <= w * 0.6);
+        assert_eq!(fit("Uzi", 1000.0, 15.0), "Uzi");
+    }
+}

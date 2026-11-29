@@ -66,6 +66,22 @@ pub fn aim_dir(aim_deg: Fx, facing: i32) -> Vec2Fx {
     Vec2Fx::new(v.x * facing, -v.y)
 }
 
+/// A weapon's availability for a team ([`World::weapon_status`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeaponStatus {
+    /// Uses left (`None` = infinite).
+    pub ammo: Option<u32>,
+    /// Rounds until the weapon unlocks (`delay_turns`; 0 = available now).
+    pub locked_rounds: u32,
+}
+
+impl WeaponStatus {
+    /// Selectable now: unlocked and not out of ammo.
+    pub fn usable(&self) -> bool {
+        self.locked_rounds == 0 && self.ammo != Some(0)
+    }
+}
+
 impl World {
     /// Ammo left for `team` (`None` = infinite), initialising the team's table on first use.
     pub fn ammo(
@@ -88,15 +104,36 @@ impl World {
         t.ammo.get(weapon.0 as usize).copied().flatten()
     }
 
-    fn weapon_usable(&mut self, content: &Content, weapon: WeaponId) -> bool {
-        let Some(team) = self.turn.team else {
-            return false;
-        };
-        let Some(w) = content.weapons.get(weapon) else {
-            return false;
+    /// Ammo and delay lock of `weapon` for `team`, without changing anything (the weapon
+    /// grid reads this; selection uses the same rule).
+    pub fn weapon_status(
+        &self,
+        content: &Content,
+        team: tt_proto::TeamId,
+        weapon: WeaponId,
+    ) -> Option<WeaponStatus> {
+        let w = content.weapons.get(weapon)?;
+        let t = self.teams.get(team.0 as usize)?;
+        let ammo = if t.ammo.len() >= content.weapons.len() {
+            t.ammo.get(weapon.0 as usize).copied().flatten()
+        } else {
+            match w.ammo {
+                Ammo::Infinite => None,
+                Ammo::Limited(n) => Some(n),
+            }
         };
         let rounds = self.turn.turn_number.saturating_sub(1) / self.teams.len().max(1) as u32;
-        rounds >= w.delay_turns && self.ammo(content, team, weapon) != Some(0)
+        Some(WeaponStatus {
+            ammo,
+            locked_rounds: w.delay_turns.saturating_sub(rounds),
+        })
+    }
+
+    fn weapon_usable(&mut self, content: &Content, weapon: WeaponId) -> bool {
+        self.turn
+            .team
+            .and_then(|team| self.weapon_status(content, team, weapon))
+            .is_some_and(|s| s.usable())
     }
 }
 
