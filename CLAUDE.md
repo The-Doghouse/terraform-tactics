@@ -1576,10 +1576,20 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
     `mask` part (PNG). It goes through `ContentStore::import_map`, the same rebuild and
     validator, and is 409 while a match is live.
   - `MapParams` `Fx` fields are raw `i64` on the wire (§3.1).
+- **Schemes (#61):** a `Kind` like the others, so they get CRUD and validate, and the
+  rebuild checks weapon overrides, environment weights and vehicle overrides. Persisted
+  scheme RON loads back as a playable preset.
+- **Replays (#61, `api::replays`):** `ApiConfig::replays`. `tt-server --api` uses
+  `~/.terraform-tactics/replays/`.
+  - `GET /replays` (`?player=&since=`, newest first), `GET /replays/{id}` and `/download`.
+    Ids are `[A-Za-z0-9_.-]`, so requests can't leave the directory.
+  - `POST /replays/verify` takes a raw `.ttrp` body and runs `tt_replay::verify` against
+    the served content on a blocking thread. It returns 200 with `ok`, `error` and
+    `mismatches` (hex).
 - **Not yet:**
   - `/{kind}/schema` and teams (#278);
   - typed clients (#62);
-  - schemes, lobbies and replays (#61).
+  - lobbies and match SSE (#281).
 
 ### 13.4 Validation is shared
 

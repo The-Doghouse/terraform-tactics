@@ -365,7 +365,9 @@ themes:
 Maps work too. `POST /maps/generate` takes map parameters and returns an id. Fetch
 `/maps/{id}/preview.png` to see the map. `POST /maps/validate` says whether the game
 would accept it. `POST /maps/import` takes a hand-drawn map as a multipart form (a `def`
-JSON part and a `mask` PNG). Schemes, lobbies and replays are on the way.
+JSON part and a `mask` PNG). Schemes have the same endpoints as weapons. `/replays` lists saved matches (from
+`~/.terraform-tactics/replays/`) and serves their files. `POST /replays/verify` takes a
+`.ttrp` file and checks that it plays back exactly. Lobbies are on the way.
 
 ```sh
 cargo run --release -p tt-server -- --api 127.0.0.1:7820

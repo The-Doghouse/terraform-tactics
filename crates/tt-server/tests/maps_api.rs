@@ -18,6 +18,7 @@ fn app() -> axum::Router {
         token: "t".into(),
         insecure_local: false,
         store: Arc::new(RwLock::new(ContentStore::load(&root).expect("content"))),
+        replays: None,
     })
 }
 
