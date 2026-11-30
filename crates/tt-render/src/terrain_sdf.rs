@@ -81,7 +81,47 @@ fn chamfer(d: &mut [u16]) {
 }
 
 /// Compute the encoded SDF of chunk `(cx, cy)` into `out` (128×128, row-major).
-pub fn chunk_sdf(t: &Terrain, cx: u32, cy: u32, s: &mut SdfScratch, out: &mut [u8]) {
+/// Falling debris as the renderer stamps it into the terrain textures (§5.2): the bitmap's
+/// integer top-left and its row-major material ids (0 = not part of the body).
+#[derive(Clone, Copy, Debug)]
+pub struct DebrisView<'a> {
+    /// Left column, px.
+    pub x: i32,
+    /// Top row, px.
+    pub y: i32,
+    /// Bitmap width, px.
+    pub w: u32,
+    /// Bitmap height, px.
+    pub h: u32,
+    /// Row-major material ids.
+    pub pixels: &'a [u8],
+}
+
+impl DebrisView<'_> {
+    /// Material at world `(x, y)`, or 0 outside the body.
+    pub fn at(&self, x: i32, y: i32) -> u8 {
+        let (lx, ly) = (x - self.x, y - self.y);
+        if lx < 0 || ly < 0 || lx >= self.w as i32 || ly >= self.h as i32 {
+            return 0;
+        }
+        self.pixels[ly as usize * self.w as usize + lx as usize]
+    }
+
+    /// Whether the body overlaps the world rect `[x0, x1) × [y0, y1)`.
+    pub fn overlaps(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+        self.x < x1 && self.x + self.w as i32 > x0 && self.y < y1 && self.y + self.h as i32 > y0
+    }
+}
+
+/// Edge SDF for chunk `(cx, cy)` of `t`, with falling `debris` counted as solid.
+pub fn chunk_sdf(
+    t: &Terrain,
+    debris: &[DebrisView<'_>],
+    cx: u32,
+    cy: u32,
+    s: &mut SdfScratch,
+    out: &mut [u8],
+) {
     let ox = (cx * CHUNK) as i32 - HALO;
     let oy = (cy * CHUNK) as i32 - HALO;
     // Fill the solidity window. In-bounds rows are read as contiguous runs straight from
@@ -114,6 +154,18 @@ pub fn chunk_sdf(t: &Terrain, cx: u32, cy: u32, s: &mut SdfScratch, out: &mut [u
                 *dst = p != 0;
             }
             x += run;
+        }
+    }
+    for d in debris {
+        if !d.overlaps(ox, oy, ox + W as i32, oy + W as i32) {
+            continue;
+        }
+        for y in 0..W {
+            for x in 0..W {
+                if d.at(ox + x as i32, oy + y as i32) != 0 {
+                    s.solid[y * W + x] = true;
+                }
+            }
         }
     }
     for i in 0..W * W {
@@ -153,7 +205,7 @@ mod tests {
         t.fill_with(|_, y| if y >= 100 { m::SOIL } else { m::AIR });
         let mut s = SdfScratch::default();
         let mut out = vec![0u8; (CHUNK * CHUNK) as usize];
-        chunk_sdf(&t, 0, 0, &mut s, &mut out);
+        chunk_sdf(&t, &[], 0, 0, &mut s, &mut out);
         let at = |x: usize, y: usize| decode(out[y * 128 + x]);
         assert!(
             (at(50, 100) - 0.5).abs() < 0.2,
@@ -171,13 +223,38 @@ mod tests {
     }
 
     #[test]
+    fn falling_debris_counts_as_solid_in_the_sdf() {
+        // An all-air map with a 20×10 falling body at (40, 30) (#151).
+        let t = Terrain::new(256, 256, &MaterialTable::standard());
+        let pixels = vec![m::SOIL.0; 200];
+        let d = DebrisView {
+            x: 40,
+            y: 30,
+            w: 20,
+            h: 10,
+            pixels: &pixels,
+        };
+        assert_eq!(d.at(45, 35), m::SOIL.0);
+        assert_eq!(d.at(39, 35), 0);
+        assert!(d.overlaps(0, 0, 128, 128) && !d.overlaps(128, 0, 256, 128));
+        let mut s = SdfScratch::default();
+        let mut out = vec![0u8; (CHUNK * CHUNK) as usize];
+        chunk_sdf(&t, &[d], 0, 0, &mut s, &mut out);
+        let at = |x: usize, y: usize| decode(out[y * 128 + x]);
+        assert!(at(50, 35) > 3.0, "inside the body: {}", at(50, 35));
+        assert!(at(50, 20) < -5.0, "air above it: {}", at(50, 20));
+        chunk_sdf(&t, &[], 0, 0, &mut s, &mut out);
+        assert!(decode(out[35 * 128 + 50]) < 0.0, "without it: air");
+    }
+
+    #[test]
     fn halo_sees_neighbour_chunks() {
         // Solid only in chunk (1,0); chunk (0,0)'s right edge must still see it nearby.
         let mut t = Terrain::new(256, 128, &MaterialTable::standard());
         t.fill_with(|x, _| if x >= 128 { m::SOIL } else { m::AIR });
         let mut s = SdfScratch::default();
         let mut out = vec![0u8; (CHUNK * CHUNK) as usize];
-        chunk_sdf(&t, 0, 0, &mut s, &mut out);
+        chunk_sdf(&t, &[], 0, 0, &mut s, &mut out);
         assert!((decode(out[64 * 128 + 127]) + 0.5).abs() < 0.2);
         let _ = IVec2::new(0, 0);
     }
