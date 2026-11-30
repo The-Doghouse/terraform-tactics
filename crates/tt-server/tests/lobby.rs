@@ -164,3 +164,40 @@ fn a_human_joins_over_quic_with_the_lobby_code() {
     assert!(feed.status().tick >= 250, "{:?}", feed.status());
     feed.stop();
 }
+
+#[test]
+fn server_chat_reaches_the_event_stream_cleaned_and_rate_limited() {
+    // #288: chat is relayed by the host (never the sim), trimmed of control characters,
+    // cut to 200 characters, one line per peer per 500 ms.
+    let mut lobby = Lobby::open(
+        "l4".into(),
+        cfg(vec![Slot::Ai { level: 1 }, Slot::Ai { level: 1 }]),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .expect("open");
+    let feed = lobby.start(base(), |_| {}).expect("start");
+    let mut rx = feed.events.subscribe();
+    let t0 = Instant::now();
+    while feed.status().state != "playing" && t0.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    feed.say(&format!("hello\u{7} {}", "x".repeat(300)));
+    feed.say("too soon");
+    let mut chats = Vec::new();
+    let t1 = Instant::now();
+    while t1.elapsed() < Duration::from_secs(3) {
+        while let Ok(e) = rx.try_recv() {
+            if e.contains("\"chat\"") {
+                chats.push(e);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(chats.len(), 1, "rate limited: {chats:?}");
+    let v: serde_json::Value = serde_json::from_str(&chats[0]).expect("json");
+    let text = v["chat"]["text"].as_str().expect("text");
+    assert!(text.starts_with("[server] hello x"), "{text}");
+    assert!(!text.contains('\u{7}'));
+    assert_eq!(text.chars().count(), 200);
+    feed.stop();
+}

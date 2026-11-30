@@ -168,6 +168,8 @@ pub struct MatchFeed {
     /// Each tick's `SimEvent`s, one JSON object per event.
     pub events: tokio::sync::broadcast::Sender<String>,
     stop: AtomicBool,
+    /// Chat lines to send into the match (`POST /matches/{id}/chat`).
+    outbox: Mutex<Vec<String>>,
 }
 
 impl MatchFeed {
@@ -180,12 +182,20 @@ impl MatchFeed {
             }),
             events,
             stop: AtomicBool::new(false),
+            outbox: Mutex::new(Vec::new()),
         })
     }
 
     /// The latest summary.
     pub fn status(&self) -> MatchStatus {
         self.status.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Say `text` in the match's chat (as the server).
+    pub fn say(&self, text: &str) {
+        if let Ok(mut o) = self.outbox.lock() {
+            o.push(text.to_owned());
+        }
     }
 
     /// Ask the match to stop (the lobby was deleted).
@@ -477,6 +487,24 @@ fn run(
         let now = ms();
         session.poll(now);
         client.poll(now).map_err(|e| format!("{e:?}"))?;
+        // Chat: the server's lines out; everyone's lines into the event stream (§11.2).
+        let out: Vec<String> = feed
+            .outbox
+            .lock()
+            .map(|mut o| std::mem::take(&mut *o))
+            .unwrap_or_default();
+        for line in out {
+            client
+                .send_chat(&format!("[server] {line}"))
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        for (from, players, text) in client.take_chat() {
+            let j = serde_json::json!({
+                "tick": world.tick,
+                "chat": { "from": from.0, "players": players.iter().map(|p| p.0).collect::<Vec<_>>(), "text": text },
+            });
+            let _ = feed.events.send(j.to_string());
+        }
         for slot in client.take_adopted() {
             ai.push((
                 slot,

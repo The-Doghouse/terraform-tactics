@@ -101,6 +101,8 @@ pub struct Authority<T> {
     stats: AuthorityStats,
     /// When each peer was last heard from, ms.
     heard: BTreeMap<PeerId, u64>,
+    /// When each peer last chatted (rate limit).
+    last_chat: BTreeMap<PeerId, u64>,
     /// The match is paused for this silent peer since this time (ms).
     paused: Option<(PeerId, u64)>,
     /// Dropped peers (their players belong to someone else now).
@@ -137,6 +139,7 @@ impl<T: Transport> Authority<T> {
             over: BTreeMap::new(),
             stats: AuthorityStats::default(),
             heard: BTreeMap::new(),
+            last_chat: BTreeMap::new(),
             paused: None,
             dropped: BTreeSet::new(),
             late_join: None,
@@ -187,6 +190,11 @@ impl<T: Transport> Authority<T> {
                 if let Some(h) = self.spectators.get_mut(&from) {
                     *h = (*h).max(have_frames.min(next));
                 }
+                true
+            }
+            ClientMsg::Chat { text } if self.spectators.contains_key(&from) => {
+                let now = self.heard.values().copied().max().unwrap_or(0);
+                self.relay_chat(from, Vec::new(), &text, now);
                 true
             }
             ClientMsg::Ping { nonce } if self.spectators.contains_key(&from) => {
@@ -379,6 +387,11 @@ impl<T: Transport> Authority<T> {
                 ClientMsg::Over { tick, .. } => {
                     self.over.insert(pkt.from, tick);
                 }
+                ClientMsg::Chat { text } => {
+                    let players = owned.clone();
+                    self.relay_chat(pkt.from, players, &text, now_ms);
+                    continue;
+                }
                 _ => {}
             }
             if let Some(reply) = self.host.handle(owned, msg) {
@@ -436,6 +449,44 @@ impl<T: Transport> Authority<T> {
     fn send(&mut self, peer: PeerId, channel: Channel, bytes: &[u8]) {
         if self.transport.send(peer, channel, bytes).is_err() {
             self.stats.send_errors += 1;
+        }
+    }
+
+    /// Relay a chat line to every peer and spectator: trimmed, without control characters,
+    /// cut to `MAX_CHAT`, and at most one line per peer per 500 ms (§11.2).
+    fn relay_chat(&mut self, from: PeerId, players: Vec<PlayerId>, text: &str, now_ms: u64) {
+        let clean: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(tt_net::wire::MAX_CHAT)
+            .collect();
+        let clean = clean.trim();
+        if clean.is_empty() {
+            return;
+        }
+        if self
+            .last_chat
+            .get(&from)
+            .is_some_and(|&t| now_ms < t + 500 && now_ms >= t)
+        {
+            self.stats.bad_messages += 1;
+            return;
+        }
+        self.last_chat.insert(from, now_ms);
+        let bytes = encode(&HostMsg::Chat {
+            from,
+            players,
+            text: clean.to_owned(),
+        });
+        let to: Vec<PeerId> = self
+            .cfg
+            .peers
+            .keys()
+            .chain(self.spectators.keys())
+            .copied()
+            .collect();
+        for p in to {
+            self.send(p, Channel::Reliable, &bytes);
         }
     }
 

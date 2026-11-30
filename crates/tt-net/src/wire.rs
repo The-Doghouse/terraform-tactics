@@ -34,8 +34,11 @@ use serde::{Deserialize, Serialize};
 use tt_proto::{PlayerId, PlayerInput, TickInput};
 
 /// Bumped on any change to these types. 2: multi-slot clients. 3: session handshake, desync
-/// values.
-pub const PROTOCOL_VERSION: u8 = 4;
+/// values. 5: chat.
+pub const PROTOCOL_VERSION: u8 = 5;
+
+/// Longest chat line, characters (longer ones are cut).
+pub const MAX_CHAT: usize = 200;
 
 /// Client → host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +85,11 @@ pub enum ClientMsg {
         tick: u64,
         /// `World::checksum` there.
         checksum: u128,
+    },
+    /// Reliable. A chat line for every peer (§11.2). Never part of the sim.
+    Chat {
+        /// The text (cut to [`MAX_CHAT`] characters by the host).
+        text: String,
     },
 }
 
@@ -150,6 +158,15 @@ pub enum HostMsg {
         players: Vec<PlayerId>,
         /// The peer that takes them over.
         to: PeerId,
+    },
+    /// Reliable. A chat line, relayed to every peer (the sender too).
+    Chat {
+        /// Who said it.
+        from: PeerId,
+        /// The sender's players (empty for a spectator), so it can be labelled by team.
+        players: Vec<PlayerId>,
+        /// The text.
+        text: String,
     },
 }
 

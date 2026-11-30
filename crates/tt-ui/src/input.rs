@@ -87,6 +87,8 @@ pub enum Action {
     Pause,
     Console,
     Bookmark,
+    /// Open the chat line (§11.2).
+    Chat,
 }
 
 impl Action {
@@ -101,7 +103,7 @@ impl Action {
             Fire | Fuse(_) => Group::Firing,
             Cursor | ConfirmTarget => Group::Targeting,
             ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
-            CenterCamera | CycleOwnWorms | ToggleTrajectory | Pause | Console | Bookmark => {
+            CenterCamera | CycleOwnWorms | ToggleTrajectory | Pause | Console | Bookmark | Chat => {
                 Group::Utility
             }
         }
@@ -143,6 +145,8 @@ pub enum UiAction {
     Pause,
     Console,
     Bookmark,
+    /// Open the chat line.
+    Chat,
     ConfirmTarget,
     /// Weapon grid open: move its cursor `(dx, dy)`.
     GridMove(i8, i8),
@@ -199,6 +203,7 @@ impl Default for Bindings {
         bind(Pause, &["Escape"]);
         bind(Console, &["Backquote"]);
         bind(Bookmark, &["F5"]);
+        bind(Chat, &["KeyT"]);
         Bindings(m)
     }
 }
@@ -585,6 +590,7 @@ impl InputMapper {
                 Action::Pause => ui.push(UiAction::Pause),
                 Action::Console => ui.push(UiAction::Console),
                 Action::Bookmark => ui.push(UiAction::Bookmark),
+                Action::Chat => ui.push(UiAction::Chat),
                 Action::ConfirmTarget => ui.push(UiAction::ConfirmTarget),
                 _ => {}
             }

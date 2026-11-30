@@ -395,6 +395,29 @@ fn feed(l: &Lobbies, id: &str) -> Result<Arc<crate::lobby::MatchFeed>, Box<Respo
     })
 }
 
+/// `POST /matches/{id}/chat`.
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatBody {
+    /// The line (cut to 200 characters by the host).
+    pub text: String,
+}
+
+/// `POST /matches/{id}/chat`: say something in the match, as the server.
+pub async fn chat(
+    State(l): State<Lobbies>,
+    Path(id): Path<String>,
+    Json(b): Json<ChatBody>,
+) -> Response {
+    match feed(&l, &id) {
+        Ok(f) => {
+            f.say(&b.text);
+            StatusCode::ACCEPTED.into_response()
+        }
+        Err(r) => *r,
+    }
+}
+
 /// `GET /matches/{id}`.
 pub async fn match_status(State(l): State<Lobbies>, Path(id): Path<String>) -> Response {
     match feed(&l, &id) {

@@ -713,6 +713,32 @@ impl ApplicationHandler for App {
         };
         match event {
             WindowEvent::KeyboardInput { event, .. } => {
+                // The chat box takes the keyboard while it's open (§11.2).
+                if let Some(line) = game.typing.as_mut() {
+                    if event.state == ElementState::Pressed {
+                        match event.physical_key {
+                            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                                let text = std::mem::take(line);
+                                game.typing = None;
+                                game.say(&text);
+                            }
+                            PhysicalKey::Code(KeyCode::Escape) => game.typing = None,
+                            PhysicalKey::Code(KeyCode::Backspace) => {
+                                line.pop();
+                            }
+                            _ => {
+                                if let Some(t) = &event.text {
+                                    for c in t.chars().filter(|c| !c.is_control()) {
+                                        if line.chars().count() < tt_net::wire::MAX_CHAT {
+                                            line.push(c);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let key = key_name(code);
                     match event.state {
@@ -757,6 +783,11 @@ impl ApplicationHandler for App {
                     // Esc leaves the match for the main menu (the replay is saved).
                     if a == tt_ui::input::UiAction::Pause {
                         to_menu = true;
+                    }
+                    if a == tt_ui::input::UiAction::Chat {
+                        // Release held keys: the worm stops while you type.
+                        game.input.clear();
+                        game.typing = Some(String::new());
                     }
                 }
                 if to_menu {
@@ -859,10 +890,58 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
     for line in saved
         .iter()
         .map(String::as_str)
-        .chain(["Enter: new match    Esc: quit"])
+        .chain(["Enter: new match    Esc: main menu"])
     {
         batch.text_centered(line, viewport.x / 2.0, y, size, [1.0, 1.0, 1.0, 1.0]);
         y += size * 1.8;
+    }
+}
+
+/// How long a chat line stays up, seconds (all recent lines show while typing).
+const CHAT_SECONDS: f64 = 12.0;
+
+/// Chat (§11.2): the latest lines at the bottom left, on a backing plate, and the line being
+/// typed.
+fn chat_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    let size = (16.0 * viewport.y / 1080.0).max(14.0);
+    let typing = game.typing.is_some();
+    let recent: Vec<&(String, String, f64)> = game
+        .chat
+        .iter()
+        .rev()
+        .filter(|(_, _, t)| typing || f64::from(game.time()) - *t < CHAT_SECONDS)
+        .take(6)
+        .collect();
+    if recent.is_empty() && !typing {
+        return;
+    }
+    let x = 24.0 * viewport.y / 1080.0;
+    let mut y = viewport.y - 140.0 * viewport.y / 1080.0;
+    let line_h = size * 1.4;
+    let rows = recent.len() + usize::from(typing);
+    let width = 640.0 * viewport.y / 1080.0;
+    batch.rect(
+        Vec2::new(x - 8.0, y - line_h * rows as f32 - 6.0),
+        Vec2::new(width, line_h * rows as f32 + 12.0),
+        [0.05, 0.07, 0.10, 0.6],
+    );
+    if let Some(line) = &game.typing {
+        y -= line_h;
+        batch.text(
+            &format!("Say: {line}_"),
+            Vec2::new(x, y),
+            size,
+            [1.0, 0.63, 0.24, 1.0],
+        );
+    }
+    for (who, text, _) in recent {
+        y -= line_h;
+        batch.text(
+            &format!("{who}: {text}"),
+            Vec2::new(x, y),
+            size,
+            [1.0, 1.0, 1.0, 1.0],
+        );
     }
 }
 
@@ -882,6 +961,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     game.build_hud();
     let vp = game.camera.camera.viewport;
     let mut batch = std::mem::take(&mut game.hud.1);
+    chat_overlay(game, &mut batch, vp);
     end_screen(game, &mut batch, vp);
     renderer.hud().prepare(&batch);
     game.hud.1 = batch;

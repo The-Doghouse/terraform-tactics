@@ -1185,7 +1185,7 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
 | Aim HUD | angle readout, power charge bar, trajectory hint (optional per scheme) | arc hint off in "pro" schemes |
 | Crate ping | off-screen arrow + icon | |
 | Event banner | incoming environmental event, telegraphed | |
-| Chat / emotes | bottom-left, per-match | |
+| Chat / emotes | bottom-left, per-match | T opens a line, Enter sends, Esc cancels; lines fade after 12 s (#288) |
 | Net status | ping, tick drift, desync warning | only when relevant |
 | Active-worm marker + turn banner | arrow over the controlled worm; "TEAM 2 — Boris (AI)" on turn start | planned, #250 |
 | Damage numbers + event text | floating "-23", "+Banana Bomb", "Frozen 2 turns" | planned, #249 / #252 |
@@ -1476,8 +1476,8 @@ Implemented in `tt_net::session` (client) and `tt_server::session` (host), #49:
   returns the `LockstepClient` on the same transport, and the `Session` hands its own to an
   `Authority`.
 - **`PostMatch`:** every peer reported `Over`.
-- **Not yet:** peer timeouts, pause, drop and AI takeover, and spectators are #51. The wire
-  is `PROTOCOL_VERSION` 3.
+- **Wire:** `PROTOCOL_VERSION` 5 (5 added chat). Peer timeouts, pause, drop, AI takeover
+  and spectators came with #51; see above.
 
 ### 12.6 Anti-cheat posture
 
@@ -1670,7 +1670,15 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
     409), `/start` (409 while players are missing), `/matches/{id}` and
     `/matches/{id}/events` (SSE). `tt-server --api` binds lobbies' QUIC hosts on the API's
     IP.
-- **Not yet:** match chat (#288).
+- **Chat (#288):** `ClientMsg::Chat` and `HostMsg::Chat { from, players, text }`.
+  - **Host:** the authority relays chat to every peer and spectator. It strips control
+    characters, cuts lines to `MAX_CHAT` (200), and allows one line per peer per 500 ms.
+    Chat never enters the input log or the sim.
+  - **Clients:** `LockstepClient::send_chat`/`take_chat`.
+  - **In the game:** `Game::say` and `Game::chat`, with the T key (`Action::Chat`) and an
+    overlay at the bottom left.
+  - **API:** `POST /matches/{id}/chat` speaks as `[server]` through the house client, and
+    every line appears in `/matches/{id}/events` as `{tick, chat}`.
 
 ### 13.4 Validation is shared
 

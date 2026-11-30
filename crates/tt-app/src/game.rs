@@ -181,6 +181,10 @@ pub struct Game {
     thinking: Option<(usize, std::sync::mpsc::Receiver<tt_ai::AiPlayer>)>,
     /// The local lockstep client, owning every player slot.
     client: LockstepClient<Link>,
+    /// Chat lines received, oldest first: `(who, text, game time)` (§11.2).
+    pub chat: std::collections::VecDeque<(String, String, f64)>,
+    /// The chat line being typed; `Some` while the chat box is open.
+    pub typing: Option<String>,
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
@@ -395,6 +399,8 @@ impl Game {
             ai,
             thinking: None,
             client,
+            chat: std::collections::VecDeque::new(),
+            typing: None,
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
@@ -426,6 +432,31 @@ impl Game {
             let profile = tt_ai::Profile::for_difficulty(3);
             let ai = tt_ai::AiPlayer::new(profile, self.header.seed ^ (0xA1 + p.0 as u64));
             self.ai.push((p, Some(ai)));
+        }
+    }
+
+    /// Send a chat line to every player (the host relays it back here too).
+    pub fn say(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            let _ = self.client.send_chat(text);
+        }
+    }
+
+    /// Move received chat lines into [`Game::chat`] (the newest 50 are kept).
+    fn drain_chat(&mut self) {
+        for (_, players, text) in self.client.take_chat() {
+            let who = match players.first() {
+                Some(p) => self
+                    .header
+                    .players
+                    .get(p.0 as usize)
+                    .map_or_else(|| format!("Team {}", p.0 + 1), |i| i.name.clone()),
+                None => "Spectator".to_owned(),
+            };
+            self.chat.push_back((who, text, self.time));
+            while self.chat.len() > 50 {
+                self.chat.pop_front();
+            }
         }
     }
 
@@ -519,6 +550,7 @@ impl Game {
 
     /// Advance wall-clock time by `dt` seconds: run whole sim ticks, update the camera.
     pub fn update(&mut self, dt: f64) -> FrameStats {
+        self.drain_chat();
         self.time += dt;
         self.last_dt = dt as f32;
         self.accumulator = (self.accumulator + dt).min(STEP_S * MAX_STEPS_PER_FRAME as f64);
@@ -1140,6 +1172,20 @@ mod tests {
         g.input.key_up(&KeyName::from(k));
         g.ui_actions();
         g.update(STEP_S);
+    }
+
+    #[test]
+    fn chat_goes_round_through_the_host() {
+        // #288: a line said here is relayed by the host to every client, this one included.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        g.say("  good luck  ");
+        for _ in 0..20 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.chat.len(), 1, "{:?}", g.chat);
+        let (who, text, _) = &g.chat[0];
+        assert_eq!(text, "good luck", "trimmed by the host");
+        assert!(who.starts_with("Player"), "labelled by team: {who}");
     }
 
     #[test]

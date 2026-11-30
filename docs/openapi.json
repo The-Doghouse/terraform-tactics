@@ -1154,6 +1154,45 @@
         ]
       }
     },
+    "/matches/{id}/chat": {
+      "post": {
+        "tags": [
+          "matches"
+        ],
+        "operationId": "match_chat",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Match (lobby) id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Sent; it shows in every player's chat and the event stream"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/matches/{id}/events": {
       "get": {
         "tags": [
@@ -3225,6 +3264,19 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "ChatBody": {
+        "type": "object",
+        "description": "`POST /matches/{id}/chat`.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The line (cut to 200 characters by the host)."
           }
         }
       },
