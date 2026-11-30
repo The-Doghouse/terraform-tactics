@@ -236,17 +236,25 @@ impl AiPlayer {
         }
         // Best first; ties keep enumeration order (stable sort), so this is deterministic.
         scored.sort_by_key(|s| core::cmp::Reverse(s.score));
-        let (mut simulated, mut ticks) = (0, 0);
+        let (mut simulated, mut ticks, mut any_fired) = (0, 0, false);
         if self.profile.sim_budget > 0 && self.profile.keep > 0 {
             scored.truncate(self.profile.keep);
             for s in scored.iter_mut() {
                 if ticks >= self.profile.sim_budget || self.deadline.as_mut().is_some_and(|d| d()) {
                     break;
                 }
-                let (score, used) = search::simulate(world, content, player, players, me, &s.shot);
+                let (score, used, fired) =
+                    search::simulate(world, content, player, players, me, &s.shot);
                 s.score = score;
                 ticks += used;
                 simulated += 1;
+                any_fired |= fired;
+            }
+            // Not one shot even fires (the worm can't act): skip rather than re-planning
+            // all turn (#181).
+            if simulated > 0 && !any_fired {
+                self.last = None;
+                return None;
             }
             // Only shots the forward model has seen compete.
             scored.truncate(simulated.max(1));

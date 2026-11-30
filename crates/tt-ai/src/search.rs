@@ -371,7 +371,8 @@ fn health(world: &World) -> Vec<(WormId, TeamId, Fx)> {
 
 /// Forward model: play `shot` for `player`'s worm `me` on a clone of `world` with the real
 /// sim, until the shot settles (or [`SIM_TICKS`]). Returns the score (enemy HP lost + 30
-/// per kill, minus 1.5× friendly HP lost and 60 per friendly death) and the ticks used.
+/// per kill, minus 1.5× friendly HP lost and 60 per friendly death), the ticks used, and
+/// whether the shot was fired at all (a worm that can't act never fires).
 pub fn simulate(
     world: &World,
     content: &Content,
@@ -379,10 +380,10 @@ pub fn simulate(
     players: usize,
     me: WormId,
     shot: &Shot,
-) -> (Fx, u64) {
+) -> (Fx, u64, bool) {
     let mut sim = world.clone();
     let Some(team) = sim.worms.get(me).map(|w| w.team) else {
-        return (Fx::ZERO, 0);
+        return (Fx::ZERO, 0, false);
     };
     let before = health(&sim);
     let mut exec = Executor::new(shot.steps());
@@ -421,7 +422,7 @@ pub fn simulate(
         }
         // A plan that ran out without firing (e.g. the weapon was refused) is worthless.
         if exec.is_done() && !fired && ticks > 30 {
-            return (Fx::from_int(-1), ticks);
+            return (Fx::from_int(-1), ticks, false);
         }
     }
     let after = health(&sim);
@@ -436,7 +437,7 @@ pub fn simulate(
             score += lost + if died { Fx::from_int(30) } else { Fx::ZERO };
         }
     }
-    (score, ticks)
+    (score, ticks, fired)
 }
 
 /// Retreat (§4.3): walk away from the nearest live charge within 160 px; otherwise stay.
