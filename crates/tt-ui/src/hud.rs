@@ -168,9 +168,9 @@ fn kill_line(
     use tt_proto::DamageSource as D;
     let name = |id: tt_proto::WormId| {
         let i = cur.worms.iter().position(|w| w.id == id)?;
-        Some((worm_name(i), team_name(cur.worms[i].palette)))
+        Some((worm_label(cur, i), team_label(cur, cur.worms[i].palette)))
     };
-    let (who, team) = name(worm).unwrap_or(("A worm", String::from("?")));
+    let (who, team) = name(worm).unwrap_or((String::from("A worm"), String::from("?")));
     let how = match source {
         D::Weapon { by: Some(k), .. } if *k == worm => {
             String::from("was caught in their own blast")
@@ -222,6 +222,22 @@ pub fn worm_name(index: usize) -> &'static str {
     NAMES[index % NAMES.len()]
 }
 
+/// The snapshot worm `index`'s name: from team content (#259), else [`worm_name`].
+pub fn worm_label(cur: &SceneSnapshot, index: usize) -> String {
+    cur.worms
+        .get(index)
+        .filter(|w| !w.name.is_empty())
+        .map_or_else(|| worm_name(index).to_owned(), |w| w.name.clone())
+}
+
+/// The team with `palette`'s name: from team content (#259), else [`team_name`].
+pub fn team_label(cur: &SceneSnapshot, palette: u8) -> String {
+    cur.teams
+        .iter()
+        .find(|t| t.palette == palette && !t.name.is_empty())
+        .map_or_else(|| team_name(palette), |t| t.name.clone())
+}
+
 fn team_color(palette: u8, alpha: f32) -> Rgba {
     let c = TEAM_COLORS[palette as usize % TEAM_COLORS.len()];
     [c[0], c[1], c[2], alpha]
@@ -230,6 +246,15 @@ fn team_color(palette: u8, alpha: f32) -> Rgba {
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const PANEL: Rgba = [0.0, 0.0, 0.0, 0.45];
 const HEAL: Rgba = [0.45, 1.0, 0.45, 1.0];
+/// World-anchored text plates (#259): near-opaque, so contrast never rests on the theme.
+pub const PLATE: Rgba = [0.04, 0.05, 0.07, 0.9];
+
+/// A team colour lightened for text on [`PLATE`] (the darker Okabe–Ito hues read poorly
+/// on it at full saturation).
+pub fn plate_text(palette: u8, alpha: f32) -> Rgba {
+    let c = team_color(palette, alpha);
+    [0.5 + 0.5 * c[0], 0.5 + 0.5 * c[1], 0.5 + 0.5 * c[2], alpha]
+}
 
 impl HudState {
     /// A turn began: show "TEAM 2 — Boris" for [`TURN_BANNER_SECONDS`], with `who` (e.g.
@@ -247,9 +272,9 @@ impl HudState {
             .worms
             .iter()
             .position(|w| w.id == worm)
-            .map_or("?", worm_name);
+            .map_or_else(|| String::from("?"), |i| worm_label(cur, i));
         // A plain hyphen: the HUD font has no em dash.
-        let mut text = format!("{} - {name}", team_name(palette).to_uppercase());
+        let mut text = format!("{} - {name}", team_label(cur, palette).to_uppercase());
         if let Some(w) = who {
             text.push_str(&format!(" ({w})"));
         }
@@ -524,7 +549,7 @@ impl HudState {
                 };
             let y = y0 + row as f32 * (row_h + 4.0 * u);
             let a = if t.alive { 1.0 } else { 0.35 };
-            let name = team_name(t.palette);
+            let name = team_label(cur, t.palette);
             let name_w = HudBatch::text_width(&name, small);
             batch.text(
                 &name,
@@ -594,7 +619,8 @@ impl HudState {
                     - Vec2::new(0.0, small * 1.2);
                 let c = team_color(w.palette, fade);
                 let hp = format!("{}", w.health.ceil() as i32);
-                let name = NAMES[i % NAMES.len()];
+                let label = worm_label(cur, i);
+                let name = label.as_str();
                 // The plate's box: glyph + name on top, health below.
                 let half_w = (HudBatch::text_width(name, small) / 2.0 + small).max(small * 1.5);
                 let plate = |h: Vec2| {
@@ -620,7 +646,14 @@ impl HudState {
                     continue;
                 }
                 placed.push(r);
-                batch.text_centered(&hp, head.x, head.y - small * 0.2, small, c);
+                // A backing plate, so names read on any theme (§11.4, #259).
+                batch.rect(
+                    r.0 - Vec2::splat(2.0 * u),
+                    r.1 - r.0 + Vec2::splat(4.0 * u),
+                    [PLATE[0], PLATE[1], PLATE[2], PLATE[3] * fade],
+                );
+                let hc = plate_text(w.palette, fade);
+                batch.text_centered(&hp, head.x, head.y - small * 0.2, small, hc);
                 let nw = HudBatch::text_width(name, small);
                 batch.text(
                     name,
@@ -949,7 +982,7 @@ impl HudState {
         if let Some(winner) = cur.turn.match_over {
             let (label, col) = match winner {
                 Some(p) => (
-                    format!("{} WINS!", team_name(p).to_uppercase()),
+                    format!("{} WINS!", team_label(cur, p).to_uppercase()),
                     team_color(p, 1.0),
                 ),
                 None => ("DRAW".to_string(), WHITE),
@@ -984,11 +1017,13 @@ mod tests {
                     palette: 0,
                     health: 400.0,
                     alive: true,
+                    name: String::new(),
                 },
                 TeamSnap {
                     palette: 1,
                     health: 250.0,
                     alive: true,
+                    name: String::new(),
                 },
             ],
             turn: TurnSnap {
@@ -1245,6 +1280,7 @@ mod tests {
                     palette: p,
                     health: 400.0,
                     alive: true,
+                    name: String::new(),
                 })
                 .collect(),
             env_incoming: Some(("Earthquake!".into(), 0)),
@@ -1291,6 +1327,7 @@ mod tests {
             frozen: false,
             poisoned: false,
             rope: None,
+            name: String::new(),
         };
         let s = SceneSnapshot {
             worms: vec![worm(0, 500.0), worm(1, 504.0), worm(2, 508.0)],
@@ -1335,6 +1372,7 @@ mod tests {
             frozen: false,
             poisoned: false,
             rope: None,
+            name: String::new(),
         };
         let s = SceneSnapshot {
             worms: vec![worm(0, 400.0), worm(1, 600.0)],
@@ -1427,6 +1465,7 @@ mod tests {
             frozen: false,
             poisoned: false,
             rope: None,
+            name: String::new(),
         };
         let s = SceneSnapshot {
             worms: vec![worm(0), worm(1)],
@@ -1552,5 +1591,50 @@ mod tests {
             h.weapon_lines(&uzi, None, true),
             ["Shotgun", "SHOTS LEFT 2", "F to fire"]
         );
+    }
+
+    #[test]
+    fn nameplate_text_contrasts_on_every_theme() {
+        // #259 / §11.4: on the plate, white names and lightened team-colour health keep
+        // WCAG contrast over the brightest colour of every theme (sky, layers, materials).
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let (content, _) = tt_content::load::load_dir(&dir).expect("content");
+        assert_eq!(content.themes.len(), 8, "every theme is checked");
+        let lin = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let lum = |c: [f32; 3]| 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+        let rgb = |c: &tt_content::theme::Color| {
+            let v = c.rgb().expect("#rrggbb");
+            [
+                ((v >> 16) & 255) as f32 / 255.0,
+                ((v >> 8) & 255) as f32 / 255.0,
+                (v & 255) as f32 / 255.0,
+            ]
+        };
+        for (id, t) in &content.themes {
+            let mut colours = vec![rgb(&t.sky.top), rgb(&t.sky.bottom)];
+            colours.extend(t.layers.iter().map(|l| rgb(&l.color)));
+            colours.extend(
+                t.materials
+                    .values()
+                    .flat_map(|m| [rgb(&m.base), rgb(&m.accent)]),
+            );
+            let bright = colours.iter().map(|c| lum(*c)).fold(0.0, f32::max);
+            // The plate over that, in linear light.
+            let a = PLATE[3];
+            let bg = a * lum([PLATE[0], PLATE[1], PLATE[2]]) + (1.0 - a) * bright;
+            let ratio = |fg: f32| (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+            assert!(ratio(1.0) >= 4.5, "{id}: names {:.2}", ratio(1.0));
+            for p in 0..8u8 {
+                let c = plate_text(p, 1.0);
+                let r = ratio(lum([c[0], c[1], c[2]]));
+                assert!(r >= 3.0, "{id}: team {p} health {r:.2}");
+            }
+        }
     }
 }

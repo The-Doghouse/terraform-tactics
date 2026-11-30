@@ -104,6 +104,8 @@ pub struct WormSnap {
     pub poisoned: bool,
     /// Rope or bungee anchor, world px, while hanging on one.
     pub rope: Option<Vec2>,
+    /// Display name (from team content, #259); empty = the HUD's fallback.
+    pub name: String,
 }
 
 /// One projectile as the renderer sees it.
@@ -243,6 +245,8 @@ pub struct TeamSnap {
     pub health: f32,
     /// Still in the game.
     pub alive: bool,
+    /// Display name (from team content, #259); empty = "Team N".
+    pub name: String,
 }
 
 /// How the selected weapon is used: picks the weapon panel's control hint (#255).
@@ -315,6 +319,7 @@ impl SceneSnapshot {
                     tt_sim::worm::Tool::Rope { anchor, .. } => Some(v2(anchor)),
                     _ => None,
                 },
+                name: String::new(),
             })
             .collect();
         let projectiles = world
@@ -382,6 +387,7 @@ impl SceneSnapshot {
                     palette: t.palette_index,
                     health: living.iter().map(|w| fx(w.health)).sum(),
                     alive: !t.surrendered && !living.is_empty(),
+                    name: String::new(),
                 }
             })
             .collect();

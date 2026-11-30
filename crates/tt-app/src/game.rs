@@ -254,6 +254,8 @@ pub struct Game {
     pub over_at: Option<f64>,
     /// What the player asked the window loop to do (pause overlay, end screen).
     pub request: Option<Request>,
+    /// Display names from team content (#259): `(team names, worm id → name)`.
+    names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
@@ -486,6 +488,7 @@ impl Game {
             local_only: cfg.net == NetMode::Local,
             over_at: None,
             request: None,
+            names: (Vec::new(), Vec::new()),
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
@@ -651,7 +654,11 @@ impl Game {
         let mut stats = FrameStats::default();
         self.frame_events.clear();
         if self.snapshots.1.tick == 0 && self.snapshots.1.worms.is_empty() {
-            let s = SceneSnapshot::capture(&self.world, &self.content);
+            if self.names.0.is_empty() {
+                self.names = team_names(&self.world, &load_teams());
+            }
+            let mut s = SceneSnapshot::capture(&self.world, &self.content);
+            self.label(&mut s);
             self.snapshots = (s.clone(), s);
         }
         self.pump();
@@ -693,7 +700,8 @@ impl Game {
                 }
                 self.frame_events.push(e);
             }
-            let next = SceneSnapshot::capture(&self.world, &self.content);
+            let mut next = SceneSnapshot::capture(&self.world, &self.content);
+            self.label(&mut next);
             self.snapshots.0 = std::mem::replace(&mut self.snapshots.1, next);
             // The input just sent lets the authority close the next tick.
             self.pump();
@@ -1064,6 +1072,18 @@ impl Game {
         let fit = (vp.x / span.x).min(vp.y / span.y);
         let base = *self.fit_zoom_from.get_or_insert(self.camera.target_zoom);
         self.camera.target_zoom = fit.min(base);
+    }
+
+    /// Put team content's names on a snapshot (#259).
+    fn label(&self, s: &mut SceneSnapshot) {
+        for (t, name) in s.teams.iter_mut().zip(&self.names.0) {
+            t.name.clone_from(name);
+        }
+        for w in &mut s.worms {
+            if let Some((_, n)) = self.names.1.iter().find(|(id, _)| *id == w.id) {
+                w.name.clone_from(n);
+            }
+        }
     }
 
     /// Enter may start a new match: at least 1 s after it ended, so a held or mashed key
@@ -1628,6 +1648,68 @@ pub(crate) fn load_content() -> anyhow::Result<Content> {
     )
 }
 
+/// Shipped team content (`content/teams/*/team.ron`, #259), teams with a speech bank first
+/// (audio deals banks round-robin in directory order, so names and voices line up).
+/// Empty if none load: the HUD falls back to "Team N".
+pub(crate) fn load_teams() -> Vec<tt_content::team::TeamDef> {
+    let candidates = [
+        PathBuf::from("content"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+    ];
+    for dir in &candidates {
+        if let Ok(mut t) = tt_content::load::read_teams(dir) {
+            if t.is_empty() {
+                continue;
+            }
+            let voiced = |id: &str| dir.join("teams").join(id).join("speech.ron").is_file();
+            t.sort_by_key(|d| (!voiced(&d.id), d.id.clone()));
+            return t;
+        }
+    }
+    Vec::new()
+}
+
+/// Names for a match: team `i` takes team content `i` (wrapping, with a number so names
+/// stay unique), and each worm the next name of its team's list.
+pub(crate) fn team_names(
+    world: &World,
+    defs: &[tt_content::team::TeamDef],
+) -> (Vec<String>, Vec<(tt_proto::WormId, String)>) {
+    if defs.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let n = world.teams.len();
+    let teams: Vec<String> = (0..n)
+        .map(|i| {
+            let d = &defs[i % defs.len()];
+            match i / defs.len() {
+                0 => d.name.clone(),
+                k => format!("{} {}", d.name, k + 1),
+            }
+        })
+        .collect();
+    let mut next = vec![0usize; n];
+    let mut worms = Vec::new();
+    for (id, w) in world.worms.iter() {
+        let t = w.team.0 as usize;
+        let (Some(k), Some(d)) = (next.get_mut(t), defs.get(t % defs.len())) else {
+            continue;
+        };
+        let base = d
+            .worm_names
+            .get(*k % d.worm_names.len().max(1))
+            .cloned()
+            .unwrap_or_default();
+        let name = match t / defs.len() {
+            0 => base,
+            r => format!("{base} {}", r + 1),
+        };
+        *k += 1;
+        worms.push((id, name));
+    }
+    (teams, worms)
+}
+
 /// `~/.terraform-tactics/settings.ron`, or defaults (a broken file is reported, not fatal).
 fn load_settings() -> Settings {
     let path = data_dir().join("settings.ron");
@@ -1821,6 +1903,33 @@ mod tests {
     }
 
     #[test]
+    fn teams_and_worms_take_unique_names_from_content() {
+        // #259: an 8-team match has no duplicate names.
+        let mut c = cfg(false);
+        c.teams = 8;
+        let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
+        g.update(STEP_S);
+        let s = &g.snapshots.1;
+        let teams: Vec<&str> = s.teams.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(teams.len(), 8);
+        assert_eq!(
+            teams[..3],
+            ["Classic", "Pirates", "Robots"],
+            "voiced teams first"
+        );
+        let mut names: Vec<&str> = s.worms.iter().map(|w| w.name.as_str()).collect();
+        assert!(names.iter().all(|n| !n.is_empty()));
+        let n = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), n, "unique worm names");
+        let mut t = teams.clone();
+        t.sort_unstable();
+        t.dedup();
+        assert_eq!(t.len(), 8, "unique team names");
+    }
+
+    #[test]
     fn refused_inputs_say_why() {
         // #253: no silent refusals.
         let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
@@ -1915,7 +2024,7 @@ mod tests {
         }
         assert!(
             seen.iter()
-                .any(|b| b.starts_with("TEAM ") && b.contains(" - ")),
+                .any(|b| b.starts_with("CLASSIC - ") || b.starts_with("PIRATES - ")),
             "{seen:?}"
         );
         assert!(
