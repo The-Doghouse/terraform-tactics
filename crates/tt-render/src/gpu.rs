@@ -6,6 +6,9 @@ pub enum GpuError {
     /// No adapter on any enabled backend (including the software fallback).
     #[error("no suitable GPU adapter found (tried backends {0:?}, then fallback)")]
     NoAdapter(wgpu::Backends),
+    /// The browser has no WebGPU (`navigator.gpu` is missing or gave no adapter).
+    #[error("this browser doesn't support WebGPU; try a current Chrome, Edge, Safari or Firefox")]
+    NoWebGpu,
     /// Device creation failed.
     #[error("device request failed: {0}")]
     Device(#[from] wgpu::RequestDeviceError),
@@ -27,48 +30,71 @@ pub struct Gpu {
 
 impl Gpu {
     /// Initialize without a surface (tests, screenshots, headless server previews).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new_headless() -> Result<Gpu, GpuError> {
         Self::new(|_| None).map(|(gpu, _)| gpu)
     }
 
     /// Initialize, optionally requiring compatibility with a surface the caller creates from
     /// the instance (`tt-app` passes its window surface). The surface is returned for the
-    /// caller to configure. Backends can be forced with the
-    /// `WGPU_BACKEND` environment variable (e.g. `vulkan`, `gl`); default is the primary
-    /// native backend for the platform (Vulkan / Metal / DX12), then a software fallback.
+    /// caller to configure. Blocks on [`Gpu::new_async`], so it is native only: a browser
+    /// can't block its main thread and must await `new_async`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new<'w>(
         make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'w>>,
     ) -> Result<(Gpu, Option<wgpu::Surface<'w>>), GpuError> {
-        let backends =
-            wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL);
+        pollster::block_on(Self::new_async(make_surface))
+    }
+
+    /// The backends to try. Native: the `WGPU_BACKEND` environment variable (e.g. `vulkan`,
+    /// `gl`), else the primary backend for the platform (Vulkan / Metal / DX12) plus GL, then
+    /// a software fallback. Browser: WebGPU.
+    pub fn backends() -> wgpu::Backends {
+        if cfg!(target_arch = "wasm32") {
+            wgpu::Backends::BROWSER_WEBGPU
+        } else {
+            wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL)
+        }
+    }
+
+    /// [`Gpu::new`] as a future, for the browser (`wasm_bindgen_futures::spawn_local`).
+    pub async fn new_async<'w>(
+        make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'w>>,
+    ) -> Result<(Gpu, Option<wgpu::Surface<'w>>), GpuError> {
+        let backends = Self::backends();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
             flags: wgpu::InstanceFlags::from_build_config().with_env(),
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = make_surface(&instance);
-        let request = |fallback: bool| {
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: fallback,
-                compatible_surface: surface.as_ref(),
-                ..Default::default()
-            }))
+        let options = |fallback: bool| wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: fallback,
+            compatible_surface: surface.as_ref(),
+            ..Default::default()
         };
-        let adapter = request(false)
-            .or_else(|_| request(true))
-            .map_err(|_| GpuError::NoAdapter(backends))?;
+        let adapter = match instance.request_adapter(&options(false)).await {
+            Ok(a) => a,
+            Err(_) if cfg!(target_arch = "wasm32") => return Err(GpuError::NoWebGpu),
+            Err(_) => instance
+                .request_adapter(&options(true))
+                .await
+                .map_err(|_| GpuError::NoAdapter(backends))?,
+        };
 
+        // Timestamps are optional: per-pass timings are empty without them (§17 perf).
         let wanted = wgpu::Features::TIMESTAMP_QUERY;
         let features = adapter.features() & wanted;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
                 label: Some("tt-render device"),
                 required_features: features,
                 required_limits: adapter.limits(),
                 memory_hints: wgpu::MemoryHints::Performance,
                 ..Default::default()
-            }))?;
+            })
+            .await?;
         let timestamps = features.contains(wgpu::Features::TIMESTAMP_QUERY);
         Ok((
             Gpu {

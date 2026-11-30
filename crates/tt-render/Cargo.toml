@@ -17,14 +17,17 @@ ron = { workspace = true }
 wgpu = { workspace = true }
 glam = { workspace = true }
 bytemuck = { workspace = true }
-pollster = { workspace = true }
 png = { workspace = true }
 thiserror = { workspace = true }
 rayon = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = { workspace = true }
+
 [dev-dependencies]
 criterion = { workspace = true }
 tt-mapgen = { workspace = true, features = ["std"] }
+naga = { workspace = true }
 
 [[bench]]
 name = "frame"

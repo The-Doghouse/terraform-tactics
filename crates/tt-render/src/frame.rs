@@ -598,9 +598,19 @@ impl Renderer {
         gpu: &Gpu,
         dir: &std::path::Path,
     ) -> Result<(), crate::atlas::AtlasError> {
-        let atlas = crate::atlas::GpuAtlas::load(gpu, dir, "sprites")?;
+        self.load_sprites_with(gpu, &mut crate::atlas::dir_reader(dir))
+    }
+
+    /// [`Renderer::load_sprites`] through a [`crate::atlas::FileReader`], e.g. an embedded
+    /// copy of the generated assets in the browser (#369).
+    pub fn load_sprites_with(
+        &mut self,
+        gpu: &Gpu,
+        read: &mut crate::atlas::FileReader<'_>,
+    ) -> Result<(), crate::atlas::AtlasError> {
+        let atlas = crate::atlas::GpuAtlas::load_with(gpu, "sprites", read)?;
         self.scene.set_atlas(gpu, atlas);
-        self.hud.load(gpu, dir)
+        self.hud.load_with(gpu, read)
     }
 
     /// Point lights and the aberration pulse: feed it `SimEvent`s each frame

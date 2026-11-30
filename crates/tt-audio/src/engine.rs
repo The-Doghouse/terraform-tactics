@@ -176,7 +176,7 @@ pub struct AudioEngine {
     volumes: Volumes,
     /// Voice and rumble rate limits, on the engine's own (wall) clock.
     throttle: Throttle,
-    started: std::time::Instant,
+    started: web_time::Instant,
     /// The charging whine while it plays (#261).
     charge: Option<kira::sound::static_sound::StaticSoundHandle>,
 }
@@ -221,7 +221,7 @@ impl AudioEngine {
             rng: 0x2545_F491_4F6C_DD1D,
             volumes,
             throttle: Throttle::default(),
-            started: std::time::Instant::now(),
+            started: web_time::Instant::now(),
             charge: None,
         };
         e.set_volumes(volumes);

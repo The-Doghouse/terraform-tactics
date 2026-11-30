@@ -37,6 +37,42 @@ pub struct SpriteRegion {
     pub pivot: [f32; 2],
 }
 
+/// Reads a named asset file (`sprites.ron`, `sprites.png`, …) into memory.
+pub type FileReader<'a> = dyn FnMut(&str) -> std::io::Result<Vec<u8>> + 'a;
+
+/// A [`FileReader`] over a directory.
+pub fn dir_reader(dir: &Path) -> impl FnMut(&str) -> std::io::Result<Vec<u8>> + '_ {
+    move |name| std::fs::read(dir.join(name))
+}
+
+/// Read and decode `<stem>.ron` and its PNG into metadata plus straight RGBA8.
+pub fn decode(stem: &str, read: &mut FileReader<'_>) -> Result<(Atlas, Vec<u8>), AtlasError> {
+    let text = read(&format!("{stem}.ron"))?;
+    let text =
+        std::str::from_utf8(&text).map_err(|e| AtlasError::Invalid(format!("{stem}.ron: {e}")))?;
+    let meta: Atlas = ron::from_str(text)?;
+    if meta.format != ATLAS_FORMAT {
+        return Err(AtlasError::Invalid(format!(
+            "atlas format {} (expected {ATLAS_FORMAT})",
+            meta.format
+        )));
+    }
+    meta.validate().map_err(AtlasError::Invalid)?;
+    let png_bytes = read(&meta.image)?;
+    let decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    let mut reader = decoder.read_info()?;
+    let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut buf)?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return Err(AtlasError::Invalid("atlas PNG must be 8-bit RGBA".into()));
+    }
+    if (info.width, info.height) != (meta.width, meta.height) {
+        return Err(AtlasError::Invalid("PNG size differs from metadata".into()));
+    }
+    buf.truncate(info.buffer_size());
+    Ok((meta, buf))
+}
+
 /// A texture atlas uploaded to the GPU.
 pub struct GpuAtlas {
     /// Sampled view (sRGB, so shaders read linear colour).
@@ -66,28 +102,18 @@ fn region_uv(r: &AtlasRegion, w: u32, h: u32) -> SpriteRegion {
 impl GpuAtlas {
     /// Load `<dir>/<stem>.ron` and the PNG it names.
     pub fn load(gpu: &Gpu, dir: &Path, stem: &str) -> Result<GpuAtlas, AtlasError> {
-        let meta: Atlas =
-            ron::from_str(&std::fs::read_to_string(dir.join(format!("{stem}.ron")))?)?;
-        if meta.format != ATLAS_FORMAT {
-            return Err(AtlasError::Invalid(format!(
-                "atlas format {} (expected {ATLAS_FORMAT})",
-                meta.format
-            )));
-        }
-        meta.validate().map_err(AtlasError::Invalid)?;
-        let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(
-            dir.join(&meta.image),
-        )?));
-        let mut reader = decoder.read_info()?;
-        let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
-        let info = reader.next_frame(&mut buf)?;
-        if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
-            return Err(AtlasError::Invalid("atlas PNG must be 8-bit RGBA".into()));
-        }
-        if (info.width, info.height) != (meta.width, meta.height) {
-            return Err(AtlasError::Invalid("PNG size differs from metadata".into()));
-        }
-        Ok(Self::from_rgba(gpu, &meta, &buf[..info.buffer_size()]))
+        Self::load_with(gpu, stem, &mut dir_reader(dir))
+    }
+
+    /// Load `<stem>.ron` and the PNG it names through `read`, which returns a file's bytes by
+    /// name: [`dir_reader`] on native, an embedded table in the browser (#369).
+    pub fn load_with(
+        gpu: &Gpu,
+        stem: &str,
+        read: &mut FileReader<'_>,
+    ) -> Result<GpuAtlas, AtlasError> {
+        let (meta, rgba) = decode(stem, read)?;
+        Ok(Self::from_rgba(gpu, &meta, &rgba))
     }
 
     /// Build from decoded RGBA8 (straight alpha, sRGB) and metadata.

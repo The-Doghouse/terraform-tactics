@@ -13,3 +13,4 @@ kira = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 ron = { workspace = true }
 thiserror = { workspace = true }
+web-time = { workspace = true }

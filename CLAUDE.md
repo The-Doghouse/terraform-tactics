@@ -1113,6 +1113,14 @@ seams.
 `wgpu` 0.20+ over `winit`. Backends: Vulkan (Linux/Windows), Metal (macOS), DX12 (Windows),
 GL fallback, WebGPU for a future web build. Shaders in WGSL under `crates/tt-render/shaders/`.
 
+Browser (#369): `Gpu::new_async` is the init; native `Gpu::new` blocks on it with
+`pollster`. On wasm32 the backend is WebGPU, and a missing one is `GpuError::NoWebGpu`, a
+message the page can show. Per-pass timestamps stay optional. Atlases load through a
+`FileReader` (`Renderer::load_sprites_with`, `atlas::dir_reader` on native), so the web
+build can hand it embedded bytes. Client crates use `web_time::Instant`, since
+`std::time::Instant` panics on wasm32. `tests/webgpu_shaders.rs` validates every shader
+module with naga at the WebGPU baseline (no optional capabilities, uniformity on).
+
 ### 10.2 Frame graph
 
 ```
