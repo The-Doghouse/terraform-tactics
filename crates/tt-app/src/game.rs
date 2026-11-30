@@ -702,6 +702,12 @@ impl Game {
                 .iter()
                 .map(|(_, w)| w.sounds.fire.clone())
                 .collect(),
+            impact_cues: self
+                .content
+                .weapons
+                .iter()
+                .map(|(_, w)| w.sounds.impact.clone())
+                .collect(),
             team_of: self
                 .world
                 .worms
@@ -1224,12 +1230,31 @@ mod tests {
     }
 
     #[test]
+    fn weapon_fire_cues_get_a_fitting_sound() {
+        // Only guns may fall back to the generic gunshot (#164).
+        let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        for (_, w) in g.content.weapons.iter() {
+            let cue = &w.sounds.fire;
+            if cue.is_empty() {
+                continue;
+            }
+            let gun = matches!(w.category, tt_content::weapon::Category::Hitscan);
+            assert!(
+                gun || tt_audio::resolve_cue(cue) != "fire/generic",
+                "{}: {cue} plays a gunshot",
+                w.id
+            );
+        }
+    }
+
+    #[test]
     fn audio_context_maps_weapons_and_worms() {
         let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
         let ctx = g.audio_context();
         assert_eq!(ctx.fire_cues.len(), g.content.weapons.len());
         let bz = g.content.weapons.id_of("bazooka").unwrap();
         assert_eq!(ctx.fire_cues[bz.0 as usize], "fire/rocket");
+        assert_eq!(ctx.impact_cues.len(), g.content.weapons.len());
         assert_eq!(ctx.team_of.len(), g.world.worms.iter().count());
         let l = g.listener();
         assert!(l.half_extent[0] > 0.0 && l.half_extent[1] > 0.0);

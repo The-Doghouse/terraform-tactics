@@ -125,6 +125,67 @@ pub fn zap() -> Vec<f32> {
     sweep(0.3, 200.0, 2400.0, 3.0, 0.3)
 }
 
+/// A sustained hiss (flamethrower, a lit fuse).
+pub fn hiss(seconds: f32, seed: u32) -> Vec<f32> {
+    let mut n = Noise(seed | 1);
+    let len = samples(seconds);
+    (0..len)
+        .map(|i| {
+            let t = i as f32 / len as f32;
+            let env = (t * 20.0).min(1.0) * (1.0 - t).powf(0.5);
+            n.next() * env * 0.22
+        })
+        .collect()
+}
+
+/// A soft airy whoosh (rope, jetpack, parachute, bungee).
+pub fn whoosh(seed: u32) -> Vec<f32> {
+    let mut n = Noise(seed | 1);
+    let len = samples(0.35);
+    let mut lp = 0.0f32;
+    (0..len)
+        .map(|i| {
+            let t = i as f32 / len as f32;
+            // Low-pass opening then closing: a swell.
+            let a = 0.97 - 0.25 * (t * std::f32::consts::PI).sin();
+            lp = a * lp + (1.0 - a) * n.next();
+            lp * (t * std::f32::consts::PI).sin() * 0.9
+        })
+        .collect()
+}
+
+/// A bowstring twang.
+pub fn twang() -> Vec<f32> {
+    mix(
+        sweep(0.35, 330.0, 300.0, 9.0, 0.35),
+        noise_burst(0.03, 80.0, 3000.0, 21, 0.4),
+    )
+}
+
+/// A dull body blow (punch, bat, prod).
+pub fn thud(seed: u32) -> Vec<f32> {
+    mix(
+        sweep(0.16, 160.0, 60.0, 22.0, 0.7),
+        noise_burst(0.08, 40.0, 1200.0, seed, 0.5),
+    )
+}
+
+/// A bullet hit: a short tick and a falling ricochet.
+pub fn ricochet(seed: u32) -> Vec<f32> {
+    mix(
+        noise_burst(0.04, 60.0, 6000.0, seed, 0.5),
+        sweep(0.22, 2600.0, 900.0, 14.0, 0.18),
+    )
+}
+
+/// A rising power-up for super weapons.
+pub fn power_up() -> Vec<f32> {
+    mix(
+        sweep(0.7, 120.0, 900.0, 1.5, 0.3),
+        sweep(0.7, 180.0, 1350.0, 1.5, 0.15),
+    )
+}
+
 /// A soft wind bed, seamlessly loopable (both ends fade to the same level).
 pub fn wind_loop(seconds: f32, seed: u32) -> Vec<f32> {
     let mut n = Noise(seed | 1);

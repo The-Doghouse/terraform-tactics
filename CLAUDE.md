@@ -1407,7 +1407,9 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
   plays one earthquake rumble at a time. `AudioEngine` runs kira with four sub-track buses, a
   looping wind ambience, and per-bus volumes from `settings.ron` (`audio`). It runs
   silent without an output device. Placeholder sounds are synthesized at startup
-  (`synth`); cue names match `Weapon::sounds`, with family fallbacks. `tt-app` supplies
+  (`synth`); cue names match `Weapon::sounds`, with family fallbacks
+  (`tt_audio::resolve_cue`). A weapon's `hit/*` impact cue plays when it hurts a worm, once per
+  frame; explosions sound by size. `tt-app` supplies
   `Context` (fire cue per `WeaponId`, worm → team) because `tt-audio` only sees
   `tt-proto`. Speech banks are `content/teams/{classic,pirate,robot}/speech.ron`,
   assigned to teams round-robin and spoken as babble until recorded clips exist.
