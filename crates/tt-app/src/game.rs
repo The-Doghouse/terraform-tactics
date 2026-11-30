@@ -774,6 +774,16 @@ impl Game {
         let Some(active) = cur.active else {
             return Echo::default();
         };
+        // Only the local human's own worm is predicted: not an AI's, not a remote player's
+        // (#157).
+        let local_human = self.world.active.is_some_and(|a| {
+            a.worm == active.worm
+                && !self.ai.iter().any(|(p, _)| *p == a.player)
+                && self.client.slots().contains(&a.player)
+        });
+        if !local_human {
+            return Echo::default();
+        }
         let Some(w) = cur.worms.iter().find(|w| w.id == active.worm) else {
             return Echo::default();
         };
@@ -1069,6 +1079,32 @@ mod tests {
         through_delay(&mut g);
         assert_ne!(g.world.turn.worm, first, "switched");
         assert_eq!(g.world.active.map(|a| a.worm), g.world.turn.worm);
+    }
+
+    #[test]
+    fn the_input_echo_never_moves_an_ai_worm() {
+        // #157: holding an arrow during an AI turn flipped the AI worm's sprite.
+        let mut c = cfg(false);
+        c.ai_teams = 1;
+        let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
+        let ai = g.ai[0].0;
+        let mut saw_ai_turn = false;
+        for _ in 0..20_000 {
+            g.input.key_down("ArrowLeft".into());
+            g.update(STEP_S);
+            let e = g.echo();
+            match g.world.active {
+                Some(a) if a.player == ai => {
+                    saw_ai_turn = true;
+                    assert_eq!(e.facing, None, "no echo on the AI's worm");
+                    assert_eq!(e.aim_deg, None);
+                    break;
+                }
+                Some(_) => assert!(e.facing.is_some(), "the human's own worm is echoed"),
+                None => {}
+            }
+        }
+        assert!(saw_ai_turn);
     }
 
     #[test]
