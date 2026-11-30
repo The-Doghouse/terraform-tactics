@@ -1114,6 +1114,15 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
   - Pointed ones (`faces_velocity`) fly nose first; the rest spin.
   - `trail: Some("fire" | "spark")` leaves burning sparks instead of smoke.
   - A test fails if a weapon names a sprite the atlas lacks.
+  - Worm poses (#331), chosen in `SceneState::build`:
+    - The active worm leans with its aim (`worm/aim/0..4`, every 45°) while aiming.
+    - It kicks back for 0.18 s after firing, squashes for 0.12 s on landing, and flinches
+      while hurt.
+    - There are rope, jetpack and parachute poses.
+    - A worm that leaves the ground upwards and backwards, unhurt, turns one backflip
+      about its centre.
+    - A dying worm plays `worm/die` (crossed eyes, sinking) for 0.44 s before its gravestone.
+    - Atlases without the poses fall back to the old frames.
   - Every explosion plays the `fx/blast` flipbook (#72): six 55 ms frames of a fireball that
     swells, cools and breaks into smoke inside a fading shock ring. It's scaled to the blast
     radius, drawn HDR-bright on the Overlay layer so bloom catches it, and at most 24 play

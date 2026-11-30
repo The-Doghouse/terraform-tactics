@@ -721,11 +721,46 @@ pub const MAX_PARTICLES: u32 = 16_384;
 /// Ticks per second of the sim (for converting px/tick to px/s).
 const TPS: f32 = 60.0;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct WormAnim {
     walked: f32,
     last_pos: Option<Vec2>,
     hurt_until: f32,
+    /// Scene clock when it last fired, landed and died (#331).
+    fired_at: f32,
+    landed_at: f32,
+    died_at: f32,
+    /// Movement mode last frame (landing and backflip starts are transitions).
+    last_mode: Option<MovementMode>,
+    /// When the current backflip started, while it lasts.
+    flip_from: Option<f32>,
+}
+
+impl Default for WormAnim {
+    fn default() -> Self {
+        WormAnim {
+            walked: 0.0,
+            last_pos: None,
+            hurt_until: 0.0,
+            fired_at: f32::NEG_INFINITY,
+            landed_at: f32::NEG_INFINITY,
+            died_at: f32::NEG_INFINITY,
+            last_mode: None,
+            flip_from: None,
+        }
+    }
+}
+
+/// Seconds the recoil, landing squash and death animations last (#331).
+const RECOIL_S: f32 = 0.18;
+const LAND_S: f32 = 0.12;
+const DIE_S: f32 = 0.44;
+/// One backflip turn, s.
+const FLIP_S: f32 = 0.55;
+
+/// The aim frame (`worm/aim/0..=4`, at -90..=90 degrees in 45-degree steps) for an angle.
+fn aim_frame(aim_deg: f32) -> usize {
+    ((aim_deg.clamp(-90.0, 90.0) + 90.0) / 45.0).round() as usize
 }
 
 /// CPU-side scene state: animation clocks, presentation RNG, staged instances/particles.
@@ -886,7 +921,8 @@ impl SceneState {
                         Vec2::new(0.0, -160.0),
                     );
                 }
-                SimEvent::Fired { pos, dir, .. } => {
+                SimEvent::Fired { worm, pos, dir, .. } => {
+                    self.anims.entry(*worm).or_default().fired_at = self.time;
                     let d = v2(*dir).normalize_or_zero();
                     self.burst(
                         Spark,
@@ -914,6 +950,7 @@ impl SceneState {
                 }
                 // A puff where the worm was, covering the swap to its gravestone (#252).
                 SimEvent::Died { worm, .. } => {
+                    self.anims.entry(*worm).or_default().died_at = self.time;
                     if let Some(p) = self.anims.get(worm).and_then(|a| a.last_pos) {
                         self.burst(
                             Smoke,
@@ -964,7 +1001,39 @@ impl SceneState {
             } else {
                 w.facing
             };
+            // Transitions (#331): a landing squash, and a backflip when a standing worm
+            // leaves the ground upwards and backwards without having been hit.
+            let was = anim.last_mode.replace(w.mode);
+            let airborne = |m: Option<MovementMode>| {
+                matches!(m, Some(MovementMode::Air | MovementMode::Parachute))
+            };
+            if w.mode == MovementMode::Walk && airborne(was) {
+                anim.landed_at = time;
+            }
+            if w.mode == MovementMode::Air
+                && was == Some(MovementMode::Walk)
+                && w.vel.y < 0.0
+                && w.vel.x * w.facing < -0.1
+                && !hurt
+            {
+                anim.flip_from = Some(time);
+            }
+            if w.mode != MovementMode::Air {
+                anim.flip_from = None;
+            }
+            // Art from before #331 lacks the new poses: keep to the old ones then.
+            let pick = |name: &str, old: &str| {
+                if atlas.has(name) {
+                    atlas.region(name)
+                } else {
+                    atlas.region(old)
+                }
+            };
+            let mut rot = 0.0;
             let region = match w.mode {
+                MovementMode::Dead if time - anim.died_at < DIE_S && atlas.has("worm/die/0") => {
+                    atlas.frame("worm/die", time - anim.died_at, "worm/die/0")
+                }
                 MovementMode::Dead => {
                     self.instances[Layer::Back as usize].push(SpriteInstance::new(
                         atlas.region("obj/gravestone"),
@@ -975,18 +1044,51 @@ impl SceneState {
                     ));
                     continue;
                 }
+                _ if hurt && w.mode != MovementMode::Riding => pick("worm/hurt", "worm/fall"),
+                MovementMode::Rope => pick("worm/rope", "worm/fall"),
+                MovementMode::Jetpack => pick("worm/jetpack", "worm/jump"),
+                MovementMode::Parachute => pick("worm/parachute", "worm/fall"),
                 MovementMode::Walk if moved > 0.05 => {
                     anim.walked += moved;
                     let frames = ["worm/walk/0", "worm/walk/1", "worm/walk/2", "worm/walk/3"];
                     atlas.region(frames[(anim.walked / 5.0) as usize % 4])
+                }
+                MovementMode::Walk if time - anim.landed_at < LAND_S => {
+                    pick("worm/land", "worm/idle/0")
+                }
+                MovementMode::Walk if time - anim.fired_at < RECOIL_S => {
+                    pick("worm/recoil", "worm/idle/0")
+                }
+                MovementMode::Walk
+                    if is_active
+                        && cur.active.is_some_and(|a| a.aiming)
+                        && atlas.has("worm/aim/0") =>
+                {
+                    let aim = echo.aim_deg.unwrap_or(w.aim_deg);
+                    atlas.region(&format!("worm/aim/{}", aim_frame(aim)))
                 }
                 MovementMode::Walk => atlas.frame(
                     "worm/idle",
                     time + w.id.0.index as f32 * 0.37,
                     "worm/idle/0",
                 ),
-                _ if w.vel.y < 0.0 => atlas.region("worm/jump"),
-                _ => atlas.region("worm/fall"),
+                _ => {
+                    if let Some(t0) = anim.flip_from {
+                        // Backwards: counter-clockwise on screen when facing right.
+                        rot = -w.facing * (((time - t0) / FLIP_S).min(1.0) * std::f32::consts::TAU);
+                    }
+                    if w.vel.y < 0.0 {
+                        atlas.region("worm/jump")
+                    } else {
+                        atlas.region("worm/fall")
+                    }
+                }
+            };
+            // A flip turns about the body's centre, not the feet.
+            let feet = if rot != 0.0 {
+                pos + Vec2::from_angle(rot).rotate(Vec2::new(0.0, cur.worm_radius))
+            } else {
+                feet
             };
             let tint = if hurt && (time * 20.0) as i32 % 2 == 0 {
                 [1.6, 0.6, 0.6, 1.0]
@@ -1027,7 +1129,7 @@ impl SceneState {
             // A rider is inside its vehicle: only its nameplate and crosshair show.
             if w.mode != MovementMode::Riding {
                 self.instances[Layer::Main as usize]
-                    .push(SpriteInstance::new(region, feet, 0.0, facing, tint));
+                    .push(SpriteInstance::new(region, feet, rot, facing, tint));
                 // Team marker over the head, always on: the nameplate hides while things fly
                 // and when zoomed out, and team must never rest on colour alone (§11.4).
                 if w.mode != MovementMode::Dead {
@@ -1782,6 +1884,40 @@ mod tests {
         assert_eq!(size_of::<Particle>(), 48);
         assert_eq!(size_of::<ParticleParams>(), 80);
         assert_eq!(size_of::<SpriteInstance>(), 64);
+    }
+
+    #[test]
+    fn aim_frames_cover_the_aim_range_and_events_time_poses() {
+        // #331.
+        assert_eq!(aim_frame(-90.0), 0);
+        assert_eq!(aim_frame(-30.0), 1);
+        assert_eq!(aim_frame(0.0), 2);
+        assert_eq!(aim_frame(60.0), 3);
+        assert_eq!(aim_frame(120.0), 4, "clamped");
+        let mut s = SceneState::default();
+        let worm = WormId(tt_proto::EntityId {
+            index: 3,
+            generation: 0,
+        });
+        assert!(
+            WormAnim::default().died_at < -1e9,
+            "nobody starts out dying"
+        );
+        s.time = 2.0;
+        s.on_events(&[
+            SimEvent::Fired {
+                worm,
+                weapon: tt_proto::WeaponId(0),
+                pos: tt_fixed::Vec2Fx::from_ints(0, 0),
+                dir: tt_fixed::Vec2Fx::from_ints(1, 0),
+            },
+            SimEvent::Died {
+                worm,
+                source: tt_proto::DamageSource::Fall,
+            },
+        ]);
+        assert_eq!(s.anims[&worm].fired_at, 2.0);
+        assert_eq!(s.anims[&worm].died_at, 2.0);
     }
 
     #[test]
