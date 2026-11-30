@@ -152,7 +152,9 @@ impl LightState {
                     });
                     self.push(PointLight {
                         pos: v2(*pos),
-                        radius: r * 4.5,
+                        // The wash stays near the blast (#162: 4.5 radii lit a third of
+                        // a zoomed-in frame).
+                        radius: r * 3.0,
                         color: [2.4, 1.2, 0.4],
                         born: now,
                         life: 0.6,
@@ -240,6 +242,9 @@ pub(crate) struct LightGpuPass {
     bind: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
     count: u32,
+    /// The scene copy the lights read foreground coverage from (#162).
+    scene_layout: wgpu::BindGroupLayout,
+    scene_bind: Option<wgpu::BindGroup>,
 }
 
 impl LightGpuPass {
@@ -265,6 +270,21 @@ impl LightGpuPass {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
                     min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        // Group 2: a copy of the HDR scene; its alpha is foreground coverage (terrain,
+        // sprites, water), 0 on the sky and parallax layers (#162).
+        let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("lights scene"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
                 },
                 count: None,
             }],
@@ -304,7 +324,7 @@ impl LightGpuPass {
             &module,
             "vs_light",
             "fs_light",
-            &[Some(globals_layout), Some(&layout)],
+            &[Some(globals_layout), Some(&layout), Some(&scene_layout)],
             format,
             Some(blend),
         );
@@ -313,7 +333,21 @@ impl LightGpuPass {
             bind,
             pipeline,
             count: 0,
+            scene_layout,
+            scene_bind: None,
         }
+    }
+
+    /// Point the lights at the scene copy (after the targets are made or resized).
+    pub(crate) fn set_scene(&mut self, device: &wgpu::Device, scene: &wgpu::TextureView) {
+        self.scene_bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("lights scene"),
+            layout: &self.scene_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(scene),
+            }],
+        }));
     }
 
     pub(crate) fn upload(&mut self, gpu: &Gpu, lights: &[LightGpu]) {
@@ -333,6 +367,10 @@ impl LightGpuPass {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, globals, &[]);
         pass.set_bind_group(1, &self.bind, &[]);
+        let Some(scene) = &self.scene_bind else {
+            return;
+        };
+        pass.set_bind_group(2, scene, &[]);
         pass.draw(0..6, 0..self.count);
     }
 }

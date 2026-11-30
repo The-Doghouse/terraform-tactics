@@ -328,7 +328,16 @@ impl Renderer {
             "fs_layer",
             &[Some(&globals_layout), Some(&bg_layout)],
             HDR_FORMAT,
-            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            // Colour blends as usual; alpha stays 0, so distant layers aren't foreground
+            // and blast light skips them (#162).
+            Some(wgpu::BlendState {
+                color: wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING.color,
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            }),
         );
         let tonemap = pipeline(
             device,
@@ -359,7 +368,8 @@ impl Renderer {
         let bloom = Bloom::new(device, &globals_layout, common, HDR_FORMAT);
         let water = WaterGpu::new(device, &globals_layout, common);
         let targets = Self::make_targets(device, &hdr_layout, &bloom, &water, size);
-        let lights = LightGpuPass::new(gpu, &globals_layout, common, HDR_FORMAT);
+        let mut lights = LightGpuPass::new(gpu, &globals_layout, common, HDR_FORMAT);
+        lights.set_scene(device, &targets.scene_copy.create_view(&Default::default()));
         let scene = SceneGpu::new(gpu, &globals_layout, common, HDR_FORMAT);
         let hud = HudGpu::new(gpu, &globals_layout, common, output_format);
         Renderer {
@@ -474,6 +484,10 @@ impl Renderer {
                 &self.bloom,
                 &self.water,
                 size,
+            );
+            self.lights.set_scene(
+                &gpu.device,
+                &self.targets.scene_copy.create_view(&Default::default()),
             );
         }
     }
@@ -800,8 +814,18 @@ impl Renderer {
             });
             self.scene.draw_particles(&mut pass, &self.globals_bind);
         }
-        // --- Lighting (one instanced draw, scene × (1 + light)) ---
+        // --- Lighting (one instanced draw, scene × (1 + light × coverage)) ---
         if self.lights.has_lights() {
+            // The lights read foreground coverage from a copy of the scene (#162).
+            encoder.copy_texture_to_texture(
+                self.targets.hdr.as_image_copy(),
+                self.targets.scene_copy.as_image_copy(),
+                wgpu::Extent3d {
+                    width: self.targets.size.0,
+                    height: self.targets.size.1,
+                    depth_or_array_layers: 1,
+                },
+            );
             let ts = self
                 .timer
                 .as_mut()

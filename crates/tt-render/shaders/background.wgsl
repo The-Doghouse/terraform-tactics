@@ -40,7 +40,7 @@ fn fs_sky(in: FullscreenOut) -> @location(0) vec4<f32> {
     }
     // Dither against banding in the long gradient.
     c = c + (ign(in.pos.xy) - 0.5) / 255.0;
-    return vec4<f32>(c, 1.0);
+    return vec4<f32>(c, 0.0); // alpha 0: not foreground (lights skip it, #162)
 }
 
 // --- Noise (presentation only: platform variance is fine here) ---

@@ -10,6 +10,8 @@ struct Lights {
 };
 
 @group(1) @binding(0) var<uniform> lights: Lights;
+// A copy of the HDR scene: alpha is foreground coverage, 0 on sky and parallax (#162).
+@group(2) @binding(0) var scene_copy: texture_2d<f32>;
 
 struct LightOut {
     @builtin(position) pos: vec4<f32>,
@@ -38,5 +40,7 @@ fn fs_light(in: LightOut) -> @location(0) vec4<f32> {
     let d2 = dot(in.local, in.local);
     if (d2 >= 1.0) { discard; }
     let f = (1.0 - d2) * (1.0 - d2);
-    return vec4<f32>(in.color * f, 0.0);
+    // Light only the foreground: the sky and distant layers don't catch blast light.
+    let cover = textureLoad(scene_copy, vec2<i32>(in.pos.xy), 0).a;
+    return vec4<f32>(in.color * f * cover, 0.0);
 }
