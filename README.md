@@ -93,7 +93,7 @@ names:
 | Careful step, fine aim, fine cursor | `ShiftLeft`, `ShiftRight` |
 | Jump (twice quickly: backflip) | `Enter`, `NumpadEnter` |
 | Back-jump | `Backspace` |
-| Weapon grid (arrows move, Enter or Space select, Esc close) | `Tab` |
+| Weapon grid (arrows or the mouse move, Enter, Space or a click selects, Esc closes) | `Tab` |
 | Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |
 | Quick weapon slots | `F1` … `F12` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
@@ -107,7 +107,7 @@ names:
 | Centre the camera on your worm | `KeyZ` |
 | Pick another worm (schemes with manual worm select) | `KeyX` |
 | Toggle the trajectory hint (schemes with `misc.trajectoryHint`, e.g. beginner) | `KeyC` |
-| Pause: then Esc resumes, Q quits to the menu (the replay is saved), R restarts, O turns the first-turn tips off | `Escape` |
+| Pause: then Esc resumes, Q twice quits to the menu (the replay is saved), R twice restarts, S twice surrenders on your turn, O turns the first-turn tips off | `Escape` |
 | Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
 | Zoom in / out (the mouse wheel zooms too) | `Equal`, `NumpadAdd` / `Minus`, `NumpadSubtract` |
