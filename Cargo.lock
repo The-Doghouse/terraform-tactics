@@ -4032,6 +4032,7 @@ name = "tt-render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "criterion",
  "glam",
  "png",
  "pollster",
@@ -4133,6 +4134,7 @@ dependencies = [
 name = "tt-ui"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "egui",
  "glam",
  "ron",

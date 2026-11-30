@@ -71,3 +71,23 @@ jobs:
         with:
           name: fuzz-${{ matrix.target }}-artifacts
           path: fuzz/artifacts
+
+  benches:
+    name: perf benches vs. budgets (§10.3, §17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@v2
+      - name: Run every criterion bench
+        run: cargo bench --workspace -- --warm-up-time 1 --measurement-time 3
+      - name: Compare with benches/budgets.ron (fails the job on a regression)
+        run: cargo xtask bench-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: criterion
+          path: target/criterion

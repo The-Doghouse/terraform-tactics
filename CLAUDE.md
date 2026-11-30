@@ -1875,7 +1875,7 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
 | `tt-net` | loopback matches with injected latency/loss (`turmoil`-style harness) | PR |
 | API | schema diff check + contract tests against generated client | PR |
 | Fuzz | `cargo-fuzz` targets in `fuzz/` (own workspace): `replay_read`, `content_ron` (every content kind, validated), `map_png`, `net_wire`. Seeded from shipped files, 8 min each (#71). Stable smoke versions run as `fuzz_smoke` tests in tt-replay (raw and recompressed frame mutations), tt-content (parse, build, scheme resolution) and tt-net | nightly; smoke on PR |
-| Perf | criterion benches on terrain carve, 10k-projectile step, frame time | nightly, regression alert |
+| Perf | criterion benches: terrain carve/detach/debris, the 10k-projectile and 64-worm steps, the liquid CA, fixed-point ops, RNG, and the CPU frame cost (`frame/snapshot_…`, `frame/hud_…`). GPU pass times need an adapter, so they come from `Renderer::timings` locally | nightly: `cargo bench` then `cargo xtask bench-check` against `benches/budgets.ron` (about 4× local; frame-sized ones by §10.3). Over budget, a missing result or an unbudgeted bench fails the job (#70) |
 | Soak | 1000-turn AI-vs-AI headless matches, assert no hang/desync/NaN/saturation | nightly |
 
 A headless `tt-server --sim-only --ai-all` mode exists specifically to run soak tests fast.
