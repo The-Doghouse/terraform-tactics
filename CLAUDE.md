@@ -938,6 +938,12 @@ not done yet.
     worker thread. `tt-app` does, with a 400 ms wall-clock deadline (`with_deadline`).
 - **Skipping:** if none of the simulated shots fires (the worm can't act), the AI sends
   `SkipTurn`.
+- **No waste (#187):**
+  - Ties go to infinite-ammo weapons.
+  - When every shot scores 0 or less, it fires only a harmless infinite-ammo weapon, or
+    passes.
+  - A strike is valued where its bombs would first hit (a roof), not at the target.
+  - On cavern, 5 vs 1 matches now end in 12–17k ticks (they used to hit the 60k cap).
 - Movement tools are #145.
 - In a match, AI input goes through the lockstep client like a human's, so it reaches the
   sim `delay` ticks (2–8) after the AI computed it from the world. Open-loop steps (hold for

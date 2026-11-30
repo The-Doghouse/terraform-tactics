@@ -234,8 +234,16 @@ impl AiPlayer {
         if scored.is_empty() {
             return None;
         }
-        // Best first; ties keep enumeration order (stable sort), so this is deterministic.
-        scored.sort_by_key(|s| core::cmp::Reverse(s.score));
+        // Ammo a shot costs: nothing for infinite weapons, else one of the few left. Ties
+        // go to the cheaper shot (then enumeration order: a stable sort is deterministic),
+        // so the AI doesn't spend a limited weapon where an infinite one does as well (#187).
+        let costly = |s: &Scored| {
+            world
+                .weapon_status(content, team, s.shot.weapon)
+                .and_then(|st| st.ammo)
+                .is_some()
+        };
+        scored.sort_by_key(|s| (core::cmp::Reverse(s.score), costly(s)));
         let (mut simulated, mut ticks, mut any_fired) = (0, 0, false);
         if self.profile.sim_budget > 0 && self.profile.keep > 0 {
             scored.truncate(self.profile.keep);
@@ -260,6 +268,16 @@ impl AiPlayer {
             scored.truncate(simulated.max(1));
         } else {
             scored.truncate(self.profile.keep.max(8));
+        }
+        // Nothing worth doing (every shot scores 0 or worse): don't waste limited ammo or
+        // hurt yourself. Fire an infinite weapon that at least does no harm, else pass.
+        let best = scored.iter().map(|s| s.score).max().unwrap_or(Fx::ZERO);
+        if best <= Fx::ZERO {
+            scored.retain(|s| s.score >= Fx::ZERO && !costly(s));
+            if scored.is_empty() {
+                self.last = None;
+                return None;
+            }
         }
         let chosen = search::choose(&scored, self.profile.temperature, &mut self.rng)?;
         let score = scored
