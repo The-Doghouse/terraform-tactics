@@ -84,8 +84,9 @@ pub struct Active {
     pub ticks_left: Option<u32>,
     /// Last turn it covers (turn-based events).
     pub until_turn: Option<u32>,
-    /// Sea level when it started (tides return to it).
-    pub base_water: Fx,
+    /// The tide's current offset on the sea level, px (negative = higher). Applied as a
+    /// change, so rises from other sources (tsunami, rain, sudden death) persist (#173).
+    pub tide_offset: Fx,
 }
 
 /// Environment state (part of the checksum).
@@ -177,7 +178,7 @@ fn start(world: &mut World, event: u16, next_turn: u32) {
         started: world.tick,
         ticks_left,
         until_turn,
-        base_water: world.terrain.water_level,
+        tide_offset: Fx::ZERO,
     });
     world.events.push(SimEvent::EnvStarted { event });
 }
@@ -205,7 +206,8 @@ fn end(world: &mut World, a: &Active) {
         .get(a.event as usize)
         .map(|e| &e.kind)
     {
-        world.terrain.water_level = a.base_water;
+        // Take the tide's swing back out; whatever else moved the sea stays.
+        world.terrain.water_level = (world.terrain.water_level - a.tide_offset).max(Fx::ZERO);
     }
     world.events.push(SimEvent::EnvEnded { event: a.event });
 }
@@ -310,7 +312,9 @@ pub(crate) fn step(world: &mut World, content: &Content) {
             } => {
                 let t = (world.tick - a.started) % period_ticks.max(1) as u64;
                 let angle = Fx::TAU * Fx::from_ratio(t as i64, period_ticks.max(1) as i64);
-                world.terrain.water_level = a.base_water - amplitude_px * angle.sin();
+                let offset = -(amplitude_px * angle.sin());
+                world.terrain.water_level += offset - a.tide_offset;
+                a.tide_offset = offset;
             }
             EnvKind::LowGravity { .. } => {} // read through `World::env_gravity`
             EnvKind::Eruption { rate, .. } => {
@@ -681,6 +685,25 @@ mod tests {
         tick_phase(&mut w);
         assert_eq!(w.terrain.water_level, Fx::from_int(480));
         assert!(w.env.active.is_empty());
+    }
+
+    #[test]
+    fn a_rise_during_a_tide_is_kept_when_the_tide_ends() {
+        let c = content("blast_zone");
+        let mut w = world(&c);
+        start(&mut w, ev(&c, "tide"), 1);
+        run(&mut w, &c, 100);
+        // Something else raises the sea 80 px mid-tide (a tsunami, rain, sudden death).
+        w.terrain.water_level -= Fx::from_int(80);
+        run(&mut w, &c, 237);
+        w.turn.turn_number = 100;
+        tick_phase(&mut w);
+        assert!(w.env.active.is_empty());
+        assert_eq!(
+            w.terrain.water_level,
+            Fx::from_int(400),
+            "480 - 80, not back to 480 (#173)"
+        );
     }
 
     #[test]

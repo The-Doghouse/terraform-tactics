@@ -754,7 +754,8 @@ Shipped kinds:
 - **Earthquake:** every 6 ticks it jolts grounded worms and emits `Quake` for camera and
   rumble. It re-checks unsupported terrain one chunk row per tick.
 - **Rain:** puts out fires. With `raisesWater`, the sea rises `intensity` px/s.
-- **Tide:** the sea follows a sine around its level and returns to it at the end.
+- **Tide:** the sea follows a sine around its level, applied as an offset, so rises from
+  other sources during a tide are kept. The offset is removed when the tide ends.
 - **LowGravity:** worms and projectiles via `World::env_gravity`.
 
 `WaterRise` and `MeteorShower` (#110) are also kinds. #43 added the rest:
