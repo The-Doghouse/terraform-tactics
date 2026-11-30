@@ -40,8 +40,19 @@ struct Pose {
     bob: f32,     // body top offset, px (+ = lower)
     stretch: f32, // extra body length, px
     tail: f32,    // tail tip x offset
-    blink: bool,
-    lean: f32, // radians, + leans forward
+    eyes: Eyes,
+    mouth: bool, // an open "O" mouth (hurt, falling to its death)
+    lean: f32,   // radians, + leans forward
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Eyes {
+    Open,
+    Blink,
+    /// Screwed shut: hurt, recoil.
+    Squint,
+    /// Crosses: dying.
+    Cross,
 }
 
 fn worm(p: Pose) -> Canvas {
@@ -62,12 +73,35 @@ fn worm(p: Pose) -> Canvas {
     // Eyes (facing right).
     for ex in [head.0 - 1.0, head.0 + 3.2] {
         let ey = head.1 - 0.5;
-        if p.blink {
-            c.fill(capsule(ex - 1.8, ey, ex + 1.8, ey, 0.6), |_, _| INK);
-        } else {
-            c.shape(circle(ex, ey, 2.3), INK, 0.7, |_, _| hex(0xffffff));
-            c.fill(circle(ex + 0.9, ey + 0.2, 1.0), |_, _| INK);
+        match p.eyes {
+            Eyes::Blink => c.fill(capsule(ex - 1.8, ey, ex + 1.8, ey, 0.6), |_, _| INK),
+            Eyes::Squint => {
+                c.fill(capsule(ex - 1.8, ey - 1.0, ex + 1.2, ey, 0.55), |_, _| INK);
+                c.fill(capsule(ex - 1.8, ey + 1.0, ex + 1.2, ey, 0.55), |_, _| INK);
+            }
+            Eyes::Cross => {
+                c.fill(
+                    capsule(ex - 1.5, ey - 1.5, ex + 1.5, ey + 1.5, 0.5),
+                    |_, _| INK,
+                );
+                c.fill(
+                    capsule(ex - 1.5, ey + 1.5, ex + 1.5, ey - 1.5, 0.5),
+                    |_, _| INK,
+                );
+            }
+            Eyes::Open => {
+                c.shape(circle(ex, ey, 2.3), INK, 0.7, |_, _| hex(0xffffff));
+                c.fill(circle(ex + 0.9, ey + 0.2, 1.0), |_, _| INK);
+            }
         }
+    }
+    if p.mouth {
+        c.shape(
+            ellipse(head.0 + 1.8, head.1 + 3.4, 1.3, 1.6),
+            INK,
+            0.5,
+            |_, _| hex(0x5a1a1a),
+        );
     }
     c
 }
@@ -78,7 +112,8 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
         bob: 0.0,
         stretch: 0.0,
         tail: 0.0,
-        blink: false,
+        eyes: Eyes::Open,
+        mouth: false,
         lean: 0.0,
     };
     let mut add = |name: String, pose: Pose| items.push(item(&name, worm(pose), feet));
@@ -86,7 +121,7 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
     add(
         "worm/idle/1".into(),
         Pose {
-            blink: true,
+            eyes: Eyes::Blink,
             ..rest
         },
     );
@@ -120,6 +155,101 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
             ..rest
         },
     );
+    // #331: expressive poses. Aim leans back when aiming up and forward when aiming down
+    // (frames at -90, -45, 0, 45 and 90 degrees).
+    for (i, aim) in [-90.0f32, -45.0, 0.0, 45.0, 90.0].iter().enumerate() {
+        let k = aim / 90.0;
+        add(
+            format!("worm/aim/{i}"),
+            Pose {
+                lean: -0.3 * k,
+                stretch: 1.0 + k.max(0.0),
+                tail: -1.5 * k,
+                ..rest
+            },
+        );
+    }
+    let poses = [
+        // Kicked back by its own shot.
+        (
+            "worm/recoil",
+            Pose {
+                lean: -0.32,
+                bob: 1.5,
+                eyes: Eyes::Squint,
+                ..rest
+            },
+        ),
+        // Flinching from a hit.
+        (
+            "worm/hurt",
+            Pose {
+                lean: -0.25,
+                bob: 2.5,
+                eyes: Eyes::Squint,
+                mouth: true,
+                ..rest
+            },
+        ),
+        // Squashed for a moment on landing.
+        (
+            "worm/land",
+            Pose {
+                bob: 3.5,
+                stretch: -1.0,
+                tail: 2.0,
+                ..rest
+            },
+        ),
+        // Hanging on a rope: stretched, tail dangling.
+        (
+            "worm/rope",
+            Pose {
+                stretch: 3.0,
+                tail: -5.0,
+                lean: 0.05,
+                ..rest
+            },
+        ),
+        // Leaning into the jetpack's thrust.
+        (
+            "worm/jetpack",
+            Pose {
+                lean: 0.35,
+                tail: -4.0,
+                stretch: 1.0,
+                ..rest
+            },
+        ),
+        // Dangling from a parachute.
+        (
+            "worm/parachute",
+            Pose {
+                stretch: 1.5,
+                tail: 2.0,
+                lean: -0.05,
+                ..rest
+            },
+        ),
+    ];
+    for (name, pose) in poses {
+        add(name.into(), pose);
+    }
+    // Dying: crossed eyes, wobbling as it sinks down into a heap.
+    for i in 0..4 {
+        let t = i as f32;
+        add(
+            format!("worm/die/{i}"),
+            Pose {
+                bob: 2.0 + 3.0 * t,
+                lean: if i % 2 == 0 { 0.2 } else { -0.2 },
+                tail: t,
+                eyes: Eyes::Cross,
+                mouth: i == 0,
+                ..rest
+            },
+        );
+    }
     let anim = |frames: &[&str], frame_ms, looping| Animation {
         frames: frames.iter().map(|s| s.to_string()).collect(),
         frame_ms,
@@ -131,6 +261,14 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
             &["worm/idle/0", "worm/idle/0", "worm/idle/0", "worm/idle/1"],
             400,
             true,
+        ),
+    );
+    anims.insert(
+        "worm/die".into(),
+        anim(
+            &["worm/die/0", "worm/die/1", "worm/die/2", "worm/die/3"],
+            110,
+            false,
         ),
     );
     anims.insert(

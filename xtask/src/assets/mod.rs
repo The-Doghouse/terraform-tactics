@@ -247,6 +247,22 @@ mod tests {
     }
 
     #[test]
+    fn worms_have_expressive_poses() {
+        // #331: the renderer picks these by name.
+        let (items, anims) = art::sprites();
+        let mut want: Vec<String> = (0..5).map(|i| format!("worm/aim/{i}")).collect();
+        want.extend((0..4).map(|i| format!("worm/die/{i}")));
+        for n in ["recoil", "hurt", "land", "rope", "jetpack", "parachute"] {
+            want.push(format!("worm/{n}"));
+        }
+        for n in &want {
+            assert!(items.iter().any(|i| &i.name == n), "{n}");
+        }
+        assert!(!anims["worm/die"].looping);
+        assert_eq!(anims["worm/die"].frames.len(), 4);
+    }
+
+    #[test]
     fn crates_have_a_canopy_and_explosions_a_flipbook() {
         // #72.
         let (items, anims) = art::sprites();
