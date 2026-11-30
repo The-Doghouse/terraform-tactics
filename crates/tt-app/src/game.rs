@@ -185,6 +185,8 @@ pub struct Game {
     pub chat: std::collections::VecDeque<(String, String, f64)>,
     /// The chat line being typed; `Some` while the chat box is open.
     pub typing: Option<String>,
+    /// Each local team's last-picked weapon, restored when its turn starts (#251).
+    last_weapon: Vec<(tt_proto::TeamId, tt_proto::WeaponId)>,
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
@@ -401,6 +403,7 @@ impl Game {
             client,
             chat: std::collections::VecDeque::new(),
             typing: None,
+            last_weapon: Vec::new(),
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
@@ -629,9 +632,65 @@ impl Game {
                 eprintln!("replay: {e}");
             }
         }
+        self.restore_weapon();
         self.follow();
         self.camera.update(dt as f32);
         stats
+    }
+
+    /// Whether `team` is played by a human at this client (not an AI, not remote).
+    fn local_human_team(&self, team: tt_proto::TeamId) -> bool {
+        self.header
+            .players
+            .iter()
+            .position(|p| p.team == team)
+            .map(|i| tt_proto::PlayerId(i as u8))
+            .is_some_and(|p| {
+                !self.ai.iter().any(|(a, _)| *a == p) && self.client.slots().contains(&p)
+            })
+    }
+
+    /// Each local human team starts its turn with the weapon it last picked, or the bazooka
+    /// (#251). Presentation-side input: it goes through the lockstep like a key press.
+    fn restore_weapon(&mut self) {
+        let Some(active) = self.world.active else {
+            return;
+        };
+        let team = self.world.worms.get(active.worm).map(|w| w.team);
+        let Some(team) = team else {
+            return;
+        };
+        if let Some(w) = self.world.turn.weapon {
+            if self.local_human_team(team) {
+                match self.last_weapon.iter_mut().find(|(t, _)| *t == team) {
+                    Some(e) => e.1 = w,
+                    None => self.last_weapon.push((team, w)),
+                }
+            }
+        }
+        let started = self
+            .frame_events
+            .iter()
+            .any(|e| matches!(e, tt_proto::SimEvent::TurnStarted { team: t, .. } if *t == team));
+        if !started || self.world.turn.weapon.is_some() || !self.local_human_team(team) {
+            return;
+        }
+        let remembered = self
+            .last_weapon
+            .iter()
+            .find(|(t, _)| *t == team)
+            .map(|(_, w)| *w);
+        let usable = |w: tt_proto::WeaponId| {
+            self.world
+                .weapon_status(&self.content, team, w)
+                .is_some_and(|s| s.usable())
+        };
+        let pick = remembered
+            .filter(|w| usable(*w))
+            .or_else(|| self.content.weapons.id_of("bazooka").filter(|w| usable(*w)));
+        if let Some(weapon) = pick {
+            self.input.push_command(Command::SelectWeapon { weapon });
+        }
     }
 
     /// Camera follows the projectile in flight, else the active worm (§10.4). A new turn
@@ -1246,6 +1305,52 @@ mod tests {
     }
 
     #[test]
+    fn each_team_starts_its_turn_with_its_last_weapon() {
+        // #251: hot-seat, two local teams.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let bazooka = g.content.weapons.id_of("bazooka").unwrap();
+        let grenade = g.content.weapons.id_of("grenade").unwrap();
+        // Run until a team is aiming with a weapon in hand; return (team, weapon).
+        let aiming = |g: &mut Game| {
+            for _ in 0..3000 {
+                g.update(STEP_S);
+                if g.world.turn.phase == TurnPhase::Aim {
+                    if let (Some(w), Some(a)) = (g.world.turn.weapon, g.world.active) {
+                        return (g.world.worms.get(a.worm).unwrap().team, w);
+                    }
+                }
+            }
+            panic!("no weapon was restored");
+        };
+        let skip = |g: &mut Game| {
+            g.input.push_command(Command::SkipTurn);
+            let t = g.world.turn.turn_number;
+            for _ in 0..3000 {
+                g.update(STEP_S);
+                if g.world.turn.turn_number != t {
+                    return;
+                }
+            }
+        };
+        let (first, w) = aiming(&mut g);
+        assert_eq!(w, bazooka, "first turn: the bazooka");
+        g.input
+            .push_command(Command::SelectWeapon { weapon: grenade });
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.weapon, Some(grenade));
+        skip(&mut g);
+        let (second, w) = aiming(&mut g);
+        assert_ne!(second, first);
+        assert_eq!(w, bazooka, "the other team never picked one");
+        skip(&mut g);
+        let (again, w) = aiming(&mut g);
+        assert_eq!(again, first);
+        assert_eq!(w, grenade, "the first team gets its grenade back");
+    }
+
+    #[test]
     fn chat_goes_round_through_the_host() {
         // #288: a line said here is relayed by the host to every client, this one included.
         let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
@@ -1663,6 +1768,14 @@ mod tests {
         while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
             g.update(STEP_S);
         }
+        // Let the turn's restored weapon (#251) land first.
+        for _ in 0..30 {
+            if g.world.turn.weapon.is_some() {
+                break;
+            }
+            g.update(STEP_S);
+        }
+        assert!(g.world.turn.weapon.is_some());
         let press = |g: &mut Game, k: &str| {
             g.input.key_down(k.into());
             g.ui_actions();

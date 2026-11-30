@@ -152,7 +152,10 @@ impl WeaponGrid {
                     .map(|e| e.weapon)
             }
             UiAction::PrevWeapon | UiAction::NextWeapon => {
-                let (r, c) = current.and_then(find)?;
+                // Nothing selected: start from the first usable weapon (#251).
+                let Some((r, c)) = current.and_then(find) else {
+                    return grid.iter().flatten().find(|e| e.usable()).map(|e| e.weapon);
+                };
                 let row = &grid[r];
                 let n = row.len();
                 let fwd = action == UiAction::NextWeapon;
@@ -415,6 +418,10 @@ mod tests {
             None,
             "alone"
         );
+        // Nothing selected: Q/E start from the first usable weapon (#251).
+        let first = s.iter().find(|e| e.usable()).map(|e| e.weapon);
+        assert!(first.is_some());
+        assert_eq!(g.handle(UiAction::NextWeapon, &s, None), first);
     }
 
     #[test]

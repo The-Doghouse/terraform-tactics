@@ -603,6 +603,20 @@ impl HudState {
         }
 
         // --- Weapon / aim panel ---
+        // Nothing picked yet: say how to pick, so Space never silently does nothing (#251).
+        if cur.turn.weapon.is_none() && cur.active.is_some_and(|a| a.can_act) {
+            let x = 20.0 * u;
+            let y = vp.y - 96.0 * u;
+            // A plain hyphen: the HUD font has no em dash.
+            let label = "No weapon - Tab: weapons, F1-F3: quick";
+            let w = HudBatch::text_width(label, small);
+            batch.rect(
+                Vec2::new(x - 8.0 * u, y - 8.0 * u),
+                Vec2::new(w + 16.0 * u, small + 16.0 * u),
+                PANEL,
+            );
+            batch.text(label, Vec2::new(x, y), small, [1.0, 0.85, 0.3, 1.0]);
+        }
         if let Some(name) = &cur.turn.weapon {
             let x = 20.0 * u;
             let y = vp.y - 96.0 * u;
