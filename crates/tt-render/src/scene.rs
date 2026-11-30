@@ -29,7 +29,8 @@ fn v2(v: tt_fixed::Vec2Fx) -> Vec2 {
     Vec2::new(fx(v.x), fx(v.y))
 }
 
-/// Colour-blind-safe team colours (Okabe–Ito; linear-ish sRGB values, §11.4).
+/// Colour-blind-safe team colours (Okabe–Ito, §11.4), as **sRGB** values: right for the HUD,
+/// which works in sRGB. World sprites tint in linear light; use [`team_color_linear`].
 pub const TEAM_COLORS: [[f32; 3]; 8] = [
     [0.90, 0.62, 0.00], // orange
     [0.34, 0.71, 0.91], // sky blue
@@ -40,6 +41,19 @@ pub const TEAM_COLORS: [[f32; 3]; 8] = [
     [0.80, 0.47, 0.65], // reddish purple
     [0.85, 0.85, 0.85], // light grey
 ];
+
+/// Team colour `palette` in linear light, for tinting world sprites so they match the HUD.
+pub fn team_color_linear(palette: u8) -> [f32; 3] {
+    let lin = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let c = TEAM_COLORS[palette as usize % TEAM_COLORS.len()];
+    [lin(c[0]), lin(c[1]), lin(c[2])]
+}
 
 /// One vehicle as the renderer sees it (§9.2).
 #[derive(Clone, Debug, PartialEq)]
@@ -804,13 +818,26 @@ impl SceneState {
                 tint
             } else {
                 // No art loaded: colour the placeholder box by team.
-                let c = TEAM_COLORS[w.palette as usize % 8];
+                let c = team_color_linear(w.palette);
                 [c[0], c[1], c[2], 1.0]
             };
             // A rider is inside its vehicle: only its nameplate and crosshair show.
             if w.mode != MovementMode::Riding {
                 self.instances[Layer::Main as usize]
                     .push(SpriteInstance::new(region, feet, 0.0, facing, tint));
+                // Team marker over the head, always on: the nameplate hides while things fly
+                // and when zoomed out, and team must never rest on colour alone (§11.4).
+                if w.mode != MovementMode::Dead {
+                    let c = team_color_linear(w.palette);
+                    let head = pos - Vec2::new(0.0, cur.worm_radius * 3.8 + 5.0);
+                    self.instances[Layer::Overlay as usize].push(SpriteInstance::new(
+                        atlas.region(&format!("glyph/{}", w.palette % 8)),
+                        head,
+                        0.0,
+                        1.0,
+                        [c[0], c[1], c[2], 1.0],
+                    ));
+                }
             }
 
             // Crosshair for the aiming worm.
@@ -825,7 +852,7 @@ impl SceneState {
                     .clamp(a.aim_range.0, a.aim_range.1);
                 let r = aim.to_radians();
                 let at = pos + Vec2::new(r.cos() * facing, -r.sin()) * 42.0;
-                let c = TEAM_COLORS[w.palette as usize % 8];
+                let c = team_color_linear(w.palette);
                 self.instances[Layer::Overlay as usize].push(SpriteInstance::new(
                     atlas.region("hud/crosshair"),
                     at,
@@ -1425,6 +1452,24 @@ mod tests {
         assert!((back - 0.1).abs() < 1e-3, "{back}");
         // At rest it stays put.
         assert_eq!(s.spin(id, Vec2::ZERO, dt), a);
+    }
+
+    #[test]
+    fn world_team_colours_are_the_hud_colours_in_linear_light() {
+        for p in 0..8u8 {
+            let s = TEAM_COLORS[p as usize];
+            let l = team_color_linear(p);
+            for k in 0..3 {
+                // Back to sRGB: the same colour the HUD draws.
+                let back = if l[k] <= 0.0031308 {
+                    l[k] * 12.92
+                } else {
+                    1.055 * l[k].powf(1.0 / 2.4) - 0.055
+                };
+                assert!((back - s[k]).abs() < 1e-4, "team {p}");
+                assert!(l[k] <= s[k] + 1e-6, "linear is darker or equal");
+            }
+        }
     }
 
     #[test]
