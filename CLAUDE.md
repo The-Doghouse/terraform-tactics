@@ -1183,7 +1183,7 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
 | Overlay | Content | Behaviour |
 | --- | --- | --- |
 | Team bar (top) | per-team total health bars, team colour, name | animates on damage |
-| Worm nameplates | name + health, team colour, above worm | fade when camera far; hide during flight |
+| Worm nameplates | name + health on a near-opaque plate (`hud::PLATE`; health in a lightened team colour), team glyph, above worm | fade when camera far; hide during flight. Names come from team content (#259) |
 | Wind indicator (bottom-centre) | direction arrow + magnitude bar | colour-shifts at extremes |
 | Turn timer (top-right) | seconds, plus retreat timer | pulses red < 5s |
 | Weapon wheel / grid (`Tab`) | categorized grid, ammo counts, delay locks | keyboard navigable, radial option |
@@ -1675,6 +1675,10 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
   - **Teams:** `tt_content::team::TeamDef` in `content/teams/<id>/team.ron`, beside the
     speech bank. It holds the name and at least 8 unique worm names. Teams are
     presentation, so they're not in the content hash. `/teams` CRUD persists to that path.
+  - **In a match (#259):** team `i` takes the `i`th team, voiced teams first (the order audio
+    deals speech banks), and each worm the next name on its list. `Game::label` puts the names
+    on `TeamSnap`/`WormSnap`. Eight teams ship, so an 8-team match has no duplicates, and a
+    test checks plate contrast against every theme.
 - **Lobbies and matches (#281):** the engine is `tt_server::lobby`, and the HTTP layer is
   `api::lobbies`.
   - **Lobby:** a `Lobby` is a `LobbyConfig` (scheme, map, size, seed, and `Slot`s of

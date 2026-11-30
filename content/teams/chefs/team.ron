@@ -1,0 +1,6 @@
+// A team (CLAUDE.md §13.2): its name and worm names. Presentation only.
+TeamDef(
+    id: "chefs",
+    name: "Chefs",
+    worm_names: ["Basil", "Saffron", "Pepper", "Ginger", "Nutmeg", "Clove", "Fennel", "Sage"],
+)
