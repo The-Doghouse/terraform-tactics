@@ -2914,6 +2914,175 @@ mod tests {
         assert!(g.time - start > 1.0);
     }
 
+    /// What a human gets from selecting `weapon` and tapping Space once (#348): whether the
+    /// sim showed a `Fired`, and every toast seen along the way.
+    fn tap(scheme: &str, weapon: tt_proto::WeaponId) -> (Game, bool, Vec<String>) {
+        let mut g = Game::new(
+            &MatchConfig {
+                scheme: scheme.into(),
+                ..cfg(false)
+            },
+            Vec2::new(1280.0, 720.0),
+        )
+        .unwrap();
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        let mut fired = false;
+        let mut toasts = Vec::new();
+        // Only this weapon's `Fired` counts: after a refused pick, Space fires whatever was
+        // already selected.
+        let watch = |g: &mut Game, toasts: &mut Vec<String>, fired: &mut bool| {
+            *fired |= g
+                .frame_events
+                .iter()
+                .any(|e| matches!(e, tt_proto::SimEvent::Fired { weapon: w, .. } if *w == weapon));
+            if let Some(t) = g.toast().map(str::to_owned) {
+                if toasts.last() != Some(&t) {
+                    toasts.push(t);
+                }
+            }
+        };
+        g.input.push_command(Command::SelectWeapon { weapon });
+        for _ in 0..12 {
+            g.update(STEP_S);
+            // As the window loop does: a cursor weapon shows its cursor on the worm.
+            g.update_cursor(STEP_S as f32);
+            watch(&mut g, &mut toasts, &mut fired);
+        }
+        g.input.key_down(KeyName::from("Space"));
+        g.ui_actions();
+        g.update(STEP_S);
+        watch(&mut g, &mut toasts, &mut fired);
+        g.input.key_up(&KeyName::from("Space"));
+        g.ui_actions();
+        for _ in 0..40 {
+            g.update(STEP_S);
+            watch(&mut g, &mut toasts, &mut fired);
+        }
+        (g, fired, toasts)
+    }
+
+    #[test]
+    fn every_listed_weapon_answers_a_human_tap() {
+        // #348: tests used AI-shaped input (hold FIRE|UP together, vehicle schemes), so the
+        // jetpack and call-in bugs reached players. Every weapon the grid lists, under the
+        // default scheme and with vehicles on, either does something lasting or says
+        // specifically why not.
+        const CATCH_ALL: [&str; 2] = ["Can't use that here", "Can't call that in here"];
+        for scheme in ["intermediate", "vehicles_only"] {
+            let g = Game::new(
+                &MatchConfig {
+                    scheme: scheme.into(),
+                    ..cfg(false)
+                },
+                Vec2::new(1280.0, 720.0),
+            )
+            .unwrap();
+            let mut g = g;
+            while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+                g.update(STEP_S);
+            }
+            let entries = g.grid_entries();
+            assert!(!entries.is_empty());
+            for e in entries {
+                let (g, fired, toasts) = tap(scheme, e.weapon);
+                let def = g.content.weapons.get(e.weapon).expect("weapon");
+                let what = format!("{scheme}/{}: fired {fired}, toasts {toasts:?}", def.id);
+                assert!(fired || !toasts.is_empty(), "silent: {what}");
+                assert!(
+                    toasts.iter().all(|t| !CATCH_ALL.contains(&t.as_str())),
+                    "a catch-all refusal: {what}"
+                );
+                if fired {
+                    let worm = g.world.turn.worm.and_then(|w| g.world.worms.get(w));
+                    use tt_content::weapon::{LaunchKind, MovementSpec};
+                    match &def.launch {
+                        // A lit jetpack stays lit after a tap (#340).
+                        LaunchKind::Movement(MovementSpec::Jetpack { .. }) => assert!(
+                            worm.is_some_and(|w| matches!(
+                                w.motion.tool,
+                                tt_sim::worm::Tool::Jetpack { .. }
+                            )),
+                            "the jetpack went out: {what}"
+                        ),
+                        // A call-in boards its vehicle (#339).
+                        LaunchKind::VehicleEntry(_) => assert!(
+                            g.world
+                                .turn
+                                .worm
+                                .is_some_and(|w| g.world.vehicle_of(w).is_some()),
+                            "no vehicle boarded: {what}"
+                        ),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_sim_event_has_a_presentation() {
+        // §11.4 / #252 / #348: every `SimEvent` variant is consumed by the app, audio or HUD,
+        // or opted out here with a reason. A new variant fails until it's handled.
+        let sources = [
+            include_str!("game.rs"),
+            include_str!("main.rs"),
+            include_str!("../../tt-audio/src/lib.rs"),
+            include_str!("../../tt-audio/src/plan.rs"),
+            include_str!("../../tt-ui/src/hud.rs"),
+            include_str!("../../tt-render/src/scene.rs"),
+            include_str!("../../tt-render/src/frame.rs"),
+            include_str!("../../tt-render/src/lighting.rs"),
+        ]
+        .concat();
+        let proto = include_str!("../../tt-proto/src/event.rs");
+        let start = proto.find("pub enum SimEvent").expect("SimEvent");
+        let body = &proto[start..];
+        let body = &body[..body.find("\n}").expect("end of enum")];
+        // Opt-outs: presented from world state in the scene snapshot every frame, so they
+        // need no event hook.
+        const OPT_OUT: [(&str, &str); 6] = [
+            (
+                "ProjectileSpawned",
+                "the projectile's sprite appears; Fired plays the sound",
+            ),
+            ("VehicleToggled", "the rider shows in or beside the vehicle"),
+            (
+                "EnvAnnounced",
+                "the event banner (SceneSnapshot::env_incoming)",
+            ),
+            (
+                "EnvStarted",
+                "the active-events line (SceneSnapshot::env_active)",
+            ),
+            ("EnvEnded", "the active-events line drops it"),
+            (
+                "SuddenDeath",
+                "telegraphed on the banner, then SUDDEN DEATH in env_active",
+            ),
+        ];
+        let mut missing = Vec::new();
+        for line in body.lines() {
+            let l = line.trim_start();
+            if line.starts_with("    ") && !line.starts_with("     ") {
+                let name: String = l.chars().take_while(|c| c.is_alphanumeric()).collect();
+                if name.is_empty() || !name.starts_with(|c: char| c.is_uppercase()) {
+                    continue;
+                }
+                let used = sources.contains(&format!("SimEvent::{name}"))
+                    || OPT_OUT.iter().any(|(n, _)| *n == name);
+                if !used {
+                    missing.push(name);
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "SimEvent variants with no presentation: {missing:?}"
+        );
+    }
+
     #[test]
     fn call_ins_follow_the_scheme() {
         // #339: a scheme without vehicles lists no call-ins, and one picked anyway (a quick
