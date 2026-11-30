@@ -420,8 +420,9 @@ renders a map to PNG.
 | `imported` | PNG mask or `.lev`-style bitmap import | `path`, `material_mapping` |
 
 Shipped so far: `classic_hills`, plus three from #37:
-- **`multi_island`:** asymmetric metaball bumps from the sea bed, with ridged and fBm
-  erosion.
+- **`multi_island`:** asymmetric flat-topped bumps `(1 − d⁸)²` from the sea bed, with
+  ridged and fBm erosion. The mesa tops give about 3× the spawn points a 4 × 4 match needs
+  (#193).
 - **`cavern`:** a 4-5 CA on 16 px cells, keeping only the largest cave. Wall regions not
   connected to the border are dissolved, so nothing floats (§5.2). Its `fillPct` range is
   0.42–0.50 because percolation is sharp.

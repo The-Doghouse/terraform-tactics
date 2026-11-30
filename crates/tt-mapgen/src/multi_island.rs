@@ -4,7 +4,7 @@
 //! 1. **Seeds.** `islandCount` centres are spread across the width (one per equal slot),
 //!    each jittered within its slot (1-D Poisson-disk-like: neighbours keep at least
 //!    `separation` of a slot apart).
-//! 2. **Shapes.** Each island is a smooth bump, `(1 − d²)²` (a 1-D metaball), running from
+//! 2. **Shapes.** Each island is a smooth flat-topped bump, `(1 − d⁸)²`, running from
 //!    the sea bed up to a random peak. Its left and right half-widths differ (asymmetry),
 //!    and both shrink randomly with `sizeVariance`.
 //! 3. **Erosion.** Ridged fBm carves the crests, and fBm roughens the flanks, so no two
@@ -43,8 +43,8 @@ static SCHEMA: ParamSchema = ParamSchema {
             description: "Open water between islands, as a share of each island's slot.",
             kind: ParamKind::Fx {
                 min: Fx::ZERO,
-                max: Fx::from_raw(3 << 30),     // 0.75
-                default: Fx::from_raw(1 << 30), // 0.25
+                max: Fx::from_raw(3 << 30),         // 0.75
+                default: Fx::from_raw(644_245_094), // 0.15
             },
         },
         ParamDef {
@@ -127,11 +127,14 @@ impl MapGenerator for MultiIsland {
                     (xf - c) / right
                 };
                 if d < Fx::ONE {
-                    let b = Fx::ONE - d * d;
+                    // `(1 − d⁸)²`: a broad, flat-topped island (room to stand, #193) with
+                    // steeper shoulders, rather than a cone that only has room at its tip.
+                    let d2 = d * d;
+                    let b = Fx::ONE - d2 * d2 * d2 * d2;
                     let bump = b * b;
                     // From the sea bed (bump 0) up to the peak (bump 1): no step at the foot.
                     let rise = (sea_bed - water_y + peak) * bump;
-                    let crag = ridged_1d(crest_seed, r(x, 160), crest) * r(7, 100) * hf * bump;
+                    let crag = ridged_1d(crest_seed, r(x, 220), crest) * r(4, 100) * hf * bump;
                     let flank =
                         fbm_1d(flank_seed, r(x, 90), crest) * r(5, 100) * hf * b * (Fx::ONE - b);
                     let y = sea_bed - rise + crag / 2 + flank;
