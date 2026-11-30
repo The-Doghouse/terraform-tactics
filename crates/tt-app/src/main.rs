@@ -761,6 +761,8 @@ impl ApplicationHandler for App {
                 let p = Vec2::new(position.x as f32, position.y as f32);
                 if st.dragging {
                     game.camera.pan_screen(p - st.cursor);
+                } else {
+                    game.mouse_moved(p);
                 }
                 st.cursor = p;
             }

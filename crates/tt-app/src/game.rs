@@ -266,6 +266,8 @@ pub struct Game {
     pub over_at: Option<f64>,
     /// What the player asked the window loop to do (pause overlay, end screen).
     pub request: Option<Request>,
+    /// Ctrl+Tab's position in the enemy list (#262).
+    target_cycle: usize,
     /// The establishing shot is over and play zoom was set (#260).
     established: bool,
     /// Interface-sound state (#261): the last whole second shown, the last weapon held,
@@ -511,6 +513,7 @@ impl Game {
             request: None,
             names: (Vec::new(), Vec::new()),
             established: false,
+            target_cycle: 0,
             sound_state: (None, None, false),
             map_view: None,
             host,
@@ -1325,6 +1328,120 @@ impl Game {
         self.input.update_cursor(dt, &ctx, anchor);
     }
 
+    /// The mouse moved to screen `pos`: the targeting cursor follows it (#262).
+    pub fn mouse_moved(&mut self, screen: Vec2) {
+        let w = self.camera.render_camera().screen_to_world(screen);
+        let ctx = Self::map_context(&self.world, &self.content);
+        self.input.place_cursor([w.x, w.y], &ctx, false);
+    }
+
+    /// Ctrl+Tab: the cursor jumps to the next living enemy worm, in arena order (#262).
+    fn next_target(&mut self) {
+        let Some(team) = self.world.turn.team else {
+            return;
+        };
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let enemies: Vec<Vec2> = self
+            .world
+            .worms
+            .iter()
+            .filter(|(_, w)| w.is_alive() && w.team != team)
+            .map(|(_, w)| Vec2::new(f(w.pos.x), f(w.pos.y)))
+            .collect();
+        if enemies.is_empty() {
+            return;
+        }
+        let at = enemies[self.target_cycle % enemies.len()];
+        self.target_cycle = self.target_cycle.wrapping_add(1);
+        let ctx = Self::map_context(&self.world, &self.content);
+        self.input.place_cursor([at.x, at.y], &ctx, true);
+    }
+
+    /// What the cursor weapon would do at the cursor (#262), as world-space rects
+    /// `(min, size, colour)`: a paint footprint (green if it can go there, red if blocked),
+    /// or a strike's drop lines and impact marks.
+    pub fn cursor_preview(&self) -> Vec<(Vec2, Vec2, [f32; 4])> {
+        use tt_content::weapon::{EffectSpec, LaunchKind, PaintShape};
+        let (Some([cx, cy]), Some(w)) = (
+            self.input.cursor(),
+            self.world
+                .turn
+                .weapon
+                .and_then(|w| self.content.weapons.get(w)),
+        ) else {
+            return Vec::new();
+        };
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let terrain = &self.world.terrain;
+        let mut out = Vec::new();
+        for e in &w.effects {
+            let EffectSpec::TerrainPaint(p) = e else {
+                continue;
+            };
+            // The painted pixels: a horizontal bar or a disk, sampled every 2 px.
+            let (half, round) = match p.shape {
+                PaintShape::Bar {
+                    length_px,
+                    thickness_px,
+                } => (Vec2::new(f(length_px), f(thickness_px)) / 2.0, false),
+                PaintShape::Circle { radius_px } => (Vec2::splat(f(radius_px)), true),
+            };
+            let (mut air, mut all) = (0, 0);
+            let mut y = -half.y;
+            while y <= half.y {
+                let mut x = -half.x;
+                while x <= half.x {
+                    if !round || (x * x + y * y) <= half.x * half.x {
+                        all += 1;
+                        air += usize::from(!terrain.is_solid((cx + x) as i32, (cy + y) as i32));
+                    }
+                    x += 2.0;
+                }
+                y += 2.0;
+            }
+            let r = f(self.world.rules.movement.radius);
+            let on_worm = self.world.worms.iter().any(|(_, o)| {
+                let d = Vec2::new(f(o.pos.x) - cx, f(o.pos.y) - cy).abs();
+                o.is_alive() && d.x <= half.x + r && d.y <= half.y + r
+            });
+            let ok = !on_worm && air * 2 >= all.max(1);
+            let colour = if ok {
+                [0.3, 1.0, 0.45, 0.45]
+            } else {
+                [1.0, 0.3, 0.25, 0.5]
+            };
+            out.push((Vec2::new(cx, cy) - half, half * 2.0, colour));
+        }
+        if let LaunchKind::AirStrike(a) = &w.launch {
+            let n = a.count.max(1) as i32;
+            for i in 0..n {
+                let x = cx + f(a.spacing_px) * (2 * i - (n - 1)) as f32 / 2.0;
+                let ground = terrain
+                    .first_solid_along(
+                        tt_proto::IVec2::new(x as i32, 0),
+                        tt_proto::IVec2::new(x as i32, terrain.height() as i32),
+                    )
+                    .map_or(terrain.height() as f32, |h| h.before.y as f32);
+                // A dashed drop line down to where it lands, and a mark there.
+                let mut y = (cy - 240.0).max(0.0);
+                while y < ground - 6.0 {
+                    out.push((
+                        Vec2::new(x - 1.0, y),
+                        Vec2::new(2.0, 6.0),
+                        [1.0, 0.85, 0.3, 0.8],
+                    ));
+                    y += 12.0;
+                }
+                out.push((
+                    Vec2::new(x - 4.0, ground - 4.0),
+                    Vec2::splat(8.0),
+                    [1.0, 0.35, 0.2, 0.85],
+                ));
+            }
+        }
+        out
+    }
+
     /// Left click at screen `pos`: confirm the targeting cursor there if the selected weapon
     /// uses one. Returns whether it did (otherwise the click is free for other uses).
     pub fn click_target(&mut self, screen: Vec2) -> bool {
@@ -1414,6 +1531,9 @@ impl Game {
                         self.camera.target_zoom = self.whole_map_zoom();
                     }
                 }
+            }
+            if *a == UiAction::NextTarget {
+                self.next_target();
             }
             if *a == UiAction::ToggleTrajectory {
                 if self.trajectory_allowed() {
@@ -1596,6 +1716,7 @@ impl Game {
             Vec::new()
         };
         let arc = self.trajectory();
+        let preview = self.cursor_preview();
         let (state, batch) = &mut self.hud;
         let (prev, cur) = &self.snapshots;
         state.build(
@@ -1609,6 +1730,12 @@ impl Game {
             self.last_dt,
             tt_ui::hud::HudStyle::default(),
         );
+        // Cursor weapon preview (#262): paint footprint or strike drop lines.
+        for (min, size, c) in &preview {
+            let a = camera.world_to_screen(*min);
+            let b = camera.world_to_screen(*min + *size);
+            batch.rect(a, (b - a).max(Vec2::splat(2.0)), *c);
+        }
         // Trajectory hint (#257): dotted, white over dark, every 3rd tick of the arc.
         for p in arc.iter().step_by(3) {
             let at = camera.world_to_screen(*p);
@@ -2122,6 +2249,72 @@ mod tests {
         }
         let ticks = heard.iter().filter(|c| **c == "ui/tick").count();
         assert_eq!(ticks, 5, "seconds 5..1 tick as they begin: {heard:?}");
+    }
+
+    #[test]
+    fn cursor_weapons_preview_and_jump_to_enemies() {
+        // #262.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none()
+            || g.world.turn.phase != TurnPhase::Aim
+            || g.world.turn.weapon.is_none()
+        {
+            g.update(STEP_S);
+        }
+        let girder = g.content.weapons.id_of("girder").unwrap();
+        g.input
+            .push_command(Command::SelectWeapon { weapon: girder });
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.weapon, Some(girder));
+        g.update_cursor(STEP_S as f32);
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let me = g.world.worms.get(g.world.active.unwrap().worm).unwrap().pos;
+        let me = Vec2::new(f(me.x), f(me.y));
+        let ctx = Game::map_context(&g.world, &g.content);
+        // In the sky: green. Deep in the ground: red.
+        g.input.place_cursor([me.x, me.y - 150.0], &ctx, false);
+        let p = g.cursor_preview();
+        assert_eq!(p.len(), 1);
+        assert!(p[0].2[1] > p[0].2[0], "green in the sky");
+        assert!((p[0].1.x - 70.0).abs() < 0.5, "the girder's 70 px bar");
+        g.input.place_cursor([me.x, me.y + 80.0], &ctx, false);
+        assert!(g.cursor_preview()[0].2[0] > 0.9, "red underground");
+        // The mouse moves the cursor too.
+        let screen = g
+            .camera
+            .render_camera()
+            .world_to_screen(me - Vec2::new(30.0, 100.0));
+        g.mouse_moved(screen);
+        let c = g.input.cursor().unwrap();
+        assert!((Vec2::new(c[0], c[1]) - (me - Vec2::new(30.0, 100.0))).length() < 1.0);
+        // Ctrl+Tab jumps to an enemy, not the grid.
+        g.input.key_down("ControlLeft".into());
+        key(&mut g, "Tab", 1);
+        assert!(!g.grid.open);
+        let c = g.input.cursor().unwrap();
+        let team = g.world.turn.team.unwrap();
+        let on_enemy = g.world.worms.iter().any(|(_, w)| {
+            w.team != team
+                && (Vec2::new(f(w.pos.x), f(w.pos.y)) - Vec2::new(c[0], c[1])).length() < 1.0
+        });
+        assert!(on_enemy, "{c:?}");
+        g.input.key_up(&"ControlLeft".into());
+        // An air strike previews one drop line per bomb, each ending in a mark.
+        let strike = g.content.weapons.id_of("air_strike").unwrap();
+        g.world.turn.weapon = Some(strike);
+        let marks = g
+            .cursor_preview()
+            .iter()
+            .filter(|(_, s, _)| s.x == 8.0)
+            .count();
+        let tt_content::weapon::LaunchKind::AirStrike(a) =
+            &g.content.weapons.get(strike).unwrap().launch
+        else {
+            panic!("air strike");
+        };
+        assert_eq!(marks, a.count as usize);
     }
 
     #[test]

@@ -152,6 +152,8 @@ pub enum UiAction {
     Bookmark,
     /// Open the chat line.
     Chat,
+    /// Ctrl+Tab with a cursor weapon: jump the cursor to the next enemy (#262).
+    NextTarget,
     /// Zoom in.
     ZoomIn,
     /// Zoom out.
@@ -527,6 +529,20 @@ impl InputMapper {
         }
     }
 
+    /// Put the cursor at `world` (px) without confirming: the mouse moved, or a jump to a
+    /// target (#262). `steer` lets the camera follow it, as keyboard steering does; a
+    /// Trajectory target commits on Ctrl release as usual. Ignored without a cursor weapon.
+    pub fn place_cursor(&mut self, world: [f32; 2], ctx: &MapContext<'_>, steer: bool) {
+        if ctx.cursor == CursorMode::None {
+            return;
+        }
+        self.cursor = Some(world);
+        if steer {
+            self.cursor_moved = true;
+            self.cursor_dirty = true;
+        }
+    }
+
     /// Mouse click at `world` (px): place the cursor there and confirm it (fires a
     /// `FreeCursor` weapon, sets a `Trajectory` target). Ignored without a cursor weapon.
     pub fn click_target(&mut self, world: [f32; 2], ctx: &MapContext<'_>) {
@@ -593,6 +609,13 @@ impl InputMapper {
                     }
                 }
                 Action::CycleVariant => self.commands.push_back(Command::CycleVariant),
+                // Ctrl+Tab while targeting jumps the cursor to the next enemy (#262).
+                Action::WeaponGrid
+                    if ctx.cursor != CursorMode::None
+                        && self.raw_buttons().contains(Buttons::CURSOR) =>
+                {
+                    ui.push(UiAction::NextTarget)
+                }
                 Action::WeaponGrid => ui.push(UiAction::WeaponGrid),
                 Action::PrevWeapon => ui.push(UiAction::PrevWeapon),
                 Action::ToggleVehicle if toggling => {

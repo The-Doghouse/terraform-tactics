@@ -1265,7 +1265,12 @@ doesn't change. With nothing selected, the panel says how to pick one, and Q/E s
 the first usable weapon. Cursor weapons
 (`FreeCursor`/`Trajectory`) show a crosshair that starts on the worm. Ctrl + arrows move
 it (Shift for fine steps), and the arrows stop moving the worm while Ctrl is held. The cursor
-stays on the map, and the camera follows it once it has moved. The angle readout and power
+stays on the map, and the camera follows it once it has moved. Cursor weapons also have (#262):
+- the mouse moving the cursor (`Game::mouse_moved`);
+- Ctrl+Tab jumping it to the next living enemy (`UiAction::NextTarget`);
+- `Game::cursor_preview`, which draws a `TerrainPaint` footprint (green when at least half
+  of it is air and it misses every worm, else red) or a strike's drop lines and landing
+  marks. The angle readout and power
 bar show only for angle-aimed and charged weapons. Space
 or a left click confirms a `FreeCursor` shot. Releasing Ctrl (or clicking) sets a homing
 target. Only `Command::Target` reaches the sim. The mapper emits

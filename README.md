@@ -49,7 +49,9 @@ Each team takes turns. On your turn you control one worm:
 
 Air strikes, teleports, girders and other **targeted weapons** use a cursor. Move it with
 **Ctrl + arrows** (Shift for fine steps) or the mouse, then confirm with Space or a left
-click. Homing weapons take their target when you release Ctrl.
+click. Homing weapons take their target when you release Ctrl. The cursor follows the mouse,
+and **Ctrl + Tab** jumps it to the next enemy worm. A girder or bridge shows its footprint
+(green fits, red is blocked), and a strike shows where each bomb will drop.
 
 **Crates** parachute in between turns. Walk into one to collect it: a weapon, health, or
 sometimes a trap. **Mines** and **oil barrels** go off when disturbed. **Environmental
