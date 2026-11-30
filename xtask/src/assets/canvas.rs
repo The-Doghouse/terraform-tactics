@@ -90,6 +90,39 @@ impl Canvas {
     }
 
     /// Straight-alpha RGBA8 bytes.
+    /// Pixel-art pass (#122): every `n`×`n` block becomes one colour (the mean of its
+    /// opaque pixels) with hard alpha (opaque when at least half the block is). Size kept.
+    pub fn pixelate(&mut self, n: u32) {
+        for by in (0..self.h).step_by(n as usize) {
+            for bx in (0..self.w).step_by(n as usize) {
+                let (mut sum, mut opaque, mut total) = ([0.0f32; 3], 0u32, 0u32);
+                for y in by..(by + n).min(self.h) {
+                    for x in bx..(bx + n).min(self.w) {
+                        let c = self.get(x, y);
+                        total += 1;
+                        if c[3] >= 0.5 {
+                            opaque += 1;
+                            for k in 0..3 {
+                                sum[k] += c[k];
+                            }
+                        }
+                    }
+                }
+                let out = if opaque * 2 >= total && opaque > 0 {
+                    let k = opaque as f32;
+                    [sum[0] / k, sum[1] / k, sum[2] / k, 1.0]
+                } else {
+                    [0.0, 0.0, 0.0, 0.0]
+                };
+                for y in by..(by + n).min(self.h) {
+                    for x in bx..(bx + n).min(self.w) {
+                        self.set(x, y, out);
+                    }
+                }
+            }
+        }
+    }
+
     /// Outline the shape (#123): every mostly-transparent pixel touching a mostly-opaque one
     /// (8-neighbourhood) becomes `color`. Stays inside the canvas.
     pub fn outline(&mut self, color: Rgba) {

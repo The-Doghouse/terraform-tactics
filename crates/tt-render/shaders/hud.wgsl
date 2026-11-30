@@ -49,9 +49,23 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 fn fs_hud(in: QuadOut) -> @location(0) vec4<f32> {
     var rgb: vec3<f32>;
     var a: f32;
-    let s = textureSample(sprites, hud_sampler, in.uv);
-    let d = textureSample(font, hud_sampler, in.uv).a;
-    let w = max(fwidth(d), 1e-4) * 0.75; // derivatives must be taken in uniform control flow
+    // 8-bit (#122): sample once per HUD pixel of 1/540 of the screen height (2 px at 1080p),
+    // with hard text edges, so text reads as a pixel font. The 14 px minimum is 7 such
+    // pixels tall.
+    var uv = in.uv;
+    let hb = max(round(g.viewport.y / 540.0), 1.0);
+    let snap = (floor(in.pos.xy / hb) + 0.5) * hb - in.pos.xy;
+    let duv_x = dpdx(in.uv);
+    let duv_y = dpdy(in.uv);
+    if (is_pixel8()) {
+        uv = in.uv + duv_x * snap.x + duv_y * snap.y;
+    }
+    let s = textureSampleGrad(sprites, hud_sampler, uv, duv_x, duv_y);
+    let d = textureSampleGrad(font, hud_sampler, uv, duv_x, duv_y).a;
+    var w = max(fwidth(d), 1e-4) * 0.75; // derivatives must be taken in uniform control flow
+    if (is_pixel8()) {
+        w = 1e-4;
+    }
     if (in.mode.x < 0.5) {
         rgb = srgb_to_linear(in.color.rgb) * s.rgb;
         a = s.a * in.color.a;

@@ -28,6 +28,7 @@ mod frame;
 mod gpu;
 pub mod hud;
 pub mod lighting;
+pub mod pixel8;
 pub mod post;
 pub mod scene;
 pub mod style;
