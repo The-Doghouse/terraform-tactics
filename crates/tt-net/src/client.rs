@@ -187,6 +187,8 @@ pub struct LockstepClient<T> {
     over_sent: bool,
     /// The host paused the match waiting for this peer, for up to this many ms.
     paused: Option<(PeerId, u64)>,
+    /// Chat lines not yet taken.
+    chat: Vec<(PeerId, Vec<PlayerId>, String)>,
     /// Players taken over from a dropped peer, not yet collected by [`Self::take_adopted`].
     adopted: Vec<PlayerId>,
 }
@@ -217,6 +219,7 @@ impl<T: Transport> LockstepClient<T> {
             started: false,
             over_sent: false,
             paused: None,
+            chat: Vec::new(),
             adopted: Vec::new(),
         }
     }
@@ -290,6 +293,21 @@ impl<T: Transport> LockstepClient<T> {
         }
         self.over_sent = true;
         self.send(Channel::Reliable, &ClientMsg::Over { tick, checksum })
+    }
+
+    /// Send a chat line to every peer (through the host, which relays it back here too).
+    pub fn send_chat(&mut self, text: &str) -> Result<(), NetError> {
+        self.send(
+            Channel::Reliable,
+            &ClientMsg::Chat {
+                text: text.to_owned(),
+            },
+        )
+    }
+
+    /// Chat lines received since the last call: `(sender, its players, text)`.
+    pub fn take_chat(&mut self) -> Vec<(PeerId, Vec<PlayerId>, String)> {
+        std::mem::take(&mut self.chat)
     }
 
     /// The player slots this client owns.
@@ -367,6 +385,16 @@ impl<T: Transport> LockstepClient<T> {
                 }
                 HostMsg::Paused { peer, grace_ms } => self.paused = Some((peer, grace_ms)),
                 HostMsg::Resumed => self.paused = None,
+                HostMsg::Chat {
+                    from,
+                    players,
+                    text,
+                } => {
+                    // Bounded: a client that never takes its chat doesn't grow forever.
+                    if self.chat.len() < 256 {
+                        self.chat.push((from, players, text));
+                    }
+                }
                 HostMsg::Takeover { players, to } => {
                     if to == self.transport.local_id() {
                         self.adopt(&players);

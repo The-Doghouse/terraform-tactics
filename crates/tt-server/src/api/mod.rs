@@ -669,6 +669,21 @@ mod lobby_api {
     pub async fn events(l: State<Lobbies>, id: Path<String>) -> Response {
         lobbies::events(l, id).await
     }
+
+    #[utoipa::path(post, path = "/matches/{id}/chat", tag = "matches", operation_id = "match_chat",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Match (lobby) id")),
+        request_body = lobbies::ChatBody,
+        responses((status = 202, description = "Sent; it shows in every player's chat and the event stream")))]
+    pub async fn chat(
+        l: State<Lobbies>,
+        id: Path<String>,
+        b: Result<Json<lobbies::ChatBody>, JsonRejection>,
+    ) -> Response {
+        match b {
+            Ok(x) => lobbies::chat(l, id, x).await,
+            Err(e) => bad_body(e),
+        }
+    }
 }
 
 struct BearerAuth;
@@ -725,6 +740,7 @@ impl utoipa::Modify for BearerAuth {
         lobby_api::start,
         lobby_api::status,
         lobby_api::events,
+        lobby_api::chat,
     ),
     components(schemas(Health, Version, Problem, content::Item, content::Source,
         content::ValidationReport, content::Catalog,
@@ -743,7 +759,8 @@ impl utoipa::Modify for BearerAuth {
         lobbies::LobbyPatch,
         lobbies::SlotsBody,
         lobbies::JoinBody,
-        lobbies::Ticket
+        lobbies::Ticket,
+        lobbies::ChatBody
     )),
     modifiers(&BearerAuth),
     tags(
@@ -988,6 +1005,7 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
         .route("/lobbies/{id}/start", post(lobby_api::start))
         .route("/matches/{id}", get(lobby_api::status))
         .route("/matches/{id}/events", get(lobby_api::events))
+        .route("/matches/{id}/chat", post(lobby_api::chat))
         .route("/replays", get(replay_api::list))
         .route("/replays/verify", post(replay_api::verify))
         .route("/replays/{id}", get(replay_api::get_one))

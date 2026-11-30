@@ -222,7 +222,8 @@ impl<T: Transport> SessionClient<T> {
                 | HostMsg::Desync { .. }
                 | HostMsg::Paused { .. }
                 | HostMsg::Resumed
-                | HostMsg::Takeover { .. } => {}
+                | HostMsg::Takeover { .. }
+                | HostMsg::Chat { .. } => {}
             }
         }
         Ok(None)

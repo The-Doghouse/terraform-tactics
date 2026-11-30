@@ -239,7 +239,9 @@ impl<T: Transport> Session<T> {
                 ClientMsg::Inputs { .. }
                 | ClientMsg::Checksum { .. }
                 | ClientMsg::Ping { .. }
-                | ClientMsg::Over { .. } => {}
+                | ClientMsg::Over { .. }
+                // Chat before the match starts is dropped (the lobby screen has no chat).
+                | ClientMsg::Chat { .. } => {}
             }
         }
     }

@@ -16,6 +16,11 @@ Catalog = TypedDict("Catalog", {
     "items": Dict[str, Any],
 }, total=False)
 
+# `POST /matches/{id}/chat`.
+ChatBody = TypedDict("ChatBody", {
+    "text": str,
+}, total=False)
+
 # `GET /health`.
 Health = TypedDict("Health", {
     "status": str,
@@ -424,6 +429,10 @@ class Client:
     def map_types(self) -> List["MapType"]:
         """ (`GET /maps/types`)"""
         return self._request("GET", f"/maps/types")
+
+    def match_chat(self, id: str, body: Any, *, idempotency_key: Optional[str] = None) -> None:
+        """ (`POST /matches/{id}/chat`)"""
+        return self._request("POST", f"/matches/{urllib.parse.quote(id, safe='')}/chat", json_body=body, idempotency_key=idempotency_key)
 
     def match_events(self, id: str) -> bytes:
         """ (`GET /matches/{id}/events`)"""

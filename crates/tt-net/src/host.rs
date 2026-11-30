@@ -142,7 +142,8 @@ impl LockstepHost {
                 },
             ),
             // Session messages are the session host's (`tt_server::session`).
-            ClientMsg::Hello { .. } | ClientMsg::MapReady { .. } => None,
+            // Chat is relayed by the authority; it never reaches the input log.
+            ClientMsg::Hello { .. } | ClientMsg::MapReady { .. } | ClientMsg::Chat { .. } => None,
         }
     }
 

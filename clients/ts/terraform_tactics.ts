@@ -9,6 +9,12 @@ export interface Catalog {
   items: Record<string, unknown>;
 }
 
+/** `POST /matches/{id}/chat`. */
+export interface ChatBody {
+  /** The line (cut to 200 characters by the host). */
+  text: string;
+}
+
 /** `GET /health`. */
 export interface Health {
   /** Always `"ok"`. */
@@ -547,6 +553,11 @@ export class Client {
   /**  (`GET /maps/types`) */
   async mapTypes(): Promise<Array<MapType>> {
     return this.request("GET", `/maps/types`, {  });
+  }
+
+  /**  (`POST /matches/{id}/chat`) */
+  async matchChat(id: string, json: unknown, idempotencyKey?: string): Promise<void> {
+    return this.request("POST", `/matches/${encodeURIComponent(id)}/chat`, { json, idempotencyKey });
   }
 
   /**  (`GET /matches/{id}/events`) */
