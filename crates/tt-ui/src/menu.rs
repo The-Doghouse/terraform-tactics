@@ -103,6 +103,8 @@ pub enum Screen {
     Settings,
     /// The scheme editor (§11.5).
     SchemeEditor,
+    /// The map editor.
+    MapEditor,
     /// Waiting for the match to begin: hosting (with the code to share) or joining.
     Lobby {
         /// What is happening ("Waiting for players", "Joining").
@@ -123,6 +125,13 @@ pub enum MenuAction {
     SaveSettings(Settings),
     /// Save this scheme as a preset.
     SaveScheme(Box<tt_content::scheme::Scheme>),
+    /// Save this imported map (`content/maps/<id>.ron` and its PNG mask).
+    SaveMap {
+        /// The definition.
+        def: tt_content::map::MapDef,
+        /// The mask.
+        mask: tt_content::map::Rgba,
+    },
     /// Leave the lobby screen (the app cancels what it was doing).
     CancelLobby,
     /// Exit the game.
@@ -145,6 +154,7 @@ pub struct Menu {
     settings: Settings,
     content: Option<std::sync::Arc<tt_content::Content>>,
     editor: Option<crate::scheme_editor::SchemeEditor>,
+    map_editor: Option<crate::map_editor::MapEditor>,
     /// A one-line note on the main screen (e.g. "Saved scheme …").
     pub note: Option<String>,
 }
@@ -164,6 +174,7 @@ impl Menu {
             settings,
             content: None,
             editor: None,
+            map_editor: None,
             note: None,
         }
     }
@@ -187,6 +198,28 @@ impl Menu {
             copy.name = format!("{} (custom)", copy.name);
             self.editor = Some(crate::scheme_editor::SchemeEditor::new(c.clone(), &copy));
             self.screen = Screen::SchemeEditor;
+        }
+    }
+
+    /// Open the map editor (needs [`Menu::with_content`]).
+    pub fn open_map_editor(&mut self) {
+        if let Some(c) = &self.content {
+            if self.map_editor.is_none() {
+                self.map_editor = Some(crate::map_editor::MapEditor::new(c.clone()));
+            }
+            self.screen = Screen::MapEditor;
+        }
+    }
+
+    /// The map editor, once opened.
+    pub fn map_editor_mut(&mut self) -> Option<&mut crate::map_editor::MapEditor> {
+        self.map_editor.as_mut()
+    }
+
+    /// A newly saved imported map: offer it as a map type.
+    pub fn add_map(&mut self, id: &str) {
+        if !self.catalog.maps.iter().any(|m| m == id) {
+            self.catalog.maps.push(id.to_owned());
         }
     }
 
@@ -249,6 +282,17 @@ impl Menu {
                 self.main(ui, &mut action);
                 return;
             }
+            if self.screen == Screen::MapEditor {
+                // Full width: the map preview needs the room.
+                match self.map_editor.as_mut().and_then(|e| e.show(ui)) {
+                    Some(crate::map_editor::MapEditorAction::Save { def, mask }) => {
+                        action = Some(MenuAction::SaveMap { def, mask });
+                    }
+                    Some(crate::map_editor::MapEditorAction::Back) => self.screen = Screen::Main,
+                    None => {}
+                }
+                return;
+            }
             // Forms sit in a centred column, not against the window's edge.
             let width = 760.0f32.min(ui.available_width());
             let margin = ((ui.available_width() - width) / 2.0).max(0.0);
@@ -257,7 +301,7 @@ impl Menu {
                 ui.vertical(|ui| {
                     ui.set_width(width);
                     match self.screen.clone() {
-                        Screen::Main => {}
+                        Screen::Main | Screen::MapEditor => {}
                         Screen::SchemeEditor => match self.editor.as_mut().and_then(|e| e.show(ui))
                         {
                             Some(crate::scheme_editor::EditorAction::Save(s)) => {
@@ -323,6 +367,12 @@ impl Menu {
                 .clicked()
             {
                 self.open_editor();
+            }
+            if ui
+                .add_enabled(editable, egui::Button::new("Map editor").min_size(w))
+                .clicked()
+            {
+                self.open_map_editor();
             }
             if ui.add_sized(w, egui::Button::new("Settings")).clicked() {
                 self.screen = Screen::Settings;

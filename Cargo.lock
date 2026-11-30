@@ -4105,9 +4105,12 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tt-content",
+ "tt-fixed",
+ "tt-mapgen",
  "tt-proto",
  "tt-render",
  "tt-sim",
+ "tt-terrain",
 ]
 
 [[package]]

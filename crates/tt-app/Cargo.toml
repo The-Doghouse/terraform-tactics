@@ -23,6 +23,7 @@ wgpu = { workspace = true }
 winit = { workspace = true }
 egui = { workspace = true }
 ron = { workspace = true }
+png = { workspace = true }
 egui-wgpu = { workspace = true }
 egui-winit = { workspace = true }
 glam = { workspace = true }
@@ -33,5 +34,3 @@ tt-replay = { workspace = true }
 tt-ui = { workspace = true }
 tt-audio = { workspace = true }
 
-[dev-dependencies]
-png = { workspace = true }

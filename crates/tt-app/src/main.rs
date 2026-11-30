@@ -622,6 +622,43 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
                 Err(e) => st.ui.menu.note = Some(format!("Couldn't save the scheme: {e}")),
             }
         }
+        Some(MenuAction::SaveMap { def, mask }) => {
+            // An imported map (§6.1): the definition and its PNG mask, side by side.
+            let saved = game::content_dir()
+                .ok_or_else(|| "no content directory".to_owned())
+                .and_then(|dir| {
+                    let maps = dir.join("maps");
+                    std::fs::create_dir_all(&maps).map_err(|e| e.to_string())?;
+                    let text = ron::ser::to_string_pretty(&def, ron::ser::PrettyConfig::default())
+                        .map_err(|e| e.to_string())?;
+                    let ron_path = maps.join(format!("{}.ron", def.id));
+                    std::fs::write(
+                        &ron_path,
+                        format!("// Saved from the map editor.\n{text}\n"),
+                    )
+                    .map_err(|e| format!("{}: {e}", ron_path.display()))?;
+                    let png_path = maps.join(format!("{}.png", def.id));
+                    let file = std::fs::File::create(&png_path)
+                        .map_err(|e| format!("{}: {e}", png_path.display()))?;
+                    let mut enc =
+                        png::Encoder::new(std::io::BufWriter::new(file), mask.width, mask.height);
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.set_depth(png::BitDepth::Eight);
+                    let px: Vec<u8> = mask.pixels.iter().flatten().copied().collect();
+                    enc.write_header()
+                        .and_then(|mut w| w.write_image_data(&px))
+                        .map_err(|e| e.to_string())?;
+                    Ok(ron_path)
+                });
+            match saved {
+                Ok(path) => {
+                    st.ui.menu.add_map(&def.id);
+                    st.ui.menu.note = Some(format!("Saved map {:?} to {}", def.id, path.display()));
+                    st.ui.menu.screen = tt_ui::menu::Screen::Main;
+                }
+                Err(e) => st.ui.menu.note = Some(format!("Couldn't save the map: {e}")),
+            }
+        }
         // Dropping the receiver abandons the setup; the thread ends on its own.
         Some(MenuAction::CancelLobby) => st.mode = Mode::Menu,
         Some(MenuAction::Quit) => el.exit(),
@@ -1056,6 +1093,7 @@ mod tests {
             ("join", Screen::Join),
             ("settings", Screen::Settings),
             ("scheme-editor", Screen::SchemeEditor),
+            ("map-editor", Screen::MapEditor),
             ("lobby", Screen::Lobby {
                 status: "Waiting for players".into(),
                 code: Some("203.0.113.7:7777#9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into()),
@@ -1064,6 +1102,11 @@ mod tests {
         ] {
             if screen == Screen::SchemeEditor {
                 menu.open_editor();
+            } else if screen == Screen::MapEditor {
+                menu.open_map_editor();
+                if let Some(e) = menu.map_editor_mut() {
+                    e.generate();
+                }
             } else {
                 menu.screen = screen;
             }

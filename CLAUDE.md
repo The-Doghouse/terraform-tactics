@@ -111,7 +111,8 @@ tt-fixed ─┬─ tt-rng ─┐
 The diagram is a summary; the **authoritative** edge list is `ALLOWED` in `xtask/src/main.rs`
 (e.g. it also permits `tt-server → tt-ai` for AI takeover, `tt-audio → tt-proto` for
 `SimEvent`, and `tt-render → tt-content` for weapon presentation data like sprite, trail and
-aim range, and `tt-ai → tt-mapgen` for `ReachField` when choosing where to stand). Change both together. `check-deps` also rejects impure external crates (wgpu,
+aim range, `tt-ai → tt-mapgen` for `ReachField` when choosing where to stand, and `tt-ui → tt-mapgen`
+for the map editor's parameter schemas and validation). Change both together. `check-deps` also rejects impure external crates (wgpu,
 tokio, rand, libm, …) in the deterministic crates.
 
 The deterministic chain (`tt-fixed`, `tt-rng`, `tt-proto`, `tt-terrain`, `tt-mapgen`,
@@ -1157,6 +1158,17 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
   saves the replay and returns to the menu.
 - **Rendering:** egui goes through `egui-winit` and `egui-wgpu` into the surface. Texture
   deltas must be applied and then cleared, because egui asserts on unhandled ones.
+- **Map editor** (`tt_ui::map_editor`, #65):
+  - **Generate:** runs `generate_map_with` from any type's `ParamSchema`, which supplies
+    the widgets.
+  - **Paint:** a round material brush, by mouse or keyboard (Tab to the map, arrows move,
+    Space paints).
+  - **Validate:** runs the painted grid through the same pipeline as an `imported` map, so
+    it gets the game's verdict.
+  - **Import:** a content map, or a PNG in the editor's `PALETTE`.
+  - **Save:** only after a passing check. It writes `content/maps/<id>.ron` and `<id>.png`,
+    which the loader reads back identically.
+  - This is why `tt-ui` may depend on `tt-mapgen`.
 - **Tests:** keyboard-only navigation is tested headlessly in `tt-ui`.
   `tt-app`'s `every_menu_screen_renders_offscreen` draws every screen through egui-wgpu
   into `target/screenshots/menu-*.png` for review.
