@@ -1874,7 +1874,7 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
 | Cross-platform | the same replay must produce an identical checksum on all CI targets (linux x86-64/aarch64, macOS aarch64, linux i686); locally: `cargo xtask determinism-i686` (docker) | PR, blocking |
 | `tt-net` | loopback matches with injected latency/loss (`turmoil`-style harness) | PR |
 | API | schema diff check + contract tests against generated client | PR |
-| Fuzz | `cargo-fuzz` on content deserialization and replay parsing | nightly |
+| Fuzz | `cargo-fuzz` targets in `fuzz/` (own workspace): `replay_read`, `content_ron` (every content kind, validated), `map_png`, `net_wire`. Seeded from shipped files, 8 min each (#71). Stable smoke versions run as `fuzz_smoke` tests in tt-replay (raw and recompressed frame mutations), tt-content (parse, build, scheme resolution) and tt-net | nightly; smoke on PR |
 | Perf | criterion benches on terrain carve, 10k-projectile step, frame time | nightly, regression alert |
 | Soak | 1000-turn AI-vs-AI headless matches, assert no hang/desync/NaN/saturation | nightly |
 

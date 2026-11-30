@@ -1,0 +1,49 @@
+# cargo-fuzz targets (#71, §17): `cargo +nightly fuzz run <target>`. Not a workspace member
+# (libFuzzer needs nightly); the stable smoke tests in tt-replay, tt-content and tt-net run
+# the same bodies on every `cargo test`.
+[package]
+name = "tt-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tt-content = { path = "../crates/tt-content", features = ["std"] }
+tt-replay = { path = "../crates/tt-replay" }
+tt-net = { path = "../crates/tt-net" }
+
+# Its own workspace, so the main one doesn't try to build it on stable.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "replay_read"
+path = "fuzz_targets/replay_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "content_ron"
+path = "fuzz_targets/content_ron.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "map_png"
+path = "fuzz_targets/map_png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "net_wire"
+path = "fuzz_targets/net_wire.rs"
+test = false
+doc = false
+bench = false
