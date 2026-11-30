@@ -334,3 +334,107 @@ pub fn forward_value(
         })
         .max()
 }
+
+/// Rope (#273): aim angles tried, degrees up from level, toward the spot.
+const ROPE_AIMS: [i16; 2] = [60, 75];
+/// Climb ticks tried first (a shorter rope swings higher), then swing ticks toward the spot.
+const ROPE_CLIMB: [u32; 3] = [40, 80, 120];
+const ROPE_SWING: [u32; 3] = [20, 40, 70];
+/// Most ticks one candidate swing is played for (fire, swing, release, fly and land).
+const ROPE_TICKS: u64 = 420;
+
+/// A ninja rope the team can use now.
+pub fn rope(world: &World, content: &Content, team: tt_proto::TeamId) -> Option<WeaponId> {
+    tool(world, content, team, |l, _| {
+        matches!(l, LaunchKind::Movement(MovementSpec::Rope { .. }))
+    })
+}
+
+/// The steps of one rope swing toward `dir`: select, face, aim up at `aim` degrees, fire,
+/// climb for `climb` ticks (so the swing rises), swing for `swing`, then let go with Jump.
+/// Open-loop, so the lockstep input delay doesn't change it (§9.4).
+fn swing(rope: WeaponId, dir: i32, aim: i16, swing: u32, climb: u32) -> Vec<Step> {
+    let across = if dir < 0 {
+        Buttons::LEFT
+    } else {
+        Buttons::RIGHT
+    };
+    let mut s = vec![
+        Step::Cmd(Command::SelectWeapon { weapon: rope }),
+        Step::Face(dir),
+        Step::Cmd(Command::SetAim {
+            angle: tt_proto::AimAngle(aim * 100),
+        }),
+        Step::Hold(Buttons::FIRE, 1),
+    ];
+    if climb > 0 {
+        s.push(Step::Hold(Buttons::UP, climb));
+    }
+    s.push(Step::Hold(across, swing));
+    s.push(Step::Hold(Buttons::JUMP, 1));
+    s
+}
+
+/// A rope swing that lands `me` unhurt within [`LAND_WITHIN`] px of `spot`, found like
+/// [`jet_plan`]: each candidate played on a clone of `world` with the real sim. Adds the
+/// ticks it simulated to `spent` and stops once that reaches `budget`.
+#[allow(clippy::too_many_arguments)]
+pub fn rope_plan(
+    world: &World,
+    content: &Content,
+    player: PlayerId,
+    players: usize,
+    me: WormId,
+    rope: WeaponId,
+    spot: Vec2Fx,
+    spent: &mut u64,
+    budget: u64,
+) -> Option<Vec<Step>> {
+    let start = world.worms.get(me)?;
+    let dir = if spot.x < start.pos.x { -1 } else { 1 };
+    let hp = start.health;
+    let tx = spot.x.floor_int() as i32;
+    for &aim in &ROPE_AIMS {
+        for &cl in &ROPE_CLIMB {
+            for &sw in &ROPE_SWING {
+                if *spent >= budget {
+                    return None;
+                }
+                let steps = swing(rope, dir, aim, sw, cl);
+                let mut sim = world.clone();
+                let mut exec = Executor::new(steps.clone());
+                let mut roped = false;
+                let mut landed = None;
+                for _ in 0..ROPE_TICKS {
+                    let mut input = TickInput::empty(sim.tick, players);
+                    if let Some(slot) = input.players.get_mut(player.0 as usize) {
+                        if !exec.is_done() {
+                            *slot = exec.next(&sim, me);
+                        }
+                    }
+                    sim.step(&input, content);
+                    sim.events.drain().for_each(drop);
+                    *spent += 1;
+                    let Some(w) = sim.worms.get(me) else { break };
+                    if w.motion.mode == MovementMode::Rope {
+                        roped = true;
+                    }
+                    if !w.is_alive() || sim.active.is_none_or(|a| a.worm != me) {
+                        break;
+                    }
+                    if roped && exec.is_done() && w.motion.mode == MovementMode::Walk {
+                        landed = Some((w.pos, w.health));
+                        break;
+                    }
+                }
+                if let Some((pos, health)) = landed {
+                    let x = pos.x.floor_int() as i32;
+                    if (x - tx).abs() <= LAND_WITHIN && health >= hp {
+                        return Some(steps);
+                    }
+                }
+            }
+        }
+    }
+    None
+}

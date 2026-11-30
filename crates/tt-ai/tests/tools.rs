@@ -178,3 +178,63 @@ fn sealed_in_rock_it_teleports_out_and_lower_tiers_never_use_tools() {
     let mut low = AiPlayer::new(Profile::for_difficulty(3), 1);
     assert_eq!(low.tool_move(&w, &c, player, 2, me), None);
 }
+
+/// [`cliff`] with a rock overhang (y 150..170, x 150..450) for a rope to catch.
+fn cliff_with_overhang() -> Terrain {
+    let mut t = cliff();
+    for x in 150..450 {
+        for y in 150..170 {
+            t.set(x, y, m::ROCK);
+        }
+    }
+    t
+}
+
+#[test]
+fn a_rope_swing_is_found_with_the_forward_model_and_lands_on_the_cliff() {
+    // #273: the same trip as the jetpack's, on the ninja rope.
+    let c = content();
+    let (w, me) = duel(
+        &c,
+        cliff_with_overhang(),
+        IVec2::new(200, 399),
+        IVec2::new(900, 399),
+    );
+    let player = w.active.expect("a").player;
+    let team = w.worms.get(me).expect("w").team;
+    let rope = moves::rope(&w, &c, team).expect("a rope");
+    let spot = moves::stand_at(&w, 360, 200, 450).expect("cliff top");
+    let mut spent = 0;
+    let steps = moves::rope_plan(&w, &c, player, 2, me, rope, spot, &mut spent, 12_000)
+        .expect("a swing up the cliff");
+    // Play it for real, with an input delay of 3 ticks, as in a match.
+    let mut sim = w.clone();
+    let mut exec = tt_ai::shot::Executor::new(steps);
+    let mut queue = std::collections::VecDeque::from(vec![PlayerInput::EMPTY; 3]);
+    let mut roped = false;
+    for _ in 0..600 {
+        queue.push_back(if exec.is_done() {
+            PlayerInput::EMPTY
+        } else {
+            exec.next(&sim, me)
+        });
+        let mut input = TickInput::empty(sim.tick, 2);
+        input.players[player.0 as usize] = queue.pop_front().expect("q");
+        sim.step(&input, &c);
+        sim.events.drain().for_each(drop);
+        let wm = sim.worms.get(me).expect("w");
+        roped |= wm.motion.mode == MovementMode::Rope;
+        if roped && exec.is_done() && wm.motion.mode == MovementMode::Walk {
+            break;
+        }
+    }
+    let wm = sim.worms.get(me).expect("w");
+    assert!(roped, "it swung");
+    assert_eq!(wm.motion.mode, MovementMode::Walk, "landed");
+    assert!(
+        wm.pos.y < Fx::from_int(300),
+        "on top of the cliff: {:?}",
+        wm.pos
+    );
+    assert_eq!(wm.health, Fx::from_int(100), "unhurt");
+}

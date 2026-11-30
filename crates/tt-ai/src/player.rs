@@ -33,6 +33,8 @@ pub struct Decision {
 pub enum ToolMove {
     /// Fly a jetpack to a better spot, then plan a shot from there.
     Jetpack(Vec<Step>),
+    /// Swing on the ninja rope to a better spot, then plan a shot from there (#273).
+    Rope(Vec<Step>),
     /// Teleport to a spot with a shot for next turn (ends the turn).
     Teleport(Vec<Step>),
 }
@@ -211,7 +213,7 @@ impl AiPlayer {
             if let Some(m) = self.tool_move(world, content, player, players, active.worm) {
                 let teleport = matches!(m, ToolMove::Teleport(_));
                 let steps = match m {
-                    ToolMove::Jetpack(s) | ToolMove::Teleport(s) => s,
+                    ToolMove::Jetpack(s) | ToolMove::Rope(s) | ToolMove::Teleport(s) => s,
                 };
                 self.exec = Some(Executor::new(core::iter::once(Step::Wait(lo)).chain(steps)));
                 // A teleport ends the turn like a shot; a flight lands and plans again.
@@ -323,7 +325,9 @@ impl AiPlayer {
         let shots = search::candidates(world, content, worm.team);
         let wind = self.profile.wind_aware;
         let here = moves::value_at(world, content, me, &shots, worm.pos, wind);
-        if let Some(jet) = moves::jetpack(world, content, worm.team) {
+        let jet = moves::jetpack(world, content, worm.team);
+        let rope = moves::rope(world, content, worm.team);
+        if jet.is_some() || rope.is_some() {
             let r = world.rules.movement.radius;
             let feet = tt_proto::IVec2::new(
                 worm.pos.x.floor_int() as i32,
@@ -352,18 +356,36 @@ impl AiPlayer {
                 if self.expired() {
                     break;
                 }
-                if let Some(steps) = moves::jet_plan(
-                    world,
-                    content,
-                    player,
-                    players,
-                    me,
-                    jet,
-                    at,
-                    &mut spent,
-                    self.profile.tool_budget,
-                ) {
-                    return Some(ToolMove::Jetpack(steps));
+                if let Some(jet) = jet {
+                    if let Some(steps) = moves::jet_plan(
+                        world,
+                        content,
+                        player,
+                        players,
+                        me,
+                        jet,
+                        at,
+                        &mut spent,
+                        self.profile.tool_budget,
+                    ) {
+                        return Some(ToolMove::Jetpack(steps));
+                    }
+                }
+                // No jetpack, or it can't make the trip: the rope (#273).
+                if let Some(rope) = rope {
+                    if let Some(steps) = moves::rope_plan(
+                        world,
+                        content,
+                        player,
+                        players,
+                        me,
+                        rope,
+                        at,
+                        &mut spent,
+                        self.profile.tool_budget * 2,
+                    ) {
+                        return Some(ToolMove::Rope(steps));
+                    }
                 }
             }
         }
