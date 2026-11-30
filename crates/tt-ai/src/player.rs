@@ -41,7 +41,16 @@ pub struct AiPlayer {
     walked: Option<u32>,
     /// Nothing to do: send `SkipTurn` next.
     skip: bool,
+    /// The plan in hand ends in a shot (not a walk).
+    shooting: bool,
+    /// A shot's inputs are all sent: wait for the sim to show it (input delay, #186)
+    /// before planning again. `(turn, shots then, give up at tick)`.
+    awaiting: Option<(u32, u32, u64)>,
 }
+
+/// Ticks to wait for a sent shot to show up in the world before planning again: more than
+/// the largest input delay (§12.1: 8 ticks).
+const AWAIT_SHOT_TICKS: u64 = 30;
 
 impl core::fmt::Debug for AiPlayer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -63,6 +72,8 @@ impl AiPlayer {
             last: None,
             walked: None,
             skip: false,
+            shooting: false,
+            awaiting: None,
         }
     }
 
@@ -111,9 +122,29 @@ impl AiPlayer {
             };
         }
         match &mut self.exec {
-            Some(e) => e.next(world, active.worm),
+            Some(e) => {
+                let out = e.next(world, active.worm);
+                if e.is_done() && self.shooting {
+                    // Everything for this shot is sent; it reaches the sim `delay` ticks
+                    // from now. Don't plan a second one in the meantime.
+                    self.shooting = false;
+                    self.awaiting = Some((
+                        world.turn.turn_number,
+                        world.turn.shots,
+                        world.tick + AWAIT_SHOT_TICKS,
+                    ));
+                }
+                out
+            }
             None => PlayerInput::EMPTY,
         }
+    }
+
+    /// A sent shot hasn't reached the world yet (same turn, no new shot, not timed out).
+    fn awaiting_shot(&self, world: &World) -> bool {
+        self.awaiting.is_some_and(|(turn, shots, until)| {
+            world.turn.turn_number == turn && world.turn.shots == shots && world.tick < until
+        })
     }
 
     /// Whether `player`'s worm may aim and this AI has no plan in hand: the moment to
@@ -123,6 +154,7 @@ impl AiPlayer {
             && matches!(world.turn.phase, TurnPhase::Aim)
             && self.exec.as_ref().is_none_or(Executor::is_done)
             && !self.skip
+            && !self.awaiting_shot(world)
     }
 
     /// Plan the next step for `player`'s worm without producing input: a walk to a better
@@ -137,11 +169,16 @@ impl AiPlayer {
             if let Some(x) = self.better_spot(world, content, active.worm) {
                 let (lo, _) = self.profile.reaction;
                 self.exec = Some(Executor::new([Step::Wait(lo), Step::WalkTo(x)]));
+                self.shooting = false;
                 return;
             }
         }
         match self.decide(world, content, player, players) {
-            Some(d) => self.exec = Some(Executor::new(self.steps(&d.planned))),
+            Some(d) => {
+                self.exec = Some(Executor::new(self.steps(&d.planned)));
+                self.shooting = true;
+                self.awaiting = None;
+            }
             None => {
                 self.exec = None;
                 self.skip = true;
