@@ -410,6 +410,13 @@ impl Game {
         if let Err(e) = self.client.poll(now) {
             eprintln!("net: {e}");
         }
+        // A dropped peer's players handed to us (§12.5): our AI plays them from now on.
+        for p in self.client.take_adopted() {
+            eprintln!("net: taking over player {} (its peer dropped)", p.0 + 1);
+            let profile = tt_ai::Profile::for_difficulty(3);
+            let ai = tt_ai::AiPlayer::new(profile, self.header.seed ^ (0xA1 + p.0 as u64));
+            self.ai.push((p, Some(ai)));
+        }
     }
 
     /// Hand this tick's local input to the client: the keyboard drives the active player if
@@ -635,6 +642,11 @@ impl Game {
             &[("local", &self.world)],
         )?;
         Ok(Some(dir))
+    }
+
+    /// The match is paused waiting for this peer to come back (§12.5).
+    pub fn paused_for(&self) -> Option<PeerId> {
+        self.client.paused().map(|(p, _)| p)
     }
 
     /// The host's session phase (§12.5), when it runs inline.

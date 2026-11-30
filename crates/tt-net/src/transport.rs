@@ -17,7 +17,9 @@ use core::fmt;
 pub const MAX_DATAGRAM: usize = 1200;
 
 /// A peer on a transport. The host is conventionally `PeerId(0)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct PeerId(pub u16);
 
 /// Delivery guarantee of a message.

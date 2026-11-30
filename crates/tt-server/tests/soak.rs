@@ -128,6 +128,33 @@ fn phase_5_exit_eight_players_200ms_1pct_loss_50_turns() {
 }
 
 #[test]
+fn a_dropped_player_pauses_the_match_then_another_peers_ai_takes_over() {
+    // §12.5: client 2 goes silent at tick 600. The match pauses after the peer timeout,
+    // then the authority drops it and client 0 (the lowest connected peer) adopts its
+    // player; play continues and the survivors agree.
+    let c = content();
+    let mut cfg = cfg(&c, 3, Clients::PerPlayer, 0, 3000);
+    cfg.drop_client = Some((2, 600));
+    cfg.peer_timeout_ms = 500;
+    cfg.pause_grace_ms = 2000;
+    let r = run(&cfg, &c).expect("run");
+    assert!(r.agree, "{:?}", r.desync);
+    assert_eq!((r.stats.pauses, r.stats.drops), (1, 1), "{:?}", r.stats);
+    assert!(
+        r.ticks >= 2500,
+        "play went on after the drop: {} ticks",
+        r.ticks
+    );
+    // After the takeover, player 2 is played again (by client 0's AI): its input changes.
+    let after: Vec<_> = r.log[1500..].iter().map(|f| f.players[2].clone()).collect();
+    assert!(
+        after.windows(2).any(|w| w[0] != w[1]) || after.iter().any(|i| i.command.is_some()),
+        "nobody plays the dropped player"
+    );
+    replay_matches(&cfg, &c, &r);
+}
+
+#[test]
 fn a_match_played_to_the_end_reaches_post_match() {
     let c = content();
     let mut cfg = cfg(&c, 2, Clients::PerPlayer, 0, 60 * 60 * 20);

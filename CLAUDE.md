@@ -1290,6 +1290,15 @@ InMatch: on peer timeout → Pause(grace 30s) → {resume | drop player → AI t
 ```
 
 - Dropped players are taken over by AI (`scheme.ai_takeover`) so the match continues.
+- Implemented in `tt_server::authority` (#51):
+  - A peer silent for `peer_timeout_ms` (3 s) pauses the match: no ticks close, and peers
+    get `HostMsg::Paused`.
+  - If it's heard again, play resumes (`Resumed`).
+  - After `pause_grace_ms` (30 s) it is dropped. Its players go to the lowest connected peer
+    (`HostMsg::Takeover`), whose `LockstepClient::take_adopted` hands them to its AI. The
+    soak (`drop_client`) and the app do this.
+  - A lone peer (local hot-seat) never pauses.
+  - Spectators and late join are #236.
 - Spectators receive the input stream and simulate locally — free spectating, zero extra work.
 - A late-joining spectator receives the input log from tick 0 and fast-forwards.
 

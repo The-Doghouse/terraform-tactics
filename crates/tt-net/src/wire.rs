@@ -29,13 +29,13 @@
 
 use crate::manifest::Manifest;
 use crate::session::Reject;
-use crate::transport::MAX_DATAGRAM;
+use crate::transport::{PeerId, MAX_DATAGRAM};
 use serde::{Deserialize, Serialize};
 use tt_proto::{PlayerId, PlayerInput, TickInput};
 
 /// Bumped on any change to these types. 2: multi-slot clients. 3: session handshake, desync
 /// values.
-pub const PROTOCOL_VERSION: u8 = 3;
+pub const PROTOCOL_VERSION: u8 = 4;
 
 /// Client → host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +133,24 @@ pub enum HostMsg {
     },
     /// Reliable. The match starts at tick 0: lockstep from here.
     Start,
+    /// Reliable. `peer` went silent: the match is paused for up to `grace_ms` while it may
+    /// come back (§12.5).
+    Paused {
+        /// The silent peer.
+        peer: PeerId,
+        /// How long the host waits before dropping it, ms.
+        grace_ms: u64,
+    },
+    /// Reliable. Play resumes (the peer came back, or was dropped).
+    Resumed,
+    /// Reliable. A dropped peer's `players` now belong to peer `to`, which plays them (with
+    /// its AI) from now on (§12.5 AI takeover).
+    Takeover {
+        /// The dropped peer's slots.
+        players: Vec<PlayerId>,
+        /// The peer that takes them over.
+        to: PeerId,
+    },
 }
 
 /// A message that could not be decoded.
