@@ -23,6 +23,7 @@ utoipa-swagger-ui = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true }
 getrandom = { workspace = true }
+ron = { workspace = true }
 
 [dev-dependencies]
 tower = { workspace = true }

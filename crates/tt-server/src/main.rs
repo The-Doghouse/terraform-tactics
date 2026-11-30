@@ -135,7 +135,8 @@ fn parse() -> Result<Args> {
     Ok(a)
 }
 
-fn load_content(dir: Option<&Path>) -> Result<tt_sim::Content> {
+/// The content directory: `--content DIR`, else `./content`, else the repo's.
+fn content_dir(dir: Option<&Path>) -> Result<PathBuf> {
     let candidates: Vec<PathBuf> = match dir {
         Some(d) => vec![d.to_path_buf()],
         None => vec![
@@ -143,14 +144,17 @@ fn load_content(dir: Option<&Path>) -> Result<tt_sim::Content> {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
         ],
     };
-    for d in &candidates {
-        if d.join("weapons").is_dir() {
-            return Ok(tt_content::load::load_dir(d)
-                .map_err(|e| anyhow::anyhow!("{}: {e}", d.display()))?
-                .0);
-        }
-    }
-    bail!("could not find content/ (try --content DIR)")
+    candidates
+        .into_iter()
+        .find(|d| d.join("weapons").is_dir())
+        .context("could not find content/ (try --content DIR)")
+}
+
+fn load_content(dir: Option<&Path>) -> Result<tt_sim::Content> {
+    let d = content_dir(dir)?;
+    Ok(tt_content::load::load_dir(&d)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", d.display()))?
+        .0)
 }
 
 fn main() -> Result<()> {
@@ -166,14 +170,20 @@ fn main() -> Result<()> {
         relay.wait();
         return Ok(());
     }
+    // Shared with a dedicated host below, which flags live matches (§13.3: 409 mid-match).
+    let mut api_store: Option<tt_server::api::content::Store> = None;
     if let Some(addr) = a.api {
         // The HTTP service (§13): alone it blocks; beside a host it runs in the background.
-        let base = load_content(a.content.as_deref())?;
+        let dir = content_dir(a.content.as_deref())?;
+        let loaded = tt_server::api::content::ContentStore::load(&dir)
+            .map_err(|e| anyhow::anyhow!("{}: {e}", dir.display()))?;
+        let store = std::sync::Arc::new(std::sync::RwLock::new(loaded));
+        api_store = Some(store.clone());
         let token = tt_server::api::generate_token()?;
         let cfg = tt_server::api::ApiConfig {
             token: token.clone(),
             insecure_local: a.insecure_local,
-            content_hash: base.hash,
+            store,
         };
         println!("api on http://{addr}  (docs: /docs)  token: {token}");
         if a.insecure_local {
@@ -232,10 +242,10 @@ fn main() -> Result<()> {
     };
     let header = make_header(a.seed);
     if let Some(relay) = a.via_relay {
-        return listen(Listen::Relay(relay), &base, &header);
+        return listen(Listen::Relay(relay), &base, &header, api_store.as_ref());
     }
     if let Some(bind) = a.listen {
-        return listen(Listen::Direct(bind), &base, &header);
+        return listen(Listen::Direct(bind), &base, &header, api_store.as_ref());
     }
     let Some(target) = a.turns else {
         soak_match(&a, &content, &header, a.replay.clone())?;
@@ -343,7 +353,17 @@ enum Listen {
 
 /// A dedicated host (§12.2): one remote player per team joins over QUIC with the printed
 /// lobby code, then the authority runs the match until every peer reports the end.
-fn listen(how: Listen, base: &tt_sim::Content, header: &ReplayHeader) -> Result<()> {
+fn listen(
+    how: Listen,
+    base: &tt_sim::Content,
+    header: &ReplayHeader,
+    api: Option<&tt_server::api::content::Store>,
+) -> Result<()> {
+    let set_live = |live: bool| {
+        if let Some(s) = api.and_then(|s| s.read().ok()) {
+            s.set_live(live);
+        }
+    };
     use tt_net::{Manifest, PeerId, Phase, QuicEndpoint};
     use tt_proto::PlayerId;
     use tt_server::{AuthorityConfig, Session, SessionConfig};
@@ -381,6 +401,8 @@ fn listen(how: Listen, base: &tt_sim::Content, header: &ReplayHeader) -> Result<
         if phase != last {
             println!("{phase:?}");
             last = phase;
+            // Content is frozen from the content handshake until the match is over.
+            set_live(!matches!(phase, Phase::Lobby | Phase::PostMatch));
         }
         if phase == Phase::PostMatch {
             return Ok(());

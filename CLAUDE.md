@@ -1552,8 +1552,23 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
   beside `--listen` or `--via-relay`.
 - **Spec:** `cargo xtask gen-openapi` writes `docs/openapi.json`. `--check` runs in CI and
   `cargo xtask ci`.
-- **Not yet:** typed clients (`xtask gen-clients`), and `tt-proto`'s `openapi` feature for
-  `ToSchema` on shared types. Both come with the endpoints that need them.
+- **Content (#59, `api::content`):** CRUD and `POST /{kind}/validate` for `weapons`,
+  `vehicles`, `effects` and `themes`, plus `GET /catalog` (the session `Manifest`, with
+  hex hashes). The `ContentStore` holds the authoring defs, `source: content|api`.
+  - **Rebuilds:** every change rebuilds the whole `Content` exactly as `load_dir` does, so
+    cross-references are checked and the API's hash matches the game's. A rejected change
+    is a 422 problem with a `report` extension and leaves the store unchanged.
+  - **Writes:** `?persist=true` writes `content/<kind>/<id>.ron`, which loads back
+    identically. Only `api` items can be deleted.
+  - **Live match:** a dedicated host flags it with `ContentStore::set_live`, from the
+    content handshake until `PostMatch`. Every change is then a 409 `match-in-progress`.
+  - **Adding a kind:** implement `api::content::Kind` and add a `kind_api!` line and its
+    routes.
+- **Not yet:**
+  - `/{kind}/schema` and teams (#278);
+  - typed clients (#62);
+  - maps (#60);
+  - schemes, lobbies and replays (#61).
 
 ### 13.4 Validation is shared
 

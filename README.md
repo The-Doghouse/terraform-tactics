@@ -351,8 +351,18 @@ testing).
 `--listen` or `--via-relay`, it runs beside the match. It prints a token: send it as
 `Authorization: Bearer <token>`. `--insecure-local` lets clients on the same machine skip
 the token (off by default). The interactive docs are at `/docs` and the spec at
-`/openapi.json`. Errors come back as `application/problem+json`. So far there are
-`/health` and `/version`; content, maps, schemes, lobbies and replays are on the way.
+`/openapi.json`. Errors come back as `application/problem+json`.
+
+So far there are `/health`, `/version` and `/catalog`, plus weapons, vehicles, effects and
+themes:
+- List and fetch items, and check one with `POST /weapons/validate`.
+- Add one with `POST /weapons`, replace it with `PUT /weapons/{id}`, and delete it with
+  `DELETE /weapons/{id}`.
+- Additions last until the server stops. Add `?persist=true` to write them into
+  `content/` too.
+- Nothing can change while a match is running.
+
+Maps, schemes, lobbies and replays are on the way.
 
 ```sh
 cargo run --release -p tt-server -- --api 127.0.0.1:7820
