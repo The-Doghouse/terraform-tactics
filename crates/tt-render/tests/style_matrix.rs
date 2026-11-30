@@ -26,6 +26,55 @@ fn every_style_and_theme_renders_cleanly_with_contrast() {
                 "{id} × {}: flat image (sd {sd:.3}, range {range:.3})",
                 t.id
             );
+            if let GraphicsStyle::Mono { tint } = style {
+                // #125: one hue. Every pixel with any colour in it has the tint's hue.
+                let want = hue(tint).expect("a tinted tint");
+                let off = px
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter_map(|p| hue([p[0], p[1], p[2]].map(|c| c as f32 / 255.0)))
+                    .filter(|h| angle(*h, want) > 12.0)
+                    .count();
+                if off > 0 {
+                    let bad: Vec<[u8; 4]> = px
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|p| {
+                            hue([p[0], p[1], p[2]].map(|c| c as f32 / 255.0))
+                                .is_some_and(|h| angle(h, want) > 12.0)
+                        })
+                        .take(6)
+                        .copied()
+                        .collect();
+                    eprintln!("mono × {}: want hue {want:.0}, e.g. {bad:?}", t.id);
+                }
+                assert_eq!(off, 0, "mono × {}: {off} pixels off the tint's hue", t.id);
+            }
         }
     }
+}
+
+/// HSV hue in degrees, or `None` when the colour is too grey or dark to have one.
+fn hue(c: [f32; 3]) -> Option<f32> {
+    let (mx, mn) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    let d = mx - mn;
+    // Dither (±½ LSB) and 8-bit rounding make near-greys hueless noise.
+    if mx < 0.1 || d < 0.06 {
+        return None;
+    }
+    let h = if mx == c[0] {
+        ((c[1] - c[2]) / d).rem_euclid(6.0)
+    } else if mx == c[1] {
+        (c[2] - c[0]) / d + 2.0
+    } else {
+        (c[0] - c[1]) / d + 4.0
+    };
+    Some(h * 60.0)
+}
+
+fn angle(a: f32, b: f32) -> f32 {
+    let d = (a - b).abs() % 360.0;
+    d.min(360.0 - d)
 }

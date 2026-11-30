@@ -14,11 +14,41 @@ struct Globals {
     // x: bloom intensity, y: bloom threshold, z: bloom knee, w: aberration (screen px)
     post: vec4<f32>,
     // Graphics style (§10.5): x = index (0 classic, 1 pixel8, 2 vector, 3 flat, 4 mono),
-    // yzw = mono tint (linear). Passes branch on it; only classic is drawn so far (#121).
+    // yzw = mono tint (linear). Passes branch on it.
     style: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
+
+const STYLE_MONO: f32 = 4.0;
+
+fn is_mono() -> bool {
+    return abs(g.style.x - STYLE_MONO) < 0.5;
+}
+
+fn luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+// Mono (#125): any linear colour to one hue, the tint, at exactly its luminance after a
+// contrast curve. The tint scaled to that luminance where it fits; past the tint's own
+// brightest, the rest is made up with white, so highlights stay highlights (a hue mixed with
+// white keeps its hue). `contrast` > 1 raises contrast around mid-grey in perceptual space,
+// so a low-contrast scene still reads (§10.5: contrast kept high); the HUD's authored colours
+// use 1, so its team brightness steps keep their spacing.
+fn mono_map(c: vec3<f32>, contrast: f32) -> vec3<f32> {
+    let tint = max(g.style.yzw, vec3<f32>(1e-4));
+    var l = clamp(luma(c), 0.0, 1.0);
+    let p = clamp((pow(l, 1.0 / 2.2) - 0.5) * contrast + 0.5, 0.0, 1.0);
+    l = pow(p, 2.2);
+    // Scale the whole tint, never past its brightest pure form: clamping channels one by
+    // one would shift the hue as soon as one saturated.
+    let top = max(tint.r, max(tint.g, tint.b));
+    let base = tint * min(l / max(luma(tint), 1e-4), 1.0 / top);
+    let lb = luma(base);
+    let t = clamp((l - lb) / max(1.0 - lb, 1e-4), 0.0, 1.0);
+    return base + (vec3<f32>(1.0) - base) * t;
+}
 
 struct FullscreenOut {
     @builtin(position) pos: vec4<f32>,

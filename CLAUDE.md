@@ -1184,6 +1184,18 @@ Rules:
 - **Verification:** a headless screenshot matrix (style × theme × a scripted scene) runs in
   CI as a smoke test (renders, no validation errors, a luminance and contrast check). It
   also produces images for review. Per-style frame time must stay within the §10.3 budgets.
+
+**Mono** (#125) is `mono_map` in `common.wgsl`, run by tonemap on the scene and by the HUD.
+- **Mapping:** a colour becomes the tint at exactly its luminance. Past the tint's brightest
+  pure form, the rest is white, so highlights stay bright and the hue never shifts.
+- **Contrast:** the scene gets a 1.15× contrast curve in perceptual space. The HUD gets
+  none, so its team steps keep their spacing.
+- **Teams:** `scene::team_color(palette, style)` gives `MONO_TEAM_LEVELS`, eight greys 8.5
+  L* apart, each at least 3:1 on the nameplate plate. The world markers and HUD use them,
+  with the glyph as the primary identity.
+- **Tint:** `settings.ron` `graphics.mono_tint`, sepia by default.
+- **Test:** the matrix checks that every coloured pixel of a mono render has the tint's
+  hue.
 - **Implemented (#121), the framework plus classic:**
   - `tt_render::style::GraphicsStyle` (`Classic`, `Pixel8`, `Vector`, `Flat`,
     `Mono { tint }`).

@@ -581,6 +581,7 @@ impl Renderer {
     /// ([`crate::style::GraphicsStyle::atlas_dirs`]).
     pub fn set_style(&mut self, style: crate::style::GraphicsStyle) {
         self.style = style;
+        self.scene.state.style = style; // team colours follow the style (#125)
     }
 
     /// The current graphics style.

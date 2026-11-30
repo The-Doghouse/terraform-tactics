@@ -325,6 +325,9 @@ pub struct Game {
     last_weapon: Vec<(tt_proto::TeamId, tt_proto::WeaponId)>,
     /// Why the last input did nothing, and when it was said (#253).
     pub toast: Option<(String, f64)>,
+    /// The graphics style (§10.5): the HUD's team colours follow it. `main` keeps it in step
+    /// with the renderer's.
+    pub graphics: tt_render::style::GraphicsStyle,
     /// Interface sounds to play this frame (`ui/deny`).
     pub ui_sounds: Vec<&'static str>,
     /// Fire was held last tick (for press edges).
@@ -574,6 +577,7 @@ impl Game {
         camera.zoom_limits = (zoom * 0.9, 6.0);
         camera.target_zoom = zoom;
         let audio_ctx = audio_context_for(&content, &world);
+        let settings = load_settings();
         Ok(Game {
             header,
             recorder: Some(recorder),
@@ -584,7 +588,8 @@ impl Game {
             content,
             camera,
             map,
-            input: InputMapper::new(load_settings()),
+            graphics: settings.graphics.style(),
+            input: InputMapper::new(settings),
             snapshots: Default::default(),
             frame_events: Vec::new(),
             hud: Default::default(),
@@ -2003,6 +2008,7 @@ impl Game {
             self.last_dt,
             tt_ui::hud::HudStyle {
                 scale: self.input.settings.hud_scale.clamp(1.0, 2.0),
+                graphics: self.graphics,
             },
         );
         // Cursor weapon preview (#262): paint footprint or strike drop lines.
@@ -2040,6 +2046,7 @@ impl Game {
                 self.time as f32,
                 tt_ui::hud::HudStyle {
                     scale: self.input.settings.hud_scale.clamp(1.0, 2.0),
+                    graphics: self.graphics,
                 },
             );
         }

@@ -62,6 +62,9 @@ fn fs_hud(in: QuadOut) -> @location(0) vec4<f32> {
         rgb = mix(vec3<f32>(0.0), srgb_to_linear(in.color.rgb), fill);
         a = max(outer, fill) * in.color.a;
     }
+    if (is_mono()) {
+        rgb = mono_map(rgb, 1.0); // the HUD is one hue too; teams differ by brightness (#125)
+    }
     if (g.flags.x == 1u) {
         rgb = linear_to_srgb(rgb);
     }

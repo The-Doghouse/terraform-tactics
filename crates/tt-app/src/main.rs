@@ -787,6 +787,7 @@ impl ApplicationHandler for App {
                     };
                     let next = st.renderer.style().next(tint);
                     st.renderer.set_style(next);
+                    game.graphics = next;
                     load_sprites(&mut st.renderer, &st.gpu);
                     game.toast =
                         Some((format!("Graphics style: {}", next.id()), game.time() as f64));
@@ -991,7 +992,7 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
         let palette = team.map_or(i as u8, |t| t.palette);
         let name = tt_ui::hud::team_label(&game.snapshots.1, palette);
         let alive = team.is_some_and(|t| t.alive);
-        let c = tt_ui::hud::plate_text(palette, if alive { 1.0 } else { 0.6 });
+        let c = tt_ui::hud::plate_text(palette, if alive { 1.0 } else { 0.6 }, game.graphics);
         let cells = [
             name,
             s.damage.to_string(),

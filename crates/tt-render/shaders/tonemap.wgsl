@@ -45,6 +45,9 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
         hdr_c = hdr_c + textureSampleLevel(bloom, lin, in.uv, 0.0).rgb * g.post.x;
     }
     var c = tonemap(hdr_c * g.exposure);
+    if (is_mono()) {
+        c = mono_map(c, 1.15);
+    }
     // Dither in output space (±0.5 LSB of 8-bit) to kill gradient banding.
     let n = (ign(in.pos.xy) - 0.5) / 255.0;
     if (g.flags.x == 1u) {
