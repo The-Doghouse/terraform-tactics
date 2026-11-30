@@ -341,10 +341,10 @@ fn crazy_crates_drop_crates() {
         .filter(|e| matches!(e, SimEvent::TurnStarted { .. }))
         .count();
     assert!(turns >= 5, "{turns} turns");
-    assert_eq!(
-        dropped + 1,
-        turns,
-        "rate 1.0: a crate before every turn but the first"
+    // The recording may stop in the pause after a crate drops, before the turn starts.
+    assert!(
+        dropped + 1 == turns || dropped == turns,
+        "rate 1.0: a crate before every turn but the first ({dropped} crates, {turns} turns)"
     );
     assert_eq!(world.diagnostics.saturations, 0);
 }

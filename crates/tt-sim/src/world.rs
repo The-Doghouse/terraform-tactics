@@ -79,6 +79,7 @@ impl Rules {
             r.turn.turn_ticks = s.turn_ticks;
             r.turn.retreat_ticks = s.retreat_ticks;
             r.turn.ready_ticks = s.ready_ticks;
+            r.turn.interlude_ticks = s.interlude_ticks;
             r.movement.gravity *= s.gravity;
             r.movement.fall_damage_scale *= s.fall_damage_scale;
             r.movement.max_step_px = s.max_step_px;
@@ -817,5 +818,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xdbf70e603bd88bd968ffbe232a861938;
+    const GOLDEN: u128 = 0x2849fdce4c76d0b4c55ddd92c3817b47;
 }
