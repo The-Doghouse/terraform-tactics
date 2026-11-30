@@ -11,6 +11,8 @@ rust-version.workspace = true
 tt-proto = { workspace = true, features = ["std"] }
 tt-content = { workspace = true, features = ["std"] }
 tt-mapgen = { workspace = true, features = ["std"] }
+tt-terrain = { workspace = true, features = ["std"] }
+tt-fixed = { workspace = true, features = ["std"] }
 tt-sim = { workspace = true, features = ["std"] }
 tt-ai = { workspace = true }
 tt-net = { workspace = true }
@@ -24,6 +26,7 @@ serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true }
 getrandom = { workspace = true }
 ron = { workspace = true }
+png = { workspace = true }
 
 [dev-dependencies]
 tower = { workspace = true }

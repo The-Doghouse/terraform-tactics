@@ -141,6 +141,31 @@ impl ContentStore {
         self.live.load(Ordering::SeqCst)
     }
 
+    /// Register (or replace) an imported map for this session (`POST /maps/import`):
+    /// rebuilt like any change, so the mask is validated by the content loader's rules.
+    /// Refused while a match is live (`Err(None)`), or with the report when invalid.
+    pub fn import_map(&mut self, def: MapDef, mask: Rgba) -> Result<Report, Option<Report>> {
+        if self.is_live() {
+            return Err(None);
+        }
+        let before = self.maps.clone();
+        self.maps.retain(|(d, _)| d.id != def.id);
+        self.maps.push((def, mask));
+        match self.build() {
+            Ok(c) => {
+                self.content = c;
+                Ok(Report {
+                    ok: true,
+                    ..Report::default()
+                })
+            }
+            Err(r) => {
+                self.maps = before;
+                Err(Some(r))
+            }
+        }
+    }
+
     /// Everything, built as `tt_content::load::load_dir` builds it.
     fn build(&self) -> Result<Content, Report> {
         let w: Vec<WeaponDef> = self.weapons.values().map(|e| e.def.clone()).collect();

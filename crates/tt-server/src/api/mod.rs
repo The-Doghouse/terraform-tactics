@@ -141,6 +141,7 @@ pub fn paginate<T>(items: Vec<T>, p: Pagination) -> (HeaderMap, Vec<T>) {
 }
 
 pub mod content;
+pub mod maps;
 
 /// Service configuration.
 #[derive(Clone, Debug)]
@@ -179,6 +180,13 @@ struct IdempotencyCache {
 struct AppState {
     cfg: Arc<ApiConfig>,
     idem: Arc<Mutex<IdempotencyCache>>,
+    maps: maps::Maps,
+}
+
+impl FromRef<AppState> for maps::Maps {
+    fn from_ref(s: &AppState) -> maps::Maps {
+        s.maps.clone()
+    }
 }
 
 impl FromRef<AppState> for content::Store {
@@ -351,6 +359,104 @@ async fn catalog(s: State<content::Store>) -> Response {
     content::catalog(s).await
 }
 
+/// Map endpoints, documented (the work is in [`maps`]).
+mod map_api {
+    use super::content::Store;
+    use super::maps::{self, MapInfo, MapTheme, MapType, MapVerdict, Maps, MatchSize, PreviewSize};
+    use super::*;
+
+    fn bad_body(e: JsonRejection) -> Response {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "bad-body",
+            "Malformed body",
+            Some(e.body_text()),
+        )
+        .into_response()
+    }
+
+    #[utoipa::path(get, path = "/maps/types", tag = "maps", security(("bearer" = [])),
+        responses((status = 200, body = Vec<MapType>)))]
+    pub async fn types() -> Json<Vec<MapType>> {
+        maps::types().await
+    }
+
+    #[utoipa::path(get, path = "/maps/themes", tag = "maps", security(("bearer" = [])),
+        responses((status = 200, body = Vec<MapTheme>)))]
+    pub async fn themes(s: State<Store>) -> Response {
+        maps::themes(s).await
+    }
+
+    #[utoipa::path(post, path = "/maps/generate", tag = "maps", security(("bearer" = [])),
+        params(MatchSize),
+        request_body(content = Object, description = "MapParams (camelCase; Fx fields as raw i64)"),
+        responses((status = 201, body = MapInfo),
+            (status = 422, description = "Unplayable or invalid", body = Problem, content_type = "application/problem+json")))]
+    pub async fn generate(
+        s: State<Store>,
+        c: State<Maps>,
+        q: Query<MatchSize>,
+        b: Result<Json<tt_proto::MapParams>, JsonRejection>,
+    ) -> Response {
+        match b {
+            Ok(p) => maps::generate(s, c, q, p).await,
+            Err(e) => bad_body(e),
+        }
+    }
+
+    #[utoipa::path(post, path = "/maps/validate", tag = "maps", security(("bearer" = [])),
+        params(MatchSize),
+        request_body(content = Object, description = "MapParams"),
+        responses((status = 200, description = "The game's verdict", body = MapVerdict)))]
+    pub async fn validate(
+        s: State<Store>,
+        q: Query<MatchSize>,
+        b: Result<Json<tt_proto::MapParams>, JsonRejection>,
+    ) -> Response {
+        match b {
+            Ok(p) => maps::validate(s, q, p).await,
+            Err(e) => bad_body(e),
+        }
+    }
+
+    #[utoipa::path(get, path = "/maps/{id}", tag = "maps", security(("bearer" = [])),
+        params(("id" = String, Path, description = "Map id from /maps/generate")),
+        responses((status = 200, body = MapInfo),
+            (status = 404, body = Problem, content_type = "application/problem+json")))]
+    pub async fn get_map(c: State<Maps>, id: Path<String>) -> Response {
+        maps::get_map(c, id).await
+    }
+
+    #[utoipa::path(get, path = "/maps/{id}/preview.png", tag = "maps", security(("bearer" = [])),
+        params(("id" = String, Path, description = "Map id"), PreviewSize),
+        responses((status = 200, description = "PNG", content_type = "image/png")))]
+    pub async fn preview(
+        s: State<Store>,
+        c: State<Maps>,
+        id: Path<String>,
+        q: Query<PreviewSize>,
+    ) -> Response {
+        maps::preview(s, c, id, q).await
+    }
+
+    #[utoipa::path(get, path = "/maps/{id}/mask.png", tag = "maps", security(("bearer" = [])),
+        params(("id" = String, Path, description = "Map id")),
+        responses((status = 200, description = "Greyscale PNG, 255 = solid", content_type = "image/png")))]
+    pub async fn mask(c: State<Maps>, id: Path<String>) -> Response {
+        maps::mask(c, id).await
+    }
+
+    #[utoipa::path(post, path = "/maps/import", tag = "maps", security(("bearer" = [])),
+        request_body(content = Object, content_type = "multipart/form-data",
+            description = "Parts: `def` (MapDef JSON) and `mask` (PNG)"),
+        responses((status = 201, description = "Registered for the session"),
+            (status = 409, description = "A match is live", body = Problem, content_type = "application/problem+json"),
+            (status = 422, description = "Invalid mask or mapping", body = Problem, content_type = "application/problem+json")))]
+    pub async fn import(s: State<Store>, form: axum::extract::Multipart) -> Response {
+        maps::import(s, form).await
+    }
+}
+
 struct BearerAuth;
 
 impl utoipa::Modify for BearerAuth {
@@ -376,9 +482,22 @@ impl utoipa::Modify for BearerAuth {
         vehicles::list, vehicles::get_one, vehicles::create, vehicles::replace, vehicles::delete, vehicles::validate,
         effects::list, effects::get_one, effects::create, effects::replace, effects::delete, effects::validate,
         themes::list, themes::get_one, themes::create, themes::replace, themes::delete, themes::validate,
+        map_api::types,
+        map_api::themes,
+        map_api::generate,
+        map_api::validate,
+        map_api::get_map,
+        map_api::preview,
+        map_api::mask,
+        map_api::import,
     ),
     components(schemas(Health, Version, Problem, content::Item, content::Source,
-        content::ValidationReport, content::Catalog)),
+        content::ValidationReport, content::Catalog,
+        maps::MapType,
+        maps::MapTheme,
+        maps::MapInfo,
+        maps::MapVerdict
+    )),
     modifiers(&BearerAuth),
     tags(
         (name = "meta", description = "Service health and versions"),
@@ -387,6 +506,7 @@ impl utoipa::Modify for BearerAuth {
         (name = "vehicles", description = "Vehicle kinds (§9.2)"),
         (name = "effects", description = "Environmental events (§8.2)"),
         (name = "themes", description = "Themes (§6.4)"),
+        (name = "maps", description = "Map generation, previews and imports (§6)"),
     )
 )]
 struct ApiDoc;
@@ -543,6 +663,7 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
     let state = AppState {
         cfg: Arc::new(cfg),
         idem: Arc::new(Mutex::new(IdempotencyCache::default())),
+        maps: Arc::new(Mutex::new(maps::MapCache::default())),
     };
     let api = Router::new()
         .route("/version", get(version))
@@ -579,6 +700,14 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
                 .put(themes::replace)
                 .delete(themes::delete),
         )
+        .route("/maps/types", get(map_api::types))
+        .route("/maps/themes", get(map_api::themes))
+        .route("/maps/generate", post(map_api::generate))
+        .route("/maps/validate", post(map_api::validate))
+        .route("/maps/import", post(map_api::import))
+        .route("/maps/{id}", get(map_api::get_map))
+        .route("/maps/{id}/preview.png", get(map_api::preview))
+        .route("/maps/{id}/mask.png", get(map_api::mask))
         .with_state(state.clone())
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), idempotency))

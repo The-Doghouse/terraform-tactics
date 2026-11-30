@@ -1564,10 +1564,21 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
     content handshake until `PostMatch`. Every change is then a 409 `match-in-progress`.
   - **Adding a kind:** implement `api::content::Kind` and add a `kind_api!` line and its
     routes.
+- **Maps (#60, `api::maps`):** these share the game's pipeline (`generate_map_with` with
+  the store's `Content::maps`), so `POST /maps/validate` is the game's verdict. It returns
+  200 with `ok`/`error`.
+  - **Generate:** `POST /maps/generate` runs on a blocking thread. It caches the newest 8
+    maps under `mapId`, a hash of the params and the content hash, so the same request gives
+    the same id.
+  - **Images:** `GET /maps/{id}/preview.png` (`?width=&height=`) is a CPU render in theme
+    colours with spawn ticks. `/mask.png` is greyscale, 255 = solid.
+  - **Import:** `POST /maps/import` is multipart, with a `def` part (MapDef JSON) and a
+    `mask` part (PNG). It goes through `ContentStore::import_map`, the same rebuild and
+    validator, and is 409 while a match is live.
+  - `MapParams` `Fx` fields are raw `i64` on the wire (§3.1).
 - **Not yet:**
   - `/{kind}/schema` and teams (#278);
   - typed clients (#62);
-  - maps (#60);
   - schemes, lobbies and replays (#61).
 
 ### 13.4 Validation is shared

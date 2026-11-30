@@ -362,7 +362,10 @@ themes:
   `content/` too.
 - Nothing can change while a match is running.
 
-Maps, schemes, lobbies and replays are on the way.
+Maps work too. `POST /maps/generate` takes map parameters and returns an id. Fetch
+`/maps/{id}/preview.png` to see the map. `POST /maps/validate` says whether the game
+would accept it. `POST /maps/import` takes a hand-drawn map as a multipart form (a `def`
+JSON part and a `mask` PNG). Schemes, lobbies and replays are on the way.
 
 ```sh
 cargo run --release -p tt-server -- --api 127.0.0.1:7820
