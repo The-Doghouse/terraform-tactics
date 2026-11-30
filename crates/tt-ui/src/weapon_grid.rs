@@ -219,24 +219,43 @@ impl WeaponGrid {
                 row_name(ROWS[r]).to_string()
             }
         };
-        let (cw, ch, gap) = (118.0 * u, 46.0 * u, 4.0 * u);
+        let (cw, ch, gap) = (170.0 * u, 58.0 * u, 4.0 * u);
+        let head = 56.0 * u;
         let label_w = shown
             .iter()
             .map(|&r| HudBatch::text_width(&label(r), text))
             .fold(0.0, f32::max)
             + 6.0 * gap;
         let w = label_w + cols as f32 * (cw + gap) + gap;
-        let h = shown.len() as f32 * (ch + gap) + gap + 34.0 * u;
+        let h = shown.len() as f32 * (ch + gap) + gap + head;
         let origin = (viewport - Vec2::new(w, h)) * 0.5;
         batch.rect(origin, Vec2::new(w, h), [0.02, 0.03, 0.06, 0.92]);
+        // Header: the highlighted weapon in full (cells may wrap or shorten long names).
+        if let Some(e) = self.highlighted(entries) {
+            let state = if e.locked_rounds > 0 {
+                format!("  (locked for {} more rounds)", e.locked_rounds)
+            } else {
+                match e.ammo {
+                    Some(0) => "  (none left)".to_string(),
+                    Some(n) => format!("  x{n}"),
+                    None => String::new(),
+                }
+            };
+            batch.text(
+                &format!("{}{state}", e.name),
+                origin + Vec2::new(gap * 2.0, 8.0 * u),
+                text,
+                WHITE,
+            );
+        }
         batch.text(
-            "Weapons: arrows move, Enter selects, Esc closes",
-            origin + Vec2::new(gap * 2.0, 8.0 * u),
+            "Arrows or 1-9 move, Enter selects, Esc closes",
+            origin + Vec2::new(gap * 2.0, 8.0 * u + text + 6.0 * u),
             small,
             MUTED,
         );
         for (i, &r) in shown.iter().enumerate() {
-            let y = origin.y + 34.0 * u + i as f32 * (ch + gap);
+            let y = origin.y + head + i as f32 * (ch + gap);
             batch.text(
                 &label(r),
                 Vec2::new(origin.x + gap * 2.0, y + ch * 0.3),
@@ -261,8 +280,10 @@ impl WeaponGrid {
                 } else {
                     [fg[0], fg[1], fg[2], 0.45]
                 };
-                let name = fit(&e.name, cw - 8.0 * u, text);
-                batch.text(&name, min + Vec2::new(5.0 * u, 4.0 * u), text, fg);
+                for (k, line) in wrap2(&e.name, cw - 10.0 * u, text).iter().enumerate() {
+                    let at = min + Vec2::new(5.0 * u, 4.0 * u + k as f32 * (text + 2.0 * u));
+                    batch.text(line, at, text, fg);
+                }
                 if e.locked_rounds > 0 {
                     let t = format!("locked {}", e.locked_rounds);
                     batch.text(
@@ -289,6 +310,38 @@ impl WeaponGrid {
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const MUTED: Rgba = [0.8, 0.82, 0.88, 1.0];
 const LOCK: Rgba = [1.0, 0.45, 0.35, 1.0];
+
+/// Word-wrap `s` into at most two lines of `max_w` at `size`; whatever still doesn't fit
+/// is shortened with ".".
+fn wrap2(s: &str, max_w: f32, size: f32) -> Vec<String> {
+    if HudBatch::text_width(s, size) <= max_w {
+        return vec![s.to_string()];
+    }
+    let words: Vec<&str> = s.split_whitespace().collect();
+    let mut first = String::new();
+    let mut used = 0;
+    for w in &words {
+        let next = if first.is_empty() {
+            w.to_string()
+        } else {
+            format!("{first} {w}")
+        };
+        if HudBatch::text_width(&next, size) > max_w {
+            break;
+        }
+        first = next;
+        used += 1;
+    }
+    if used == 0 {
+        // One long word: shorten it.
+        return vec![fit(s, max_w, size)];
+    }
+    let rest = words[used..].join(" ");
+    if rest.is_empty() {
+        return vec![first];
+    }
+    vec![first, fit(&rest, max_w, size)]
+}
 
 /// Truncate `s` with "…" to fit `max_w` at `size`.
 fn fit(s: &str, max_w: f32, size: f32) -> String {
@@ -403,5 +456,40 @@ mod tests {
         let f = fit("Holy Hand Grenade", w * 0.6, 15.0);
         assert!(f.ends_with('.') && HudBatch::text_width(&f, 15.0) <= w * 0.6);
         assert_eq!(fit("Uzi", 1000.0, 15.0), "Uzi");
+    }
+
+    #[test]
+    fn long_names_wrap_and_the_header_names_the_highlighted_weapon_in_full() {
+        let size = 15.0;
+        let w = 160.0;
+        let lines = wrap2("Holy Hand Grenade", w, size);
+        assert!(lines.len() == 2, "{lines:?}");
+        assert!(lines.iter().all(|l| HudBatch::text_width(l, size) <= w));
+        assert!(!lines.concat().contains('.'), "two lines fit it: {lines:?}");
+        assert_eq!(wrap2("Bazooka", w, size), ["Bazooka"]);
+        let mut entries = set();
+        entries[0].name = "Holy Hand Grenade".into();
+        let mut g = WeaponGrid::default();
+        g.handle(UiAction::WeaponGrid, &entries, Some(WeaponId(0)));
+        let mut b = HudBatch::default();
+        g.draw(
+            &mut b,
+            &entries,
+            Some(WeaponId(0)),
+            Vec2::new(1920.0, 1080.0),
+            1.0,
+        );
+        let texts: Vec<String> = b
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                tt_render::hud::HudItem::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.contains(&"Holy Hand Grenade".to_string()),
+            "{texts:?}"
+        );
     }
 }

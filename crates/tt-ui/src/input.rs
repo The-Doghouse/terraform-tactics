@@ -547,10 +547,13 @@ impl InputMapper {
                     }
                     ui.push(UiAction::ConfirmTarget);
                 }
-                Action::Fuse(s) if ctx.timed_weapon => {
+                // With the grid open, digits jump to its rows, never set the fuse (#159).
+                Action::Fuse(s) if ctx.timed_weapon && !self.grid_open => {
                     self.commands.push_back(Command::SetFuse { seconds: s })
                 }
-                Action::Category(d) if !ctx.timed_weapon || d > 5 => ui.push(UiAction::Category(d)),
+                Action::Category(d) if self.grid_open || !ctx.timed_weapon || d > 5 => {
+                    ui.push(UiAction::Category(d))
+                }
                 Action::QuickSlot(i) => {
                     let weapon = self
                         .settings
@@ -942,5 +945,18 @@ mod tests {
         assert_eq!(m.steered_cursor(), Some([200.0, 0.0]));
         m.update_cursor(0.016, &MapContext::default(), [50.0, 50.0]);
         assert_eq!(m.steered_cursor(), None, "gone with the cursor weapon");
+    }
+
+    #[test]
+    fn digits_jump_grid_rows_even_with_a_timed_weapon() {
+        let mut m = InputMapper::default();
+        m.set_grid_open(true);
+        m.key_down("Digit3".into());
+        let ui = m.take_ui_actions(&MapContext {
+            timed_weapon: true,
+            ..MapContext::default()
+        });
+        assert_eq!(ui, [UiAction::Category(3)]);
+        assert_eq!(m.next_tick().input.command, None, "no SetFuse (#159)");
     }
 }
