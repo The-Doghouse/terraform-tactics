@@ -193,8 +193,10 @@ impl HudState {
                     .find(|p| p.id == w.id)
                     .map_or(w.pos, |p| p.pos);
                 let pos = before.lerp(w.pos, alpha);
-                // Above the sprite's head (sprite top ≈ 3.8 radii above the disk centre).
-                let head = camera.world_to_screen(pos - Vec2::new(0.0, cur.worm_radius * 3.8))
+                // Above the sprite's head (sprite top ≈ 3.8 radii above the disk centre) and
+                // the 10-px world team marker drawn there.
+                let head = camera
+                    .world_to_screen(pos - Vec2::new(0.0, cur.worm_radius * 3.8 + 10.0))
                     - Vec2::new(0.0, small * 1.2);
                 let c = team_color(w.palette, fade);
                 let hp = format!("{}", w.health.ceil() as i32);

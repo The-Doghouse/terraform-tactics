@@ -1051,7 +1051,9 @@ Rules:
 Implemented in `tt_ui::hud` (layout) and `tt_render::hud` (one-draw batcher: rects, atlas
 icons, SDF text). It is drawn in the UI pass after tonemap. Text comes from the generated SDF
 font (`assets/generated/font.*`). Team identity is the Okabe–Ito colour plus the `glyph/<n>`
-shape. The weapon grid is `tt_ui::weapon_grid`. Its rows are the §7.3 categories, so
+shape. The glyph is also drawn in the world over every living worm, so team never
+rests on the nameplate. World sprites tint with `team_color_linear`, and the HUD uses the
+sRGB `TEAM_COLORS`. The weapon grid is `tt_ui::weapon_grid`. Its rows are the §7.3 categories, so
 digit *d* is row *d* and Super has no digit. While it's open, the arrows move it, Enter or
 Space selects, and Esc closes. The input mapper keeps those keys from the worm, and any key still held when the grid
 closes stays swallowed until released, so the confirming Enter/Space can't jump or fire. Locked
