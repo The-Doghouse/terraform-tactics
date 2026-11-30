@@ -60,7 +60,7 @@ earthquakes, acid rain, snow, fog, sandstorms, tides and eruptions.
 announced on the banner. The sea then rises every turn (in some schemes every worm also drops
 to 1 HP, or meteors fall) until someone wins.
 
-When a match ends, Enter starts a new one. Esc leaves the match for the main menu (the replay is saved).
+When a match ends, Enter starts a new one (a fresh press, a second after the result shows), and Esc goes to the main menu. The replay is saved either way.
 
 ## Controls
 
@@ -88,7 +88,7 @@ Every binding can be changed in `settings.ron` (see [Settings](#settings)). Key 
 | Centre the camera on your worm | `KeyZ` |
 | Pick another worm (schemes with manual worm select) | `KeyX` |
 | Toggle the trajectory hint (schemes with `misc.trajectoryHint`, e.g. beginner) | `KeyC` |
-| Leave the match (back to the menu) | `Escape` |
+| Pause: then Esc resumes, Q quits to the menu (the replay is saved), R restarts | `Escape` |
 | Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
 
