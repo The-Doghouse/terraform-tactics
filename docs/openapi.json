@@ -40,7 +40,7 @@
         "tags": [
           "effects"
         ],
-        "operationId": "list",
+        "operationId": "list_effects",
         "parameters": [
           {
             "name": "category",
@@ -108,7 +108,7 @@
         "tags": [
           "effects"
         ],
-        "operationId": "create",
+        "operationId": "create_effects",
         "parameters": [
           {
             "name": "persist",
@@ -174,7 +174,7 @@
         "tags": [
           "effects"
         ],
-        "operationId": "validate",
+        "operationId": "validate_effects",
         "requestBody": {
           "description": "The definition to check",
           "content": {
@@ -209,7 +209,7 @@
         "tags": [
           "effects"
         ],
-        "operationId": "get_one",
+        "operationId": "get_effects",
         "parameters": [
           {
             "name": "id",
@@ -251,7 +251,7 @@
         "tags": [
           "effects"
         ],
-        "operationId": "replace",
+        "operationId": "replace_effects",
         "parameters": [
           {
             "name": "id",
@@ -335,7 +335,7 @@
         "tags": [
           "effects"
         ],
-        "operationId": "delete",
+        "operationId": "delete_effects",
         "parameters": [
           {
             "name": "id",
@@ -395,7 +395,7 @@
         "tags": [
           "maps"
         ],
-        "operationId": "generate",
+        "operationId": "generate_map",
         "parameters": [
           {
             "name": "teams",
@@ -464,7 +464,7 @@
         "tags": [
           "maps"
         ],
-        "operationId": "import",
+        "operationId": "import_map",
         "requestBody": {
           "description": "Parts: `def` (MapDef JSON) and `mask` (PNG)",
           "content": {
@@ -513,7 +513,7 @@
         "tags": [
           "maps"
         ],
-        "operationId": "themes",
+        "operationId": "map_themes",
         "responses": {
           "200": {
             "content": {
@@ -540,7 +540,7 @@
         "tags": [
           "maps"
         ],
-        "operationId": "types",
+        "operationId": "map_types",
         "responses": {
           "200": {
             "content": {
@@ -567,7 +567,7 @@
         "tags": [
           "maps"
         ],
-        "operationId": "validate",
+        "operationId": "validate_map",
         "parameters": [
           {
             "name": "teams",
@@ -671,7 +671,7 @@
         "tags": [
           "maps"
         ],
-        "operationId": "mask",
+        "operationId": "map_mask",
         "parameters": [
           {
             "name": "id",
@@ -703,7 +703,7 @@
         "tags": [
           "maps"
         ],
-        "operationId": "preview",
+        "operationId": "map_preview",
         "parameters": [
           {
             "name": "id",
@@ -757,7 +757,7 @@
         "tags": [
           "replays"
         ],
-        "operationId": "list",
+        "operationId": "list_replays",
         "parameters": [
           {
             "name": "player",
@@ -829,7 +829,7 @@
         "tags": [
           "replays"
         ],
-        "operationId": "verify",
+        "operationId": "verify_replay",
         "requestBody": {
           "description": "A .ttrp file",
           "content": {
@@ -865,7 +865,7 @@
         "tags": [
           "replays"
         ],
-        "operationId": "get_one",
+        "operationId": "get_replay",
         "parameters": [
           {
             "name": "id",
@@ -909,7 +909,7 @@
         "tags": [
           "replays"
         ],
-        "operationId": "download",
+        "operationId": "download_replay",
         "parameters": [
           {
             "name": "id",
@@ -941,7 +941,7 @@
         "tags": [
           "schemes"
         ],
-        "operationId": "list",
+        "operationId": "list_schemes",
         "parameters": [
           {
             "name": "category",
@@ -1009,7 +1009,7 @@
         "tags": [
           "schemes"
         ],
-        "operationId": "create",
+        "operationId": "create_schemes",
         "parameters": [
           {
             "name": "persist",
@@ -1075,7 +1075,7 @@
         "tags": [
           "schemes"
         ],
-        "operationId": "validate",
+        "operationId": "validate_schemes",
         "requestBody": {
           "description": "The definition to check",
           "content": {
@@ -1110,7 +1110,7 @@
         "tags": [
           "schemes"
         ],
-        "operationId": "get_one",
+        "operationId": "get_schemes",
         "parameters": [
           {
             "name": "id",
@@ -1152,7 +1152,7 @@
         "tags": [
           "schemes"
         ],
-        "operationId": "replace",
+        "operationId": "replace_schemes",
         "parameters": [
           {
             "name": "id",
@@ -1236,7 +1236,7 @@
         "tags": [
           "schemes"
         ],
-        "operationId": "delete",
+        "operationId": "delete_schemes",
         "parameters": [
           {
             "name": "id",
@@ -1275,7 +1275,7 @@
         "tags": [
           "themes"
         ],
-        "operationId": "list",
+        "operationId": "list_themes",
         "parameters": [
           {
             "name": "category",
@@ -1343,7 +1343,7 @@
         "tags": [
           "themes"
         ],
-        "operationId": "create",
+        "operationId": "create_themes",
         "parameters": [
           {
             "name": "persist",
@@ -1409,7 +1409,7 @@
         "tags": [
           "themes"
         ],
-        "operationId": "validate",
+        "operationId": "validate_themes",
         "requestBody": {
           "description": "The definition to check",
           "content": {
@@ -1444,7 +1444,7 @@
         "tags": [
           "themes"
         ],
-        "operationId": "get_one",
+        "operationId": "get_themes",
         "parameters": [
           {
             "name": "id",
@@ -1486,7 +1486,7 @@
         "tags": [
           "themes"
         ],
-        "operationId": "replace",
+        "operationId": "replace_themes",
         "parameters": [
           {
             "name": "id",
@@ -1570,7 +1570,7 @@
         "tags": [
           "themes"
         ],
-        "operationId": "delete",
+        "operationId": "delete_themes",
         "parameters": [
           {
             "name": "id",
@@ -1609,7 +1609,7 @@
         "tags": [
           "vehicles"
         ],
-        "operationId": "list",
+        "operationId": "list_vehicles",
         "parameters": [
           {
             "name": "category",
@@ -1677,7 +1677,7 @@
         "tags": [
           "vehicles"
         ],
-        "operationId": "create",
+        "operationId": "create_vehicles",
         "parameters": [
           {
             "name": "persist",
@@ -1743,7 +1743,7 @@
         "tags": [
           "vehicles"
         ],
-        "operationId": "validate",
+        "operationId": "validate_vehicles",
         "requestBody": {
           "description": "The definition to check",
           "content": {
@@ -1778,7 +1778,7 @@
         "tags": [
           "vehicles"
         ],
-        "operationId": "get_one",
+        "operationId": "get_vehicles",
         "parameters": [
           {
             "name": "id",
@@ -1820,7 +1820,7 @@
         "tags": [
           "vehicles"
         ],
-        "operationId": "replace",
+        "operationId": "replace_vehicles",
         "parameters": [
           {
             "name": "id",
@@ -1904,7 +1904,7 @@
         "tags": [
           "vehicles"
         ],
-        "operationId": "delete",
+        "operationId": "delete_vehicles",
         "parameters": [
           {
             "name": "id",
@@ -1979,7 +1979,7 @@
         "tags": [
           "weapons"
         ],
-        "operationId": "list",
+        "operationId": "list_weapons",
         "parameters": [
           {
             "name": "category",
@@ -2047,7 +2047,7 @@
         "tags": [
           "weapons"
         ],
-        "operationId": "create",
+        "operationId": "create_weapons",
         "parameters": [
           {
             "name": "persist",
@@ -2113,7 +2113,7 @@
         "tags": [
           "weapons"
         ],
-        "operationId": "validate",
+        "operationId": "validate_weapons",
         "requestBody": {
           "description": "The definition to check",
           "content": {
@@ -2148,7 +2148,7 @@
         "tags": [
           "weapons"
         ],
-        "operationId": "get_one",
+        "operationId": "get_weapons",
         "parameters": [
           {
             "name": "id",
@@ -2190,7 +2190,7 @@
         "tags": [
           "weapons"
         ],
-        "operationId": "replace",
+        "operationId": "replace_weapons",
         "parameters": [
           {
             "name": "id",
@@ -2274,7 +2274,7 @@
         "tags": [
           "weapons"
         ],
-        "operationId": "delete",
+        "operationId": "delete_weapons",
         "parameters": [
           {
             "name": "id",

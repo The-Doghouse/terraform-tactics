@@ -1551,7 +1551,18 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
 - **CLI:** `tt-server --api ADDR [--insecure-local]` runs alone, or in a background thread
   beside `--listen` or `--via-relay`.
 - **Spec:** `cargo xtask gen-openapi` writes `docs/openapi.json`. `--check` runs in CI and
-  `cargo xtask ci`.
+  `cargo xtask ci`. Every operation has a unique `operation_id`; the `kind_api!` ones are
+  `<verb>_<kind>`.
+- **Clients (#62):** `cargo xtask gen-clients` (`xtask/src/clients.rs`, a small Rust
+  generator, since there's no Java toolchain) writes dependency-free clients from the
+  spec. `--check` runs in CI too.
+  - `clients/ts/terraform_tactics.ts` uses `fetch` and erasable TS only, so Node runs it
+    with type stripping. Methods are the camelCase `operationId`.
+  - `clients/python/terraform_tactics.py` uses `urllib` and functional `TypedDict`s.
+    Methods are snake_case.
+  - Both raise `ApiError(status, problem)` and take an idempotency key on writes.
+  - `tt-server/tests/clients.rs` runs both against a live server (`api::serve_listener`
+    on port 0), and skips without `python3` or `node`.
 - **Content (#59, `api::content`):** CRUD and `POST /{kind}/validate` for `weapons`,
   `vehicles`, `effects` and `themes`, plus `GET /catalog` (the session `Manifest`, with
   hex hashes). The `ContentStore` holds the authoring defs, `source: content|api`.
@@ -1588,7 +1599,6 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
     `mismatches` (hex).
 - **Not yet:**
   - `/{kind}/schema` and teams (#278);
-  - typed clients (#62);
   - lobbies and match SSE (#281).
 
 ### 13.4 Validation is shared
