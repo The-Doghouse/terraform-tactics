@@ -1246,7 +1246,8 @@ Implemented in `tt_server::authority` (#47).
 
 The active local player's aim/walk is reflected immediately in the **render** layer via an
 input echo; the sim still waits for the authoritative frame. Because turn-based movement is
-forgiving, the visual correction is imperceptible. **Never let prediction touch `World`.**
+forgiving, the visual correction is imperceptible. **Never let prediction touch `World`.** It applies only when the active worm belongs to a local, human slot of
+this client: never to an AI's or a remote player's worm.
 
 ### 12.5 Session state machine
 
