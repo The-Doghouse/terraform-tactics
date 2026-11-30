@@ -591,7 +591,7 @@ impl HudState {
             let name_w = HudBatch::text_width(&name, small);
             // A plate behind the marker, name, glyph and health, so the bar reads over bright
             // cloud (#267, seen on arctic in #259).
-            batch.rect(
+            batch.panel(
                 Vec2::new(x0 - name_w - 52.0 * u, y - 1.0 * u),
                 Vec2::new(name_w + 52.0 * u + bar_w + 64.0 * u, row_h + 2.0 * u),
                 [PLATE[0], PLATE[1], PLATE[2], 0.55],
@@ -695,7 +695,7 @@ impl HudState {
                 }
                 placed.push(r);
                 // A backing plate, so names read on any theme (§11.4, #259).
-                batch.rect(
+                batch.panel(
                     r.0 - Vec2::splat(2.0 * u),
                     r.1 - r.0 + Vec2::splat(4.0 * u),
                     [PLATE[0], PLATE[1], PLATE[2], PLATE[3] * fade],
@@ -723,7 +723,7 @@ impl HudState {
         let ww = 260.0 * u;
         let wh = 18.0 * u;
         let wc = Vec2::new(vp.x / 2.0, vp.y - 34.0 * u);
-        batch.rect(
+        batch.panel(
             wc - Vec2::new(ww / 2.0 + 4.0 * u, wh / 2.0 + 4.0 * u),
             Vec2::new(ww + 8.0 * u, wh + 8.0 * u),
             PANEL,
@@ -791,7 +791,7 @@ impl HudState {
             let label = format!("{n}");
             let big = text * 2.2 * if urgent { 1.0 + 0.08 * pulse } else { 1.0 };
             let w = HudBatch::text_width(&label, big);
-            batch.rect(
+            batch.panel(
                 Vec2::new(tx - w - 16.0 * u, 10.0 * u),
                 Vec2::new(w + 16.0 * u, big + 14.0 * u),
                 PANEL,
@@ -803,7 +803,7 @@ impl HudState {
             let dots = ".".repeat(1 + (time * 3.0) as usize % 3);
             let label = format!("{dots:<3}");
             let w = HudBatch::text_width("...", text * 1.4);
-            batch.rect(
+            batch.panel(
                 Vec2::new(tx - w - 16.0 * u, 10.0 * u),
                 Vec2::new(w + 16.0 * u, text * 1.4 + 14.0 * u),
                 PANEL,
@@ -834,7 +834,7 @@ impl HudState {
             // A plain hyphen: the HUD font has no em dash.
             let label = "No weapon - Tab: weapons, F1-F3: quick";
             let w = HudBatch::text_width(label, small);
-            batch.rect(
+            batch.panel(
                 Vec2::new(x - 8.0 * u, y - 8.0 * u),
                 Vec2::new(w + 16.0 * u, small + 16.0 * u),
                 PANEL,
@@ -862,7 +862,7 @@ impl HudState {
                 .map(|l| HudBatch::text_width(l, small))
                 .fold(0.0, f32::max)
                 .max(160.0 * u);
-            batch.rect(
+            batch.panel(
                 Vec2::new(x - 8.0 * u, y - 8.0 * u),
                 Vec2::new(
                     w + 16.0 * u,
@@ -921,7 +921,7 @@ impl HudState {
             let lw = HudBatch::text_width(&label, small);
             let total = w + 8.0 * u + lw;
             let x = at.x - total / 2.0;
-            batch.rect(
+            batch.panel(
                 Vec2::new(x - 6.0 * u, at.y - 4.0 * u),
                 Vec2::new(total + 12.0 * u, small + 8.0 * u),
                 PLATE,
@@ -953,7 +953,7 @@ impl HudState {
                 camera.world_to_screen(before.lerp(p.pos, alpha)) - Vec2::new(0.0, small * 2.2);
             let label = format!("{}", left.ceil().max(1.0) as i32);
             let w = HudBatch::text_width(&label, small);
-            batch.rect(
+            batch.panel(
                 at - Vec2::new(w / 2.0 + 4.0 * u, 2.0 * u),
                 Vec2::new(w + 8.0 * u, small + 4.0 * u),
                 PLATE,
@@ -1024,7 +1024,7 @@ impl HudState {
             let a = ((KILL_FEED_SECONDS - (time - t)) / 0.5).clamp(0.0, 1.0);
             ky -= small * 1.5;
             let w = HudBatch::text_width(line, small);
-            batch.rect(
+            batch.panel(
                 Vec2::new(18.0 * u, ky - 4.0 * u),
                 Vec2::new(w + 12.0 * u + small, small + 8.0 * u),
                 [0.0, 0.0, 0.0, 0.55 * a],
@@ -1078,7 +1078,7 @@ impl HudState {
             };
             let label = format!("{name} {when}");
             let w = HudBatch::text_width(&label, text);
-            batch.rect(
+            batch.panel(
                 Vec2::new(vp.x / 2.0 - w / 2.0 - 12.0 * u, by - 6.0 * u),
                 Vec2::new(w + 24.0 * u, text + 12.0 * u),
                 [0.45, 0.12, 0.05, 0.75],
@@ -1099,7 +1099,7 @@ impl HudState {
             let big = (28.0 * u).max(MIN_TEXT);
             let w = HudBatch::text_width(&label, big) + big * 1.6;
             let y = vp.y * 0.26;
-            batch.rect(
+            batch.panel(
                 Vec2::new(vp.x / 2.0 - w / 2.0 - 14.0 * u, y - 10.0 * u),
                 Vec2::new(w + 28.0 * u, big + 20.0 * u),
                 [0.0, 0.0, 0.0, 0.6 * fade],
@@ -1125,7 +1125,7 @@ impl HudState {
             let size = (22.0 * u).max(MIN_TEXT);
             let y = vp.y * 0.26 + 60.0 * u;
             let w = HudBatch::text_width(&label, size);
-            batch.rect(
+            batch.panel(
                 Vec2::new(vp.x / 2.0 - w / 2.0 - 12.0 * u, y - 8.0 * u),
                 Vec2::new(w + 24.0 * u, size + 16.0 * u),
                 PLATE,
@@ -1148,7 +1148,7 @@ impl HudState {
             };
             let big = text * 3.0;
             let w = HudBatch::text_width(&label, big);
-            batch.rect(
+            batch.panel(
                 Vec2::new(vp.x / 2.0 - w / 2.0 - 24.0 * u, vp.y * 0.4 - 18.0 * u),
                 Vec2::new(w + 48.0 * u, big + 36.0 * u),
                 [0.0, 0.0, 0.0, 0.6],
@@ -1448,7 +1448,7 @@ mod tests {
         let b = build(&s, &cam);
         let (mut bars_bottom, mut banner_top) = (0.0f32, f32::MAX);
         for i in &b.items {
-            if let HudItem::Rect { min, size, color } = i {
+            if let HudItem::Rect { min, size, color } | HudItem::Panel { min, size, color } = i {
                 if *color == PANEL && size.x > 200.0 && min.y < 300.0 {
                     bars_bottom = bars_bottom.max(min.y + size.y);
                 }

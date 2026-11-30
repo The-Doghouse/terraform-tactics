@@ -3341,7 +3341,9 @@ mod tests {
             let mut b = tt_render::hud::HudBatch::default();
             grid.draw(&mut b, &entries, None, vp, 1.0);
             for i in &b.items {
-                if let tt_render::hud::HudItem::Rect { min, size, .. } = i {
+                if let tt_render::hud::HudItem::Rect { min, size, .. }
+                | tt_render::hud::HudItem::Panel { min, size, .. } = i
+                {
                     let max = *min + *size;
                     assert!(
                         min.x >= 0.0 && min.y >= 0.0 && max.x <= vp.x && max.y <= vp.y,

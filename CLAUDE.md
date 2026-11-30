@@ -1299,7 +1299,8 @@ zoom.
 - **Menus, lobby, scheme editor, map editor, debug** — `egui`, with a custom visual style.
 
 Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, styled by
-`menu::apply_style`.
+`menu::apply_style`. It uses the HUD panels' skin (#333): rounded windows and widgets with a
+thin light rim.
 - **Screens:** main, Play, Host online, Join online, Settings and Lobby. Settings has the
   volumes, HUD text size, language, "show the controls card again" and the controls list.
 - **Strings (#69):** `tt_ui::i18n::Strings` holds Fluent tables embedded from
@@ -1356,8 +1357,13 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
 | End-of-match screen | winner banner, a table of damage dealt, kills, turns and best single turn per team (`Game::stats`, tallied from `Damaged`/`Died`: shooter's team, enemies only), the camera framing the survivors | Enter: next seed · R: rematch (same seed) · Esc: menu (#264) |
 | Pause / quit overlay | Esc: resume · Q: quit · R: restart | a local match stops stepping while paused; online it plays on. At the end, Enter needs a fresh press 1 s after the result (`Game::overlay_key`, #258) |
 
-Implemented in `tt_ui::hud` (layout) and `tt_render::hud` (one-draw batcher: rects, atlas
-icons, SDF text). It is drawn in the UI pass after tonemap. Text comes from the generated SDF
+Implemented in `tt_ui::hud` (layout) and `tt_render::hud` (one-draw batcher: rects, panels,
+atlas icons, SDF text). Panels are the HUD skin (#333). `HudBatch::panel` draws every
+background (plates, the team bar, the timer, the wind, banners, the kill feed, the weapon
+grid, and the app's overlays) as a rounded rectangle (`panel_radius`, at most 6 px) with a
+thin dark outline and a light bevel line along the top. Flat drops the outline and bevel,
+pixel8 steps the corners on its HUD grid, and mono maps it like the rest. Bars and fills stay
+plain rects. It is drawn in the UI pass after tonemap. Text comes from the generated SDF
 font (`assets/generated/font.*`). Team identity is the Okabe–Ito colour plus the `glyph/<n>`
 shape. The glyph is also drawn in the world over every living worm, so team never
 rests on the nameplate. World sprites tint with `team_color_linear`, and the HUD uses the

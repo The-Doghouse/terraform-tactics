@@ -27,6 +27,17 @@ pub enum HudItem {
         /// Colour.
         color: Rgba,
     },
+    /// A skinned background panel (#333): a rounded rectangle with a bevel highlight and a
+    /// thin dark outline, drawn per graphics style (flat drops the bevel and outline; pixel8
+    /// gets hard, stepped corners from its HUD grid).
+    Panel {
+        /// Top-left, px.
+        min: Vec2,
+        /// Size, px.
+        size: Vec2,
+        /// Fill colour.
+        color: Rgba,
+    },
     /// A sprite-atlas region, centred.
     Icon {
         /// Region name (e.g. `"glyph/3"` for team glyph 3, `"hud/arrow"`).
@@ -55,6 +66,12 @@ pub enum HudItem {
     },
 }
 
+/// Corner radius of a panel of `size`, px: 6 px, but never more than a third of its
+/// shorter side.
+pub fn panel_radius(size: Vec2) -> f32 {
+    6.0f32.min(size.x.min(size.y) / 3.0).max(0.0)
+}
+
 /// Everything the HUD draws this frame, in order (later items on top).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HudBatch {
@@ -75,6 +92,11 @@ impl HudBatch {
     /// Solid rectangle.
     pub fn rect(&mut self, min: Vec2, size: Vec2, color: Rgba) {
         self.items.push(HudItem::Rect { min, size, color });
+    }
+
+    /// Skinned background panel (#333).
+    pub fn panel(&mut self, min: Vec2, size: Vec2, color: Rgba) {
+        self.items.push(HudItem::Panel { min, size, color });
     }
 
     /// Sprite icon centred at `center`.
@@ -283,6 +305,14 @@ impl HudGpu {
                     color: *color,
                     mode: [0.0; 4],
                 }),
+                // Local px in `uv`; the shader rounds the corners (mode 2).
+                HudItem::Panel { min, size, color } => self.staged.push(Quad {
+                    pos: min.to_array(),
+                    size: size.to_array(),
+                    uv: [0.0, 0.0, size.x, size.y],
+                    color: *color,
+                    mode: [2.0, panel_radius(*size), size.x, size.y],
+                }),
                 HudItem::Icon {
                     region,
                     center,
@@ -378,6 +408,21 @@ impl HudGpu {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn panels_are_rounded_but_never_rounder_than_they_are_small() {
+        // #333.
+        assert_eq!(panel_radius(Vec2::new(400.0, 60.0)), 6.0);
+        assert_eq!(panel_radius(Vec2::new(40.0, 12.0)), 4.0);
+        assert_eq!(panel_radius(Vec2::ZERO), 0.0);
+        let mut b = HudBatch::default();
+        b.panel(
+            Vec2::new(1.0, 2.0),
+            Vec2::new(3.0, 4.0),
+            [0.0, 0.0, 0.0, 0.5],
+        );
+        assert!(matches!(b.items[0], HudItem::Panel { .. }));
+    }
     use super::*;
 
     #[test]

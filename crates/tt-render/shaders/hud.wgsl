@@ -10,7 +10,8 @@ struct QuadIn {
     @location(1) size: vec2<f32>,  // screen px
     @location(2) uv: vec4<f32>,
     @location(3) color: vec4<f32>, // sRGB, straight alpha
-    @location(4) mode: vec4<f32>,  // x: 0 sprite / 1 text, y: outline width (SDF units), z: flip
+    @location(4) mode: vec4<f32>,  // x: 0 sprite / 1 text / 2 panel, y: outline width (SDF
+                                   // units) or panel corner radius (px), z: flip
 };
 
 struct QuadOut {
@@ -30,7 +31,7 @@ fn vs_hud(@builtin(vertex_index) v: u32, q: QuadIn) -> QuadOut {
     var out: QuadOut;
     out.pos = vec4<f32>(p.x / g.viewport.x * 2.0 - 1.0, 1.0 - p.y / g.viewport.y * 2.0, 0.0, 1.0);
     var c = corner;
-    if (q.mode.z > 0.5) { c.x = 1.0 - c.x; }
+    if (q.mode.x < 1.5 && q.mode.z > 0.5) { c.x = 1.0 - c.x; } // panels keep zw for size
     out.uv = mix(q.uv.xy, q.uv.zw, c);
     out.color = q.color;
     out.mode = q.mode;
@@ -66,7 +67,31 @@ fn fs_hud(in: QuadOut) -> @location(0) vec4<f32> {
     if (is_pixel8()) {
         w = 1e-4;
     }
-    if (in.mode.x < 0.5) {
+    if (in.mode.x > 1.5) {
+        // Panel (#333): `uv` is the local position in px and `mode.zw` the size.
+        let size = in.mode.zw;
+        let r = in.mode.y;
+        let half = size * 0.5;
+        let q = abs(uv - half) - (half - vec2<f32>(r));
+        let sd = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r; // < 0 inside
+        let hard = is_pixel8();
+        let edge = select(smoothstep(0.5, -0.5, sd), step(sd, 0.0), hard);
+        var c = srgb_to_linear(in.color.rgb);
+        var alpha = in.color.a;
+        if (!is_flat()) {
+            // A thin dark outline along the edge, then a light bevel line inside it that is
+            // brightest along the top.
+            let ring = select(smoothstep(-1.6, -0.6, sd), step(-1.0, sd), hard);
+            let rim = select(smoothstep(-2.8, -2.0, sd) * (1.0 - smoothstep(-1.8, -1.0, sd)),
+                             step(-2.0, sd) * step(sd, -1.0), hard);
+            let lit = mix(0.28, 0.06, clamp(uv.y / max(size.y, 1.0), 0.0, 1.0));
+            c = mix(c, vec3<f32>(1.0), rim * lit);
+            c = mix(c, vec3<f32>(0.0), ring * 0.8);
+            alpha = max(alpha, max(ring * 0.75, rim * lit * 2.0));
+        }
+        rgb = c;
+        a = alpha * edge;
+    } else if (in.mode.x < 0.5) {
         rgb = srgb_to_linear(in.color.rgb) * s.rgb;
         a = s.a * in.color.a;
     } else {
