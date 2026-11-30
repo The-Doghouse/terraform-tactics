@@ -208,6 +208,13 @@ impl LockstepHost {
         Some(bytes)
     }
 
+    /// The `Frames` datagram for a spectator (no slots) that has frames `0..have`:
+    /// everything from there, as much as fits (§12.5 late join).
+    pub fn frames_since(&self, have: u64) -> Vec<u8> {
+        let from = have.min(self.next_tick());
+        encode_frames(from, &self.log[from as usize..], 0).0
+    }
+
     /// New checksum disagreements since the last call. The authority loop broadcasts a
     /// [`HostMsg::Desync`] for each and halts the match (§3.4; dumps are #49).
     pub fn take_desyncs(&mut self) -> Vec<Desync> {

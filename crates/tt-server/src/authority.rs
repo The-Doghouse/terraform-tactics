@@ -105,6 +105,22 @@ pub struct Authority<T> {
     paused: Option<(PeerId, u64)>,
     /// Dropped peers (their players belong to someone else now).
     dropped: BTreeSet<PeerId>,
+    /// What a peer joining mid-match needs; `None` turns them away.
+    late_join: Option<LateJoin>,
+    /// Spectators, and the frames each has (`0..have`).
+    spectators: BTreeMap<PeerId, u64>,
+}
+
+/// What the authority tells a peer that joins mid-match to watch (§12.5): the session's
+/// setup, so it can build the world and fast-forward from the input log.
+#[derive(Clone, Debug)]
+pub struct LateJoin {
+    /// The host's content: a spectator's must match.
+    pub manifest: tt_net::Manifest,
+    /// The match setup ([`HostMsg::Setup::setup`]).
+    pub setup: Vec<u8>,
+    /// Report a checksum every this many ticks.
+    pub checksum_interval: u64,
 }
 
 impl<T: Transport> Authority<T> {
@@ -123,6 +139,62 @@ impl<T: Transport> Authority<T> {
             heard: BTreeMap::new(),
             paused: None,
             dropped: BTreeSet::new(),
+            late_join: None,
+            spectators: BTreeMap::new(),
+        }
+    }
+
+    /// Let peers join mid-match as spectators: they get `late`'s setup and the whole input
+    /// log, and simulate locally (§12.5).
+    pub fn allow_spectators(&mut self, late: LateJoin) {
+        self.late_join = Some(late);
+    }
+
+    /// Spectators watching.
+    pub fn spectators(&self) -> Vec<PeerId> {
+        self.spectators.keys().copied().collect()
+    }
+
+    /// A message from a peer that isn't a player: a hello becomes a spectator; a
+    /// spectator's inputs say which frames it has.
+    fn handle_outsider(&mut self, from: PeerId, msg: ClientMsg) -> bool {
+        match msg {
+            ClientMsg::Hello { manifest, .. } => {
+                let Some(late) = &self.late_join else {
+                    let r = encode(&HostMsg::Reject(Reject::InProgress));
+                    self.send(from, Channel::Reliable, &r);
+                    return true;
+                };
+                let diff = late.manifest.diff(&manifest);
+                if !diff.is_empty() {
+                    let r = encode(&HostMsg::Reject(Reject::Content(diff)));
+                    self.send(from, Channel::Reliable, &r);
+                    return true;
+                }
+                let setup = encode(&HostMsg::Setup {
+                    setup: late.setup.clone(),
+                    slots: Vec::new(),
+                    players: self.cfg.players as u32,
+                    checksum_interval: late.checksum_interval,
+                });
+                self.send(from, Channel::Reliable, &setup);
+                self.send(from, Channel::Reliable, &encode(&HostMsg::Start));
+                self.spectators.insert(from, 0);
+                true
+            }
+            ClientMsg::Inputs { have_frames, .. } if self.spectators.contains_key(&from) => {
+                let next = self.host.next_tick();
+                if let Some(h) = self.spectators.get_mut(&from) {
+                    *h = (*h).max(have_frames.min(next));
+                }
+                true
+            }
+            ClientMsg::Ping { nonce } if self.spectators.contains_key(&from) => {
+                self.send(from, Channel::Unreliable, &encode(&HostMsg::Pong { nonce }));
+                true
+            }
+            // A spectator's checksums and end reports don't count; MapReady is moot.
+            _ => self.spectators.contains_key(&from),
         }
     }
 
@@ -268,6 +340,11 @@ impl<T: Transport> Authority<T> {
                 .peers
                 .iter()
                 .map(|(&peer, owned)| (peer, host.frames_for(owned)))
+                .chain(
+                    self.spectators
+                        .iter()
+                        .map(|(&peer, &have)| (peer, Some(host.frames_since(have)))),
+                )
                 .collect();
             for (peer, bytes) in frames {
                 if let Some(bytes) = bytes {
@@ -283,11 +360,14 @@ impl<T: Transport> Authority<T> {
             if self.cfg.peers.contains_key(&pkt.from) && !self.dropped.contains(&pkt.from) {
                 self.heard.insert(pkt.from, now_ms);
             }
-            let (Some(owned), Ok(msg)) = (
-                self.cfg.peers.get(&pkt.from),
-                decode::<ClientMsg>(&pkt.bytes),
-            ) else {
+            let Ok(msg) = decode::<ClientMsg>(&pkt.bytes) else {
                 self.stats.bad_messages += 1;
+                continue;
+            };
+            let Some(owned) = self.cfg.peers.get(&pkt.from) else {
+                if !self.handle_outsider(pkt.from, msg) {
+                    self.stats.bad_messages += 1;
+                }
                 continue;
             };
             match msg {

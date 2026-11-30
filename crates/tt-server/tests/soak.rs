@@ -155,6 +155,23 @@ fn a_dropped_player_pauses_the_match_then_another_peers_ai_takes_over() {
 }
 
 #[test]
+fn a_late_spectator_fast_forwards_and_agrees() {
+    // §12.5 late join (#236): a spectator says hello at tick 1500, gets the setup and the
+    // whole input log, fast-forwards from tick 0, and matches the players' checksums.
+    let c = content();
+    let mut cfg = cfg(&c, 2, Clients::PerPlayer, 50, 3000);
+    cfg.spectate_at = Some(1500);
+    let r = run(&cfg, &c).expect("run");
+    assert!(r.agree, "{:?}", r.desync);
+    assert_eq!(r.peers, 3, "two players and the spectator");
+    assert!(
+        r.spectator_ticks >= 2900,
+        "it caught up: {}",
+        r.spectator_ticks
+    );
+}
+
+#[test]
 fn a_match_played_to_the_end_reaches_post_match() {
     let c = content();
     let mut cfg = cfg(&c, 2, Clients::PerPlayer, 0, 60 * 60 * 20);

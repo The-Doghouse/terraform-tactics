@@ -1298,7 +1298,12 @@ InMatch: on peer timeout → Pause(grace 30s) → {resume | drop player → AI t
     (`HostMsg::Takeover`), whose `LockstepClient::take_adopted` hands them to its AI. The
     soak (`drop_client`) and the app do this.
   - A lone peer (local hot-seat) never pauses.
-  - Spectators and late join are #236.
+  - Late join (#236): once the match has started, a hello from a peer that isn't a player
+    makes it a spectator (`Authority::allow_spectators`, set by `Session`). Its content
+    must match. It gets `Setup` with no slots and `Start`, then frames from the first one
+    it lacks (`LockstepHost::frames_since`), so it fast-forwards from tick 0. Over QUIC,
+    `--join` after the start just watches. Its checksums and end reports don't count.
+    The soak's `spectate_at` tests it.
 - Spectators receive the input stream and simulate locally — free spectating, zero extra work.
 - A late-joining spectator receives the input log from tick 0 and fast-forwards.
 
