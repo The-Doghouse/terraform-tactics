@@ -1187,7 +1187,7 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
 | Event banner | incoming environmental event, telegraphed | |
 | Chat / emotes | bottom-left, per-match | T opens a line, Enter sends, Esc cancels; lines fade after 12 s (#288) |
 | Net status | ping, tick drift, desync warning | only when relevant |
-| Active-worm marker + turn banner | arrow over the controlled worm; "TEAM 2 — Boris (AI)" on turn start | planned, #250 |
+| Active-worm marker + turn banner | team-coloured arrow over the controlled worm while it can act; "TEAM 2 - Boris (AI)" for 1.5 s on turn start, with (AI)/(remote) when it isn't yours | `HudState::announce_turn`, `ActiveSnap::can_act` (#250) |
 | Damage numbers + event text | floating "-23", "+Banana Bomb", "Frozen 2 turns" | planned, #249 / #252 |
 | Kill feed | "Boris (Team 2) drowned" | bottom-left, 4 s; planned, #252 |
 | Pause / quit overlay | Esc: resume · Q: quit · R: restart | planned, #258 |

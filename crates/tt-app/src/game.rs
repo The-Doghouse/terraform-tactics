@@ -970,6 +970,26 @@ impl Game {
 
     /// Lay out this frame's HUD into `self.hud.1`.
     pub fn build_hud(&mut self) {
+        // A new turn: announce whose it is, and say so when it isn't ours to play (#250).
+        let started = self.frame_events.iter().rev().find_map(|e| match e {
+            tt_proto::SimEvent::TurnStarted { team, worm } => Some((*team, *worm)),
+            _ => None,
+        });
+        if let Some((team, worm)) = started {
+            let player = self
+                .header
+                .players
+                .iter()
+                .position(|p| p.team == team)
+                .map(|i| tt_proto::PlayerId(i as u8));
+            let who = match player {
+                Some(p) if self.ai.iter().any(|(a, _)| *a == p) => Some("AI"),
+                Some(p) if !self.client.slots().contains(&p) => Some("remote"),
+                _ => None,
+            };
+            let (state, _) = &mut self.hud;
+            state.announce_turn(&self.snapshots.1, team.0, worm, who, self.time as f32);
+        }
         let echo = self.echo();
         let camera = self.camera.render_camera();
         let entries = if self.grid.open {
@@ -1172,6 +1192,44 @@ mod tests {
         g.input.key_up(&KeyName::from(k));
         g.ui_actions();
         g.update(STEP_S);
+    }
+
+    #[test]
+    fn a_turn_banner_names_the_team_and_worm_and_marks_ai_turns() {
+        // #250.
+        let mut c = cfg(false);
+        c.ai_teams = 1;
+        let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..4000 {
+            g.update(STEP_S);
+            g.build_hud();
+            if let Some(b) = g.hud.0.turn_banner(g.time()) {
+                if seen.last() != Some(&b.to_owned()) {
+                    seen.push(b.to_owned());
+                }
+            }
+            if seen.iter().any(|b| b.ends_with("(AI)")) && seen.iter().any(|b| !b.contains('(')) {
+                break;
+            }
+            // Pass our turns quickly.
+            if g.world.turn.phase == TurnPhase::Aim {
+                g.input.push_command(Command::SkipTurn);
+            }
+        }
+        assert!(
+            seen.iter()
+                .any(|b| b.starts_with("TEAM ") && b.contains(" - ")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter().any(|b| b.ends_with("(AI)")),
+            "the AI's turn is marked: {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|b| !b.contains('(')),
+            "ours isn't: {seen:?}"
+        );
     }
 
     #[test]
