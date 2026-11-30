@@ -1378,6 +1378,23 @@ mod tests {
             enc.set_depth(png::BitDepth::Eight);
             enc.write_header().expect("header").write_image_data(&px).expect("png");
         }
+        // The settings screen in French (#69): accented text renders, untranslated rows fall
+        // back to English.
+        let fr = tt_ui::input::Settings {
+            language: "fr".into(),
+            ..tt_ui::input::Settings::default()
+        };
+        let mut menu = Menu::new(catalog(), fr);
+        menu.screen = Screen::Settings;
+        let px = render_menu(&gpu, &mut menu, size);
+        let file = std::fs::File::create(dir.join("menu-settings-fr.png")).expect("create");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), size.0, size.1);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("header")
+            .write_image_data(&px)
+            .expect("png");
     }
 
     #[test]
