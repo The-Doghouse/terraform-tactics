@@ -28,7 +28,7 @@ pub enum Step {
     Wait(u32),
     /// Send a command.
     Cmd(Command),
-    /// Tap left or right until the worm faces this way (at most a few ticks).
+    /// Turn to face this way: one careful tap, then wait for it to show (input delay).
     Face(i32),
     /// Hold buttons for this many ticks, then release for one.
     Hold(Buttons, u32),
@@ -36,6 +36,10 @@ pub enum Step {
     /// ticks pass.
     WalkTo(i32),
 }
+
+/// Ticks to wait for a facing tap to show in the world (more than the largest input
+/// delay, §12.1).
+const FACE_WAIT: u32 = 12;
 
 impl Shot {
     /// The steps that perform this shot from the Aim phase.
@@ -110,12 +114,18 @@ impl Executor {
                 done = true;
             }
             Step::Face(f) => {
+                // Tap once (careful step: turns without moving a pixel), then wait for the
+                // world to show it: input reaches the sim `delay` ticks later (up to 8).
+                // Holding until the facing changed walked the worm off its planned spot
+                // (#185). Re-tap once in case the tap was lost; give up after 24 ticks.
                 let facing = world.worms.get(worm).map(|w| w.motion.facing.sign());
-                if facing == Some(f) || self.progress >= 4 {
+                if facing == Some(f) || self.progress >= FACE_WAIT * 2 {
                     done = true;
                 } else {
-                    // Press, and check the facing again next tick.
-                    out.buttons = if f < 0 { Buttons::LEFT } else { Buttons::RIGHT };
+                    if self.progress.is_multiple_of(FACE_WAIT) {
+                        let dir = if f < 0 { Buttons::LEFT } else { Buttons::RIGHT };
+                        out.buttons = dir | Buttons::FINE;
+                    }
                     self.progress += 1;
                 }
             }
