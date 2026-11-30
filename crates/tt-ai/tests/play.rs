@@ -281,3 +281,50 @@ fn with_nothing_worth_hitting_it_spends_no_limited_ammo() {
         }
     }
 }
+
+#[test]
+fn under_input_delay_it_plans_once_per_shot() {
+    // #186: with lockstep's input delay, the plan ran out before the shot reached the sim;
+    // the phase was still Aim, so the AI planned (and sometimes sent) a second shot.
+    let c = content();
+    let (mut plans, mut fired, mut turns) = (0u32, 0u32, 0u32);
+    for seed in 1..=3 {
+        let mut w = world(&c, seed);
+        let mut ai = AiPlayer::new(Profile::for_difficulty(5), seed);
+        let mut queue: std::collections::VecDeque<tt_proto::PlayerInput> =
+            (0..4).map(|_| tt_proto::PlayerInput::EMPTY).collect();
+        let mut last_turn = 0;
+        while turns < 6 * seed as u32 && w.tick < 60_000 {
+            let before = ai.last.clone();
+            queue.push_back(ai.input(&w, &c, PlayerId(0), 2));
+            if ai.last.is_some() && ai.last != before {
+                plans += 1; // a new shot decision
+            }
+            let mut input = TickInput::empty(w.tick, 2);
+            input.players[0] = queue.pop_front().unwrap_or_default();
+            if w.turn.team == Some(TeamId(1)) && matches!(w.turn.phase, TurnPhase::Aim) {
+                input.players[1].command = Some(tt_proto::Command::SkipTurn);
+            }
+            w.step(&input, &c);
+            for e in w.events.drain() {
+                if let tt_proto::SimEvent::Fired { worm, .. } = e {
+                    if w.worms.get(worm).is_some_and(|x| x.team == TeamId(0)) {
+                        fired += 1;
+                    }
+                }
+            }
+            if w.turn.turn_number != last_turn {
+                last_turn = w.turn.turn_number;
+                if w.turn.team == Some(TeamId(0)) {
+                    turns += 1;
+                }
+            }
+        }
+    }
+    // One shot decision per shot fired (a shot that misfires is rare).
+    assert!(fired > 0);
+    assert!(
+        plans <= fired + 1,
+        "{plans} shot decisions for {fired} shots in {turns} turns"
+    );
+}

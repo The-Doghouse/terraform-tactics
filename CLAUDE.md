@@ -949,7 +949,8 @@ not done yet.
   sim `delay` ticks (2–8) after the AI computed it from the world. Open-loop steps (hold for
   N ticks, `SetAim`) are unaffected. Closed-loop steps, which press until the world shows a
   result (`Step::Face`, `Step::WalkTo`), overshoot by up to `delay` ticks unless they
-  account for it.
+  account for it. After a shot's last input goes out, the AI waits up to 30 ticks
+  for the shot to show in the world before planning again (#186).
 
 ### 9.5 Reserved extension points
 
