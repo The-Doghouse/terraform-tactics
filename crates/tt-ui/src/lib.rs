@@ -13,6 +13,7 @@
 
 pub mod controls;
 pub mod hud;
+pub mod i18n;
 pub mod input;
 pub mod map_editor;
 pub mod menu;

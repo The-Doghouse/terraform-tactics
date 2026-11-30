@@ -17,6 +17,8 @@ tt-fixed = { workspace = true, features = ["std"] }
 tt-render = { workspace = true }
 egui = { workspace = true }
 glam = { workspace = true }
+fluent-bundle = { workspace = true }
+unic-langid = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 ron = { workspace = true }
 serde_json = { workspace = true }

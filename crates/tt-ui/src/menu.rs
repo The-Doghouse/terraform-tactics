@@ -152,6 +152,8 @@ pub struct Menu {
     join_code: String,
     seed_text: String,
     settings: Settings,
+    /// Interface strings in the settings' language (#69).
+    strings: crate::i18n::Strings,
     content: Option<std::sync::Arc<tt_content::Content>>,
     editor: Option<crate::scheme_editor::SchemeEditor>,
     map_editor: Option<crate::map_editor::MapEditor>,
@@ -171,6 +173,7 @@ impl Menu {
             host_relay: false,
             join_code: String::new(),
             seed_text: "1".into(),
+            strings: crate::i18n::Strings::new(&settings.language),
             settings,
             content: None,
             editor: None,
@@ -347,7 +350,8 @@ impl Menu {
     fn main(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
         ui.vertical_centered(|ui| {
             let w = egui::vec2(280.0, 44.0);
-            let play = ui.add_sized(w, egui::Button::new("Play"));
+            let t = |k: &str| self.strings.get(k);
+            let play = ui.add_sized(w, egui::Button::new(t("menu-play")));
             if ui.memory(|m| m.focused().is_none()) {
                 play.request_focus();
             }
@@ -355,29 +359,37 @@ impl Menu {
                 self.setup.net = Net::Local;
                 self.screen = Screen::Play;
             }
-            if ui.add_sized(w, egui::Button::new("Host online")).clicked() {
+            let (host, join, schemes, maps, settings, quit) = (
+                t("menu-host"),
+                t("menu-join"),
+                t("menu-scheme-editor"),
+                t("menu-map-editor"),
+                t("menu-settings"),
+                t("menu-quit"),
+            );
+            if ui.add_sized(w, egui::Button::new(host)).clicked() {
                 self.screen = Screen::Host;
             }
-            if ui.add_sized(w, egui::Button::new("Join online")).clicked() {
+            if ui.add_sized(w, egui::Button::new(join)).clicked() {
                 self.screen = Screen::Join;
             }
             let editable = self.content.is_some();
             if ui
-                .add_enabled(editable, egui::Button::new("Scheme editor").min_size(w))
+                .add_enabled(editable, egui::Button::new(schemes).min_size(w))
                 .clicked()
             {
                 self.open_editor();
             }
             if ui
-                .add_enabled(editable, egui::Button::new("Map editor").min_size(w))
+                .add_enabled(editable, egui::Button::new(maps).min_size(w))
                 .clicked()
             {
                 self.open_map_editor();
             }
-            if ui.add_sized(w, egui::Button::new("Settings")).clicked() {
+            if ui.add_sized(w, egui::Button::new(settings)).clicked() {
                 self.screen = Screen::Settings;
             }
-            if ui.add_sized(w, egui::Button::new("Quit")).clicked() {
+            if ui.add_sized(w, egui::Button::new(quit)).clicked() {
                 *action = Some(MenuAction::Quit);
             }
             if let Some(n) = &self.note {
@@ -542,27 +554,63 @@ impl Menu {
     }
 
     fn settings_screen(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
-        ui.label(RichText::new("Sound").strong());
+        let st = &self.strings;
+        let t = |k: &str| st.get(k);
+        ui.label(RichText::new(t("settings-sound")).strong());
         let a: &mut AudioSettings = &mut self.settings.audio;
         egui::Grid::new("audio")
             .num_columns(2)
             .spacing([24.0, 10.0])
             .show(ui, |ui| {
-                for (name, v) in [
-                    ("Master", &mut a.master),
-                    ("Effects", &mut a.sfx),
-                    ("Voices", &mut a.voice),
-                    ("Music", &mut a.music),
-                    ("Ambience", &mut a.ambience),
+                for (key, v) in [
+                    ("settings-volume-master", &mut a.master),
+                    ("settings-volume-sfx", &mut a.sfx),
+                    ("settings-volume-voice", &mut a.voice),
+                    ("settings-volume-music", &mut a.music),
+                    ("settings-volume-ambience", &mut a.ambience),
                 ] {
-                    ui.label(name);
+                    ui.label(t(key));
                     ui.add(egui::Slider::new(v, 0.0..=1.0).show_value(false));
                     ui.end_row();
                 }
             });
         ui.add_space(12.0);
-        ui.label(RichText::new("Controls").strong());
-        ui.label("To change a key, edit ~/.terraform-tactics/settings.ron.");
+        ui.label(RichText::new(t("settings-display")).strong());
+        let mut language = self.settings.language.clone();
+        egui::Grid::new("display")
+            .num_columns(2)
+            .spacing([24.0, 10.0])
+            .show(ui, |ui| {
+                ui.label(t("settings-hud-scale"));
+                ui.add(
+                    egui::Slider::new(&mut self.settings.hud_scale, 1.0..=2.0)
+                        .step_by(0.25)
+                        .fixed_decimals(2),
+                );
+                ui.end_row();
+                ui.label(t("settings-language"));
+                let shown = crate::i18n::LANGUAGES
+                    .iter()
+                    .find(|(c, _)| *c == language)
+                    .map_or(language.clone(), |(_, n)| (*n).to_owned());
+                egui::ComboBox::from_id_salt("language")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for (code, name) in crate::i18n::LANGUAGES {
+                            ui.selectable_value(&mut language, (*code).to_owned(), *name);
+                        }
+                    });
+                ui.end_row();
+            });
+        let mut again = !self.settings.seen_controls;
+        ui.checkbox(&mut again, t("settings-show-card"));
+        self.settings.seen_controls = !again;
+        ui.add_space(12.0);
+        ui.label(RichText::new(t("settings-controls")).strong());
+        ui.label(st.fmt(
+            "settings-controls-hint",
+            &[("path", "~/.terraform-tactics/settings.ron")],
+        ));
         egui::ScrollArea::vertical()
             .max_height(260.0)
             .show(ui, |ui| {
@@ -583,15 +631,21 @@ impl Menu {
                     });
             });
         ui.add_space(12.0);
+        let (back, save) = (t("settings-back"), t("settings-save"));
         ui.horizontal(|ui| {
-            if ui.button("Back").clicked() {
+            if ui.button(back).clicked() {
                 self.screen = Screen::Main;
             }
-            if ui.button(RichText::new("Save").strong()).clicked() {
+            if ui.button(RichText::new(save).strong()).clicked() {
                 *action = Some(MenuAction::SaveSettings(self.settings.clone()));
                 self.screen = Screen::Main;
             }
         });
+        // A new language shows at once.
+        if language != self.settings.language {
+            self.settings.language = language;
+            self.strings = crate::i18n::Strings::new(&self.settings.language);
+        }
     }
 
     fn lobby_screen(

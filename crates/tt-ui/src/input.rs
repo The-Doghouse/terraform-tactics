@@ -270,6 +270,8 @@ pub struct Settings {
     pub seen_controls: bool,
     /// HUD text scale (§11.4 text scaling), `1.0..=2.0` (#160).
     pub hud_scale: f32,
+    /// Interface language (`tt_ui::i18n::LANGUAGES`; unknown codes are English, #69).
+    pub language: String,
 }
 
 /// Volume settings (`settings.ron`).
@@ -312,6 +314,7 @@ impl Default for Settings {
             audio: AudioSettings::default(),
             seen_controls: false,
             hud_scale: 1.0,
+            language: crate::i18n::FALLBACK.to_owned(),
         }
     }
 }

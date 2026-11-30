@@ -1181,8 +1181,16 @@ Rules:
 
 Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, styled by
 `menu::apply_style`.
-- **Screens:** main, Play, Host online, Join online, Settings (volumes and the controls
-  list) and Lobby. `Menu::show(root_ui)` returns a `MenuAction`, and the app performs it.
+- **Screens:** main, Play, Host online, Join online, Settings and Lobby. Settings has the
+  volumes, HUD text size, language, "show the controls card again" and the controls list.
+- **Strings (#69):** `tt_ui::i18n::Strings` holds Fluent tables embedded from
+  `crates/tt-ui/i18n/<lang>.ftl`. en-US is complete and fr is partial.
+  - `get`/`fmt` fall back to en-US, then to the key itself.
+  - `settings.ron` `language` picks the table.
+  - The main menu and Settings are converted. Other screens and the HUD still use literals,
+    to move over as they're touched.
+  - Tests check every table parses, has only en-US keys, and every key the code uses exists.
+  - The graphics-style picker comes with #121. `Menu::show(root_ui)` returns a `MenuAction`, and the app performs it.
   A plain `MatchSetup` becomes `MatchConfig` in `tt-app`.
 - **App modes:** Menu, then Starting, then Playing. `Game::new_with` runs on a worker
   thread (map generation, waiting for players). The Lobby screen shows the lobby code from
