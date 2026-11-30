@@ -1563,6 +1563,8 @@ It is `tt-server --headless [--teams N] [--ai-level L] [--clients one|each] [--l
   lockstep clients, pumped with a virtual clock. That is about 140× real time for a Small
   4-team match.
 - It exits non-zero if the clients disagree, after dumping every client's state (§3.4).
+  It also exits non-zero if the run hangs (nothing steps for a long while,
+  `SoakReport::hung`) or the match can't be built (`SoakError::Setup`).
   `--inject-desync` nudges one client's RNG to exercise that path.
 - `--replay` saves the input log, and `cargo xtask verify-replay` re-checks it.
 - `--latency MS` (one way) and `--jitter MS` add delay, and with them clients step at

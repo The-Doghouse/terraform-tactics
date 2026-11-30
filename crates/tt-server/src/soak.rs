@@ -102,6 +102,9 @@ pub struct SoakReport {
     pub turns: u32,
     /// The match ended (rather than hitting `max_ticks`).
     pub over: bool,
+    /// Nothing stepped for a long while before the end or `max_ticks`: the run hung (a
+    /// lockstep stall, e.g. every frame lost). A failure (#190).
+    pub hung: bool,
     /// The host's session phase at the end (`PostMatch` once every client reported the end).
     pub phase: Phase,
     /// Client 0's final checksum.
@@ -170,6 +173,8 @@ pub enum SoakError {
     Stalled(Phase),
     /// Writing the replay or the dump failed.
     Output(String),
+    /// The match in the setup couldn't be built (bad map type, too few spawns, …).
+    Setup(String),
 }
 
 impl core::fmt::Display for SoakError {
@@ -179,6 +184,7 @@ impl core::fmt::Display for SoakError {
             SoakError::Rejected(r) => write!(f, "rejected: {r}"),
             SoakError::Stalled(p) => write!(f, "session handshake stalled in {p:?}"),
             SoakError::Output(e) => write!(f, "output: {e}"),
+            SoakError::Setup(e) => write!(f, "match setup: {e}"),
         }
     }
 }
@@ -268,7 +274,8 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
                     SessionEvent::Setup(a) => {
                         let header: ReplayHeader =
                             decode_setup(&a.setup).map_err(NetError::Decode)?;
-                        let w = tt_replay::initial_world(&header, content);
+                        let w = tt_replay::try_initial_world(&header, content)
+                            .map_err(|e| SoakError::Setup(e.to_string()))?;
                         c.map_ready(w.checksum())?;
                         worlds[i] = Some(w);
                     }
@@ -344,7 +351,8 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
                     SessionEvent::Setup(a) => {
                         let header: ReplayHeader =
                             decode_setup(&a.setup).map_err(NetError::Decode)?;
-                        let w = tt_replay::initial_world(&header, content);
+                        let w = tt_replay::try_initial_world(&header, content)
+                            .map_err(|e| SoakError::Setup(e.to_string()))?;
                         c.map_ready(w.checksum())?;
                         watch_world = Some(w);
                     }
@@ -450,8 +458,10 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         });
     let ticks = first.world.tick;
     let log = authority.host().log();
+    let hung = idle >= HANG_ITERATIONS;
     let mut report = SoakReport {
         ticks,
+        hung,
         peers: peers.len(),
         spectator_ticks: peers
             .iter()
