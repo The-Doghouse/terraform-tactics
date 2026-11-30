@@ -115,6 +115,8 @@ struct Globals {
     post: [f32; 4],
     /// The graphics style (§10.5): x = index, yzw = mono tint (linear).
     style: [f32; 4],
+    /// The 8-bit style's palette, sRGB (#122); zeros in other styles.
+    pixel8: [[f32; 4]; crate::pixel8::PALETTE_SIZE],
 }
 
 /// Aberration split at full pulse, in screen pixels at 1080p (scaled with the viewport).
@@ -643,19 +645,21 @@ impl Renderer {
             * ABERRATION_PX
             * (self.targets.size.1 as f32 / 1080.0);
         let bloom_on = post.bloom_intensity > 0.0;
+        let pixel8 = matches!(self.style, crate::style::GraphicsStyle::Pixel8);
+        let mut camera = frame.camera;
+        if pixel8 {
+            // Snap the view to whole 8-bit pixels so the scene doesn't crawl as it pans (#122).
+            let world = crate::pixel8::block_px(self.targets.size.1 as f32) / camera.zoom;
+            camera.center = (camera.center / world).round() * world;
+        }
         let globals = Globals {
-            view_proj: frame.camera.view_proj().to_cols_array_2d(),
+            view_proj: camera.view_proj().to_cols_array_2d(),
             viewport: [self.targets.size.0 as f32, self.targets.size.1 as f32],
             time: frame.time,
             exposure: frame.exposure,
             sky_top: [sky_top[0], sky_top[1], sky_top[2], 1.0],
             sky_bottom: [sky_bottom[0], sky_bottom[1], sky_bottom[2], 1.0],
-            cam: [
-                frame.camera.center.x,
-                frame.camera.center.y,
-                frame.camera.zoom,
-                0.0,
-            ],
+            cam: [camera.center.x, camera.center.y, camera.zoom, 0.0],
             flags: [needs_srgb_encode as u32, 0, 0, 0],
             post: [
                 if bloom_on { post.bloom_intensity } else { 0.0 },
@@ -664,6 +668,11 @@ impl Renderer {
                 aberration,
             ],
             style: self.style.uniform(),
+            pixel8: if pixel8 {
+                crate::pixel8::palette(&self.bg_theme, &self.palette)
+            } else {
+                [[0.0; 4]; crate::pixel8::PALETTE_SIZE]
+            },
         };
         gpu.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

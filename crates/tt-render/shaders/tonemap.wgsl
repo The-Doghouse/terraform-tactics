@@ -30,23 +30,41 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.0031308));
 }
 
+fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
 @fragment
 fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
-    var hdr_c = textureLoad(hdr, vec2<i32>(in.pos.xy), 0).rgb;
+    // 8-bit (#122): one sample per virtual pixel (its centre), so the scene reads as a low
+    // resolution render upscaled with nearest-neighbour filtering.
+    var at = in.pos.xy;
+    if (is_pixel8()) {
+        at = (pixel8_cell(in.pos.xy) + 0.5) * pixel8_block();
+    }
+    var hdr_c = textureLoad(hdr, vec2<i32>(at), 0).rgb;
     // Chromatic aberration (explosion pulse): red and blue split radially, growing towards
     // the edges; the centre of the screen stays sharp.
-    if (g.post.w > 0.0 && !is_flat()) {
+    if (g.post.w > 0.0 && !is_flat() && !is_pixel8()) {
         let d = in.uv - 0.5;
         let off = d * (g.post.w * 2.0 / g.viewport);
         hdr_c.r = textureSampleLevel(hdr, lin, in.uv + off, 0.0).r;
         hdr_c.b = textureSampleLevel(hdr, lin, in.uv - off, 0.0).b;
     }
-    if (g.post.x > 0.0 && !is_flat()) {
+    if (g.post.x > 0.0 && !is_flat() && !is_pixel8()) {
         hdr_c = hdr_c + textureSampleLevel(bloom, lin, in.uv, 0.0).rgb * g.post.x;
     }
     var c = tonemap(hdr_c * g.exposure);
     if (is_mono()) {
         c = mono_map(c, 1.15);
+    }
+    if (is_pixel8()) {
+        // The theme's 32 colours with ordered dithering; lights become palette steps.
+        let q = pixel8_quantize(srgb_encode(c), pixel8_cell(in.pos.xy));
+        if (g.flags.x == 1u) {
+            return vec4<f32>(q, 1.0);
+        }
+        return vec4<f32>(srgb_decode(q), 1.0);
     }
     // Dither in output space (±0.5 LSB of 8-bit) to kill gradient banding.
     let n = (ign(in.pos.xy) - 0.5) / 255.0;

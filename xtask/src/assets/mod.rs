@@ -9,8 +9,9 @@
 //! pixel's brightness posterized to three tones (hue and saturation kept), so shading
 //! gradients become flat, icon-like bands. `--style vector` (#123) writes
 //! `<DIR>/vector/sprites.*`: every sprite with a dark one-pixel outline drawn round its shape
-//! inside its own cell, before packing, so nothing bleeds into a neighbour. Other styles use
-//! the classic atlas until theirs land.
+//! inside its own cell, before packing, so nothing bleeds into a neighbour. `--style pixel8`
+//! (#122) writes `<DIR>/pixel8/sprites.*`: every sprite in 2×2 blocks of one colour with
+//! hard alpha, for chunky pixel art. Other styles use the classic atlas.
 
 mod art;
 mod canvas;
@@ -80,6 +81,22 @@ fn build_vector() -> Result<Vec<Output>> {
     }])
 }
 
+/// The 8-bit style's sprite atlas: every sprite pixelated in its own cell, then packed (#122).
+fn build_pixel8() -> Result<Vec<Output>> {
+    let (mut sprites, anims) = art::sprites();
+    for it in &mut sprites {
+        it.img.pixelate(2);
+    }
+    let (img, atlas) = pack::pack("sprites.png", &sprites, anims)?;
+    let ron = ron::ser::to_string_pretty(&atlas, ron::ser::PrettyConfig::default())?;
+    Ok(vec![Output {
+        stem: "sprites",
+        png: encode_png(&img)?,
+        ron: ron + "\n",
+        atlas,
+    }])
+}
+
 /// The flat style's sprite atlas: classic's, flattened (same regions).
 fn build_flat() -> Result<Vec<Output>> {
     let (sprites, anims) = art::sprites();
@@ -134,7 +151,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 tt_render::style::IDS.join(", ")
             );
         }
-        if style != "flat" && style != "vector" {
+        if !matches!(style, "flat" | "vector" | "pixel8") {
             println!("assets: no {style} art yet; the game uses the classic atlas for it");
             return Ok(());
         }
@@ -149,6 +166,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let outs = match style {
         Some("flat") => build_flat()?,
         Some("vector") => build_vector()?,
+        Some("pixel8") => build_pixel8()?,
         _ => build()?,
     };
     for o in &outs {
@@ -226,6 +244,26 @@ mod tests {
         }
         assert_eq!(flatten([0.0, 0.0, 0.0, 0.0]), [0.0, 0.0, 0.0, 0.0]);
         assert!(build_flat().unwrap()[0].png == f.png, "deterministic");
+    }
+
+    #[test]
+    fn pixel8_sprites_are_two_by_two_blocks_with_hard_alpha() {
+        let mut c = canvas::Canvas::new(4, 2);
+        c.map_px(|_| [0.0, 0.0, 0.0, 0.0]);
+        c.set(0, 0, [1.0, 0.0, 0.0, 1.0]);
+        c.set(1, 0, [0.0, 0.0, 1.0, 1.0]);
+        c.set(2, 0, [1.0, 1.0, 1.0, 0.8]);
+        c.pixelate(2);
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            assert_eq!(
+                c.get(x, y),
+                [0.5, 0.0, 0.5, 1.0],
+                "half opaque: kept, averaged"
+            );
+        }
+        assert_eq!(c.get(3, 1)[3], 0.0, "a quarter opaque: dropped");
+        let p = build_pixel8().unwrap();
+        assert!(build_pixel8().unwrap()[0].png == p[0].png, "deterministic");
     }
 
     #[test]

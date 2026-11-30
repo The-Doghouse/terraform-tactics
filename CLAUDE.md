@@ -1172,7 +1172,7 @@ Rules:
   lighting/post and tonemap. Styles are never forked renderers. Each pass picks its
   variant at pipeline creation (cached per style) or branches on the uniform.
 - **Art per style is generated.** `cargo xtask assets --style <s>` (`classic`,
-  `flat` and `vector` so far; other known ids say there's no art yet) produces each atlas variant (`assets/generated/<style>/`), with the classic art as the fallback. Themes (§6.4)
+  `pixel8`, `vector` and `flat`; `mono` has no art of its own) produces each atlas variant (`assets/generated/<style>/`), with the classic art as the fallback. Themes (§6.4)
   may override per-style palettes. A theme × style must never be unreadable, and the
   screenshot test enforces it.
 - **The HUD follows the style** (fonts, palette, panel shapes), but the §11.4 rules hold
@@ -1184,6 +1184,28 @@ Rules:
 - **Verification:** a headless screenshot matrix (style × theme × a scripted scene) runs in
   CI as a smoke test (renders, no validation errors, a luminance and contrast check). It
   also produces images for review. Per-style frame time must stay within the §10.3 budgets.
+
+**Pixel8** (#122) is mostly tonemap, which branches on `is_pixel8()`.
+- **Low resolution:** tonemap reads one HDR sample per 8-bit pixel, at its centre, and
+  fills the block with it. That is a nearest-neighbour upscale of a render about 320 px tall.
+  The block is a whole number of screen px (`pixel8::block_px`: 3 at 1080p, 2 at 540p).
+  The camera centre is snapped to whole blocks (`Renderer::render`), so panning doesn't
+  crawl.
+- **Palette:** `pixel8::palette` gives 32 sRGB colours per theme in `g.pixel8`.
+  - 16 are fixed: black, white, two greys, the 8 team colours (so teams never merge), fire
+    orange and yellow, and two sea blues.
+  - The rest are the sky and parallax colours, then material colours by farthest-point
+    sampling.
+  - Tonemap adds a 4×4 Bayer offset per block and takes the nearest entry (weights 2:4:3),
+    so lights show as palette steps.
+- **Bloom and aberration:** off.
+- **Particles:** whole squares in their colour.
+- **HUD:** samples once per 1/540 of the screen height (2 px at 1080p) with hard text
+  edges, so it reads as a pixel font. 14 px text is 7 of those pixels tall.
+- **Sprites:** `cargo xtask assets --style pixel8` writes `assets/generated/pixel8/sprites.*`,
+  each sprite in 2×2 blocks with hard alpha (same layout).
+- **Test:** at 960 × 540 the matrix requires 2 × 2 blocks and at most 32 colours (11–20 are
+  used).
 
 **Flat** (#124) branches on `is_flat()`.
 - **Terrain:** the material's solid fill plus one crust tone (grass colour on surfaces facing
@@ -1238,7 +1260,6 @@ zoom.
   - The matrix is `tt-render/tests/style_matrix.rs`: 5 styles × 8 themes, no validation
     errors, luminance spread. The review images come from `cargo run -p tt-render --example
     style_matrix`.
-  - Pixel8 still renders as classic until #122 adds its look.
 
 ## 11. UI/UX (`tt-ui`)
 

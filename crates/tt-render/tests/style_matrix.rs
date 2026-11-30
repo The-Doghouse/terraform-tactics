@@ -52,6 +52,29 @@ fn every_style_and_theme_renders_cleanly_with_contrast() {
                     );
                 }
             }
+            if style == GraphicsStyle::Pixel8 {
+                // #122: at 960×540 an 8-bit pixel is 2×2 screen px, and the image uses only
+                // the theme's 32 palette colours.
+                let (big, err) = scene::render(&gpu, t, style, (960, 540));
+                assert_eq!(err, None, "{id} × {}: wgpu validation error", t.id);
+                let px = big.as_chunks::<4>().0;
+                let colours: std::collections::BTreeSet<[u8; 4]> = px.iter().copied().collect();
+                std::println!("pixel8 × {}: {} colours", t.id, colours.len());
+                assert!(
+                    colours.len() <= 32,
+                    "pixel8 × {}: {} colours",
+                    t.id,
+                    colours.len()
+                );
+                let blocky = (0..270).all(|by| {
+                    (0..480).all(|bx| {
+                        let at = |x: usize, y: usize| px[(by * 2 + y) * 960 + bx * 2 + x];
+                        let c = at(0, 0);
+                        at(1, 0) == c && at(0, 1) == c && at(1, 1) == c
+                    })
+                });
+                assert!(blocky, "pixel8 × {}: not 2×2 blocks", t.id);
+            }
             if style == GraphicsStyle::Flat {
                 // #124: a few solid colours, no patterns, lighting or bloom.
                 assert!(
