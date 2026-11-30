@@ -4,3 +4,4 @@
 /.terraform-tactics/
 # Reproducible output of `cargo xtask assets`
 /assets/generated/
+__pycache__/
