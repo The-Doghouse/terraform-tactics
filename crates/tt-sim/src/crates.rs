@@ -538,7 +538,7 @@ mod tests {
             let n = name(&c2, id);
             !n.starts_with("call_") || n == "call_tank"
         }));
-        let off = base().for_preset("intermediate").expect("scheme");
+        let off = base().for_preset("pro").expect("scheme");
         let r = crate::world::Rules::for_content(&off);
         assert!(r.crates.vehicle_calls.is_empty());
         assert!(r

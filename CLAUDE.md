@@ -944,6 +944,11 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
   only). `tt_content::vehicle::apply_overrides` resolves them in `Content::for_match`.
   Unknown kinds and fields that don't apply are errors, and the scheme hash covers them.
   There's no lobby vehicle layer yet; it waits for a lobby UI (#63).
+- **Defaults (#339):** `intermediate` enables vehicles, with one tank call-in from round 4,
+  the other call-ins at `Limited(0)` (crate-only) and `vehicleCrateChance` 0.15. The weapon grid hides call-ins the match can't use
+  (`Rules::crates.vehicle_calls`), and a refused call-in names its reason (vehicles off,
+  kind not allowed, not on the ground, no sea). The Play screen shows the scheme's
+  description.
 - **Vehicle crates** (#148): with `crates.vehicleCrateChance`, a crate holds one call-in,
   picked evenly among the kinds the match allows. Call-ins for kinds the match can't use
   never come in crates.

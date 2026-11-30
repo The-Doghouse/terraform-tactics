@@ -927,6 +927,9 @@ impl Game {
         if self.world.turn.shots > 0 {
             return Some(String::from("Can't change weapon after firing"));
         }
+        if let Some(why) = self.call_in_refusal(weapon) {
+            return Some(why);
+        }
         let st = self.world.weapon_status(&self.content, team, weapon)?;
         let name = self
             .content
@@ -940,6 +943,59 @@ impl Game {
             ammo: st.ammo,
             locked_rounds: st.locked_rounds,
         })
+    }
+
+    /// Why a vehicle call-in can never work in this match: vehicles are off, or its kind
+    /// isn't in the scheme's `allowedKinds` (#339). None for other weapons.
+    fn call_in_refusal(&self, weapon: tt_proto::WeaponId) -> Option<String> {
+        let tt_content::weapon::LaunchKind::VehicleEntry(e) =
+            &self.content.weapons.get(weapon)?.launch
+        else {
+            return None;
+        };
+        if self.world.rules.crates.vehicle_calls.contains(&weapon) {
+            return None;
+        }
+        if !self.world.rules.vehicles.enabled {
+            return Some(String::from("Vehicles are off in this scheme"));
+        }
+        let kind = self
+            .content
+            .vehicle_id(&e.vehicle)
+            .and_then(|k| self.content.vehicles.get(k as usize))
+            .map_or_else(|| e.vehicle.clone(), |k| k.name.clone());
+        Some(format!("{kind} isn't allowed in this scheme"))
+    }
+
+    /// Why a call-in pressed now didn't engage, from read-only `World` queries (#339).
+    fn call_in_failure(&self, weapon: tt_proto::WeaponId) -> String {
+        if let Some(why) = self.call_in_refusal(weapon) {
+            return why;
+        }
+        let worm = self.world.active.and_then(|a| self.world.worms.get(a.worm));
+        if worm.is_some_and(|w| w.motion.mode != tt_sim::worm::MovementMode::Walk) {
+            return String::from("Only while standing on the ground");
+        }
+        let sub = self
+            .content
+            .weapons
+            .get(weapon)
+            .and_then(|d| match &d.launch {
+                tt_content::weapon::LaunchKind::VehicleEntry(e) => self
+                    .content
+                    .vehicle_id(&e.vehicle)
+                    .and_then(|k| self.content.vehicles.get(k as usize)),
+                _ => None,
+            });
+        if let (Some(k), Some(w)) = (sub, worm) {
+            if matches!(k.movement, tt_content::vehicle::Movement::Submarine { .. })
+                && tt_sim::vehicles::sea_launch_point(&self.world.terrain, w.pos.x, k.radius_px)
+                    .is_none()
+            {
+                return String::from("No open sea deep enough to launch into");
+            }
+        }
+        String::from("No room to call that in here")
     }
 
     /// Check the local player's input for this tick against what the sim will accept.
@@ -1003,7 +1059,11 @@ impl Game {
             }
             Some(LaunchKind::Movement(MovementSpec::Bungee { .. })) => "Bungee is already armed",
             Some(LaunchKind::Movement(_)) => "Can't use that here",
-            Some(LaunchKind::VehicleEntry(_)) => "Can't call that in here",
+            Some(LaunchKind::VehicleEntry(_)) => {
+                let why = self.call_in_failure(w);
+                self.refuse(why);
+                return;
+            }
             _ => return,
         };
         self.refuse(why);
@@ -1867,10 +1927,13 @@ impl Game {
         self.content
             .weapons
             .iter()
-            // Fragments are never chosen; vehicle weapons are cycled with R while riding.
-            .filter(|(_, w)| {
+            // Fragments are never chosen; vehicle weapons are cycled with R while riding;
+            // call-ins the match can't use are hidden (#339).
+            .filter(|(id, w)| {
                 !w.tags.contains(&tt_content::weapon::Tag::Fragment)
                     && !w.tags.contains(&tt_content::weapon::Tag::VehicleOnly)
+                    && (!matches!(w.launch, tt_content::weapon::LaunchKind::VehicleEntry(_))
+                        || self.world.rules.crates.vehicle_calls.contains(id))
             })
             .filter_map(|(id, w)| {
                 let st = self.world.weapon_status(&self.content, team, id)?;
@@ -2781,6 +2844,49 @@ mod tests {
         g.overlay_key("Escape");
         g.update(STEP_S);
         assert_eq!(g.tutorial_text(), None);
+    }
+
+    #[test]
+    fn call_ins_follow_the_scheme() {
+        // #339: a scheme without vehicles lists no call-ins, and one picked anyway (a quick
+        // slot) says why; the default scheme lists them, with a tank.
+        let ready = |scheme: &str| {
+            let mut g = Game::new(
+                &MatchConfig {
+                    scheme: scheme.into(),
+                    ..cfg(false)
+                },
+                Vec2::new(1280.0, 720.0),
+            )
+            .unwrap();
+            while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+                g.update(STEP_S);
+            }
+            g
+        };
+        let is_call = |g: &Game, w: tt_proto::WeaponId| {
+            matches!(
+                g.content.weapons.get(w).map(|d| &d.launch),
+                Some(tt_content::weapon::LaunchKind::VehicleEntry(_))
+            )
+        };
+        let mut g = ready("pro");
+        assert!(g.grid_entries().iter().all(|e| !is_call(&g, e.weapon)));
+        let tank = g.content.weapons.id_of("call_tank").unwrap();
+        g.input.push_command(Command::SelectWeapon { weapon: tank });
+        through_delay(&mut g);
+        g.update(STEP_S);
+        assert_eq!(g.toast(), Some("Vehicles are off in this scheme"));
+
+        let g = ready("intermediate");
+        let calls: Vec<_> = g
+            .grid_entries()
+            .into_iter()
+            .filter(|e| is_call(&g, e.weapon))
+            .collect();
+        assert_eq!(calls.len(), 6, "every kind is allowed");
+        let t = calls.iter().find(|e| e.weapon == tank).expect("tank");
+        assert_eq!(t.ammo, Some(1));
     }
 
     #[test]

@@ -1,6 +1,18 @@
-// The reference feel: every section at its default.
+// The reference feel: every section at its default, plus vehicles (#339): one tank per
+// team from round 4, and the odd vehicle crate.
 Scheme(
     id: "intermediate",
     name: "Intermediate",
-    description: "Standard rules: 45 s turns, full wind, 100 HP worms.",
+    description: "Standard rules: 45 s turns, full wind, 100 HP worms. One tank call-in from round 4; crates sometimes bring vehicles.",
+    crates: (vehicle_crate_chance: 0.15),
+    vehicles: (enabled: true),
+    weapons: {
+        "call_tank": (delay_turns: 3),
+        // The others come only from vehicle crates.
+        "call_helicopter": (ammo: Limited(0)),
+        "call_hovercraft": (ammo: Limited(0)),
+        "call_mech": (ammo: Limited(0)),
+        "call_submarine": (ammo: Limited(0)),
+        "call_drill_rig": (ammo: Limited(0)),
+    },
 )

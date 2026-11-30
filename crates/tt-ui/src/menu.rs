@@ -488,6 +488,18 @@ impl Menu {
                         }
                     });
                 ui.end_row();
+                // What the scheme does (#339), e.g. whether it has vehicles.
+                if let Some(d) = self
+                    .content
+                    .as_ref()
+                    .and_then(|c| c.schemes.get(&s.scheme))
+                    .map(|x| x.description.clone())
+                    .filter(|d| !d.is_empty())
+                {
+                    ui.label("");
+                    ui.add(egui::Label::new(egui::RichText::new(d).italics()).wrap());
+                    ui.end_row();
+                }
                 Self::combo(ui, "Map", &mut s.map, &self.catalog.maps, "the scheme's");
                 Self::combo(
                     ui,
