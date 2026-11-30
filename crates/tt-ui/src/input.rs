@@ -201,7 +201,8 @@ impl Default for Bindings {
         bind(CycleOwnWorms, &["KeyX"]);
         bind(ToggleTrajectory, &["KeyC"]);
         bind(Pause, &["Escape"]);
-        bind(Console, &["Backquote"]);
+        // Reserved for a dev console; unbound until one exists (#257).
+        bind(Console, &[]);
         bind(Bookmark, &["F5"]);
         bind(Chat, &["KeyT"]);
         Bindings(m)

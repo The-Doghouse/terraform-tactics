@@ -290,61 +290,20 @@ pub fn estimate_from(
             }
         }
         LaunchKind::Projectile(p) => {
-            let power = match &w.charge {
-                Some(c) => power_for(c.min_power, c.max_power, shot.hold, c.charge_ticks),
-                None => Fx::ONE,
-            };
-            let speed = p
-                .launch_speed
-                .unwrap_or(tt_sim::firing::STANDARD_LAUNCH_SPEED);
-            let mut vel = dir * (speed * power);
-            let mut pos = start;
-            let g = world.rules.movement.gravity * p.gravity_scale * world.env_gravity();
-            let wind = if wind_aware {
-                (world.wind.accel(&world.rules.wind)
-                    + world.env_wind_bias() * world.rules.wind.max_accel)
-                    * p.wind_factor
-            } else {
-                Fx::ZERO
-            };
-            let water = terrain.water_level;
-            let (wpx, hpx) = (
-                Fx::from_int(terrain.width() as i32),
-                Fx::from_int(terrain.height() as i32),
-            );
-            let r = world.rules.movement.radius + Fx::from_int(2);
-            // A fused body goes off when its fuse runs out, or (approximately) where it
-            // first lands, whichever is first.
-            let fuse_ticks = shot
-                .fuse
-                .map(|s| s as u32 * tt_sim::TICKS_PER_SECOND)
-                .or_else(|| {
-                    w.fuse
-                        .as_ref()
-                        .map(|f| (f.seconds * Fx::from_int(60)).ceil_int().max(1) as u32)
-                });
-            for tick in 0..FLIGHT_TICKS {
-                if fuse_ticks.is_some_and(|f| tick >= f) {
-                    return blast_value(world, team, pos, damage, radius);
-                }
-                vel += Vec2Fx::new(wind, g);
-                vel = vel - vel * p.drag;
-                pos += vel;
-                if pos.x < Fx::ZERO || pos.x >= wpx || pos.y >= hpx.min(water) {
-                    return Fx::ZERO;
-                }
-                // Leave the muzzle before testing worms (the shooter is immune briefly).
-                let near_worm = tick > 4
-                    && world
-                        .worms
-                        .iter()
-                        .any(|(_, o)| o.is_alive() && (o.pos - pos).length() <= r);
-                if near_worm || terrain.is_solid(pos.x.floor_int() as i32, pos.y.floor_int() as i32)
-                {
-                    return blast_value(world, team, pos, damage, radius);
-                }
+            match fly(
+                world,
+                w,
+                p,
+                start,
+                dir,
+                shot,
+                wind_aware,
+                FLIGHT_TICKS,
+                None,
+            ) {
+                Flight::Blast(at) => blast_value(world, team, at, damage, radius),
+                Flight::Lost => Fx::ZERO,
             }
-            Fx::ZERO
         }
         LaunchKind::Dash(d) => {
             // The worm flies along its aim and blows up on the first worm or wall (or at
@@ -408,6 +367,106 @@ pub fn estimate_from(
         LaunchKind::Placed(_) => blast_value(world, team, from, damage, radius),
         _ => Fx::ZERO,
     }
+}
+
+/// How a [`fly`] ended.
+enum Flight {
+    /// It went off (fuse, terrain or a worm) here.
+    Blast(Vec2Fx),
+    /// Left the map, hit the water, or was still flying after the tick budget.
+    Lost,
+}
+
+/// Integrate a projectile `w`/`p` from `start` along `dir` in fixed point: gravity, wind
+/// (if `wind_aware`) and drag, against terrain, water and worms. The reduced-fidelity model
+/// the filter scores with, and the trajectory hint draws (#257). Pushes every position to
+/// `path` if given.
+#[allow(clippy::too_many_arguments)]
+fn fly(
+    world: &World,
+    w: &tt_content::weapon::Weapon<Fx>,
+    p: &tt_content::weapon::ProjectileSpec<Fx>,
+    start: Vec2Fx,
+    dir: Vec2Fx,
+    shot: &Shot,
+    wind_aware: bool,
+    max_ticks: u32,
+    mut path: Option<&mut Vec<Vec2Fx>>,
+) -> Flight {
+    let terrain = &world.terrain;
+    let power = match &w.charge {
+        Some(c) => power_for(c.min_power, c.max_power, shot.hold, c.charge_ticks),
+        None => Fx::ONE,
+    };
+    let speed = p
+        .launch_speed
+        .unwrap_or(tt_sim::firing::STANDARD_LAUNCH_SPEED);
+    let mut vel = dir * (speed * power);
+    let mut pos = start;
+    let g = world.rules.movement.gravity * p.gravity_scale * world.env_gravity();
+    let wind = if wind_aware {
+        (world.wind.accel(&world.rules.wind) + world.env_wind_bias() * world.rules.wind.max_accel)
+            * p.wind_factor
+    } else {
+        Fx::ZERO
+    };
+    let water = terrain.water_level;
+    let (wpx, hpx) = (
+        Fx::from_int(terrain.width() as i32),
+        Fx::from_int(terrain.height() as i32),
+    );
+    let r = world.rules.movement.radius + Fx::from_int(2);
+    // A fused body goes off when its fuse runs out, or (approximately) where it first
+    // lands, whichever is first.
+    let fuse_ticks = shot
+        .fuse
+        .map(|s| s as u32 * tt_sim::TICKS_PER_SECOND)
+        .or_else(|| {
+            w.fuse
+                .as_ref()
+                .map(|f| (f.seconds * Fx::from_int(60)).ceil_int().max(1) as u32)
+        });
+    for tick in 0..max_ticks {
+        if fuse_ticks.is_some_and(|f| tick >= f) {
+            return Flight::Blast(pos);
+        }
+        vel += Vec2Fx::new(wind, g);
+        vel = vel - vel * p.drag;
+        pos += vel;
+        if let Some(path) = path.as_deref_mut() {
+            path.push(pos);
+        }
+        if pos.x < Fx::ZERO || pos.x >= wpx || pos.y >= hpx.min(water) {
+            return Flight::Lost;
+        }
+        // Leave the muzzle before testing worms (the shooter is immune briefly).
+        let near_worm = tick > 4
+            && world
+                .worms
+                .iter()
+                .any(|(_, o)| o.is_alive() && (o.pos - pos).length() <= r);
+        if near_worm || terrain.is_solid(pos.x.floor_int() as i32, pos.y.floor_int() as i32) {
+            return Flight::Blast(pos);
+        }
+    }
+    Flight::Lost
+}
+
+/// The first `ticks` of `shot`'s flight from the worm `me`, without wind: the trajectory
+/// hint (#257). Empty unless the weapon is a projectile.
+pub fn arc(world: &World, content: &Content, me: WormId, shot: &Shot, ticks: u32) -> Vec<Vec2Fx> {
+    let (Some(worm), Some(w)) = (world.worms.get(me), content.weapons.get(shot.weapon)) else {
+        return Vec::new();
+    };
+    let LaunchKind::Projectile(p) = &w.launch else {
+        return Vec::new();
+    };
+    let aim = Fx::from_ratio(shot.aim_cdeg as i64, 100);
+    let dir = tt_sim::firing::aim_dir(aim, shot.facing);
+    let start = worm.pos + dir * (world.rules.movement.radius + Fx::from_int(4));
+    let mut path = Vec::new();
+    fly(world, w, p, start, dir, shot, false, ticks, Some(&mut path));
+    path
 }
 
 /// Health of each living worm, for scoring.

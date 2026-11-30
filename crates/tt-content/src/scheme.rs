@@ -456,6 +456,9 @@ pub struct Misc {
     /// Save a replay when the match ends.
     #[serde(alias = "replay_auto_save")]
     pub replay_auto_save: bool,
+    /// Players may show the trajectory hint (C): a dotted arc of the shot (#257).
+    #[serde(alias = "trajectory_hint")]
+    pub trajectory_hint: bool,
 }
 
 impl Default for Misc {
@@ -469,6 +472,7 @@ impl Default for Misc {
             anti_sink: false,
             blood: true,
             replay_auto_save: true,
+            trajectory_hint: false,
         }
     }
 }

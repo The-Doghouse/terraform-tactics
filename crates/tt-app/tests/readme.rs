@@ -114,3 +114,56 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+#[test]
+fn every_bound_ui_action_has_a_handler() {
+    // #257: a documented key that does nothing is a bug. An action with a default key that
+    // the mapper turns into a same-named `UiAction` must be handled somewhere in the app
+    // (or by the weapon grid).
+    let input =
+        std::fs::read_to_string(root().join("crates/tt-ui/src/input.rs")).expect("input.rs");
+    let ui_enum = input
+        .split("pub enum UiAction {")
+        .nth(1)
+        .and_then(|s| s.split("\n}").next())
+        .expect("UiAction enum");
+    let variants: Vec<String> = ui_enum
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("//") && !l.is_empty())
+        .map(|l| {
+            l.chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+        })
+        .filter(|n| !n.is_empty())
+        .collect();
+    let mut handlers = String::new();
+    for f in [
+        "crates/tt-app/src/main.rs",
+        "crates/tt-app/src/game.rs",
+        "crates/tt-ui/src/weapon_grid.rs",
+    ] {
+        handlers += &std::fs::read_to_string(root().join(f)).expect(f);
+    }
+    let settings = tt_ui::input::Settings::default();
+    let mut checked = 0;
+    for (action, keys) in &settings.bindings.0 {
+        if keys.is_empty() {
+            continue;
+        }
+        let name: String = format!("{action:?}")
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if !variants.contains(&name) {
+            continue; // a held button or a sim command, not a UI action
+        }
+        checked += 1;
+        assert!(
+            handlers.contains(&format!("UiAction::{name}")),
+            "{name} has a default key but nothing handles UiAction::{name}"
+        );
+    }
+    assert!(checked > 5, "checked only {checked}");
+}

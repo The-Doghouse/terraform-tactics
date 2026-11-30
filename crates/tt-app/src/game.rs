@@ -198,6 +198,10 @@ pub struct Game {
     prev_fire: bool,
     /// A tool or call-in was fired: if no `Fired` arrives by this tick, it couldn't engage.
     tool_watch: Option<(u64, tt_proto::WeaponId)>,
+    /// The trajectory hint (C) is on (#257); the scheme must allow it.
+    pub trajectory_on: bool,
+    /// Replay bookmarks (F5): ticks, saved beside the replay (#257).
+    pub bookmarks: Vec<u64>,
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
@@ -424,6 +428,8 @@ impl Game {
             ui_sounds: Vec::new(),
             prev_fire: false,
             tool_watch: None,
+            trajectory_on: false,
+            bookmarks: Vec::new(),
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
@@ -775,6 +781,55 @@ impl Game {
         self.refuse(why);
     }
 
+    /// The scheme lets players show the trajectory hint (`misc.trajectoryHint`).
+    pub fn trajectory_allowed(&self) -> bool {
+        self.content
+            .scheme
+            .as_ref()
+            .is_some_and(|s| s.def.misc.trajectory_hint)
+    }
+
+    /// The trajectory hint's points (world px): about 1 s of the current shot's arc,
+    /// without wind, while a local human aims a projectile weapon (#257).
+    pub fn trajectory(&self) -> Vec<Vec2> {
+        if !self.trajectory_on || !self.trajectory_allowed() || self.local_active_team().is_none() {
+            return Vec::new();
+        }
+        if !matches!(self.world.turn.phase, TurnPhase::Aim | TurnPhase::Charge) {
+            return Vec::new();
+        }
+        let (Some(a), Some(weapon)) = (self.world.active, self.world.turn.weapon) else {
+            return Vec::new();
+        };
+        let Some(worm) = self.world.worms.get(a.worm) else {
+            return Vec::new();
+        };
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let echo = self.echo();
+        let aim = echo.aim_deg.unwrap_or(f(worm.aim));
+        let facing = echo
+            .facing
+            .map_or(worm.motion.facing.sign(), |s| if s < 0.0 { -1 } else { 1 });
+        // Aiming: full power; charging: the power so far.
+        let hold = match (self.world.turn.phase, self.content.weapons.get(weapon)) {
+            (TurnPhase::Charge, _) => self.world.turn.charge_held,
+            (_, Some(w)) => w.charge.as_ref().map_or(0, |c| c.charge_ticks),
+            _ => 0,
+        };
+        let shot = tt_ai::Shot {
+            weapon,
+            facing,
+            aim_cdeg: (aim * 100.0).round() as i16,
+            hold,
+            target: None,
+            fuse: (self.world.turn.fuse_seconds > 0).then_some(self.world.turn.fuse_seconds),
+        };
+        tt_ai::search::arc(&self.world, &self.content, a.worm, &shot, 60)
+            .into_iter()
+            .map(|p| Vec2::new(f(p.x), f(p.y)))
+            .collect()
+    }
+
     /// Whether `team` is played by a human at this client (not an AI, not remote).
     fn local_human_team(&self, team: tt_proto::TeamId) -> bool {
         self.header
@@ -1007,6 +1062,11 @@ impl Game {
             .map_or(0, |d| d.as_secs());
         let path = dir.join(format!("match-{stamp}-seed{}.ttrp", self.header.seed));
         std::fs::write(&path, bytes)?;
+        // F5 bookmarks (#257) go beside it, one tick per line.
+        if !self.bookmarks.is_empty() {
+            let ticks: Vec<String> = self.bookmarks.iter().map(u64::to_string).collect();
+            std::fs::write(path.with_extension("bookmarks"), ticks.join("\n") + "\n")?;
+        }
         self.saved_replay = Some(path.clone());
         Ok(Some(path))
     }
@@ -1150,6 +1210,17 @@ impl Game {
                 if let Some(next) = self.next_own_worm() {
                     self.input.push_command(Command::SelectWorm { worm: next });
                 }
+            }
+            if *a == UiAction::ToggleTrajectory {
+                if self.trajectory_allowed() {
+                    self.trajectory_on = !self.trajectory_on;
+                } else {
+                    self.refuse("The trajectory hint is off in this scheme");
+                }
+            }
+            if *a == UiAction::Bookmark {
+                self.bookmarks.push(self.world.tick);
+                self.toast = Some((format!("Bookmark at tick {}", self.world.tick), self.time));
             }
             if *a == UiAction::CenterCamera {
                 self.camera.release();
@@ -1320,6 +1391,7 @@ impl Game {
         } else {
             Vec::new()
         };
+        let arc = self.trajectory();
         let (state, batch) = &mut self.hud;
         let (prev, cur) = &self.snapshots;
         state.build(
@@ -1333,6 +1405,20 @@ impl Game {
             self.last_dt,
             tt_ui::hud::HudStyle::default(),
         );
+        // Trajectory hint (#257): dotted, white over dark, every 3rd tick of the arc.
+        for p in arc.iter().step_by(3) {
+            let at = camera.world_to_screen(*p);
+            batch.rect(
+                at - Vec2::splat(2.5),
+                Vec2::splat(5.0),
+                [0.0, 0.0, 0.0, 0.5],
+            );
+            batch.rect(
+                at - Vec2::splat(1.5),
+                Vec2::splat(3.0),
+                [1.0, 1.0, 1.0, 0.9],
+            );
+        }
         self.grid.draw(
             batch,
             &entries,
@@ -1570,6 +1656,46 @@ mod tests {
         g.camera.manual = true;
         g.fit_projectiles(&[(Vec2::ZERO, Vec2::ZERO), (Vec2::new(span, 0.0), Vec2::ZERO)]);
         assert_eq!(g.camera.target_zoom, z0);
+    }
+
+    #[test]
+    fn trajectory_hint_and_bookmarks() {
+        // #257: C draws the arc only where the scheme allows it; F5 marks the tick.
+        let aim = |g: &mut Game| {
+            while g.world.active.is_none()
+                || g.world.turn.phase != TurnPhase::Aim
+                || g.world.turn.weapon.is_none()
+            {
+                g.update(STEP_S);
+            }
+        };
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        aim(&mut g);
+        key(&mut g, "KeyC", 1);
+        assert!(!g.trajectory_on);
+        assert_eq!(g.toast(), Some("The trajectory hint is off in this scheme"));
+        key(&mut g, "F5", 1);
+        assert_eq!(g.bookmarks.len(), 1);
+
+        let mut c = cfg(false);
+        c.scheme = "beginner".into();
+        let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
+        aim(&mut g);
+        assert!(g.trajectory().is_empty(), "off until C");
+        key(&mut g, "KeyC", 1);
+        assert!(g.trajectory_on);
+        key(&mut g, "ArrowUp", 40); // clear of the slope
+        through_delay(&mut g);
+        let arc = g.trajectory();
+        assert!(arc.len() > 10, "{}", arc.len());
+        // It starts at the worm and, at full power, goes somewhere.
+        let w = g.world.worms.get(g.world.active.unwrap().worm).unwrap();
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let at = Vec2::new(f(w.pos.x), f(w.pos.y));
+        assert!((arc[0] - at).length() < 30.0);
+        assert!((arc[arc.len() - 1] - at).length() > 30.0);
+        key(&mut g, "KeyC", 1);
+        assert!(g.trajectory().is_empty(), "C toggles it off");
     }
 
     #[test]

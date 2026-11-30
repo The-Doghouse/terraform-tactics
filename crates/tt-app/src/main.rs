@@ -1237,7 +1237,6 @@ mod tests {
             KeyCode::KeyE,
             KeyCode::Tab,
             KeyCode::Escape,
-            KeyCode::Backquote,
             KeyCode::ControlLeft,
         ] {
             let name = key_name(code);

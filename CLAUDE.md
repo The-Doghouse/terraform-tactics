@@ -1237,11 +1237,19 @@ Utility         Z             centre camera on active worm
                 X             cycle through own worms (view only)
                 C             toggle trajectory hint (if scheme allows)
                 Esc           pause / menu
-                `             dev console (debug builds)
+                `             dev console (reserved; unbound until it exists)
                 F5            quick-save replay bookmark
 ```
 
-Rebinding lives in `settings.ron`, with a conflict-detecting UI. Gamepad mapping mirrors this.
+Rebinding lives in `settings.ron`, with a conflict-detecting UI.
+
+The utility keys (#257):
+- **C:** toggles a dotted arc, about 1 s of the shot without wind. It uses
+  `tt_ai::search::arc`, the AI's fixed-point flight model, and needs the scheme's
+  `misc.trajectoryHint` (on in `beginner`).
+- **F5:** writes the tick to a `.bookmarks` file beside the auto-saved replay.
+- **Console:** unbound.
+- **Test:** `readme.rs` fails if a default-bound `UiAction` has no handler. Gamepad mapping mirrors this.
 Implemented in `tt_ui::input`. Keys use winit `KeyCode` names, and the file is
 `~/.terraform-tactics/settings.ron` (missing fields take defaults). Bindings clash only
 within an action group, so digits can mean fuse seconds while a timed weapon is selected and
