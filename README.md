@@ -294,6 +294,9 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     language: "en-US",
     // The first-turn tips were finished or turned off.
     tutorial_done: false,
+    // How the game looks: "classic" (the others, "pixel8", "vector", "flat" and "mono",
+    // draw as classic until their looks land), and mono's tint.
+    graphics: (style: "classic", mono_tint: "#d9b38c"),
 )
 ```
 

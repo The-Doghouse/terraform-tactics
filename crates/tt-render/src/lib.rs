@@ -30,6 +30,7 @@ pub mod hud;
 pub mod lighting;
 pub mod post;
 pub mod scene;
+pub mod style;
 pub mod terrain;
 pub mod terrain_sdf;
 mod timing;

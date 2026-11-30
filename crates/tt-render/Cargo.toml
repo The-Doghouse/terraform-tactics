@@ -24,6 +24,7 @@ rayon = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
+tt-mapgen = { workspace = true, features = ["std"] }
 
 [[bench]]
 name = "frame"
