@@ -27,16 +27,48 @@ pub struct Scored {
     pub score: Fx,
 }
 
-/// Whether the team may use `weapon` now (ammo left, not locked, not a fragment).
-fn usable(world: &World, content: &Content, team: TeamId, weapon: WeaponId) -> bool {
+/// Which weapons a plan may use: those of a vehicle kind (riding it), or those on foot.
+#[derive(Clone, Copy, Debug)]
+pub enum Arms<'c> {
+    /// On foot: no `VehicleOnly` weapons, and no call-ins (those are planned apart).
+    Foot,
+    /// Riding this kind: only its listed weapons (§9.2).
+    Riding(&'c tt_content::vehicle::ResolvedVehicle),
+}
+
+impl<'c> Arms<'c> {
+    /// What the active worm holds right now.
+    pub fn of(world: &World, content: &'c Content) -> Arms<'c> {
+        world
+            .active
+            .and_then(|a| world.vehicle_of(a.worm))
+            .and_then(|(_, v)| content.vehicles.get(v.kind.0 as usize))
+            .map_or(Arms::Foot, Arms::Riding)
+    }
+}
+
+/// Whether the team may use `weapon` now with `arms` (ammo left, not locked, not a
+/// fragment).
+fn usable_with(
+    world: &World,
+    content: &Content,
+    team: TeamId,
+    weapon: WeaponId,
+    arms: Arms<'_>,
+) -> bool {
     let Some(w) = content.weapons.get(weapon) else {
         return false;
     };
-    // Fragments are never chosen. Vehicles (riding, calling one in) are not planned yet.
-    if w.tags.contains(&Tag::Fragment)
-        || w.tags.contains(&Tag::VehicleOnly)
-        || matches!(w.launch, LaunchKind::VehicleEntry(_))
-    {
+    if w.tags.contains(&Tag::Fragment) {
+        return false;
+    }
+    let ok = match arms {
+        Arms::Riding(k) => k.weapons.contains(&w.id),
+        Arms::Foot => {
+            !w.tags.contains(&Tag::VehicleOnly) && !matches!(w.launch, LaunchKind::VehicleEntry(_))
+        }
+    };
+    if !ok {
         return false;
     }
     world
@@ -59,6 +91,16 @@ fn blast(content: &Content, weapon: WeaponId) -> Option<(Fx, Fx)> {
 /// Every shot the AI knows how to take with the weapons `team` may use: projectiles and
 /// hitscan over facings × angles (× charges), and cursor strikes on each enemy.
 pub fn candidates(world: &World, content: &Content, team: TeamId) -> Vec<Shot> {
+    candidates_with(world, content, team, Arms::of(world, content))
+}
+
+/// [`candidates`] for a given set of [`Arms`] (e.g. what a vehicle would offer).
+pub fn candidates_with(
+    world: &World,
+    content: &Content,
+    team: TeamId,
+    arms: Arms<'_>,
+) -> Vec<Shot> {
     let enemies: Vec<Vec2Fx> = world
         .worms
         .iter()
@@ -67,7 +109,7 @@ pub fn candidates(world: &World, content: &Content, team: TeamId) -> Vec<Shot> {
         .collect();
     let mut out = Vec::new();
     for (id, w) in content.weapons.iter() {
-        if !usable(world, content, team, id) {
+        if !usable_with(world, content, team, id, arms) {
             continue;
         }
         let (lo, hi) = match w.aim {

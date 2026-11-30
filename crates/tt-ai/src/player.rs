@@ -193,6 +193,11 @@ impl AiPlayer {
                 self.shooting = false;
                 return;
             }
+            if let Some(steps) = self.vehicle_move(world, content, active.worm) {
+                self.exec = Some(Executor::new(core::iter::once(Step::Wait(lo)).chain(steps)));
+                self.shooting = false;
+                return;
+            }
             if let Some(m) = self.tool_move(world, content, player, players, active.worm) {
                 let teleport = matches!(m, ToolMove::Teleport(_));
                 let steps = match m {
@@ -350,6 +355,73 @@ impl AiPlayer {
             ]));
         }
         None
+    }
+
+    /// Vehicles (#270), once a turn: call one in when its weapons' best filtered shot beats
+    /// the best on foot by at least 10 HP, or get out (E) when riding and the on-foot
+    /// shots are that much better (never out of a submerged submarine). Submarines are not
+    /// called in: they launch elsewhere, so a shot from here says nothing. The AI doesn't
+    /// drive yet; it fires from where the vehicle stands.
+    pub fn vehicle_move(
+        &mut self,
+        world: &World,
+        content: &Content,
+        me: tt_proto::WormId,
+    ) -> Option<Vec<Step>> {
+        use search::Arms;
+        let worm = world.worms.get(me)?;
+        let wind = self.profile.wind_aware;
+        let value = |arms: Arms<'_>| {
+            let shots = search::candidates_with(world, content, worm.team, arms);
+            moves::value_at(world, content, me, &shots, worm.pos, wind)
+        };
+        let foot = value(Arms::Foot);
+        if let Some((_, v)) = world.vehicle_of(me) {
+            let k = content.vehicles.get(v.kind.0 as usize)?;
+            let riding = value(Arms::Riding(k));
+            let leave =
+                foot >= riding + Fx::from_int(10) && world.vehicle_toggle_available(content, me);
+            return leave.then(|| vec![Step::Cmd(Command::ToggleVehicle)]);
+        }
+        if worm.motion.mode != tt_sim::worm::MovementMode::Walk || !world.rules.vehicles.enabled {
+            return None;
+        }
+        let allowed = |kind: &str| {
+            content.scheme.as_ref().is_none_or(|s| {
+                let k = &s.def.vehicles.allowed_kinds;
+                k.is_empty() || k.iter().any(|x| x == kind)
+            })
+        };
+        let mut best: Option<(Fx, tt_proto::WeaponId)> = None;
+        for (id, w) in content.weapons.iter() {
+            let tt_content::weapon::LaunchKind::VehicleEntry(e) = &w.launch else {
+                continue;
+            };
+            let Some(k) = content
+                .vehicle_id(&e.vehicle)
+                .and_then(|i| content.vehicles.get(i as usize))
+            else {
+                continue;
+            };
+            let usable = world
+                .weapon_status(content, worm.team, id)
+                .is_some_and(|s| s.usable());
+            if !usable
+                || !allowed(&e.vehicle)
+                || matches!(k.movement, tt_content::vehicle::Movement::Submarine { .. })
+            {
+                continue;
+            }
+            let v = value(Arms::Riding(k));
+            if v >= foot + Fx::from_int(10) && best.is_none_or(|(b, _)| v > b) {
+                best = Some((v, id));
+            }
+        }
+        let (_, call) = best?;
+        Some(vec![
+            Step::Cmd(Command::SelectWeapon { weapon: call }),
+            Step::Hold(tt_proto::Buttons::FIRE, 1),
+        ])
     }
 
     /// The wall-clock deadline (if any) has passed.

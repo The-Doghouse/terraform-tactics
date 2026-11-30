@@ -918,7 +918,10 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
 - **Vehicle crates** (#148): with `crates.vehicleCrateChance`, a crate holds one call-in,
   picked evenly among the kinds the match allows. Call-ins for kinds the match can't use
   never come in crates.
-- **Still to do:** AI riding (#270), and sprite sizing plus a fuel gauge (#271).
+- **AI** (#270): it calls in a kind when that kind's weapons beat its on-foot shots by
+  10 HP, fires from the hull, and gets out when on-foot shots are that much better. It
+  never calls in a submarine. It doesn't drive yet (#275).
+- **Still to do:** sprite sizing and a fuel gauge (#271).
 
 ### 9.3 Mines & objects
 
@@ -1009,6 +1012,9 @@ not done yet.
   - **Teleport:** it ends the turn, so the AI uses it only when nothing can be hit from
     here (best filtered shot under 5 HP, cursor strikes included), and goes to the map spot
     with the best shot.
+  - **Vehicles (#270):** `search::Arms` limits candidates to what the worm holds. That's a
+    riding kind's listed weapons, or on-foot weapons only. `AiPlayer::vehicle_move` calls in
+    a kind or gets out (§9.2).
   - **Rope:** not used yet (#273).
 - In a match, AI input goes through the lockstep client like a human's, so it reaches the
   sim `delay` ticks (2–8) after the AI computed it from the world. Open-loop steps (hold for
