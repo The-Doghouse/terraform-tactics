@@ -14,7 +14,7 @@
 mod game;
 
 use anyhow::{Context, Result};
-use game::{Game, HostMode, MatchConfig};
+use game::{Game, HostMode, MatchConfig, NetMode};
 use glam::Vec2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -48,6 +48,7 @@ struct Args {
     theme: Option<String>,
     ai_teams: u8,
     ai_level: u8,
+    net: NetMode,
 }
 
 impl Args {
@@ -69,6 +70,7 @@ impl Args {
             } else {
                 HostMode::Background
             },
+            net: self.net.clone(),
         }
     }
 }
@@ -88,7 +90,10 @@ fn parse_args() -> Result<Args> {
         theme: None,
         ai_teams: 0,
         ai_level: 3,
+        net: NetMode::Local,
     };
+    let mut host_bind: Option<std::net::SocketAddr> = None;
+    let mut remote = 1u8;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -104,6 +109,12 @@ fn parse_args() -> Result<Args> {
             "--theme" => a.theme = Some(it.next().context("--theme ID")?),
             "--ai" => a.ai_teams = it.next().context("--ai N")?.parse()?,
             "--ai-level" => a.ai_level = it.next().context("--ai-level 1-5")?.parse()?,
+            "--host" => host_bind = Some(it.next().context("--host ADDR:PORT")?.parse()?),
+            "--remote" => remote = it.next().context("--remote N")?.parse()?,
+            "--join" => {
+                let code = it.next().context("--join LOBBY_CODE")?;
+                a.net = NetMode::Join(code.parse().map_err(|e| anyhow::anyhow!("{e}"))?);
+            }
             "--size" => {
                 a.size = match it
                     .next()
@@ -125,11 +136,16 @@ fn parse_args() -> Result<Args> {
                     "                  [--map TYPE] [--theme grassland|desert|arctic|volcanic|urban|jungle|alien|underwater]"
                 );
                 println!("                  [--ai N (the last N teams are AI)] [--ai-level 1-5]");
+                println!("                  [--host ADDR:PORT [--remote N (the last N teams join over QUIC)]]");
+                println!("                  [--join LOBBY_CODE]");
                 println!("                  [--no-vsync] [--debug-carve] [--headless [--frames N] [--out FILE]]");
                 std::process::exit(0);
             }
             other => anyhow::bail!("unknown argument {other} (try --help)"),
         }
+    }
+    if let Some(bind) = host_bind {
+        a.net = NetMode::Host { bind, remote };
     }
     Ok(a)
 }

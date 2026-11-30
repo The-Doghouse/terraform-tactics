@@ -40,4 +40,4 @@ pub use manifest::{Manifest, ManifestDiff};
 pub use memory::{memory_network, Delayed, Lossy, MemoryEndpoint, VirtualClock};
 pub use quic::{LobbyCode, QuicEndpoint, QuicError};
 pub use session::{Assigned, Phase, Reject, SessionClient, SessionEvent};
-pub use transport::{Channel, Packet, PeerId, Transport, TransportError, MAX_DATAGRAM};
+pub use transport::{Channel, Mux, Packet, PeerId, Transport, TransportError, MAX_DATAGRAM};

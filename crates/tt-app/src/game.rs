@@ -15,7 +15,8 @@ use glam::Vec2;
 use std::path::PathBuf;
 use tt_net::session::{decode_setup, encode_setup};
 use tt_net::{
-    LockstepClient, LockstepSim, Manifest, MemoryEndpoint, PeerId, SessionClient, SessionEvent,
+    LobbyCode, LockstepClient, LockstepSim, Manifest, Mux, PeerId, QuicEndpoint, SessionClient,
+    SessionEvent, Transport,
 };
 use tt_proto::{
     Command, IVec2, MapParams, MapSize, MapTypeId, PlayerId, TeamId, ThemeId, TickInput,
@@ -27,6 +28,9 @@ use tt_server::{AuthorityConfig, HostHandle, Session, SessionConfig};
 use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
 use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
+
+/// The game's link to its host: in-memory for host-and-play, QUIC for a joined match.
+type Link = Box<dyn Transport + Send>;
 
 /// Fixed sim step in seconds.
 pub const STEP_S: f64 = 1.0 / TICKS_PER_SECOND as f64;
@@ -67,6 +71,26 @@ pub struct MatchConfig {
     pub ai_level: u8,
     /// Where the match's authority runs.
     pub host: HostMode,
+    /// Local only, hosting remote players over QUIC, or joining someone else's match.
+    pub net: NetMode,
+}
+
+/// Who plays (§12.2, #231).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum NetMode {
+    /// Every team on this machine (hot-seat and AI).
+    #[default]
+    Local,
+    /// Host-and-play, with the last `remote` teams played by peers joining over QUIC on
+    /// `bind`. The lobby code to share is printed; the match starts once they have joined.
+    Host {
+        /// UDP address to listen on.
+        bind: std::net::SocketAddr,
+        /// Teams played remotely (one per peer).
+        remote: u8,
+    },
+    /// Join the match hosted at this lobby code; the host decides the match.
+    Join(LobbyCode),
 }
 
 /// Where the authority runs (§12.2). Either way it is the same `tt_server::Authority`; only
@@ -85,8 +109,10 @@ pub enum HostMode {
 enum Host {
     /// Held for its `Drop`, which stops the host thread with the game.
     #[allow(dead_code)]
-    Background(HostHandle<Session<MemoryEndpoint>>),
-    Inline(Box<Session<MemoryEndpoint>>),
+    Background(HostHandle<Session<Link>>),
+    Inline(Box<Session<Link>>),
+    /// Someone else hosts (a joined match): nothing to run here.
+    Remote,
 }
 
 /// The world plus the live replay recorder, as the lockstep driver's sim: every frame the
@@ -152,7 +178,7 @@ pub struct Game {
     /// The AI planning on a worker thread: its index in `ai`, and where it comes back.
     thinking: Option<(usize, std::sync::mpsc::Receiver<tt_ai::AiPlayer>)>,
     /// The local lockstep client, owning every player slot.
-    client: LockstepClient<MemoryEndpoint>,
+    client: LockstepClient<Link>,
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
@@ -163,8 +189,34 @@ pub struct Game {
 impl Game {
     /// A new hot-seat match on a generated map.
     pub fn new(cfg: &MatchConfig, viewport: Vec2) -> anyhow::Result<Game> {
+        Game::new_with(cfg, viewport, |code| {
+            println!("hosting: join with  terraform-tactics --join {code}");
+        })
+    }
+
+    /// [`Game::new`], telling `on_code` the lobby code to share when hosting remote players
+    /// (before waiting for them to join).
+    pub fn new_with(
+        cfg: &MatchConfig,
+        viewport: Vec2,
+        on_code: impl FnOnce(LobbyCode),
+    ) -> anyhow::Result<Game> {
         // The match content: the scheme's rules and weapon overrides, resolved once (§7.4).
         let base = load_content()?;
+        if let NetMode::Join(code) = &cfg.net {
+            // The host decides the match: connect, take its setup, and play our slots.
+            let link = QuicEndpoint::connect(code, std::time::Duration::from_secs(10))?;
+            let joining = SessionClient::new(
+                Box::new(link) as Link,
+                PeerId(0),
+                "remote",
+                Manifest::of(&base),
+            );
+            println!("joined {code}; waiting for the host to start");
+            let (header, content, world, client) =
+                join(None, joining, &base, std::time::Duration::from_secs(600))?;
+            return Game::assemble(cfg, viewport, header, content, world, client, Host::Remote);
+        }
         let content = base
             .for_preset(&cfg.scheme)
             .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", cfg.scheme))?;
@@ -213,16 +265,40 @@ impl Game {
         // owning every slot. The handshake runs inline (it is instant locally); then the
         // host runs in the background or stays inline.
         let players = teams as usize;
-        let slots: Vec<PlayerId> = (0..teams).map(PlayerId).collect();
+        // Remote players (if hosting) take the last teams, one peer each, after the local
+        // client's PeerId(1).
+        let remote = match cfg.net {
+            NetMode::Host { remote, .. } => remote.min(teams - 1),
+            _ => 0,
+        };
+        let local_teams = teams - remote;
+        let mut peers: std::collections::BTreeMap<PeerId, Vec<PlayerId>> =
+            [(PeerId(1), (0..local_teams).map(PlayerId).collect())].into();
+        for (i, t) in (local_teams..teams).enumerate() {
+            peers.insert(PeerId(2 + i as u16), vec![PlayerId(t)]);
+        }
         let mut eps = tt_net::memory_network(2).into_iter();
         let (Some(host_ep), Some(client_ep)) = (eps.next(), eps.next()) else {
             anyhow::bail!("in-memory transport");
         };
+        let host_link: Link = match &cfg.net {
+            NetMode::Host { bind, .. } if remote > 0 => {
+                let quic = QuicEndpoint::host_from(*bind, 2)?;
+                if let Some(code) = quic.lobby_code() {
+                    on_code(code);
+                }
+                Box::new(Mux {
+                    a: host_ep,
+                    b: quic,
+                })
+            }
+            _ => Box::new(host_ep),
+        };
         let manifest = Manifest::of(&base);
         let mut session = Session::new(
-            host_ep,
+            host_link,
             SessionConfig {
-                authority: AuthorityConfig::new(players, [(PeerId(1), slots)].into()),
+                authority: AuthorityConfig::new(players, peers),
                 manifest: manifest.clone(),
                 setup: encode_setup(&header),
                 checksum_interval: CHECKSUM_INTERVAL,
@@ -230,17 +306,58 @@ impl Game {
                 countdown_ms: 0,
             },
         );
-        let joining = SessionClient::new(client_ep, PeerId(0), "local", manifest);
-        let (header, content, world, client) = join(&mut session, joining, &base)?;
+        let joining = SessionClient::new(Box::new(client_ep) as Link, PeerId(0), "local", manifest);
+        let wait = if remote > 0 {
+            println!("waiting for {remote} remote player(s)");
+            std::time::Duration::from_secs(600)
+        } else {
+            std::time::Duration::ZERO
+        };
+        let (header, content, world, client) = join(Some(&mut session), joining, &base, wait)?;
         if world.teams.len() != teams as usize {
             anyhow::bail!("match setup failed (map too small for {teams} teams?)");
         }
-        let mut recorder = ReplayWriter::new(Vec::new(), &header)?;
-        recorder.checksum(0, world.checksum())?;
         let host = match cfg.host {
             HostMode::Background => Host::Background(tt_server::spawn(session, 0)?),
             HostMode::Inline => Host::Inline(Box::new(session)),
         };
+        Game::assemble(cfg, viewport, header, content, world, client, host)
+    }
+
+    /// Everything after the session: camera, recorder, AI players for this client's slots.
+    fn assemble(
+        cfg: &MatchConfig,
+        viewport: Vec2,
+        header: ReplayHeader,
+        content: Content,
+        world: World,
+        client: LockstepClient<Link>,
+        host: Host,
+    ) -> anyhow::Result<Game> {
+        let seed = header.seed;
+        let map = header
+            .map_params
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("the match has no map"))?;
+        // AI plays the last `ai_teams` of this client's slots, leaving a human when every
+        // team is local.
+        let owned: Vec<PlayerId> = client.slots().to_vec();
+        let all_local = owned.len() == header.players.len();
+        let ai_count = (cfg.ai_teams as usize).min(owned.len().saturating_sub(all_local as usize));
+        let ai = owned
+            .iter()
+            .rev()
+            .take(ai_count)
+            .map(|&p| {
+                let profile = tt_ai::Profile::for_difficulty(cfg.ai_level);
+                (
+                    p,
+                    Some(tt_ai::AiPlayer::new(profile, seed ^ (0xA1 + p.0 as u64))),
+                )
+            })
+            .collect();
+        let mut recorder = ReplayWriter::new(Vec::new(), &header)?;
+        recorder.checksum(0, world.checksum())?;
         let (w, h) = (world.terrain.width() as f32, world.terrain.height() as f32);
         let zoom = (viewport.x / w).max(viewport.y / h) * 1.02;
         let mut camera = CameraController::new(Camera::new(Vec2::new(w, h) * 0.5, zoom, viewport));
@@ -265,17 +382,7 @@ impl Game {
             accumulator: 0.0,
             pending: Vec::new(),
             time: 0.0,
-            ai: (0..teams)
-                .rev()
-                .take(cfg.ai_teams.min(teams.saturating_sub(1)) as usize)
-                .map(|t| {
-                    let profile = tt_ai::Profile::for_difficulty(cfg.ai_level);
-                    (
-                        tt_proto::PlayerId(t),
-                        Some(tt_ai::AiPlayer::new(profile, seed ^ (0xA1 + t as u64))),
-                    )
-                })
-                .collect(),
+            ai,
             thinking: None,
             client,
             host,
@@ -289,7 +396,7 @@ impl Game {
     /// accumulated time for an inline one (so tests are frame-exact).
     fn now_ms(&self) -> u64 {
         match self.host {
-            Host::Background(_) => self.started.elapsed().as_millis() as u64,
+            Host::Background(_) | Host::Remote => self.started.elapsed().as_millis() as u64,
             Host::Inline(_) => (self.time * 1000.0) as u64,
         }
     }
@@ -535,7 +642,7 @@ impl Game {
     fn session_phase(&self) -> Option<tt_net::Phase> {
         match &self.host {
             Host::Inline(s) => Some(s.phase()),
-            Host::Background(_) => None,
+            Host::Background(_) | Host::Remote => None,
         }
     }
 
@@ -863,14 +970,31 @@ pub fn data_dir() -> PathBuf {
 /// Run a local client's session handshake against an inline host (§12.5): content
 /// handshake, then build the world from the host's setup (MapGenSync), countdown, start.
 /// Returns the setup, the match content, the world at tick 0 and the lockstep client.
+/// Run the session handshake until this client starts: `session` is ours when we host
+/// (pumped here), `None` when joining someone else's. With a zero `wait` everything is local
+/// and instant; otherwise wait up to `wait` on wall time (remote players joining).
 fn join(
-    session: &mut Session<MemoryEndpoint>,
-    mut c: SessionClient<MemoryEndpoint>,
+    mut session: Option<&mut Session<Link>>,
+    mut c: SessionClient<Link>,
     base: &Content,
-) -> anyhow::Result<(ReplayHeader, Content, World, LockstepClient<MemoryEndpoint>)> {
+    wait: std::time::Duration,
+) -> anyhow::Result<(ReplayHeader, Content, World, LockstepClient<Link>)> {
     let mut built = None;
-    for _ in 0..64 {
-        session.poll(0);
+    let t0 = std::time::Instant::now();
+    let mut rounds = 0u32;
+    loop {
+        rounds += 1;
+        if wait.is_zero() && rounds > 64 || !wait.is_zero() && t0.elapsed() > wait {
+            break;
+        }
+        if let Some(s) = session.as_deref_mut() {
+            let now = if wait.is_zero() {
+                0
+            } else {
+                t0.elapsed().as_millis() as u64
+            };
+            s.poll(now);
+        }
         while let Some(e) = c.poll()? {
             match e {
                 SessionEvent::Setup(a) => {
@@ -893,8 +1017,14 @@ fn join(
                 SessionEvent::Rejected(r) => anyhow::bail!("the host rejected this client: {r}"),
             }
         }
+        if !wait.is_zero() {
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
     }
-    anyhow::bail!("session handshake stalled ({:?})", session.phase())
+    match session {
+        Some(s) => anyhow::bail!("session handshake stalled ({:?})", s.phase()),
+        None => anyhow::bail!("the host didn't start the match"),
+    }
 }
 
 fn load_content() -> anyhow::Result<Content> {
@@ -944,6 +1074,7 @@ mod tests {
             ai_teams: 0,
             ai_level: 3,
             host: HostMode::Inline,
+            net: NetMode::Local,
         }
     }
 
@@ -1105,6 +1236,63 @@ mod tests {
             }
         }
         assert!(saw_ai_turn);
+    }
+
+    #[test]
+    fn a_remote_player_joins_over_quic_and_both_sides_agree() {
+        // #231: host-and-play with the second team joining over QUIC on loopback; both
+        // teams are AI so turns pass by themselves.
+        let mut host_cfg = cfg(false);
+        host_cfg.ai_teams = 1;
+        host_cfg.net = NetMode::Host {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            remote: 1,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let host = std::thread::spawn(move || {
+            Game::new_with(&host_cfg, Vec2::new(1280.0, 720.0), |code| {
+                tx.send(code).unwrap();
+            })
+        });
+        let code = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("lobby code");
+        let mut join_cfg = cfg(false);
+        join_cfg.ai_teams = 1;
+        join_cfg.net = NetMode::Join(code);
+        let mut guest = Game::new(&join_cfg, Vec2::new(1280.0, 720.0)).expect("join");
+        let mut host = host.join().unwrap().expect("host");
+        assert_eq!(host.client.slots(), [PlayerId(0)]);
+        assert_eq!(guest.client.slots(), [PlayerId(1)]);
+        assert_eq!(host.world.checksum(), guest.world.checksum(), "same match");
+        let mut sums: [std::collections::BTreeMap<u64, u128>; 2] = Default::default();
+        let t0 = std::time::Instant::now();
+        while (host.world.tick < 900 || guest.world.tick < 900)
+            && t0.elapsed() < std::time::Duration::from_secs(60)
+        {
+            for (k, g) in [&mut host, &mut guest].into_iter().enumerate() {
+                g.update(STEP_S);
+                sums[k].insert(g.world.tick, g.world.checksum());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(
+            host.world.tick >= 900 && guest.world.tick >= 900,
+            "{} / {}",
+            host.world.tick,
+            guest.world.tick
+        );
+        let common: Vec<u64> = sums[0]
+            .keys()
+            .filter(|t| sums[1].contains_key(t))
+            .copied()
+            .collect();
+        assert!(common.len() > 100);
+        assert!(common.iter().all(|t| sums[0][t] == sums[1][t]), "desync");
+        assert!(
+            host.world.turn.turn_number >= 2,
+            "turns pass between host and guest"
+        );
     }
 
     #[test]

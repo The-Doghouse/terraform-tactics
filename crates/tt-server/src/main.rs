@@ -23,6 +23,7 @@ use tt_server::soak::{self, Clients, SoakConfig};
 
 struct Args {
     headless: bool,
+    listen: Option<std::net::SocketAddr>,
     seed: u64,
     teams: u8,
     size: MapSize,
@@ -43,6 +44,7 @@ struct Args {
 fn parse() -> Result<Args> {
     let mut a = Args {
         headless: false,
+        listen: None,
         seed: 1,
         teams: 2,
         size: MapSize::Small,
@@ -64,6 +66,7 @@ fn parse() -> Result<Args> {
         let mut val = |name: &str| it.next().with_context(|| format!("{arg} needs {name}"));
         match arg.as_str() {
             "--headless" => a.headless = true,
+            "--listen" => a.listen = Some(val("ADDR:PORT")?.parse()?),
             "--seed" => a.seed = val("S")?.parse()?,
             "--teams" => a.teams = val("N")?.parse()?,
             "--scheme" => a.scheme = val("ID")?,
@@ -98,6 +101,7 @@ fn parse() -> Result<Args> {
                 }
             }
             "-h" | "--help" => {
+                println!("tt-server --listen ADDR:PORT [--seed S] [--teams 2-8] [--size …] [--scheme ID] [--map TYPE]");
                 println!("tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]");
                 println!("          [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]");
                 println!("          [--clients one|each] [--loss PER_MILLE] [--latency MS] [--jitter MS]");
@@ -131,10 +135,12 @@ fn load_content(dir: Option<&Path>) -> Result<tt_sim::Content> {
 
 fn main() -> Result<()> {
     let a = parse()?;
-    if !a.headless {
-        bail!("only --headless is supported until the QUIC transport (#48) lands");
+    if !a.headless && a.listen.is_none() {
+        bail!("pick --listen ADDR:PORT (a dedicated host) or --headless (an AI soak)");
     }
-    let content = load_content(a.content.as_deref())?
+    let base = load_content(a.content.as_deref())?;
+    let content = base
+        .clone()
         .for_preset(&a.scheme)
         .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", a.scheme))?;
     let teams = a.teams.clamp(2, 8);
@@ -159,6 +165,9 @@ fn main() -> Result<()> {
         bridges: 0,
         custom: Default::default(),
     });
+    if let Some(bind) = a.listen {
+        return listen(bind, &base, &header);
+    }
     let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
     let cfg = SoakConfig {
         ai_level: a.ai_level,
@@ -205,4 +214,45 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A dedicated host (§12.2): one remote player per team joins over QUIC with the printed
+/// lobby code, then the authority runs the match until every peer reports the end.
+fn listen(bind: std::net::SocketAddr, base: &tt_sim::Content, header: &ReplayHeader) -> Result<()> {
+    use tt_net::{Manifest, PeerId, Phase, QuicEndpoint};
+    use tt_proto::PlayerId;
+    use tt_server::{AuthorityConfig, Session, SessionConfig};
+    let ep = QuicEndpoint::host(bind)?;
+    let code = ep.lobby_code().context("lobby code")?;
+    let teams = header.players.len();
+    println!("listening on {}", ep.local_addr());
+    println!("players join with:  terraform-tactics --join {code}");
+    let peers = (0..teams)
+        .map(|t| (PeerId(t as u16 + 1), vec![PlayerId(t as u8)]))
+        .collect();
+    let mut session = Session::new(
+        ep,
+        SessionConfig {
+            authority: AuthorityConfig::new(teams, peers),
+            manifest: Manifest::of(base),
+            setup: tt_net::session::encode_setup(header),
+            checksum_interval: tt_sim::CHECKSUM_INTERVAL,
+            expected_checksum: None,
+            countdown_ms: 3000,
+        },
+    );
+    let t0 = std::time::Instant::now();
+    let mut last = Phase::Lobby;
+    loop {
+        session.poll(t0.elapsed().as_millis() as u64);
+        let phase = session.phase();
+        if phase != last {
+            println!("{phase:?}");
+            last = phase;
+        }
+        if phase == Phase::PostMatch {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
 }

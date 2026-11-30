@@ -1231,8 +1231,7 @@ Implemented in `tt_server::authority` (#47).
     stay frame-exact.
   - Local input lands `delay` ticks after it is given: 3 by default, 2 once RTT is measured.
 - **`tt-server --headless`** runs an all-AI match through the authority and real clients
-  (§17). Listening for remote players uses `tt_net::QuicEndpoint` (#48), not yet wired into the
-  CLI.
+  (§17). Listening for remote players uses `tt_net::QuicEndpoint` (#48): see §12.3 for the CLI.
 
 ### 12.3 Transport
 
@@ -1252,7 +1251,14 @@ Implemented in `tt_server::authority` (#47).
   - The topology is a star (clients talk only to the host). Reliable messages go on one
     length-framed bidirectional stream per connection. Unreliable ones are QUIC datagrams.
   - The initial MTU is 1400, so a full `MAX_DATAGRAM` fits.
-  - Wiring it into the lobby and `tt-server` (listening for remote players) is still to do.
+  - Online play (#231):
+    - `tt-server --listen ADDR:PORT --teams N` is a dedicated host, one remote player per
+      team. It prints the lobby code and runs the session to `PostMatch`.
+    - `terraform-tactics --host ADDR:PORT --remote N` is host-and-play. The last N teams join
+      over QUIC, and the host's `tt_net::Mux` combines the in-memory link to the local client
+      (`PeerId(1)`) with QUIC (remote peers from `PeerId(2)`).
+    - `terraform-tactics --join CODE` plays the slots the host assigns, with no local
+      authority. `--ai N` lets the AI play the last N of this client's slots.
 - NAT traversal: UDP hole punching through a small STUN-ish rendezvous service; fall back to
   a TURN-style relay operated alongside the lobby service. The lobby service and the content
   API are the same `axum` app (§13).
