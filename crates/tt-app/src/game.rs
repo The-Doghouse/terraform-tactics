@@ -142,6 +142,9 @@ impl LockstepSim for RecordingSim<'_> {
     }
 }
 
+/// How long the camera holds on a shot's outcome before returning to the shooter (#254).
+const FOCUS_HOLD_S: f64 = 1.5;
+
 /// The running game.
 pub struct Game {
     /// The match definition (also the replay header).
@@ -200,6 +203,11 @@ pub struct Game {
     desync_reported: bool,
     /// The turn the camera last saw (a change releases a manual camera).
     camera_turn: (u32, Option<TeamId>),
+    /// What a shot did (#254): `(blast point, hurt worms, hold until)`, followed after the
+    /// projectiles are gone.
+    focus: Option<(Vec2, Vec<tt_proto::WormId>, f64)>,
+    /// The zoom to return to after zooming out to fit several projectiles.
+    fit_zoom_from: Option<f32>,
 }
 
 impl Game {
@@ -420,6 +428,8 @@ impl Game {
             started: std::time::Instant::now(),
             desync_reported: false,
             camera_turn: (0, None),
+            focus: None,
+            fit_zoom_from: None,
         })
     }
 
@@ -827,28 +837,113 @@ impl Game {
         if self.camera_turn != turn {
             self.camera_turn = turn;
             self.camera.release();
+            self.focus = None;
         }
         let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let v2 = |v: tt_proto::Vec2Fx| Vec2::new(f(v.x), f(v.y));
+        // Remember what the shot did: the last blast, and every worm it hurt (#254).
+        for e in &self.frame_events {
+            match e {
+                tt_proto::SimEvent::Explosion { pos, .. } => {
+                    let hurt = self.focus.take().map(|(_, h, _)| h).unwrap_or_default();
+                    self.focus = Some((v2(*pos), hurt, self.time + FOCUS_HOLD_S));
+                }
+                // Poison ticks at turn start aren't a shot's outcome.
+                tt_proto::SimEvent::Damaged { worm, source, .. }
+                    if *source != tt_proto::DamageSource::Poison =>
+                {
+                    let at = self
+                        .world
+                        .worms
+                        .get(*worm)
+                        .map_or(Vec2::ZERO, |w| v2(w.pos));
+                    let (_, hurt, until) = self.focus.get_or_insert_with(|| (at, Vec::new(), 0.0));
+                    if !hurt.contains(worm) {
+                        hurt.push(*worm);
+                    }
+                    *until = self.time + FOCUS_HOLD_S;
+                }
+                _ => {}
+            }
+        }
         if let Some([x, y]) = self.input.steered_cursor() {
             self.camera.target = Some(Vec2::new(x, y));
             self.camera.target_velocity = Vec2::ZERO;
             return;
         }
-        let target = self
+        // Follow what flies, not a charge left burning on the ground (the worm retreats).
+        let flying: Vec<(Vec2, Vec2)> = self
             .world
             .projectiles
             .iter()
-            // Follow what flies, not a charge left burning on the ground (the worm retreats).
-            .find(|(_, p)| !(p.placed || p.resting || p.stuck))
-            .map(|(_, p)| (p.pos, p.vel))
-            .or_else(|| {
-                let id = self.world.turn.worm?;
-                self.world.worms.get(id).map(|w| (w.pos, w.vel))
-            });
-        if let Some((p, v)) = target {
-            self.camera.target = Some(Vec2::new(f(p.x), f(p.y)));
-            self.camera.target_velocity = Vec2::new(f(v.x), f(v.y)) * TICKS_PER_SECOND as f32;
+            .filter(|(_, p)| !(p.placed || p.resting || p.stuck))
+            .map(|(_, p)| (v2(p.pos), v2(p.vel)))
+            .collect();
+        self.fit_projectiles(&flying);
+        let target = if !flying.is_empty() {
+            // Several (a cluster): their centroid.
+            let n = flying.len() as f32;
+            let c = flying.iter().map(|(p, _)| *p).sum::<Vec2>() / n;
+            let v = flying.iter().map(|(_, v)| *v).sum::<Vec2>() / n;
+            Some((c, v))
+        } else {
+            self.outcome_focus()
         }
+        .or_else(|| {
+            let id = self.world.turn.worm?;
+            self.world.worms.get(id).map(|w| (v2(w.pos), v2(w.vel)))
+        });
+        if let Some((p, v)) = target {
+            self.camera.target = Some(p);
+            self.camera.target_velocity = v * TICKS_PER_SECOND as f32;
+        }
+    }
+
+    /// While a shot's outcome plays out (at least [`FOCUS_HOLD_S`], and through Settle): the
+    /// fastest-moving hurt worm, else the blast point.
+    fn outcome_focus(&mut self) -> Option<(Vec2, Vec2)> {
+        let (at, hurt, until) = self.focus.as_ref()?;
+        let settling = matches!(
+            self.world.turn.phase,
+            TurnPhase::Flight | TurnPhase::Settle { .. }
+        );
+        if self.time >= *until && !settling {
+            self.focus = None;
+            return None;
+        }
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let v2 = |v: tt_proto::Vec2Fx| Vec2::new(f(v.x), f(v.y));
+        let fastest = hurt
+            .iter()
+            .filter_map(|id| self.world.worms.get(*id))
+            .filter(|w| w.motion.mode != tt_sim::worm::MovementMode::Dead)
+            .map(|w| (v2(w.pos), v2(w.vel)))
+            .filter(|(_, v)| v.length() > 0.5)
+            .max_by(|a, b| a.1.length().total_cmp(&b.1.length()));
+        Some(fastest.unwrap_or((*at, Vec2::ZERO)))
+    }
+
+    /// Several projectiles in flight: ease the zoom out so they all fit, and back after.
+    fn fit_projectiles(&mut self, flying: &[(Vec2, Vec2)]) {
+        if self.camera.manual {
+            return;
+        }
+        if flying.len() < 2 {
+            if let Some(z) = self.fit_zoom_from.take() {
+                self.camera.target_zoom = z;
+            }
+            return;
+        }
+        let (mut lo, mut hi) = (flying[0].0, flying[0].0);
+        for (p, _) in flying {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let span = (hi - lo) + Vec2::splat(240.0);
+        let vp = self.camera.camera.viewport;
+        let fit = (vp.x / span.x).min(vp.y / span.y);
+        let base = *self.fit_zoom_from.get_or_insert(self.camera.target_zoom);
+        self.camera.target_zoom = fit.min(base);
     }
 
     /// The match has a winner (or a draw).
@@ -1416,6 +1511,61 @@ mod tests {
         g.input.key_up(&KeyName::from(k));
         g.ui_actions();
         g.update(STEP_S);
+    }
+
+    #[test]
+    fn camera_holds_on_a_shots_outcome_then_returns() {
+        // #254.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        let worm = |g: &Game| {
+            let w = g.world.worms.get(g.world.turn.worm.unwrap()).unwrap();
+            let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+            Vec2::new(f(w.pos.x), f(w.pos.y))
+        };
+        let far = (worm(&g) + Vec2::new(400.0, -50.0)).round();
+        g.frame_events = vec![tt_proto::SimEvent::Explosion {
+            pos: tt_proto::Vec2Fx::from_ints(far.x as i32, far.y as i32),
+            radius: tt_proto::Fx::from_int(40),
+            shake: tt_proto::Fx::from_int(0),
+        }];
+        g.follow();
+        assert_eq!(g.camera.target, Some(far));
+        for _ in 0..60 {
+            g.update(STEP_S); // 1 s: still holding
+        }
+        assert_eq!(g.camera.target, Some(far), "held on the blast");
+        for _ in 0..60 {
+            g.update(STEP_S);
+        }
+        let t = g.camera.target.unwrap();
+        assert!(
+            (t - worm(&g)).length() < 2.0,
+            "back on the shooter: {t} vs {}",
+            worm(&g)
+        );
+    }
+
+    #[test]
+    fn several_projectiles_zoom_out_to_fit_and_back() {
+        // #254: a cluster is framed, not one arbitrary bomblet.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let z0 = g.camera.target_zoom;
+        let span = 1280.0 / z0 * 2.0; // twice the view's width apart
+        g.fit_projectiles(&[(Vec2::ZERO, Vec2::ZERO), (Vec2::new(span, 0.0), Vec2::ZERO)]);
+        assert!(
+            g.camera.target_zoom < z0 * 0.6,
+            "{} vs {z0}",
+            g.camera.target_zoom
+        );
+        g.fit_projectiles(&[]);
+        assert_eq!(g.camera.target_zoom, z0, "restored");
+        // A manual zoom wins.
+        g.camera.manual = true;
+        g.fit_projectiles(&[(Vec2::ZERO, Vec2::ZERO), (Vec2::new(span, 0.0), Vec2::ZERO)]);
+        assert_eq!(g.camera.target_zoom, z0);
     }
 
     #[test]
