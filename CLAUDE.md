@@ -1293,7 +1293,9 @@ presentation-only prediction.
 - Every destructive confirmation (surrender, leave match) needs an explicit second key.
 - Colour-blind-safe team palettes (8 teams) verified against deuteranopia/protanopia sims;
   team identity is also encoded by a shape glyph on nameplates, never colour alone.
-- Full-screen text scaling option; minimum 14 px effective font at 1080p.
+- Full-screen text scaling option; minimum 14 px effective font at 1080p. HUD text is clamped
+  to an absolute 14 px (`hud::MIN_TEXT`) at any window size, and `settings.ron` `hud_scale`
+  (1–2) drives `HudStyle::scale` (#160). The settings screen picker is #69.
 - A "first turn" contextual tutorial overlay, dismissible permanently. The stop-gap is
   `tt_ui::controls::controls_card` (#266):
   - It's built from the live `Bindings`, first key per action.

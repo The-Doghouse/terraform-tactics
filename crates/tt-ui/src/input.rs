@@ -268,6 +268,8 @@ pub struct Settings {
     pub audio: AudioSettings,
     /// The controls card was dismissed once; it no longer opens by itself (#266).
     pub seen_controls: bool,
+    /// HUD text scale (§11.4 text scaling), `1.0..=2.0` (#160).
+    pub hud_scale: f32,
 }
 
 /// Volume settings (`settings.ron`).
@@ -309,6 +311,7 @@ impl Default for Settings {
             quick_slots,
             audio: AudioSettings::default(),
             seen_controls: false,
+            hud_scale: 1.0,
         }
     }
 }

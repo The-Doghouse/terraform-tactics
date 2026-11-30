@@ -1920,7 +1920,9 @@ impl Game {
             echo.aim_deg,
             self.time as f32,
             self.last_dt,
-            tt_ui::hud::HudStyle::default(),
+            tt_ui::hud::HudStyle {
+                scale: self.input.settings.hud_scale.clamp(1.0, 2.0),
+            },
         );
         // Cursor weapon preview (#262): paint footprint or strike drop lines.
         for (min, size, c) in &preview {
@@ -1955,7 +1957,9 @@ impl Game {
                 &camera,
                 Vec2::new(x, y),
                 self.time as f32,
-                tt_ui::hud::HudStyle::default(),
+                tt_ui::hud::HudStyle {
+                    scale: self.input.settings.hud_scale.clamp(1.0, 2.0),
+                },
             );
         }
     }

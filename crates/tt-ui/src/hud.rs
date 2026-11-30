@@ -33,6 +33,9 @@ impl Default for HudStyle {
     }
 }
 
+/// The smallest HUD text, px (§11.4).
+pub const MIN_TEXT: f32 = 14.0;
+
 /// Placeholder worm names until team content (`content/teams`) supplies them.
 const NAMES: [&str; 16] = [
     "Ada", "Boris", "Cleo", "Dax", "Edda", "Finn", "Gus", "Hana", "Ivo", "Juno", "Kai", "Lux",
@@ -529,8 +532,9 @@ impl HudState {
         }
         let vp = camera.viewport;
         let u = (vp.y / 1080.0).max(0.5) * style.scale; // 1 unit = 1 px at 1080p
-        let text = 18.0 * u;
-        let small = (14.0 * u).max(14.0 * vp.y / 1080.0);
+                                                        // §11.4: never under 14 px, whatever the window (#160).
+        let text = (18.0 * u).max(MIN_TEXT);
+        let small = (14.0 * u).max(MIN_TEXT);
 
         // --- Team bar ---
         if self.shown_health.len() != cur.teams.len() {
@@ -927,7 +931,7 @@ impl HudState {
                 })
                 .unwrap_or(f.at);
             let t = age / FLOAT_SECONDS;
-            let size = 22.0 * u;
+            let size = (22.0 * u).max(MIN_TEXT);
             let top = camera.world_to_screen(at - Vec2::new(0.0, cur.worm_radius * 3.8))
                 - Vec2::new(0.0, size * 3.6 + FLOAT_RISE * u * t)
                 + Vec2::new(0.0, f32::from(f.slot) * size * 1.15);
@@ -1038,7 +1042,7 @@ impl HudState {
             self.turn_banner.clone().filter(|(_, _, u)| time < *u)
         {
             let fade = ((until - time) / 0.3).clamp(0.0, 1.0);
-            let big = 28.0 * u;
+            let big = (28.0 * u).max(MIN_TEXT);
             let w = HudBatch::text_width(&label, big) + big * 1.6;
             let y = vp.y * 0.26;
             batch.rect(
@@ -1064,7 +1068,7 @@ impl HudState {
         // --- Ready (#263): the turn waits for the player's first key ---
         if let Some(left) = cur.turn.ready {
             let label = format!("GET READY - PRESS A KEY  {}", left.ceil() as i32);
-            let size = 22.0 * u;
+            let size = (22.0 * u).max(MIN_TEXT);
             let y = vp.y * 0.26 + 60.0 * u;
             let w = HudBatch::text_width(&label, size);
             batch.rect(
@@ -1756,5 +1760,84 @@ mod tests {
                 .any(|x| x.trim_end().chars().all(|c| c == '.') && !x.trim().is_empty()),
             "{t:?}"
         );
+    }
+
+    #[test]
+    fn no_hud_text_under_14_px_in_small_windows() {
+        // #160: at 1600x900 and 1280x720 every text item is at least 14 px, with the
+        // banner, damage numbers, kill feed, weapon panel and nameplates all showing.
+        use tt_proto::{DamageSource, SimEvent};
+        for vp in [Vec2::new(1600.0, 900.0), Vec2::new(1280.0, 720.0)] {
+            let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, vp);
+            let id = |i: u32| {
+                tt_proto::WormId(tt_proto::EntityId {
+                    index: i,
+                    generation: 0,
+                })
+            };
+            let worm = |i: u32| tt_render::scene::WormSnap {
+                id: id(i),
+                pos: Vec2::new(400.0 + 150.0 * i as f32, 600.0),
+                vel: Vec2::ZERO,
+                facing: 1.0,
+                mode: tt_sim::worm::MovementMode::Walk,
+                aim_deg: 0.0,
+                palette: i as u8,
+                health: 80.0,
+                frozen: false,
+                poisoned: false,
+                rope: None,
+                name: String::new(),
+            };
+            let mut s = SceneSnapshot {
+                worms: vec![worm(0), worm(1)],
+                worm_radius: 5.0,
+                env_incoming: Some(("Earthquake".into(), 1)),
+                ..snap()
+            };
+            s.turn.ready = Some(3.0);
+            let mut h = HudState::default();
+            h.announce_turn(&s, 0, id(0), Some("AI"), 1.0);
+            h.on_events(
+                &[
+                    SimEvent::Damaged {
+                        worm: id(1),
+                        amount: 20,
+                        source: DamageSource::Fall,
+                    },
+                    SimEvent::Died {
+                        worm: id(1),
+                        source: DamageSource::Drown,
+                    },
+                ],
+                &s,
+                1.0,
+                &|_| String::new(),
+            );
+            let mut b = HudBatch::default();
+            h.build(
+                &mut b,
+                &s,
+                &s,
+                1.0,
+                &cam,
+                Some(10.0),
+                1.1,
+                0.016,
+                HudStyle::default(),
+            );
+            let sizes: Vec<(String, f32)> = b
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    HudItem::Text { text, size, .. } => Some((text.clone(), *size)),
+                    _ => None,
+                })
+                .collect();
+            assert!(sizes.len() > 10, "{sizes:?}");
+            for (t, sz) in &sizes {
+                assert!(*sz >= MIN_TEXT - 1e-3, "{vp}: {t:?} at {sz} px");
+            }
+        }
     }
 }
