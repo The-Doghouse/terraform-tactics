@@ -739,6 +739,21 @@ fn glyphs(items: &mut Vec<Item>) {
         c.shape(s, [0.0, 0.0, 0.0, 0.8], 1.0, |_, _| hex(0xffffff));
         items.push(tinted(item(&format!("glyph/{i}"), c, [8, 8])));
     }
+    // The active worm's marker (#250): a down-pointing arrow, tinted by team.
+    let mut arrow = Canvas::new(16, 18);
+    arrow.shape(
+        |x: f32, y: f32| {
+            // A triangle pointing down (tip at y = 16) on a short stem.
+            let tri = ((x - 8.0).abs() - (16.0 - y) * 0.5)
+                .max(y - 16.0)
+                .max(7.0 - y);
+            tri.min(rbox(8.0, 4.0, 2.2, 3.5, 0.5)(x, y))
+        },
+        [0.0, 0.0, 0.0, 0.85],
+        1.2,
+        |_, _| hex(0xffffff),
+    );
+    items.push(tinted(item("ui/arrow", arrow, [8, 17])));
 }
 
 fn hud_and_particles(items: &mut Vec<Item>) {

@@ -162,6 +162,8 @@ pub struct ActiveSnap {
     /// An angle-aimed weapon is selected and the worm may still aim (show the crosshair
     /// and the aim readout).
     pub aiming: bool,
+    /// It's this worm's turn to act (Aim or Charge): the "it's you" marker shows (#250).
+    pub can_act: bool,
     /// Aim range, degrees.
     pub aim_range: (f32, f32),
 }
@@ -312,6 +314,10 @@ impl SceneSnapshot {
                         world.turn.phase,
                         tt_sim::turn::TurnPhase::Aim | tt_sim::turn::TurnPhase::Charge
                     ),
+                can_act: matches!(
+                    world.turn.phase,
+                    tt_sim::turn::TurnPhase::Aim | tt_sim::turn::TurnPhase::Charge
+                ),
                 aim_range,
             }
         });

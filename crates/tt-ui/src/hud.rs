@@ -83,6 +83,16 @@ pub fn target_cursor(
 pub struct HudState {
     shown_health: Vec<f32>,
     max_health: Vec<f32>,
+    /// The turn banner: `(palette, text, shown until)` (#250).
+    turn_banner: Option<(u8, String, f32)>,
+}
+
+/// How long the turn banner shows, seconds.
+pub const TURN_BANNER_SECONDS: f32 = 1.5;
+
+/// A worm's display name, by its index in the snapshot (as the nameplates name it).
+pub fn worm_name(index: usize) -> &'static str {
+    NAMES[index % NAMES.len()]
 }
 
 fn team_color(palette: u8, alpha: f32) -> Rgba {
@@ -94,6 +104,38 @@ const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const PANEL: Rgba = [0.0, 0.0, 0.0, 0.45];
 
 impl HudState {
+    /// A turn began: show "TEAM 2 — Boris" for [`TURN_BANNER_SECONDS`], with `who` (e.g.
+    /// "AI", "remote") after it when the turn isn't this player's to play.
+    pub fn announce_turn(
+        &mut self,
+        cur: &SceneSnapshot,
+        team: u8,
+        worm: tt_proto::WormId,
+        who: Option<&str>,
+        time: f32,
+    ) {
+        let palette = cur.teams.get(team as usize).map_or(team, |t| t.palette);
+        let name = cur
+            .worms
+            .iter()
+            .position(|w| w.id == worm)
+            .map_or("?", worm_name);
+        // A plain hyphen: the HUD font has no em dash.
+        let mut text = format!("{} - {name}", team_name(palette).to_uppercase());
+        if let Some(w) = who {
+            text.push_str(&format!(" ({w})"));
+        }
+        self.turn_banner = Some((palette, text, time + TURN_BANNER_SECONDS));
+    }
+
+    /// The turn banner's text, while it shows.
+    pub fn turn_banner(&self, time: f32) -> Option<&str> {
+        self.turn_banner
+            .as_ref()
+            .filter(|(_, _, until)| time < *until)
+            .map(|(_, t, _)| t.as_str())
+    }
+
     /// Lay out this frame's HUD.
     #[allow(clippy::too_many_arguments)]
     pub fn build(
@@ -406,6 +448,30 @@ impl HudState {
             }
         }
 
+        // --- The worm you control (#250): a bobbing arrow above its nameplate ---
+        if let Some(a) = cur.active.filter(|a| a.can_act) {
+            if let Some(w) = cur.worms.iter().find(|w| w.id == a.worm) {
+                let before = prev
+                    .worms
+                    .iter()
+                    .find(|p| p.id == w.id)
+                    .map_or(w.pos, |p| p.pos);
+                let pos = before.lerp(w.pos, alpha);
+                let head = camera
+                    .world_to_screen(pos - Vec2::new(0.0, cur.worm_radius * 3.8 + 10.0))
+                    - Vec2::new(0.0, small * 1.2);
+                let bob = (time * 5.0).sin() * 4.0 * u;
+                let size = Vec2::new(22.0 * u, 25.0 * u);
+                batch.icon(
+                    "ui/arrow",
+                    head - Vec2::new(0.0, small * 2.2 + size.y / 2.0 + bob),
+                    size,
+                    false,
+                    team_color(w.palette, 1.0),
+                );
+            }
+        }
+
         // --- Environment banner (§8.3: always telegraphed), below the team bar ---
         let mut by = (70.0 * u).max(bar_bottom + 14.0 * u);
         if let Some((name, turns)) = &cur.env_incoming {
@@ -427,6 +493,34 @@ impl HudState {
         for name in &cur.env_active {
             batch.text_centered(name, vp.x / 2.0, by, small, [1.0, 0.85, 0.5, 1.0]);
             by += small + 6.0 * u;
+        }
+
+        // --- Turn banner (#250) ---
+        if let Some((palette, label, until)) =
+            self.turn_banner.clone().filter(|(_, _, u)| time < *u)
+        {
+            let fade = ((until - time) / 0.3).clamp(0.0, 1.0);
+            let big = 28.0 * u;
+            let w = HudBatch::text_width(&label, big) + big * 1.6;
+            let y = vp.y * 0.26;
+            batch.rect(
+                Vec2::new(vp.x / 2.0 - w / 2.0 - 14.0 * u, y - 10.0 * u),
+                Vec2::new(w + 28.0 * u, big + 20.0 * u),
+                [0.0, 0.0, 0.0, 0.6 * fade],
+            );
+            batch.icon(
+                &format!("glyph/{}", palette % 8),
+                Vec2::new(vp.x / 2.0 - w / 2.0 + big * 0.5, y + big * 0.5),
+                Vec2::splat(big),
+                false,
+                team_color(palette, fade),
+            );
+            batch.text(
+                &label,
+                Vec2::new(vp.x / 2.0 - w / 2.0 + big * 1.4, y),
+                big,
+                team_color(palette, fade),
+            );
         }
 
         // --- Match over ---
@@ -489,6 +583,7 @@ mod tests {
                     generation: 0,
                 }),
                 aiming: true,
+                can_act: true,
                 aim_range: (-90.0, 90.0),
             }),
             wind: 0.9,
