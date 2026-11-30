@@ -1047,6 +1047,11 @@ pan/zoom with middle-drag and wheel; cinematic auto-zoom on explosions (toggleab
 `CameraController::on_explosion` takes the explosion event's `shake` as trauma. When
 `auto_zoom` is on and the blast is on screen, it also adds a short zoom punch about the
 blast point. Both live only in `render_camera()`, and screen-space HUD never shakes.
+Two rules apply as the camera work lands:
+- The camera holds on a shot's outcome (blast, flung worms) for a minimum time before
+  returning to the shooter (#254).
+- The default zoom is set by on-screen worm size, not by fitting the map (#260).
+
 A pan or wheel zoom sets `CameraController::manual`, which stops the follow. The game hands
 the camera back on `Z`, on a new turn, or when a shot is fired (#154).
 
@@ -1107,6 +1112,10 @@ Rules:
 | Event banner | incoming environmental event, telegraphed | |
 | Chat / emotes | bottom-left, per-match | |
 | Net status | ping, tick drift, desync warning | only when relevant |
+| Active-worm marker + turn banner | arrow over the controlled worm; "TEAM 2 — Boris (AI)" on turn start | planned, #250 |
+| Damage numbers + event text | floating "-23", "+Banana Bomb", "Frozen 2 turns" | planned, #249 / #252 |
+| Kill feed | "Boris (Team 2) drowned" | bottom-left, 4 s; planned, #252 |
+| Pause / quit overlay | Esc: resume · Q: quit · R: restart | planned, #258 |
 
 Implemented in `tt_ui::hud` (layout) and `tt_render::hud` (one-draw batcher: rects, atlas
 icons, SDF text). It is drawn in the UI pass after tonemap. Text comes from the generated SDF
@@ -1177,6 +1186,14 @@ presentation-only prediction.
 - A "first turn" contextual tutorial overlay, dismissible permanently.
 - Input latency budget: key press → visible response ≤ 2 frames locally (input is applied
   predictively for the local active player; see §12.4).
+- **No silent refusals.** Every player input the sim ignores (locked weapon, no ammo, a tool
+  that can't engage, the wrong phase) shows a visible reason and plays a sound. These are
+  derived presentation-side from read-only `World` queries (#253).
+- **Every `SimEvent` variant has a presentation:** a visual, a sound, or an explicit,
+  commented opt-out. A new variant without one is a review failure (#252).
+- **Documented keys must work.** A default binding whose `UiAction` has no handler is a
+  bug, and `crates/tt-app/tests/readme.rs` should catch it (#257).
+- **World-anchored text sits on a backing plate.** Contrast is never left to the theme (#259).
 
 ### 11.5 Scheme editor
 
