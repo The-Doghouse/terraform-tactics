@@ -895,8 +895,44 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
     if !game.is_over() {
         return;
     }
-    let size = (16.0 * viewport.y / 1080.0).max(14.0);
-    let mut y = viewport.y * 0.4 + 90.0 * viewport.y / 1080.0;
+    let u = viewport.y / 1080.0;
+    let size = (16.0 * u).max(14.0);
+    let mut y = viewport.y * 0.4 + 90.0 * u;
+    // The stats table (#264), one row per team, on a plate.
+    let cols = [-300.0, 20.0, 120.0, 210.0, 300.0].map(|c| viewport.x / 2.0 + c * u);
+    let rows = game.stats.len() + 1;
+    batch.rect(
+        Vec2::new(cols[0] - 16.0 * u, y - 8.0 * u),
+        Vec2::new(
+            cols[4] - cols[0] + 120.0 * u,
+            rows as f32 * size * 1.6 + 12.0 * u,
+        ),
+        [0.04, 0.05, 0.07, 0.85],
+    );
+    let header = ["Team", "Damage", "Kills", "Turns", "Best shot"];
+    for (k, h) in header.iter().enumerate() {
+        batch.text(h, Vec2::new(cols[k], y), size, [0.7, 0.75, 0.8, 1.0]);
+    }
+    y += size * 1.6;
+    for (i, s) in game.stats.iter().enumerate() {
+        let team = game.snapshots.1.teams.get(i);
+        let palette = team.map_or(i as u8, |t| t.palette);
+        let name = tt_ui::hud::team_label(&game.snapshots.1, palette);
+        let alive = team.is_some_and(|t| t.alive);
+        let c = tt_ui::hud::plate_text(palette, if alive { 1.0 } else { 0.6 });
+        let cells = [
+            name,
+            s.damage.to_string(),
+            s.kills.to_string(),
+            s.turns.to_string(),
+            s.best_shot.to_string(),
+        ];
+        for (k, cell) in cells.iter().enumerate() {
+            batch.text(cell, Vec2::new(cols[k], y), size, c);
+        }
+        y += size * 1.6;
+    }
+    y += size;
     let saved = game
         .saved_replay
         .as_ref()
@@ -904,7 +940,7 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
     for line in saved
         .iter()
         .map(String::as_str)
-        .chain(["Enter: new match    Esc: main menu"])
+        .chain(["Enter: new match    R: rematch (same seed)    Esc: main menu"])
     {
         batch.text_centered(line, viewport.x / 2.0, y, size, [1.0, 1.0, 1.0, 1.0]);
         y += size * 1.8;

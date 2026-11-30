@@ -75,6 +75,19 @@ pub struct MatchConfig {
     pub net: NetMode,
 }
 
+/// One team's match stats (#264).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TeamStats {
+    /// HP dealt to other teams.
+    pub damage: u32,
+    /// Enemy worms killed.
+    pub kills: u32,
+    /// Turns played.
+    pub turns: u32,
+    /// Most damage to other teams in one turn.
+    pub best_shot: u32,
+}
+
 /// A request from the pause overlay or the end screen to the window loop (#258).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -104,6 +117,7 @@ impl Game {
                 "Enter" | "NumpadEnter" if self.can_restart() => {
                     self.request = Some(Request::NewMatch);
                 }
+                "KeyR" => self.request = Some(Request::Restart),
                 "Escape" => self.request = Some(Request::Quit),
                 _ => {}
             }
@@ -266,6 +280,10 @@ pub struct Game {
     pub over_at: Option<f64>,
     /// What the player asked the window loop to do (pause overlay, end screen).
     pub request: Option<Request>,
+    /// Per-team match stats for the end screen (#264), indexed by team.
+    pub stats: Vec<TeamStats>,
+    /// Damage the current turn's team has dealt this turn (for the best single shot).
+    turn_damage: (Option<TeamId>, u32),
     /// The turn whose weapon was restored (#251), once per turn.
     restored_for: Option<u32>,
     /// Ctrl+Tab's position in the enemy list (#262).
@@ -517,6 +535,8 @@ impl Game {
             established: false,
             target_cycle: 0,
             restored_for: None,
+            stats: Vec::new(),
+            turn_damage: (None, 0),
             sound_state: (None, None, false),
             map_view: None,
             host,
@@ -764,6 +784,7 @@ impl Game {
         if self.is_over() && self.over_at.is_none() {
             self.over_at = Some(self.time);
         }
+        self.tally();
         self.restore_weapon();
         self.watch_tool();
         self.ui_audio();
@@ -967,6 +988,65 @@ impl Game {
         self.sound_state = (second, weapon, charge);
     }
 
+    /// Count this frame's events into [`Game::stats`] (#264). Damage and kills are credited
+    /// to the shooter's team, and only against other teams. A turn's total to enemies is
+    /// its "shot".
+    fn tally(&mut self) {
+        use tt_proto::{DamageSource, SimEvent};
+        let n = self.world.teams.len();
+        if self.stats.len() != n {
+            self.stats = vec![TeamStats::default(); n];
+        }
+        let team_of = |w: &World, id: tt_proto::WormId| w.worms.get(id).map(|w| w.team);
+        for e in &self.frame_events {
+            match e {
+                SimEvent::TurnStarted { team, .. } => {
+                    if let Some(s) = self.stats.get_mut(team.0 as usize) {
+                        s.turns += 1;
+                    }
+                    self.turn_damage = (Some(*team), 0);
+                }
+                SimEvent::Damaged {
+                    worm,
+                    amount,
+                    source: DamageSource::Weapon { by: Some(k), .. },
+                } => {
+                    let (Some(by), Some(victim)) =
+                        (team_of(&self.world, *k), team_of(&self.world, *worm))
+                    else {
+                        continue;
+                    };
+                    if by == victim {
+                        continue;
+                    }
+                    if let Some(s) = self.stats.get_mut(by.0 as usize) {
+                        s.damage += u32::from(*amount);
+                        if self.turn_damage.0 == Some(by) {
+                            self.turn_damage.1 += u32::from(*amount);
+                            s.best_shot = s.best_shot.max(self.turn_damage.1);
+                        }
+                    }
+                }
+                SimEvent::Died {
+                    worm,
+                    source: DamageSource::Weapon { by: Some(k), .. },
+                } => {
+                    let (Some(by), Some(victim)) =
+                        (team_of(&self.world, *k), team_of(&self.world, *worm))
+                    else {
+                        continue;
+                    };
+                    if by != victim {
+                        if let Some(s) = self.stats.get_mut(by.0 as usize) {
+                            s.kills += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Whether `team` is played by a human at this client (not an AI, not remote).
     fn local_human_team(&self, team: tt_proto::TeamId) -> bool {
         self.header
@@ -1045,6 +1125,24 @@ impl Game {
     }
 
     fn follow(&mut self) {
+        // Match over (#264): frame the survivors.
+        if self.is_over() && !self.camera.manual {
+            let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+            let alive: Vec<(Vec2, Vec2)> = self
+                .world
+                .worms
+                .iter()
+                .filter(|(_, w)| w.is_alive())
+                .map(|(_, w)| (Vec2::new(f(w.pos.x), f(w.pos.y)), Vec2::ZERO))
+                .collect();
+            if !alive.is_empty() {
+                self.fit_projectiles(&alive);
+                let c = alive.iter().map(|(p, _)| *p).sum::<Vec2>() / alive.len() as f32;
+                self.camera.target = Some(c);
+                self.camera.target_velocity = Vec2::ZERO;
+                return;
+            }
+        }
         // The establishing shot (#260): the whole map for the first second, then play zoom.
         if !self.established {
             if self.time < ESTABLISH_S {
@@ -2322,6 +2420,89 @@ mod tests {
             panic!("air strike");
         };
         assert_eq!(marks, a.count as usize);
+    }
+
+    #[test]
+    fn end_screen_stats_and_rematch() {
+        // #264.
+        use tt_proto::{DamageSource, SimEvent, WeaponId};
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        g.update(STEP_S);
+        let of = |t: u8| {
+            g.world
+                .worms
+                .iter()
+                .filter(|(_, w)| w.team.0 == t)
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        let (a, b) = (of(0), of(1));
+        let by = |k| DamageSource::Weapon {
+            weapon: WeaponId(0),
+            by: Some(k),
+        };
+        g.frame_events = vec![
+            SimEvent::TurnStarted {
+                team: TeamId(0),
+                worm: a[0],
+            },
+            SimEvent::Damaged {
+                worm: b[0],
+                amount: 30,
+                source: by(a[0]),
+            },
+            SimEvent::Damaged {
+                worm: b[1],
+                amount: 15,
+                source: by(a[0]),
+            },
+            SimEvent::Damaged {
+                worm: a[1],
+                amount: 10,
+                source: by(a[0]),
+            }, // own team
+            SimEvent::Died {
+                worm: b[0],
+                source: by(a[0]),
+            },
+            SimEvent::Damaged {
+                worm: b[1],
+                amount: 5,
+                source: DamageSource::Fall,
+            },
+        ];
+        g.tally();
+        g.frame_events = vec![
+            SimEvent::TurnStarted {
+                team: TeamId(1),
+                worm: b[1],
+            },
+            SimEvent::Damaged {
+                worm: a[0],
+                amount: 20,
+                source: by(b[1]),
+            },
+        ];
+        g.tally();
+        let want0 = TeamStats {
+            damage: 45,
+            kills: 1,
+            turns: 1,
+            best_shot: 45,
+        };
+        let want1 = TeamStats {
+            damage: 20,
+            kills: 0,
+            turns: 1,
+            best_shot: 20,
+        };
+        assert_eq!(g.stats[..2], [want0, want1]);
+        // R is a rematch once it's over.
+        g.world.turn.phase = TurnPhase::MatchOver {
+            winner: Some(TeamId(0)),
+        };
+        assert!(g.overlay_key("KeyR"));
+        assert_eq!(g.request, Some(Request::Restart));
     }
 
     #[test]

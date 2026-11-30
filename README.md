@@ -62,7 +62,7 @@ earthquakes, acid rain, snow, fog, sandstorms, tides and eruptions.
 announced on the banner. The sea then rises every turn (in some schemes every worm also drops
 to 1 HP, or meteors fall) until someone wins.
 
-When a match ends, Enter starts a new one (a fresh press, a second after the result shows), and Esc goes to the main menu. The replay is saved either way.
+When a match ends you see each team's damage, kills, turns and best shot. Enter starts a new match (a fresh press, a second after the result shows), R replays the same seed, and Esc goes to the main menu. The replay is saved either way.
 
 ## Controls
 
