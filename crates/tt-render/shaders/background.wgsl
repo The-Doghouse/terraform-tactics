@@ -29,13 +29,16 @@ const SHAPE_CLOUDS: u32 = 4u;
 @fragment
 fn fs_sky(in: FullscreenOut) -> @location(0) vec4<f32> {
     // Slight S-curve so the horizon band is wider than a linear lerp.
-    let t = smoothstep(0.0, 1.0, in.uv.y);
+    var t = smoothstep(0.0, 1.0, in.uv.y);
+    if (is_flat()) {
+        t = floor(t * 4.0) / 3.0; // four solid bands (#124)
+    }
     var c = mix(bg.sky_top.rgb, bg.sky_bottom.rgb, t);
     if (bg.sun.z > 0.0) {
         let aspect = g.viewport.x / g.viewport.y;
         let d = length((in.uv - bg.sun.xy) * vec2<f32>(aspect, 1.0)) / bg.sun.z;
         let disc = 1.0 - smoothstep(0.92, 1.0, d);
-        let glow = exp(-d * 0.9) * 0.35;
+        let glow = select(exp(-d * 0.9) * 0.35, 0.0, is_flat());
         c = c + bg.sun_color.rgb * (disc + glow);
     }
     // Dither against banding in the long gradient.
@@ -188,8 +191,13 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
               + noise2(q * 5.1, seed + 2u) * 0.1;
         let band = 1.0 - smoothstep(0.4, 1.0, abs(lp.y - base) / amp);
         a = smoothstep(0.5, 0.68, n * band + band * 0.1);
-        // Lit tops, shaded bellies.
-        c = c * mix(1.08, 0.82, clamp((lp.y - base) / amp * 0.5 + 0.5, 0.0, 1.0));
+        if (is_flat()) {
+            a = smoothstep(0.585, 0.595, n * band + band * 0.1); // hard-edged (#124)
+        }
+        // Lit tops, shaded bellies (flat: one solid colour, #124).
+        if (!is_flat()) {
+            c = c * mix(1.08, 0.82, clamp((lp.y - base) / amp * 0.5 + 0.5, 0.0, 1.0));
+        }
     } else {
         let surface = base - amp * silhouette(shape, lx / wl, seed);
         let depth = lp.y - surface; // layer px below the silhouette edge
@@ -197,7 +205,9 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
         a = clamp(depth * s + 0.5, 0.0, 1.0);
         // Faint lit rim, then gentle darkening with depth.
         let rim = 1.0 - smoothstep(0.0, 3.0 / s + 1.0, depth);
-        c = c * (1.0 + 0.12 * rim) * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0));
+        if (!is_flat()) {
+            c = c * (1.0 + 0.12 * rim) * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0));
+        }
     }
     a = a * l.color.a;
     return vec4<f32>(c * a, a); // premultiplied

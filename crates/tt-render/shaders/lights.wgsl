@@ -38,7 +38,7 @@ fn vs_light(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> L
 @fragment
 fn fs_light(in: LightOut) -> @location(0) vec4<f32> {
     let d2 = dot(in.local, in.local);
-    if (d2 >= 1.0) { discard; }
+    if (d2 >= 1.0 || is_flat()) { discard; } // flat: no lighting (#124)
     let f = (1.0 - d2) * (1.0 - d2);
     // Light only the foreground: the sky and distant layers don't catch blast light.
     let cover = textureLoad(scene_copy, vec2<i32>(in.pos.xy), 0).a;

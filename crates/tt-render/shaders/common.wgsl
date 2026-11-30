@@ -20,7 +20,12 @@ struct Globals {
 
 @group(0) @binding(0) var<uniform> g: Globals;
 
+const STYLE_FLAT: f32 = 3.0;
 const STYLE_MONO: f32 = 4.0;
+
+fn is_flat() -> bool {
+    return abs(g.style.x - STYLE_FLAT) < 0.5;
+}
 
 fn is_mono() -> bool {
     return abs(g.style.x - STYLE_MONO) < 0.5;
