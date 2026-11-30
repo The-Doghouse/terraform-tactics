@@ -91,6 +91,8 @@ Every binding can be changed in `settings.ron` (see [Settings](#settings)). Key 
 | Pause: then Esc resumes, Q quits to the menu (the replay is saved), R restarts | `Escape` |
 | Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
+| Zoom in / out (the mouse wheel zooms too) | `Equal`, `NumpadAdd` / `Minus`, `NumpadSubtract` |
+| Whole-map view (press again to go back) | `KeyV` |
 
 **Vehicles** are called in from the Super row of the weapon grid (schemes with vehicles
 enabled). Each one has its own weapons, cycled with R:
@@ -273,7 +275,8 @@ Action names are `WalkLeft`, `WalkRight`, `AimUp`, `AimDown`, `Fine`, `Jump`, `B
 `WeaponGrid`, `Category(1)`–`Category(9)`, `QuickSlot(0)`–`QuickSlot(11)`, `PrevWeapon`,
 `NextWeapon`, `CycleVariant`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
 `ToggleVehicle`, `VehicleUp`, `VehicleDown`, `VehicleLeft`, `VehicleRight`, `CenterCamera`,
-`CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`. A file that doesn't
+`CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`, `Chat`, `ZoomIn`,
+`ZoomOut`, `MapView`. A file that doesn't
 parse is reported, and the defaults are used.
 
 ## Replays

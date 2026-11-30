@@ -89,6 +89,12 @@ pub enum Action {
     Bookmark,
     /// Open the chat line (§11.2).
     Chat,
+    /// Zoom the camera in (#260).
+    ZoomIn,
+    /// Zoom the camera out.
+    ZoomOut,
+    /// Toggle the whole-map view.
+    MapView,
 }
 
 impl Action {
@@ -103,9 +109,8 @@ impl Action {
             Fire | Fuse(_) => Group::Firing,
             Cursor | ConfirmTarget => Group::Targeting,
             ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
-            CenterCamera | CycleOwnWorms | ToggleTrajectory | Pause | Console | Bookmark | Chat => {
-                Group::Utility
-            }
+            CenterCamera | CycleOwnWorms | ToggleTrajectory | Pause | Console | Bookmark | Chat
+            | ZoomIn | ZoomOut | MapView => Group::Utility,
         }
     }
 
@@ -147,6 +152,12 @@ pub enum UiAction {
     Bookmark,
     /// Open the chat line.
     Chat,
+    /// Zoom in.
+    ZoomIn,
+    /// Zoom out.
+    ZoomOut,
+    /// Toggle the whole-map view.
+    MapView,
     ConfirmTarget,
     /// Weapon grid open: move its cursor `(dx, dy)`.
     GridMove(i8, i8),
@@ -205,6 +216,9 @@ impl Default for Bindings {
         bind(Console, &[]);
         bind(Bookmark, &["F5"]);
         bind(Chat, &["KeyT"]);
+        bind(ZoomIn, &["Equal", "NumpadAdd"]);
+        bind(ZoomOut, &["Minus", "NumpadSubtract"]);
+        bind(MapView, &["KeyV"]);
         Bindings(m)
     }
 }
@@ -592,6 +606,9 @@ impl InputMapper {
                 Action::Console => ui.push(UiAction::Console),
                 Action::Bookmark => ui.push(UiAction::Bookmark),
                 Action::Chat => ui.push(UiAction::Chat),
+                Action::ZoomIn => ui.push(UiAction::ZoomIn),
+                Action::ZoomOut => ui.push(UiAction::ZoomOut),
+                Action::MapView => ui.push(UiAction::MapView),
                 Action::ConfirmTarget => ui.push(UiAction::ConfirmTarget),
                 _ => {}
             }

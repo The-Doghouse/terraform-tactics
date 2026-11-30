@@ -592,7 +592,10 @@ impl HudState {
         // --- Nameplates ---
         // Hidden while something flies; a charge sitting on the ground doesn't count.
         let flying = cur.projectiles.iter().any(|p| !p.waiting);
-        let fade = ((camera.zoom - 0.35) / 0.25).clamp(0.0, 1.0);
+        // Fade by the worm's on-screen size, not a zoom constant (#260): plates show fully
+        // once the sprite (about 4.8 radii tall) is 16 px, and are gone below 9 px.
+        let worm_px = cur.worm_radius.max(1.0) * 4.8 * camera.zoom;
+        let fade = ((worm_px - 9.0) / 7.0).clamp(0.0, 1.0);
         let recently_hurt = |id: tt_proto::WormId| {
             self.hurt_at
                 .iter()

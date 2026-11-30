@@ -186,6 +186,14 @@ impl LockstepSim for RecordingSim<'_> {
     }
 }
 
+/// The establishing shot's length, seconds (#260).
+const ESTABLISH_S: f64 = 1.0;
+
+/// The zoom that fits a `map` (world px) in `viewport` (screen px), with a small margin.
+fn map_zoom(viewport: Vec2, map: Vec2) -> f32 {
+    (viewport.x / map.x).min(viewport.y / map.y) * 0.98
+}
+
 /// How long the camera holds on a shot's outcome before returning to the shooter (#254).
 const FOCUS_HOLD_S: f64 = 1.5;
 
@@ -254,6 +262,10 @@ pub struct Game {
     pub over_at: Option<f64>,
     /// What the player asked the window loop to do (pause overlay, end screen).
     pub request: Option<Request>,
+    /// The establishing shot is over and play zoom was set (#260).
+    established: bool,
+    /// The whole-map view (V) is on: the zoom to go back to.
+    map_view: Option<f32>,
     /// Display names from team content (#259): `(team names, worm id → name)`.
     names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
     host: Host,
@@ -449,10 +461,12 @@ impl Game {
         let mut recorder = ReplayWriter::new(Vec::new(), &header)?;
         recorder.checksum(0, world.checksum())?;
         let (w, h) = (world.terrain.width() as f32, world.terrain.height() as f32);
-        let zoom = (viewport.x / w).max(viewport.y / h) * 1.02;
+        // Open on the whole map (the establishing shot, #260), then ease to play zoom.
+        let zoom = map_zoom(viewport, Vec2::new(w, h));
         let mut camera = CameraController::new(Camera::new(Vec2::new(w, h) * 0.5, zoom, viewport));
         camera.bounds = Some((Vec2::new(-64.0, -400.0), Vec2::new(w + 64.0, h + 64.0)));
-        camera.zoom_limits = (zoom * 0.8, 6.0);
+        camera.zoom_limits = (zoom * 0.9, 6.0);
+        camera.target_zoom = zoom;
         Ok(Game {
             header,
             recorder: Some(recorder),
@@ -489,6 +503,8 @@ impl Game {
             over_at: None,
             request: None,
             names: (Vec::new(), Vec::new()),
+            established: false,
+            map_view: None,
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
@@ -960,7 +976,41 @@ impl Game {
 
     /// Camera follows the projectile in flight, else the active worm (§10.4). A new turn
     /// hands a panned camera back.
+    /// The zoom that shows the whole map in the current viewport.
+    pub fn whole_map_zoom(&self) -> f32 {
+        let t = &self.world.terrain;
+        map_zoom(
+            self.camera.camera.viewport,
+            Vec2::new(t.width() as f32, t.height() as f32),
+        )
+    }
+
+    /// The zoom play happens at: worms a comfortable size, about 1 world px per screen px
+    /// at 1080p (#260).
+    pub fn play_zoom(&self) -> f32 {
+        let (lo, hi) = self.camera.zoom_limits;
+        (self.camera.camera.viewport.y / 1080.0).clamp(lo.max(0.5), hi)
+    }
+
     fn follow(&mut self) {
+        // The establishing shot (#260): the whole map for the first second, then play zoom.
+        if !self.established {
+            if self.time < ESTABLISH_S {
+                let t = &self.world.terrain;
+                self.camera.target = Some(Vec2::new(t.width() as f32, t.height() as f32) * 0.5);
+                self.camera.target_velocity = Vec2::ZERO;
+                return;
+            }
+            self.established = true;
+            self.camera.target_zoom = self.play_zoom();
+        }
+        // The whole-map view holds the map centre until V again.
+        if self.map_view.is_some() {
+            let t = &self.world.terrain;
+            self.camera.target = Some(Vec2::new(t.width() as f32, t.height() as f32) * 0.5);
+            self.camera.target_velocity = Vec2::ZERO;
+            return;
+        }
         let turn = (self.world.turn.turn_number, self.world.turn.team);
         if self.camera_turn != turn {
             self.camera_turn = turn;
@@ -1305,6 +1355,23 @@ impl Game {
             // Esc pauses; quitting takes a second key (§11.4, #258).
             if *a == UiAction::Pause && !self.is_over() {
                 self.pause();
+            }
+            // Keyboard zoom (#260): changes the zoom, not who the camera follows.
+            if matches!(a, UiAction::ZoomIn | UiAction::ZoomOut) {
+                let k = if *a == UiAction::ZoomIn { 1.25 } else { 0.8 };
+                let (lo, hi) = self.camera.zoom_limits;
+                self.map_view = None;
+                self.fit_zoom_from = None;
+                self.camera.target_zoom = (self.camera.target_zoom * k).clamp(lo, hi);
+            }
+            if *a == UiAction::MapView {
+                match self.map_view.take() {
+                    Some(z) => self.camera.target_zoom = z,
+                    None => {
+                        self.map_view = Some(self.camera.target_zoom);
+                        self.camera.target_zoom = self.whole_map_zoom();
+                    }
+                }
             }
             if *a == UiAction::ToggleTrajectory {
                 if self.trajectory_allowed() {
@@ -1764,7 +1831,10 @@ mod tests {
     fn camera_holds_on_a_shots_outcome_then_returns() {
         // #254.
         let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
-        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+        while g.world.active.is_none()
+            || g.world.turn.phase != TurnPhase::Aim
+            || g.time < ESTABLISH_S
+        {
             g.update(STEP_S);
         }
         let worm = |g: &Game| {
@@ -1927,6 +1997,39 @@ mod tests {
         t.sort_unstable();
         t.dedup();
         assert_eq!(t.len(), 8, "unique team names");
+    }
+
+    #[test]
+    fn establishing_shot_then_play_zoom_and_keyboard_zoom() {
+        // #260.
+        let mut g = Game::new(&cfg(false), Vec2::new(1600.0, 900.0)).unwrap();
+        let whole = g.whole_map_zoom();
+        assert!(
+            (g.camera.camera.zoom - whole).abs() < 1e-4,
+            "opens on the whole map"
+        );
+        for _ in 0..30 {
+            g.update(STEP_S);
+        }
+        assert!(
+            (g.camera.target_zoom - whole).abs() < 1e-4,
+            "still establishing"
+        );
+        while g.time < ESTABLISH_S + 0.1 {
+            g.update(STEP_S);
+        }
+        let play = g.play_zoom();
+        assert!((play - 900.0 / 1080.0).abs() < 1e-3, "{play}");
+        assert_eq!(g.camera.target_zoom, play);
+        key(&mut g, "Equal", 1);
+        assert!((g.camera.target_zoom - play * 1.25).abs() < 1e-4);
+        assert!(!g.camera.manual, "keyboard zoom keeps the follow");
+        key(&mut g, "Minus", 1);
+        assert!((g.camera.target_zoom - play).abs() < 1e-4);
+        key(&mut g, "KeyV", 1);
+        assert!((g.camera.target_zoom - whole).abs() < 1e-4, "whole map");
+        key(&mut g, "KeyV", 1);
+        assert!((g.camera.target_zoom - play).abs() < 1e-4, "and back");
     }
 
     #[test]
