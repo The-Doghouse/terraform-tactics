@@ -730,6 +730,8 @@ struct WormAnim {
     fired_at: f32,
     landed_at: f32,
     died_at: f32,
+    /// It drowned (#335): it sinks flailing, then leaves no gravestone.
+    drowned: bool,
     /// Movement mode last frame (landing and backflip starts are transitions).
     last_mode: Option<MovementMode>,
     /// When the current backflip started, while it lasts.
@@ -745,6 +747,7 @@ impl Default for WormAnim {
             fired_at: f32::NEG_INFINITY,
             landed_at: f32::NEG_INFINITY,
             died_at: f32::NEG_INFINITY,
+            drowned: false,
             last_mode: None,
             flip_from: None,
         }
@@ -755,6 +758,9 @@ impl Default for WormAnim {
 const RECOIL_S: f32 = 0.18;
 const LAND_S: f32 = 0.12;
 const DIE_S: f32 = 0.44;
+/// How long a drowning worm takes to sink out of sight, s, and how far it sinks, px.
+const DROWN_S: f32 = 1.2;
+const DROWN_PX: f32 = 26.0;
 /// One backflip turn, s.
 const FLIP_S: f32 = 0.55;
 
@@ -949,9 +955,17 @@ impl SceneState {
                     self.anims.entry(*worm).or_default().hurt_until = self.time + 0.45;
                 }
                 // A puff where the worm was, covering the swap to its gravestone (#252).
-                SimEvent::Died { worm, .. } => {
-                    self.anims.entry(*worm).or_default().died_at = self.time;
-                    if let Some(p) = self.anims.get(worm).and_then(|a| a.last_pos) {
+                SimEvent::Died { worm, source } => {
+                    let a = self.anims.entry(*worm).or_default();
+                    a.died_at = self.time;
+                    a.drowned = matches!(source, tt_proto::DamageSource::Drown);
+                    let puff = !a.drowned;
+                    if let Some(p) = self
+                        .anims
+                        .get(worm)
+                        .and_then(|a| a.last_pos)
+                        .filter(|_| puff)
+                    {
                         self.burst(
                             Smoke,
                             p,
@@ -1030,7 +1044,24 @@ impl SceneState {
                 }
             };
             let mut rot = 0.0;
+            // Drowning (#335): it sinks, flailing and fading, trailing bubbles; drowned
+            // worms leave no gravestone.
+            let mut sink = 0.0;
+            let mut fade = 1.0;
+            let mut bubble = None;
             let region = match w.mode {
+                MovementMode::Dead if anim.drowned => {
+                    let t = (time - anim.died_at) / DROWN_S;
+                    if !(0.0..1.0).contains(&t) || !atlas.has("worm/drown/0") {
+                        continue;
+                    }
+                    sink = DROWN_PX * t;
+                    fade = 1.0 - t * t;
+                    if self.rng.unit() < 0.25 {
+                        bubble = Some(pos + Vec2::new(0.0, sink - cur.worm_radius));
+                    }
+                    atlas.frame("worm/drown", time - anim.died_at, "worm/drown/0")
+                }
                 MovementMode::Dead if time - anim.died_at < DIE_S && atlas.has("worm/die/0") => {
                     atlas.frame("worm/die", time - anim.died_at, "worm/die/0")
                 }
@@ -1088,10 +1119,24 @@ impl SceneState {
             let feet = if rot != 0.0 {
                 pos + Vec2::from_angle(rot).rotate(Vec2::new(0.0, cur.worm_radius))
             } else {
-                feet
+                feet + Vec2::new(0.0, sink)
             };
+            if let Some(b) = bubble {
+                self.burst(
+                    ParticleKind::Droplet,
+                    b,
+                    1,
+                    (5.0, 15.0),
+                    (0.3, 0.6),
+                    (2.0, 3.0),
+                    [0.75, 0.9, 1.0, 0.8],
+                    Vec2::new(0.0, -40.0),
+                );
+            }
             let tint = if hurt && (time * 20.0) as i32 % 2 == 0 {
                 [1.6, 0.6, 0.6, 1.0]
+            } else if sink > 0.0 {
+                [0.7, 0.85, 1.1, fade] // under water: bluer, fading out
             } else {
                 [1.0; 4]
             };
@@ -1918,6 +1963,15 @@ mod tests {
         ]);
         assert_eq!(s.anims[&worm].fired_at, 2.0);
         assert_eq!(s.anims[&worm].died_at, 2.0);
+        assert!(!s.anims[&worm].drowned);
+        s.on_events(&[SimEvent::Died {
+            worm,
+            source: tt_proto::DamageSource::Drown,
+        }]);
+        assert!(
+            s.anims[&worm].drowned,
+            "drowned worms sink and leave no grave (#335)"
+        );
     }
 
     #[test]

@@ -250,6 +250,21 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
             },
         );
     }
+    // Drowning (#335): mouth open, flailing from side to side, reaching up.
+    for i in 0..4 {
+        let side = [0.35f32, 0.1, -0.35, -0.1][i];
+        add(
+            format!("worm/drown/{i}"),
+            Pose {
+                lean: side,
+                stretch: 2.5,
+                tail: -4.0 * side.signum(),
+                mouth: true,
+                eyes: if i % 2 == 0 { Eyes::Squint } else { Eyes::Open },
+                ..rest
+            },
+        );
+    }
     let anim = |frames: &[&str], frame_ms, looping| Animation {
         frames: frames.iter().map(|s| s.to_string()).collect(),
         frame_ms,
@@ -260,6 +275,19 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
         anim(
             &["worm/idle/0", "worm/idle/0", "worm/idle/0", "worm/idle/1"],
             400,
+            true,
+        ),
+    );
+    anims.insert(
+        "worm/drown".into(),
+        anim(
+            &[
+                "worm/drown/0",
+                "worm/drown/1",
+                "worm/drown/2",
+                "worm/drown/3",
+            ],
+            120,
             true,
         ),
     );

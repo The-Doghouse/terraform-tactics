@@ -1122,6 +1122,9 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
     - A worm that leaves the ground upwards and backwards, unhurt, turns one backflip
       about its centre.
     - A dying worm plays `worm/die` (crossed eyes, sinking) for 0.44 s before its gravestone.
+    - A drowned worm (#335) flails (`worm/drown`) as it sinks 26 px over 1.2 s, bluer and
+      fading, trailing bubbles. It leaves no gravestone, and the splash replaces the death
+      puff.
     - Atlases without the poses fall back to the old frames.
   - Every explosion plays the `fx/blast` flipbook (#72): six 55 ms frames of a fireball that
     swells, cools and breaks into smoke inside a fading shock ring. It's scaled to the blast

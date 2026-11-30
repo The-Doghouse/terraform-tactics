@@ -252,6 +252,7 @@ mod tests {
         let (items, anims) = art::sprites();
         let mut want: Vec<String> = (0..5).map(|i| format!("worm/aim/{i}")).collect();
         want.extend((0..4).map(|i| format!("worm/die/{i}")));
+        want.extend((0..4).map(|i| format!("worm/drown/{i}")));
         for n in ["recoil", "hurt", "land", "rope", "jetpack", "parachute"] {
             want.push(format!("worm/{n}"));
         }
@@ -260,6 +261,7 @@ mod tests {
         }
         assert!(!anims["worm/die"].looping);
         assert_eq!(anims["worm/die"].frames.len(), 4);
+        assert!(anims["worm/drown"].looping);
     }
 
     #[test]
