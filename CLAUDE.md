@@ -1302,6 +1302,19 @@ Implemented in `tt_server::authority` (#47).
 - NAT traversal: UDP hole punching through a small STUN-ish rendezvous service; fall back to
   a TURN-style relay operated alongside the lobby service. The lobby service and the content
   API are the same `axum` app (§13).
+- The relay shipped first (#50), in `tt_net::relay`. Hole punching is a later
+  optimisation, and where the relay is hosted is not decided yet.
+  - `tt-server --relay ADDR` runs a `Relay`: one UDP port, with lobbies keyed by the first
+    8 bytes of the host's certificate fingerprint.
+  - Every packet carries a small header (lobby id or client tag), so the host's NAT only
+    ever sees its one socket talking to the relay's one port.
+  - `RelaySocket` is a quinn `AsyncUdpSocket` that adds and strips the headers. QUIC, TLS
+    and pinning run end to end over it.
+  - Hosts use `QuicEndpoint::host_via_relay`, which is `tt-server --via-relay ADDR` or
+    `terraform-tactics --host-via-relay ADDR`. They re-register every 5 s, and the relay
+    forgets anyone silent for 30 s.
+  - Relayed lobby codes are `relay:<relay addr>#<fingerprint>`, and `connect` handles both
+    kinds.
 
 ### 12.4 Local prediction (presentation only)
 

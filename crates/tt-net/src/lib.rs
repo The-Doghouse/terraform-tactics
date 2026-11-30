@@ -12,6 +12,7 @@
 //!   state machine; the tokio authority loop around it is `tt-server` (#47).
 //! - [`delay`]: input-delay auto-tuning from RTT (2–8 ticks).
 //! - [`checksum`]: per-tick checksum comparison and desync detection (§3.4).
+//! - [`quic`]: the network [`Transport`], and [`relay`]: a UDP relay for hosts behind NAT.
 //! - [`session`]: the session state machine before lockstep (§12.5), client side, and
 //!   [`manifest`]: per-item content hashes, so a content mismatch comes with a diff.
 //!
@@ -28,6 +29,7 @@ pub mod host;
 pub mod manifest;
 pub mod memory;
 pub mod quic;
+pub mod relay;
 pub mod session;
 pub mod transport;
 pub mod wire;
@@ -39,5 +41,6 @@ pub use host::LockstepHost;
 pub use manifest::{Manifest, ManifestDiff};
 pub use memory::{memory_network, Delayed, Lossy, MemoryEndpoint, VirtualClock};
 pub use quic::{LobbyCode, QuicEndpoint, QuicError};
+pub use relay::Relay;
 pub use session::{Assigned, Phase, Reject, SessionClient, SessionEvent};
 pub use transport::{Channel, Mux, Packet, PeerId, Transport, TransportError, MAX_DATAGRAM};

@@ -104,7 +104,8 @@ cargo run --release -p tt-app -- [options]      # the binary is called terraform
 | `--ai N` | The AI plays the last N teams on this machine. |
 | `--ai-level 1-5` | AI difficulty. Default 3. |
 | `--host ADDR:PORT` | Host an online match (see [Online play](#online-play)). |
-| `--remote N` | With `--host`: the last N teams join over the network. Default 1. |
+| `--host-via-relay ADDR:PORT` | Host an online match through a relay, for when you can't open a port (see [Online play](#online-play)). |
+| `--remote N` | With `--host` or `--host-via-relay`: the last N teams join over the network. Default 1. |
 | `--join CODE` | Join an online match with the host's lobby code. |
 | `--no-vsync` | Uncapped frame rate. |
 | `--debug-carve` | Left click carves a crater (testing). |
@@ -284,9 +285,26 @@ cargo run --release -p tt-server -- --listen 0.0.0.0:7777 --teams 4 --scheme pro
 
 Anyone who `--join`s after the match has started watches as a spectator: the game catches
 up from the start and then follows live. The host chooses the map, the scheme and the seed. A joining player can let the AI play
-their team with `--ai 1`. The host's UDP port must be reachable: forward it if you're behind
-a router (NAT traversal is still to come). There's no lobby screen yet; the match starts
-once everyone has joined.
+their team with `--ai 1`. There's no lobby screen yet; the match starts once everyone has
+joined.
+
+The host's UDP port must be reachable. If you're behind a router, either forward the port
+or host through a **relay**: a small server with a public address that passes packets
+between the host and the players. The relay can't read or change the match, because
+the connection is still encrypted end to end and pinned to the host's certificate.
+Relayed lobby codes start with `relay:`, and joining works the same way.
+
+```sh
+# On a machine with a public address (UDP port 7700 open)
+cargo run --release -p tt-server -- --relay 0.0.0.0:7700
+
+# The host, from behind any router
+cargo run --release -p tt-app -- --host-via-relay 198.51.100.4:7700 --remote 1
+#   hosting: join with  terraform-tactics --join relay:198.51.100.4:7700#9f86d0…
+
+# A dedicated host can use a relay too
+cargo run --release -p tt-server -- --via-relay 198.51.100.4:7700 --teams 4
+```
 
 ## AI-only matches
 

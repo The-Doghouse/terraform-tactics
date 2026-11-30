@@ -94,6 +94,7 @@ fn parse_args() -> Result<Args> {
     };
     let mut host_bind: Option<std::net::SocketAddr> = None;
     let mut remote = 1u8;
+    let mut via_relay = false;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -110,6 +111,10 @@ fn parse_args() -> Result<Args> {
             "--ai" => a.ai_teams = it.next().context("--ai N")?.parse()?,
             "--ai-level" => a.ai_level = it.next().context("--ai-level 1-5")?.parse()?,
             "--host" => host_bind = Some(it.next().context("--host ADDR:PORT")?.parse()?),
+            "--host-via-relay" => {
+                host_bind = Some(it.next().context("--host-via-relay ADDR:PORT")?.parse()?);
+                via_relay = true;
+            }
             "--remote" => remote = it.next().context("--remote N")?.parse()?,
             "--join" => {
                 let code = it.next().context("--join LOBBY_CODE")?;
@@ -137,6 +142,7 @@ fn parse_args() -> Result<Args> {
                 );
                 println!("                  [--ai N (the last N teams are AI)] [--ai-level 1-5]");
                 println!("                  [--host ADDR:PORT [--remote N (the last N teams join over QUIC)]]");
+                println!("                  [--host-via-relay RELAY_ADDR:PORT [--remote N]]");
                 println!("                  [--join LOBBY_CODE]");
                 println!("                  [--no-vsync] [--debug-carve] [--headless [--frames N] [--out FILE]]");
                 std::process::exit(0);
@@ -145,7 +151,11 @@ fn parse_args() -> Result<Args> {
         }
     }
     if let Some(bind) = host_bind {
-        a.net = NetMode::Host { bind, remote };
+        a.net = NetMode::Host {
+            bind,
+            remote,
+            via_relay,
+        };
     }
     Ok(a)
 }

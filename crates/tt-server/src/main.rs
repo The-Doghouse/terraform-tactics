@@ -24,6 +24,8 @@ use tt_server::soak::{self, Clients, SoakConfig};
 struct Args {
     headless: bool,
     listen: Option<std::net::SocketAddr>,
+    relay: Option<std::net::SocketAddr>,
+    via_relay: Option<std::net::SocketAddr>,
     seed: u64,
     teams: u8,
     size: MapSize,
@@ -45,6 +47,8 @@ fn parse() -> Result<Args> {
     let mut a = Args {
         headless: false,
         listen: None,
+        relay: None,
+        via_relay: None,
         seed: 1,
         teams: 2,
         size: MapSize::Small,
@@ -67,6 +71,8 @@ fn parse() -> Result<Args> {
         match arg.as_str() {
             "--headless" => a.headless = true,
             "--listen" => a.listen = Some(val("ADDR:PORT")?.parse()?),
+            "--relay" => a.relay = Some(val("ADDR:PORT")?.parse()?),
+            "--via-relay" => a.via_relay = Some(val("ADDR:PORT")?.parse()?),
             "--seed" => a.seed = val("S")?.parse()?,
             "--teams" => a.teams = val("N")?.parse()?,
             "--scheme" => a.scheme = val("ID")?,
@@ -102,6 +108,8 @@ fn parse() -> Result<Args> {
             }
             "-h" | "--help" => {
                 println!("tt-server --listen ADDR:PORT [--seed S] [--teams 2-8] [--size …] [--scheme ID] [--map TYPE]");
+                println!("tt-server --via-relay ADDR:PORT [same options as --listen]");
+                println!("tt-server --relay ADDR:PORT");
                 println!("tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]");
                 println!("          [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]");
                 println!("          [--clients one|each] [--loss PER_MILLE] [--latency MS] [--jitter MS]");
@@ -135,8 +143,19 @@ fn load_content(dir: Option<&Path>) -> Result<tt_sim::Content> {
 
 fn main() -> Result<()> {
     let a = parse()?;
-    if !a.headless && a.listen.is_none() {
-        bail!("pick --listen ADDR:PORT (a dedicated host) or --headless (an AI soak)");
+    if let Some(bind) = a.relay {
+        // A relay for hosts behind NAT (§12.3): it forwards packets and runs no match.
+        let relay = tt_net::Relay::spawn(bind)?;
+        println!("relaying on {}", relay.local_addr());
+        println!(
+            "hosts use:  tt-server --via-relay {0}  or  terraform-tactics --host-via-relay {0}",
+            relay.local_addr()
+        );
+        relay.wait();
+        return Ok(());
+    }
+    if !a.headless && a.listen.is_none() && a.via_relay.is_none() {
+        bail!("pick --listen ADDR:PORT or --via-relay ADDR:PORT (a dedicated host), --relay ADDR:PORT, or --headless (an AI soak)");
     }
     let base = load_content(a.content.as_deref())?;
     let content = base
@@ -165,8 +184,11 @@ fn main() -> Result<()> {
         bridges: 0,
         custom: Default::default(),
     }));
+    if let Some(relay) = a.via_relay {
+        return listen(Listen::Relay(relay), &base, &header);
+    }
     if let Some(bind) = a.listen {
-        return listen(bind, &base, &header);
+        return listen(Listen::Direct(bind), &base, &header);
     }
     let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
     let cfg = SoakConfig {
@@ -223,16 +245,31 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// Where a dedicated host takes players.
+enum Listen {
+    /// On this address.
+    Direct(std::net::SocketAddr),
+    /// Through the relay at this address (#50).
+    Relay(std::net::SocketAddr),
+}
+
 /// A dedicated host (§12.2): one remote player per team joins over QUIC with the printed
 /// lobby code, then the authority runs the match until every peer reports the end.
-fn listen(bind: std::net::SocketAddr, base: &tt_sim::Content, header: &ReplayHeader) -> Result<()> {
+fn listen(how: Listen, base: &tt_sim::Content, header: &ReplayHeader) -> Result<()> {
     use tt_net::{Manifest, PeerId, Phase, QuicEndpoint};
     use tt_proto::PlayerId;
     use tt_server::{AuthorityConfig, Session, SessionConfig};
-    let ep = QuicEndpoint::host(bind)?;
+    let ep = match how {
+        Listen::Direct(bind) => QuicEndpoint::host(bind)?,
+        Listen::Relay(relay) => QuicEndpoint::host_via_relay(relay, 1)?,
+    };
     let code = ep.lobby_code().context("lobby code")?;
     let teams = header.players.len();
-    println!("listening on {}", ep.local_addr());
+    if code.relayed {
+        println!("hosting through the relay at {}", code.addr);
+    } else {
+        println!("listening on {}", ep.local_addr());
+    }
     println!("players join with:  terraform-tactics --join {code}");
     let peers = (0..teams)
         .map(|t| (PeerId(t as u16 + 1), vec![PlayerId(t as u8)]))
