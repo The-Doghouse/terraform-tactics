@@ -4099,6 +4099,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tt-proto",
+ "web-time",
 ]
 
 [[package]]
@@ -4177,6 +4178,7 @@ dependencies = [
  "bytemuck",
  "criterion",
  "glam",
+ "naga",
  "png",
  "pollster",
  "rayon",

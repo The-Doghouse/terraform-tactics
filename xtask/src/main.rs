@@ -485,7 +485,8 @@ fn ci() -> Result<()> {
             "wasm32-unknown-unknown",
         ],
     )?;
-    // The in-process host must build for the browser too (#368): no QUIC, tokio or HTTP.
+    // The browser build's crates (#368, #369): the in-process host without QUIC, tokio or
+    // HTTP, and the client-side renderer, audio and UI.
     run(
         cargo,
         &[
@@ -494,6 +495,12 @@ fn ci() -> Result<()> {
             "tt-net",
             "-p",
             "tt-server",
+            "-p",
+            "tt-render",
+            "-p",
+            "tt-audio",
+            "-p",
+            "tt-ui",
             "--no-default-features",
             "--target",
             "wasm32-unknown-unknown",

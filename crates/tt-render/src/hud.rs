@@ -280,8 +280,17 @@ impl HudGpu {
 
     /// Load `<dir>/sprites.*` and `<dir>/font.*`.
     pub fn load(&mut self, gpu: &Gpu, dir: &Path) -> Result<(), AtlasError> {
-        let sprites = GpuAtlas::load(gpu, dir, "sprites")?;
-        let font = GpuAtlas::load(gpu, dir, "font")?;
+        self.load_with(gpu, &mut crate::atlas::dir_reader(dir))
+    }
+
+    /// Load `sprites.*` and `font.*` through a [`crate::atlas::FileReader`].
+    pub fn load_with(
+        &mut self,
+        gpu: &Gpu,
+        read: &mut crate::atlas::FileReader<'_>,
+    ) -> Result<(), AtlasError> {
+        let sprites = GpuAtlas::load_with(gpu, "sprites", read)?;
+        let font = GpuAtlas::load_with(gpu, "font", read)?;
         self.bind = make_bind(&gpu.device, &self.layout, &sprites, &font, &self.sampler);
         self.sprites = sprites;
         self.font = font;
