@@ -113,7 +113,11 @@ impl<T: Transport> Authority<T> {
 
     /// Counters.
     pub fn stats(&self) -> AuthorityStats {
-        self.stats
+        AuthorityStats {
+            // Inputs with out-of-range sequence numbers count as bad messages too (#184).
+            bad_messages: self.stats.bad_messages + self.host.rejected(),
+            ..self.stats
+        }
     }
 
     /// The match is over for every peer: the last tick any of them reported (§12.5

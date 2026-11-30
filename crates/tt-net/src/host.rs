@@ -46,7 +46,13 @@ pub struct LockstepHost {
     log: Vec<TickInput>,
     book: ChecksumBook,
     desyncs: Vec<Desync>,
+    rejected: u64,
 }
+
+/// How far ahead of the last consumed tick a slot's input may be, ticks. A client runs at
+/// most [`crate::MAX_DELAY`] ahead of the frames it has; anything beyond this is crafted
+/// and would grow the queue without bound (#184).
+pub const INPUT_WINDOW: u64 = 256;
 
 impl LockstepHost {
     /// For `players` players (`PlayerId(0)..PlayerId(players - 1)`).
@@ -56,7 +62,13 @@ impl LockstepHost {
             log: Vec::new(),
             book: ChecksumBook::new(players),
             desyncs: Vec::new(),
+            rejected: 0,
         }
+    }
+
+    /// Input messages dropped for out-of-range sequence numbers (crafted or corrupt).
+    pub fn rejected(&self) -> u64 {
+        self.rejected
     }
 
     /// Number of players.
@@ -94,7 +106,14 @@ impl LockstepHost {
                         continue;
                     };
                     for (k, tick) in inputs.iter().enumerate() {
-                        let seq = first + k as u64;
+                        let Some(seq) = first.checked_add(k as u64) else {
+                            self.rejected += 1;
+                            break;
+                        };
+                        if seq > slot.consumed.saturating_add(INPUT_WINDOW) {
+                            self.rejected += 1;
+                            break;
+                        }
                         if let (true, Some(input)) = (seq >= slot.consumed, tick.get(s)) {
                             // First copy wins: resends of an input are identical anyway.
                             slot.queue.entry(seq).or_insert_with(|| input.clone());
@@ -226,6 +245,25 @@ mod tests {
                 have_frames: 0,
             },
         );
+    }
+
+    #[test]
+    fn crafted_sequence_numbers_are_rejected_not_queued() {
+        // #184: `first + k` used to overflow (panic), and any future sequence was queued.
+        let mut h = LockstepHost::new(2);
+        let two = || vec![input(Buttons::LEFT, None), input(Buttons::RIGHT, None)];
+        send(&mut h, 0, u64::MAX, two());
+        send(&mut h, 0, INPUT_WINDOW + 1, two());
+        for k in 0..2000u64 {
+            send(&mut h, 0, 10_000 + k * 400, two());
+        }
+        assert_eq!(h.rejected(), 2002);
+        assert_eq!(h.slots[0].queue.len(), 0, "nothing queued");
+        // Honest input still works.
+        send(&mut h, 0, 0, two());
+        send(&mut h, 1, 0, two());
+        assert!(h.is_ready());
+        assert_eq!(h.close_tick().players[0].buttons, Buttons::LEFT);
     }
 
     #[test]

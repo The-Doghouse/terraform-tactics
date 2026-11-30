@@ -1177,6 +1177,9 @@ Implemented in `tt-net` (#46). Neither half reads a clock or owns a socket: call
   - A missing player's buttons are **held**, not released, so a late packet can't fire a
     charging weapon.
   - It keeps the whole input log (`log()`) for replays and late joiners.
+  - Sequence numbers are checked: input more than `INPUT_WINDOW` (256) ticks past the last
+    consumed tick is dropped and counted (`rejected()`, added to the authority's
+    `bad_messages`). Clients drop frames more than `FRAME_WINDOW` past their next step.
 - **Delay (`DelayTuner`):** `ceil((srtt + 2·rttvar) / tick) + 1`, clamped to 2–8. It rises
   at once and falls one tick after 16 agreeing samples.
 - **Checksums (`ChecksumBook`):** the first disagreement per tick becomes a `Desync`.
