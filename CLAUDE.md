@@ -267,6 +267,8 @@ movement is a specific, tuned feel:
   contacts make it slide. Backflip is `JUMP` pressed again within `double_tap_ticks` of a
   jump. Constants live in `Rules::movement` (state). `World::active` names the one worm
   that receives input; the turn state machine sets it. Leaving the map or entering water drowns.
+  A buried worm is pushed out upwards, else sideways or down. One that can't be freed stands
+  where it is. A worm pinned against a wall it can't slide down steps ½ px off it and falls.
 - Movement tools (#112) are `LaunchKind::Movement` weapons that call `worm::enter_tool`.
   Using one is not a shot: the turn stays in Aim, and a weapon can follow. The tool's
   state is `Motion::tool`, one per worm. That replaces §4.2's `ropes` arena, since a worm
@@ -892,6 +894,8 @@ not done yet.
     through Retreat until charges resolve.
   - **Off-thread planning:** `AiPlayer::needs_plan` and `prepare` let hosts plan on a
     worker thread. `tt-app` does, with a 400 ms wall-clock deadline (`with_deadline`).
+- **Skipping:** if none of the simulated shots fires (the worm can't act), the AI sends
+  `SkipTurn`.
 - Movement tools are #145.
 - In a match, AI input goes through the lockstep client like a human's, so it reaches the
   sim `delay` ticks (2–8) after the AI computed it from the world. Open-loop steps (hold for

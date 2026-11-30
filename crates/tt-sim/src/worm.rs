@@ -374,6 +374,20 @@ fn depenetrate(t: &Terrain, pos: &mut Vec2Fx, r: Fx, limit: i32) -> bool {
             return true;
         }
     }
+    // No room straight up (pushed into a wall under an overhang): the nearest free spot
+    // sideways, diagonally or below, in a fixed order. Without this the worm stays inside
+    // the wall, airborne, forever (#181).
+    for u in 1..=limit {
+        let u = Fx::from_int(u);
+        let z = Fx::ZERO;
+        for (dx, dy) in [(-u, z), (u, z), (-u, -u), (u, -u), (-u, u), (u, u), (z, u)] {
+            let c = Vec2Fx::new(pos.x + dx, pos.y + dy);
+            if disk_free(t, c, r) {
+                *pos = c;
+                return true;
+            }
+        }
+    }
     false
 }
 
@@ -472,7 +486,14 @@ pub fn step(
 
     if !disk_free(t, worm.pos, r) && !depenetrate(t, &mut worm.pos, r, 2 * r.ceil_int() as i32 + 2)
     {
-        // Buried too deep to recover this tick; stay put (terrain may open up later).
+        // Buried too deep to recover this tick; stay put (terrain may open up later). It
+        // is held on every side, so it stands rather than counting as airborne, which would
+        // keep every turn from settling.
+        worm.vel = Vec2Fx::ZERO;
+        if worm.motion.mode == MovementMode::Air {
+            worm.motion.mode = MovementMode::Walk;
+            worm.motion.peak_y = worm.pos.y;
+        }
         return;
     }
 
@@ -638,6 +659,17 @@ pub fn step(
                 land(worm, id, t, p, events);
                 return;
             }
+            // Pinned against a wall it can't slide down (pixel centres a hair inside the
+            // radius on every row) with nothing below to stand on: step off the surface so it
+            // can fall, or it hangs there forever (#181).
+            if (worm.pos - from).length() < Fx::from_ratio(1, 16) {
+                if let Some(n) = n {
+                    let off = worm.pos + n * Fx::HALF;
+                    if disk_free(t, off, r) {
+                        worm.pos = off;
+                    }
+                }
+            }
             if let Some(n) = n {
                 let vn = v.dot(n);
                 if vn < Fx::ZERO {
@@ -779,6 +811,76 @@ mod tests {
             w.pos.x > Fx::from_int(40),
             "drowned at the shore, not the edge"
         );
+    }
+
+    #[test]
+    fn a_worm_pushed_into_a_wall_under_an_overhang_gets_out_and_lands() {
+        // A tall wall at x >= 100 with a floor at y = 200: the worm's centre is 1.5 px
+        // inside the wall's face and there is no room straight up (#181).
+        let mut t = Terrain::new(256, 256, &MaterialTable::standard());
+        for x in 0..256 {
+            for y in 0..256 {
+                if x >= 100 || y >= 200 {
+                    t.set(x, y, m::SOIL);
+                }
+            }
+        }
+        t.finish_tick();
+        let mut w = Worm::new(
+            TeamId(0),
+            Vec2Fx::new(Fx::from_ratio(1015, 10), Fx::from_int(120)),
+            Fx::from_int(100),
+        );
+        w.vel = Vec2Fx::new(Fx::ZERO, Fx::from_int(1));
+        run(&mut w, &t, 180, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Walk, "{:?} {:?}", w.pos, w.vel);
+        assert!(
+            w.pos.x <= Fx::from_int(96) && w.pos.y > Fx::from_int(190),
+            "{:?}",
+            w.pos
+        );
+    }
+
+    #[test]
+    fn a_worm_pinned_against_a_wall_slides_off_and_falls() {
+        // Wall pixel centres at x = 100.5, worm centre 4.98 px away: every row's pixel comes
+        // within the 5-px radius as it moves down, yet 1 px down is free, so it was neither
+        // landing nor falling (#181; seen in cavern AI matches).
+        let mut t = Terrain::new(256, 256, &MaterialTable::standard());
+        for x in 0..256 {
+            for y in 0..256 {
+                if x >= 100 || y >= 200 {
+                    t.set(x, y, m::SOIL);
+                }
+            }
+        }
+        t.finish_tick();
+        let mut w = Worm::new(
+            TeamId(0),
+            Vec2Fx::new(Fx::from_ratio(9552, 100), Fx::from_ratio(12001, 100)),
+            Fx::from_int(100),
+        );
+        w.vel = Vec2Fx::new(Fx::from_ratio(-2, 100), Fx::from_int(12));
+        run(&mut w, &t, 120, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Walk, "{:?} {:?}", w.pos, w.vel);
+        assert!(w.pos.y > Fx::from_int(190), "{:?}", w.pos);
+    }
+
+    #[test]
+    fn an_entombed_worm_stands_instead_of_hanging_in_the_air() {
+        let mut t = Terrain::new(256, 256, &MaterialTable::standard());
+        for x in 0..256 {
+            for y in 0..256 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.finish_tick();
+        let mut w = Worm::new(TeamId(0), Vec2Fx::from_ints(128, 128), Fx::from_int(100));
+        w.vel = Vec2Fx::new(Fx::ZERO, Fx::from_int(3));
+        run(&mut w, &t, 5, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Walk);
+        assert_eq!(w.vel, Vec2Fx::ZERO);
+        assert_eq!(w.pos, Vec2Fx::from_ints(128, 128));
     }
 
     #[test]
