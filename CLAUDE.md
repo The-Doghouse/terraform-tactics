@@ -591,7 +591,8 @@ one handler, and *every* weapon can then use it.
 Implemented in `tt_content::weapon` (schema) and the sim's `firing::fire` (launch kinds),
 `projectile::step_one` (impacts) and `effects::apply` (effects, via `effects::run` with an
 `EffectCtx`). `Weapon::map` lists every decimal field with its path once; resolve and the
-validator both use it. `FreeCursor` weapons fire on the `Command::Target` confirm.
+validator both use it. `FreeCursor` weapons fire on the `Command::Target` confirm. Targets are clamped to the map plus
+`TARGET_MARGIN` (256 px), since any peer can send any coordinates.
 `Trajectory` weapons store the target for `Homing`. Stub nodes (`Summon`, `VehicleEntry`,
 `Burn`, `Poison`, `Freeze`, `SpawnEntity`, `Beam`, `SpawnWeather`) load with a validator
 warning and do nothing until their issues land. How to add a node:

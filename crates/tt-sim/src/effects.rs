@@ -1419,6 +1419,26 @@ mod tests {
     }
 
     #[test]
+    fn wild_targets_are_clamped_near_the_map() {
+        // #169: a peer could send Target at ±2³¹ and hang every peer in the strike.
+        for at in [
+            IVec2::new(i32::MAX - 1, i32::MIN + 1),
+            IVec2::new(i32::MIN, i32::MAX),
+        ] {
+            let mut d = Duel::new(content(&[]));
+            d.w.turn.turn_number = 40;
+            d.select("mail_strike");
+            d.tick(Buttons::empty(), Some(Command::Target { at }));
+            let t = d.w.turn.target.unwrap_or(at);
+            let m = crate::firing::TARGET_MARGIN;
+            assert!(t.x.abs() <= d.w.terrain.width() as i32 + m, "{t:?}");
+            assert!(t.y.abs() <= d.w.terrain.height() as i32 + m, "{t:?}");
+            d.idle(600);
+            assert_eq!(d.w.diagnostics.saturations, 0);
+        }
+    }
+
+    #[test]
     fn skip_go_ends_the_turn_at_once_without_retreat() {
         let mut d = Duel::new(content(&[]));
         d.select("skip_go");
