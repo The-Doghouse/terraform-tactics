@@ -1066,6 +1066,31 @@ fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec
     );
 }
 
+/// The current tutorial tip (#68), lower centre on a plate.
+fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    let Some(text) = game.tutorial_text() else {
+        return;
+    };
+    let u = viewport.y / 1080.0;
+    let size = (20.0 * u).max(14.0);
+    let small = (14.0 * u).max(14.0);
+    let w = tt_render::hud::HudBatch::text_width(&text, size).max(300.0 * u);
+    let y = viewport.y * 0.7;
+    batch.rect(
+        Vec2::new(viewport.x / 2.0 - w / 2.0 - 16.0 * u, y - 10.0 * u),
+        Vec2::new(w + 32.0 * u, size + small + 26.0 * u),
+        [0.04, 0.05, 0.07, 0.88],
+    );
+    batch.text_centered(&text, viewport.x / 2.0, y, size, [1.0, 0.85, 0.4, 1.0]);
+    batch.text_centered(
+        "Esc, then O: turn tips off",
+        viewport.x / 2.0,
+        y + size + 8.0 * u,
+        small,
+        [0.7, 0.72, 0.78, 1.0],
+    );
+}
+
 /// The pause overlay (#258): dims the scene and lists the keys.
 fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     if !game.paused {
@@ -1077,13 +1102,18 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     let size = (20.0 * u).max(14.0);
     let y = viewport.y * 0.4;
     batch.text_centered("PAUSED", viewport.x / 2.0, y, big, [1.0, 1.0, 1.0, 1.0]);
-    let sub = if game.local_only {
-        "Esc: resume    Q: quit to menu    R: restart"
+    let tips = if game.tutorial.done() {
+        ""
     } else {
-        "Esc: resume    Q: leave the match    R: restart    (online: the match continues)"
+        "    O: tips off"
+    };
+    let sub = if game.local_only {
+        format!("Esc: resume    Q: quit to menu    R: restart{tips}")
+    } else {
+        format!("Esc: resume    Q: leave the match    R: restart{tips}    (online: the match continues)")
     };
     batch.text_centered(
-        sub,
+        &sub,
         viewport.x / 2.0,
         y + big * 1.6,
         size,
@@ -1179,6 +1209,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     chat_overlay(game, &mut batch, vp);
     net_overlay(game, &mut batch, vp);
     pause_overlay(game, &mut batch, vp);
+    tutorial_overlay(game, &mut batch, vp);
     help_overlay(game, &mut batch, vp);
     toast_overlay(game, &mut batch, vp);
     end_screen(game, &mut batch, vp);

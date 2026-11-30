@@ -18,4 +18,5 @@ pub mod input;
 pub mod map_editor;
 pub mod menu;
 pub mod scheme_editor;
+pub mod tutorial;
 pub mod weapon_grid;

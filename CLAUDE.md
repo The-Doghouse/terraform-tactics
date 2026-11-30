@@ -1338,7 +1338,12 @@ presentation-only prediction.
     pressed.
   - The dismissal is saved as `settings.ron` `seen_controls`. Tests use default settings
     and never write the file.
-  - The full tutorial is #68.
+  - **Tutorial (#68):** `tt_ui::tutorial` runs once the card is closed, as the first-turn
+    tips:
+    - walk, aim, the weapon grid, fire, retreat, then the wind (timed);
+    - each tip waits for `Observed` play, and they show only on local human turns;
+    - the keys quoted are the player's;
+    - finishing, or O on the pause overlay, sets `settings.ron` `tutorial_done`.
 - Input latency budget: key press → visible response ≤ 2 frames locally (input is applied
   predictively for the local active player; see §12.4).
 - **No silent refusals.** Every player input the sim ignores (locked weapon, no ammo, a tool

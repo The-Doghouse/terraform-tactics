@@ -170,6 +170,7 @@ impl Game {
                 "Escape" => self.paused = false,
                 "KeyQ" => self.request = Some(Request::Quit),
                 "KeyR" => self.request = Some(Request::Restart),
+                "KeyO" => self.tips_off(),
                 _ => {}
             }
             return true;
@@ -348,6 +349,8 @@ pub struct Game {
     lava: (bool, f64),
     /// The controls card is up (H, or automatically on the first local turn, #266).
     pub help: bool,
+    /// First-turn tips (#68).
+    pub tutorial: tt_ui::tutorial::Tutorial,
     /// The card was shown automatically this match.
     help_auto_shown: bool,
     /// Per-team match stats for the end screen (#264), indexed by team.
@@ -613,6 +616,7 @@ impl Game {
             stats: Vec::new(),
             help: false,
             help_auto_shown: false,
+            tutorial: tt_ui::tutorial::Tutorial::default(),
             audio_ctx,
             lava: (false, 0.0),
             turn_damage: (None, 0),
@@ -881,6 +885,7 @@ impl Game {
         self.restore_weapon();
         self.watch_tool();
         self.ui_audio();
+        self.advance_tutorial();
         self.follow();
         self.camera.update(dt as f32);
         stats
@@ -1046,6 +1051,54 @@ impl Game {
             .into_iter()
             .map(|p| Vec2::new(f(p.x), f(p.y)))
             .collect()
+    }
+
+    /// What the tutorial sees this frame (#68).
+    fn tutorial_observed(&self) -> tt_ui::tutorial::Observed {
+        use tt_proto::Buttons as B;
+        let held = self.input.held_buttons();
+        let aiming = self.world.turn.phase == TurnPhase::Aim;
+        tt_ui::tutorial::Observed {
+            my_turn: self.local_active_team().is_some() && !self.help && !self.paused,
+            walked: aiming && held.intersects(B::LEFT | B::RIGHT),
+            aimed: aiming && held.intersects(B::UP | B::DOWN),
+            grid_open: self.grid.open,
+            fired: self
+                .frame_events
+                .iter()
+                .any(|e| matches!(e, tt_proto::SimEvent::Fired { .. })),
+            retreating: matches!(self.world.turn.phase, TurnPhase::Retreat { .. }),
+        }
+    }
+
+    /// Advance the tips; finishing them is remembered in settings.ron.
+    fn advance_tutorial(&mut self) {
+        if self.tutorial.done() {
+            return;
+        }
+        if self.input.settings.tutorial_done {
+            self.tutorial.finish();
+            return;
+        }
+        let o = self.tutorial_observed();
+        if self.tutorial.update(&o, self.time as f32) {
+            self.tips_off();
+        }
+    }
+
+    /// Turn the tips off for good (finished, or O on the pause overlay).
+    pub fn tips_off(&mut self) {
+        self.tutorial.finish();
+        if !self.input.settings.tutorial_done {
+            self.input.settings.tutorial_done = true;
+            save_settings(&self.input.settings);
+        }
+    }
+
+    /// The tip to show now, if any.
+    pub fn tutorial_text(&self) -> Option<String> {
+        self.tutorial
+            .text(&self.input.settings.bindings, &self.tutorial_observed())
     }
 
     /// Interface sounds from this frame's state (#261): the turn chime, a tick for each of
@@ -2689,6 +2742,38 @@ mod tests {
         }
         g2.update(STEP_S);
         assert!(!g2.help);
+    }
+
+    #[test]
+    fn tutorial_tips_follow_play_and_can_be_turned_off() {
+        // #68.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        assert!(g.help, "the controls card comes first");
+        assert_eq!(g.tutorial_text(), None, "no tip over the card");
+        g.overlay_key("Space");
+        g.update(STEP_S);
+        assert_eq!(
+            g.tutorial_text().as_deref(),
+            Some("Tip 1/6: Walk with Left / Right")
+        );
+        key(&mut g, "ArrowRight", 5);
+        assert_eq!(
+            g.tutorial_text().as_deref(),
+            Some("Tip 2/6: Aim with Up / Down")
+        );
+        key(&mut g, "Escape", 1);
+        assert!(g.paused);
+        g.overlay_key("KeyO");
+        assert!(
+            g.tutorial.done() && g.input.settings.tutorial_done,
+            "off for good"
+        );
+        g.overlay_key("Escape");
+        g.update(STEP_S);
+        assert_eq!(g.tutorial_text(), None);
     }
 
     #[test]
