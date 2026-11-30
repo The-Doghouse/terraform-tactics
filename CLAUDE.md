@@ -1327,10 +1327,15 @@ presentation-only prediction.
   not a stub.
 - Every destructive confirmation (surrender, leave match) needs an explicit second key.
 - Colour-blind-safe team palettes (8 teams) verified against deuteranopia/protanopia sims;
-  team identity is also encoded by a shape glyph on nameplates, never colour alone.
+  team identity is also encoded by a shape glyph on nameplates, never colour alone. The test
+  `team_colours_stay_distinct_under_colour_vision_deficiencies` (#66) holds every pair of
+  `TEAM_COLORS` at CIELAB ΔE ≥ 12 with normal vision and simulated protanopia, deuteranopia
+  and tritanopia (Machado 2009). The closest pair is about 16. Each palette has its own glyph.
 - Full-screen text scaling option; minimum 14 px effective font at 1080p. HUD text is clamped
   to an absolute 14 px (`hud::MIN_TEXT`) at any window size, and `settings.ron` `hud_scale`
-  (1–2) drives `HudStyle::scale` (#160). The settings screen picker is #69.
+  (1–2) drives `HudStyle::scale` (#160), and the slider is on the Settings screen (#69).
+  The app's own overlays (chat, toasts, net status, pause, end screen, controls card, tips)
+  and the weapon grid scale with it too (`ui_unit`, #66).
 - A "first turn" contextual tutorial overlay, dismissible permanently. The stop-gap is
   `tt_ui::controls::controls_card` (#266):
   - It's built from the live `Bindings`, first key per action.

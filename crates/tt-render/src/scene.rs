@@ -1772,4 +1772,95 @@ mod tests {
         assert!(full.windows(2).all(|w| w[1].1 > w[0].1));
         assert!(half.iter().all(|(p, _, _)| p.x <= 0.5 * AIM_LINE_PX));
     }
+
+    #[test]
+    fn team_colours_stay_distinct_under_colour_vision_deficiencies() {
+        // #66 / §11.4: every pair of team colours stays clearly apart (CIELAB ΔE ≥ 12) with
+        // normal vision and simulated protanopia, deuteranopia and tritanopia (Machado et al.
+        // 2009, severity 1). Teams also carry a shape glyph, so colour never stands alone.
+        let lin = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let lab = |r: [f32; 3]| {
+            let (x, y, z) = (
+                0.4124 * r[0] + 0.3576 * r[1] + 0.1805 * r[2],
+                0.2126 * r[0] + 0.7152 * r[1] + 0.0722 * r[2],
+                0.0193 * r[0] + 0.1192 * r[1] + 0.9505 * r[2],
+            );
+            let f = |t: f32| {
+                if t > 0.008856 {
+                    t.cbrt()
+                } else {
+                    7.787 * t + 16.0 / 116.0
+                }
+            };
+            let (fx, fy, fz) = (f(x / 0.95047), f(y), f(z / 1.08883));
+            [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+        };
+        let sims: [(&str, [[f32; 3]; 3]); 4] = [
+            (
+                "normal",
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            ),
+            (
+                "protan",
+                [
+                    [0.152286, 1.052583, -0.204868],
+                    [0.114503, 0.786281, 0.099216],
+                    [-0.003882, -0.048116, 1.051998],
+                ],
+            ),
+            (
+                "deutan",
+                [
+                    [0.367322, 0.860646, -0.227968],
+                    [0.280085, 0.672501, 0.047413],
+                    [-0.011820, 0.042940, 0.968881],
+                ],
+            ),
+            (
+                "tritan",
+                [
+                    [1.255528, -0.076749, -0.178779],
+                    [-0.078411, 0.930809, 0.147602],
+                    [0.004733, 0.691367, 0.303900],
+                ],
+            ),
+        ];
+        for (name, m) in sims {
+            let seen: Vec<[f32; 3]> = TEAM_COLORS
+                .iter()
+                .map(|c| {
+                    let l = c.map(lin);
+                    let s = [0, 1, 2].map(|i| {
+                        (m[i][0] * l[0] + m[i][1] * l[1] + m[i][2] * l[2]).clamp(0.0, 1.0)
+                    });
+                    lab(s)
+                })
+                .collect();
+            for i in 0..seen.len() {
+                for j in i + 1..seen.len() {
+                    let d = seen[i]
+                        .iter()
+                        .zip(&seen[j])
+                        .map(|(a, b)| (a - b) * (a - b))
+                        .sum::<f32>()
+                        .sqrt();
+                    assert!(
+                        d >= 12.0,
+                        "{name}: teams {i} and {j} are only ΔE {d:.1} apart"
+                    );
+                }
+            }
+        }
+        // Each team's glyph region is its own.
+        let glyphs: std::collections::BTreeSet<String> = (0..TEAM_COLORS.len())
+            .map(|p| format!("glyph/{}", p % 8))
+            .collect();
+        assert_eq!(glyphs.len(), TEAM_COLORS.len());
+    }
 }

@@ -943,7 +943,7 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
     if !game.is_over() {
         return;
     }
-    let u = viewport.y / 1080.0;
+    let u = ui_unit(game, viewport);
     let size = (16.0 * u).max(14.0);
     let mut y = viewport.y * 0.4 + 90.0 * u;
     // The stats table (#264), one row per team, on a plate.
@@ -995,13 +995,19 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
     }
 }
 
+/// One HUD unit in screen px for the app's own overlays: 1 at 1080p, times the player's
+/// `hud_scale` (§11.4 text scaling, #66), so they scale with the HUD.
+fn ui_unit(game: &Game, viewport: Vec2) -> f32 {
+    viewport.y / 1080.0 * game.input.settings.hud_scale.clamp(1.0, 2.0)
+}
+
 /// The network status strip (§11.2, #265): under the team bar, amber while waiting for a
 /// peer and red on a desync. Only shown when there's something to say.
 fn net_overlay(game: &mut Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     let Some(text) = game.net_status() else {
         return;
     };
-    let u = viewport.y / 1080.0;
+    let u = ui_unit(game, viewport);
     let size = (18.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(&text, size);
     let y = viewport.y * 0.18;
@@ -1024,7 +1030,7 @@ fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec
         return;
     }
     let rows = tt_ui::controls::controls_card(&game.input.settings.bindings);
-    let u = viewport.y / 1080.0;
+    let u = ui_unit(game, viewport);
     let size = (16.0 * u).max(14.0);
     let line = size * 1.45;
     let half = rows.len().div_ceil(2);
@@ -1071,7 +1077,7 @@ fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport:
     let Some(text) = game.tutorial_text() else {
         return;
     };
-    let u = viewport.y / 1080.0;
+    let u = ui_unit(game, viewport);
     let size = (20.0 * u).max(14.0);
     let small = (14.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(&text, size).max(300.0 * u);
@@ -1096,7 +1102,7 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     if !game.paused {
         return;
     }
-    let u = viewport.y / 1080.0;
+    let u = ui_unit(game, viewport);
     batch.rect(Vec2::ZERO, viewport, [0.0, 0.0, 0.0, 0.55]);
     let big = (40.0 * u).max(20.0);
     let size = (20.0 * u).max(14.0);
@@ -1126,7 +1132,7 @@ fn toast_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     let Some(text) = game.toast() else {
         return;
     };
-    let u = viewport.y / 1080.0;
+    let u = ui_unit(game, viewport);
     let size = (18.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(text, size);
     let y = viewport.y - 130.0 * u;
@@ -1144,7 +1150,8 @@ const CHAT_SECONDS: f64 = 12.0;
 /// Chat (§11.2): the latest lines at the bottom left, on a backing plate, and the line being
 /// typed.
 fn chat_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
-    let size = (16.0 * viewport.y / 1080.0).max(14.0);
+    let u = ui_unit(game, viewport);
+    let size = (16.0 * u).max(14.0);
     let typing = game.typing.is_some();
     let recent: Vec<&(String, String, f64)> = game
         .chat
@@ -1156,11 +1163,11 @@ fn chat_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec
     if recent.is_empty() && !typing {
         return;
     }
-    let x = 24.0 * viewport.y / 1080.0;
-    let mut y = viewport.y - 140.0 * viewport.y / 1080.0;
+    let x = 24.0 * u;
+    let mut y = viewport.y - 140.0 * u;
     let line_h = size * 1.4;
     let rows = recent.len() + usize::from(typing);
-    let width = 640.0 * viewport.y / 1080.0;
+    let width = 640.0 * u;
     batch.rect(
         Vec2::new(x - 8.0, y - line_h * rows as f32 - 6.0),
         Vec2::new(width, line_h * rows as f32 + 12.0),
@@ -1467,6 +1474,31 @@ mod tests {
             .expect("header")
             .write_image_data(&px)
             .expect("png");
+    }
+
+    #[test]
+    fn app_overlays_scale_with_hud_scale() {
+        // #66: the chat, toasts, pause, end screen, card and tips follow §11.4 text scaling.
+        let cfg = MatchConfig {
+            seed: 3,
+            size: MapSize::Small,
+            teams: 2,
+            debug_carve: false,
+            scheme: "intermediate".into(),
+            map_type: Some("classic_hills".into()),
+            theme: Some("grassland".into()),
+            ai_teams: 0,
+            ai_level: 3,
+            host: HostMode::Inline,
+            net: NetMode::Local,
+        };
+        let mut g = Game::new(&cfg, Vec2::new(1920.0, 1080.0)).expect("game");
+        let vp = Vec2::new(1920.0, 1080.0);
+        assert_eq!(ui_unit(&g, vp), 1.0);
+        g.input.settings.hud_scale = 1.5;
+        assert_eq!(ui_unit(&g, vp), 1.5);
+        g.input.settings.hud_scale = 9.0;
+        assert_eq!(ui_unit(&g, vp), 2.0, "clamped");
     }
 
     #[test]
