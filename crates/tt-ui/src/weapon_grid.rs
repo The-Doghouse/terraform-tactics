@@ -65,6 +65,20 @@ pub struct GridEntry {
     pub ammo: Option<u32>,
     /// Rounds until unlocked (0 = available).
     pub locked_rounds: u32,
+    /// One line on what it does (#359); empty if there is none.
+    pub description: String,
+}
+
+/// The weapon `id`'s one-line description in `strings` (`weapon-desc-<id>`, #359), or
+/// empty when there is none.
+pub fn description(strings: &crate::i18n::Strings, id: &str) -> String {
+    let key = format!("weapon-desc-{id}");
+    let d = strings.get(&key);
+    if d == key {
+        String::new()
+    } else {
+        d
+    }
 }
 
 /// Why `e` can't be selected now ("Holy Hand Grenade: locked for 3 more rounds"), if it
@@ -135,7 +149,8 @@ fn layout(entries: &[GridEntry], viewport: Vec2, scale: f32) -> Layout {
     let text = (15.0 * u).max(14.0);
     let small = (14.0 * u).max(14.0);
     let (cw, ch, gap) = (170.0 * u, 58.0 * u, 4.0 * u);
-    let head = 56.0 * u;
+    // Name, description and the key help.
+    let head = 8.0 * u + text + 6.0 * u + 2.0 * (small + 6.0 * u) + 6.0 * u;
     let label_w = shown
         .iter()
         .map(|&r| HudBatch::text_width(&label(r), text))
@@ -339,9 +354,20 @@ impl WeaponGrid {
                 WHITE,
             );
         }
+        if let Some(e) = self
+            .highlighted(entries)
+            .filter(|e| !e.description.is_empty())
+        {
+            batch.text(
+                &e.description,
+                origin + Vec2::new(gap * 2.0, 8.0 * u + text + 6.0 * u),
+                small,
+                [0.92, 0.9, 0.8, 1.0],
+            );
+        }
         batch.text(
             "Arrows or 1-9 move (or point), Enter or click selects, Esc closes",
-            origin + Vec2::new(gap * 2.0, 8.0 * u + text + 6.0 * u),
+            origin + Vec2::new(gap * 2.0, 8.0 * u + text + 6.0 * u + small + 6.0 * u),
             small,
             MUTED,
         );
@@ -461,6 +487,7 @@ mod tests {
             category: cat,
             ammo,
             locked_rounds: locked,
+            description: String::new(),
         }
     }
 

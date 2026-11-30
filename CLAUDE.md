@@ -1411,7 +1411,11 @@ closes stays swallowed until released, so the confirming Enter/Space can't jump 
 weapons show their remaining rounds, ammo shows as `xN`, and `Fragment` weapons are hidden. Long names wrap
 to two lines, and the header names the highlighted weapon in full. The mouse works too
 (#345): hovering highlights a cell and a click selects it (`WeaponGrid::cell_at`, the
-same layout as drawing). Digits jump to rows while it
+same layout as drawing). Under the highlighted name the header gives a one-line
+description (#359). Descriptions are presentation, so they live in the i18n tables
+(`weapon-desc-<id>` in `crates/tt-ui/i18n/<lang>.ftl`, via `weapon_grid::description`),
+not in weapon RON, and stay out of the content hash. A test requires one for every
+pickable weapon. Digits jump to rows while it
 is open, even with a timed weapon selected.
 Availability comes from `World::weapon_status`. Sizes scale with `HudStyle::scale` and never go below 14 px at 1080p. With more than four teams the team
 bar uses two columns. The event banner always sits below it. Overlapping nameplates stack
