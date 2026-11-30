@@ -270,7 +270,20 @@ fn scheme_fixtures_run_under_their_scheme() {
         .iter()
         .filter(|e| matches!(e, SimEvent::Fired { weapon, .. } if *weapon == banana))
         .count();
-    let frag = mc.weapons.id_of("banana_fragment").expect("f");
+    // pro sets banana_bomb's damage, so it runs its own scaled copy of the fragment (#174):
+    // 60 × 50/75 = 40.
+    let frag = mc.weapons.id_of("~banana_bomb/banana_fragment").expect("f");
+    let frag_damage = mc
+        .weapons
+        .get(frag)
+        .expect("f")
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            tt_content::weapon::EffectSpec::Explosion(x) => Some(x.damage),
+            _ => None,
+        });
+    assert_eq!(frag_damage, Some(tt_proto::Fx::from_int(40)));
     let spawned = ev
         .iter()
         .filter(|e| matches!(e, SimEvent::ProjectileSpawned { weapon, .. } if *weapon == frag))

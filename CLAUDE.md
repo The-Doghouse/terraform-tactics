@@ -434,7 +434,8 @@ height.
   filled with lava up to the `lavaLevel` line. Edge rims keep the lava on the map, and
   closed lava tubes inside the cone are half full.
 
-`imported` is #129, waiting on a decision about where mask pixels live.
+`imported` is #129: the mask is content (`content/maps/<id>.ron` plus a PNG), as decided on
+that issue.
 
 ### 6.2 Generation pipeline
 
@@ -641,6 +642,18 @@ weapon_overrides: {
 Override resolution order: `base weapon → theme override → scheme override → lobby override`.
 Resolution happens once at match start into a flat `WeaponTable`; the sim reads only the
 flat table. Clients hash the table and compare — mismatched configs cannot start a match.
+
+Implemented in `tt_content::scheme::apply_layers`.
+- **Fragments and blasts follow their parent (#174).** A weapon's `damageScale`,
+  `radiusScale` and absolute `damage` reach the weapons it runs (`Cluster` effects and
+  impacts, `SpawnEntity` blasts), recursively. An absolute `damage` is passed on as the
+  ratio it changed the parent's first explosion by, so `banana_bomb: (damage: 50)` takes each
+  fragment from 60 to 40.
+- **Children can be shared** (`cluster_fragment`, and `mine_blast` for every mine), so the
+  parent gets a private copy, `~<parent>/<child>`. `~` sorts last, so shipped `WeaponId`s
+  don't move, and map mines keep the base blast.
+- **A child named in the same layer** keeps only its own override.
+- **`damageScale` covers beams but not heals.**
 
 Per-weapon knobs exposed in the UI: `ammo`, `damage`, `radius`, `power`, `delay_turns`
 (turns before available), `crate_probability`, `uses_per_turn`, `ends_turn`, `fuse_seconds`,

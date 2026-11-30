@@ -443,10 +443,12 @@ pub struct WeaponOverride {
     pub ammo: Option<Ammo>,
     /// Set every explosion's centre damage, HP (applied before `damageScale`).
     pub damage: Option<f64>,
-    /// Multiply every damage amount (explosions, status effects).
+    /// Multiply every damage amount (explosions, status effects, beams; not heals).
+    /// Reaches the weapon's fragments and blasts too (see [`apply_layers`]).
     #[serde(alias = "damage_scale")]
     pub damage_scale: Option<f64>,
-    /// Multiply every effect radius (explosion, crater, push, status).
+    /// Multiply every effect radius (explosion, crater, push, status). Reaches the weapon's
+    /// fragments and blasts too.
     #[serde(alias = "radius_scale")]
     pub radius_scale: Option<f64>,
     /// Maximum charge power, `0..=1` (charge weapons only).
@@ -554,6 +556,12 @@ impl WeaponOverride {
                         p.radius_px *= s;
                     }
                 }
+                // A beam is damage; a heal is not, so `damageScale` leaves heals alone.
+                EffectSpec::Beam(b) => {
+                    if let Some(s) = self.damage_scale {
+                        b.damage_per_tick *= s;
+                    }
+                }
                 EffectSpec::Cluster(c) => {
                     clusters += 1;
                     if let Some(n) = self.cluster_count {
@@ -595,6 +603,15 @@ pub type OverrideLayer = BTreeMap<String, WeaponOverride>;
 
 /// Apply override `layers` in order to a copy of `base`. Errors (unknown weapon ids,
 /// fields that do not fit a weapon) are reported with `<layer>.<weaponId>.<field>` paths.
+///
+/// **Fragments and blasts (#174).** A weapon's damage and radius overrides also reach the
+/// weapons it runs (`Cluster` effects and impacts, `SpawnEntity` blasts), recursively: its
+/// `damageScale` and `radiusScale`, and an absolute `damage` as the ratio it changed the
+/// weapon's first explosion by. Children can be shared (`cluster_fragment` by cluster bomb
+/// and mortar, `mine_blast` by every mine), so the parent gets a private copy,
+/// `~<parent>/<child>`. `~` sorts after every letter, so the copies go at the end of the
+/// weapon table and shipped `WeaponId`s don't move. A child with its own override in the
+/// same layer keeps just that one, whatever the iteration order.
 pub fn apply_layers(
     base: &[WeaponDef],
     layers: &[(&str, &OverrideLayer)],
@@ -603,24 +620,111 @@ pub fn apply_layers(
     let mut r = Report::default();
     for (name, layer) in layers {
         for (id, ov) in layer.iter() {
-            match out.iter_mut().find(|w| &w.id == id) {
-                None => r.errors.push(Issue {
+            let Some(i) = out.iter().position(|w| &w.id == id) else {
+                r.errors.push(Issue {
                     path: format!("{name}.{id}"),
                     message: format!("unknown weapon {id:?}"),
-                }),
-                Some(w) => {
-                    for field in ov.apply(w) {
-                        r.errors.push(Issue {
-                            path: format!("{name}.{id}.{field}"),
-                            message: String::from("does not apply to this weapon"),
-                        });
-                    }
-                }
+                });
+                continue;
+            };
+            let before = first_explosion(&out[i]);
+            for field in ov.apply(&mut out[i]) {
+                r.errors.push(Issue {
+                    path: format!("{name}.{id}.{field}"),
+                    message: String::from("does not apply to this weapon"),
+                });
+            }
+            let absolute = match (ov.damage, before) {
+                (Some(d), Some(b)) if b > 0.0 => d / b,
+                _ => 1.0,
+            };
+            let damage = absolute * ov.damage_scale.unwrap_or(1.0);
+            let radius = ov.radius_scale.unwrap_or(1.0);
+            if damage != 1.0 || radius != 1.0 {
+                propagate(&mut out, i, damage, radius, layer, 0);
             }
         }
     }
     r.ok = r.errors.is_empty();
     (out, r)
+}
+
+/// The centre damage of `w`'s first explosion.
+fn first_explosion(w: &WeaponDef) -> Option<f64> {
+    w.effects.iter().find_map(|e| match e {
+        EffectSpec::Explosion(x) => Some(x.damage),
+        _ => None,
+    })
+}
+
+/// The weapon ids `w` runs, mutably (to repoint them at private copies).
+fn child_refs(w: &mut WeaponDef) -> Vec<&mut String> {
+    let mut out = Vec::new();
+    if let Some(ImpactBehaviour::Cluster { spawn, .. }) =
+        projectile_mut(&mut w.launch).map(|p| &mut p.impact)
+    {
+        out.push(spawn);
+    }
+    for e in &mut w.effects {
+        match e {
+            EffectSpec::Cluster(c) => out.push(&mut c.spawn),
+            EffectSpec::SpawnEntity(sp) => out.push(&mut sp.blast),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Scale the children of `out[parent]` by `damage` and `radius`, on private copies; see
+/// [`apply_layers`]. Depth-limited (validation already rejects cycles).
+fn propagate(
+    out: &mut Vec<WeaponDef>,
+    parent: usize,
+    damage: f64,
+    radius: f64,
+    layer: &OverrideLayer,
+    depth: u32,
+) {
+    if depth >= 4 {
+        return;
+    }
+    let pid = out[parent].id.clone();
+    let mut refs: Vec<String> = child_refs(&mut out[parent])
+        .into_iter()
+        .map(|s| s.clone())
+        .collect();
+    refs.dedup();
+    for child in refs {
+        let base_id = String::from(child.rsplit('/').next().unwrap_or(&child));
+        if layer.contains_key(&child) || layer.contains_key(&base_id) {
+            continue; // its own override wins
+        }
+        let private = format!("~{pid}/{base_id}");
+        let at = match out.iter().position(|w| w.id == private) {
+            Some(i) => i, // already this parent's copy (an earlier layer)
+            None => {
+                let Some(src) = out.iter().position(|w| w.id == child) else {
+                    continue; // unknown: validation reports it
+                };
+                let mut copy = out[src].clone();
+                copy.id = private.clone();
+                out.push(copy);
+                out.len() - 1
+            }
+        };
+        for r in child_refs(&mut out[parent]) {
+            if *r == child {
+                *r = private.clone();
+            }
+        }
+        let scale = WeaponOverride {
+            damage_scale: (damage != 1.0).then_some(damage),
+            radius_scale: (radius != 1.0).then_some(radius),
+            ..WeaponOverride::default()
+        };
+        let _ = scale.apply(&mut out[at]);
+        propagate(out, at, damage, radius, layer, depth + 1);
+    }
 }
 
 /// What the sim reads from a scheme, in fixed point (the rest is for systems that have not
