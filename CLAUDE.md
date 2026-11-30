@@ -1240,7 +1240,10 @@ Rebinding lives in `settings.ron`, with a conflict-detecting UI. Gamepad mapping
 Implemented in `tt_ui::input`. Keys use winit `KeyCode` names, and the file is
 `~/.terraform-tactics/settings.ron` (missing fields take defaults). Bindings clash only
 within an action group, so digits can mean fuse seconds while a timed weapon is selected and
-categories otherwise. Quick slots F1–F3 default to bazooka/grenade/shotgun. Cursor weapons
+categories otherwise. Quick slots F1–F3 default to bazooka/grenade/shotgun. Each local human team starts its turn holding the weapon it last picked, or the
+bazooka (`Game::restore_weapon`, #251). It's sent as an ordinary `SelectWeapon`, so the sim
+doesn't change. With nothing selected, the panel says how to pick one, and Q/E start from
+the first usable weapon. Cursor weapons
 (`FreeCursor`/`Trajectory`) show a crosshair that starts on the worm. Ctrl + arrows move
 it (Shift for fine steps), and the arrows stop moving the worm while Ctrl is held. The cursor
 stays on the map, and the camera follows it once it has moved. The angle readout and power
