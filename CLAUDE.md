@@ -936,7 +936,17 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
   never come in crates.
 - **AI** (#270): it calls in a kind when that kind's weapons beat its on-foot shots by
   10 HP, fires from the hull, and gets out when on-foot shots are that much better. It
-  never calls in a submarine. It doesn't drive yet (#275).
+  never calls in a submarine.
+- **AI driving (#275):** tiers 4 and 5, once a turn, including right after a call-in.
+  - `moves::drive_plans` holds left or right for 30–170 ticks, plus each kind's up
+    control: a walker's jump, a helicopter's climb, a submarine's rise or dive. Every plan
+    then waits for the vehicle to settle, so live play judges from where the model did.
+  - `moves::drive_ends` plays them all on clones and keeps the safe ones: still riding,
+    unhurt, hull at 90% or more.
+  - The filter ranks them, and the forward model (`moves::forward_value`, its best two
+    shots) checks the best three and staying put. The filter alone overrated airborne
+    spots.
+  - A drive is taken if it beats staying by 10 HP, within twice the tool budget.
 - **Presentation (#271):**
   - Vehicle sprites are drawn scaled uniformly so their height is the hull's diameter
     (`scene::vehicle_draw_size`).

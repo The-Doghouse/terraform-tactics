@@ -127,3 +127,77 @@ fn it_gets_out_when_on_foot_is_better() {
     let steps = ai.vehicle_move(&w, &c, me).expect("a vehicle move");
     assert_eq!(steps, [Step::Cmd(Command::ToggleVehicle)]);
 }
+
+/// `vehicles_only` with every ordinary weapon out of ammo: only vehicle weapons can hurt.
+fn vehicles_only_no_foot(b: &Content) -> Content {
+    let mut s = b.schemes["vehicles_only"].clone();
+    for (_, w) in b.weapons.iter() {
+        let foot = !w.tags.contains(&Tag::VehicleOnly)
+            && !w.tags.contains(&Tag::Fragment)
+            && !matches!(w.launch, LaunchKind::VehicleEntry(_));
+        if foot {
+            s.weapons.insert(
+                w.id.clone(),
+                WeaponOverride {
+                    ammo: Some(Ammo::Limited(0)),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    b.for_match(&s, None).expect("scheme")
+}
+
+#[test]
+fn a_riding_ai_drives_to_where_its_weapons_reach_then_fires() {
+    // #275: from the ground, 250 px away, the helicopter's bomb (straight down) and rockets
+    // can't reach the enemy; flown somewhere, one of them can.
+    let c = vehicles_only_no_foot(&base());
+    let (mut w, me) = duel(&c, 450);
+    let heli = c.vehicle_id("helicopter").expect("heli");
+    let feet = w.worms.get(me).expect("w").pos + Vec2Fx::new(Fx::ZERO, Fx::from_int(5));
+    let id = w
+        .spawn_vehicle(&c, tt_proto::VehicleKindId(heli), feet)
+        .expect("spawn");
+    assert!(w.board(&c, me, id));
+    let player = w.active.expect("a").player;
+    let mut ai = AiPlayer::new(Profile::for_difficulty(5), 4);
+    // Staying put can't hurt it; some drive (over it, or up for the rockets) can.
+    let steps = ai.drive_move(&w, &c, player, 2, me).expect("a drive");
+    assert!(
+        matches!(steps.as_slice(), [Step::Hold(..), Step::Wait(_)]),
+        "{steps:?}"
+    );
+    // Played for real: it drives, then hurts the enemy.
+    let them = w
+        .worms
+        .iter()
+        .map(|(id, _)| id)
+        .find(|id| *id != me)
+        .expect("them");
+    let mut ai = AiPlayer::new(Profile::for_difficulty(5), 4);
+    let start = w.vehicle_of(me).expect("riding").1.pos;
+    let mut moved = false;
+    for _ in 0..1500 {
+        let mut input = TickInput::empty(w.tick, 2);
+        input.players[player.0 as usize] = ai.input(&w, &c, player, 2);
+        w.step(&input, &c);
+        w.events.drain().for_each(drop);
+        if let Some((_, v)) = w.vehicle_of(me) {
+            moved |= (v.pos - start).length() > Fx::from_int(40);
+        }
+        if w.worms
+            .get(them)
+            .is_some_and(|t| t.health < Fx::from_int(100))
+        {
+            break;
+        }
+    }
+    assert!(moved, "it drove");
+    assert!(
+        w.worms
+            .get(them)
+            .is_some_and(|t| t.health < Fx::from_int(100)),
+        "and hit the enemy"
+    );
+}

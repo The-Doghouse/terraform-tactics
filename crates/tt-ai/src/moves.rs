@@ -214,3 +214,123 @@ pub fn teleport_target(
         .max_by_key(|(v, _)| *v)
         .map(|(_, at)| IVec2::new(at.x.floor_int() as i32, at.y.floor_int() as i32))
 }
+
+/// Driving (#275): how long the candidate drives hold their controls, ticks.
+const DRIVE_TICKS: [u32; 4] = [30, 60, 110, 170];
+/// Ticks after a drive for the vehicle to come to rest before it's judged.
+const DRIVE_SETTLE: u32 = 90;
+
+/// The open-loop drives tried for a vehicle that moves like `m`: left and right for each of
+/// [`DRIVE_TICKS`], with the kind's "up" control where it has one (a walker's jump, a
+/// helicopter's climb, a submarine's rise or dive).
+pub fn drive_plans(m: &tt_content::vehicle::Movement<Fx>) -> Vec<Vec<Step>> {
+    use tt_content::vehicle::Movement as M;
+    let extras: &[Buttons] = match m {
+        M::Rotor { .. } => &[Buttons::V_UP],
+        M::Walker { .. } => &[Buttons::empty(), Buttons::JUMP],
+        M::Submarine { .. } => &[Buttons::empty(), Buttons::V_UP, Buttons::V_DOWN],
+        _ => &[Buttons::empty()],
+    };
+    let mut out = Vec::new();
+    for &t in &DRIVE_TICKS {
+        for dir in [Buttons::LEFT, Buttons::RIGHT] {
+            for &x in extras {
+                // Then wait for it to come to rest, so the live AI judges its shot from where
+                // the forward model did.
+                out.push(vec![Step::Hold(dir | x, t), Step::Wait(DRIVE_SETTLE)]);
+            }
+        }
+    }
+    out
+}
+
+/// Every safe end of [`drive_plans`] for the vehicle `me` rides, played on clones of
+/// `world` (the forward model): `(filter value of the best shot from there, the world after
+/// the drive, the steps)`. Safe means `me` still rides the same vehicle, unhurt, with the
+/// hull at 90% of its health or more. Adds the ticks it simulated to `spent`, stopping at
+/// `budget`.
+#[allow(clippy::too_many_arguments)]
+pub fn drive_ends(
+    world: &World,
+    content: &Content,
+    player: PlayerId,
+    players: usize,
+    me: WormId,
+    shots: &[Shot],
+    wind: bool,
+    spent: &mut u64,
+    budget: u64,
+) -> Vec<(Fx, World, Vec<Step>)> {
+    let Some((vid, v)) = world.vehicle_of(me) else {
+        return Vec::new();
+    };
+    let Some(kind) = content.vehicles.get(v.kind.0 as usize) else {
+        return Vec::new();
+    };
+    let Some(hp) = world.worms.get(me).map(|w| w.health) else {
+        return Vec::new();
+    };
+    let hull = v.health;
+    let mut out = Vec::new();
+    for steps in drive_plans(&kind.movement) {
+        if *spent >= budget {
+            break;
+        }
+        let mut sim = world.clone();
+        let mut exec = Executor::new(steps.clone());
+        // The steps end with the settle wait.
+        while !exec.is_done() {
+            let mut input = TickInput::empty(sim.tick, players);
+            if let Some(slot) = input.players.get_mut(player.0 as usize) {
+                *slot = exec.next(&sim, me);
+            }
+            sim.step(&input, content);
+            sim.events.drain().for_each(drop);
+            *spent += 1;
+            if sim.active.is_none_or(|a| a.worm != me) {
+                break;
+            }
+        }
+        let Some(w) = sim.worms.get(me) else { continue };
+        let still = sim
+            .vehicle_of(me)
+            .is_some_and(|(id, nv)| id == vid && nv.health * 10 >= hull * 9);
+        if !w.is_alive() || w.health < hp || !still || sim.active.is_none_or(|a| a.worm != me) {
+            continue;
+        }
+        let value = value_at(&sim, content, me, shots, w.pos, wind);
+        out.push((value, sim, steps));
+    }
+    out
+}
+
+/// What the forward model says `me` can do from `world`: its best two filtered shots played
+/// on clones with the real sim, the best score among those that fire. `None` if none fires.
+/// Adds the ticks to `spent`.
+#[allow(clippy::too_many_arguments)]
+pub fn forward_value(
+    world: &World,
+    content: &Content,
+    player: PlayerId,
+    players: usize,
+    me: WormId,
+    shots: &[Shot],
+    wind: bool,
+    spent: &mut u64,
+) -> Option<Fx> {
+    let at = world.worms.get(me)?.pos;
+    let mut ranked: Vec<(Fx, &Shot)> = shots
+        .iter()
+        .map(|s| (search::estimate_from(world, content, me, at, s, wind), s))
+        .collect();
+    ranked.sort_by_key(|r| core::cmp::Reverse(r.0));
+    ranked
+        .iter()
+        .take(2)
+        .filter_map(|(_, s)| {
+            let (score, ticks, fired) = search::simulate(world, content, player, players, me, s);
+            *spent += ticks;
+            fired.then_some(score)
+        })
+        .max()
+}

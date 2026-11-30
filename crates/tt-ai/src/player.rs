@@ -49,6 +49,8 @@ pub struct AiPlayer {
     pub last: Option<Decision>,
     /// The turn it last walked in (one walk per turn, then it shoots).
     walked: Option<u32>,
+    /// The turn it last considered driving its vehicle (#275).
+    drove: Option<u32>,
     /// Nothing to do: send `SkipTurn` next.
     skip: bool,
     /// The plan in hand ends in a shot (not a walk).
@@ -81,6 +83,7 @@ impl AiPlayer {
             deadline: None,
             last: None,
             walked: None,
+            drove: None,
             skip: false,
             shooting: false,
             awaiting: None,
@@ -213,6 +216,17 @@ impl AiPlayer {
                 self.exec = Some(Executor::new(core::iter::once(Step::Wait(lo)).chain(steps)));
                 // A teleport ends the turn like a shot; a flight lands and plans again.
                 self.shooting = teleport;
+                return;
+            }
+        }
+        // Riding: drive somewhere better first (#275), once a turn. This is outside the walk
+        // gate above, so a vehicle called in this turn can still move before it fires.
+        if self.drove != Some(turn) && world.vehicle_of(active.worm).is_some() {
+            self.drove = Some(turn);
+            if let Some(steps) = self.drive_move(world, content, player, players, active.worm) {
+                let (lo, _) = self.profile.reaction;
+                self.exec = Some(Executor::new(core::iter::once(Step::Wait(lo)).chain(steps)));
+                self.shooting = false;
                 return;
             }
         }
@@ -362,6 +376,55 @@ impl AiPlayer {
             ]));
         }
         None
+    }
+
+    /// A drive for the vehicle `me` rides, if one ends somewhere its best vehicle-weapon
+    /// shot beats staying by 10 HP (#275). Drives are open-loop and checked on the forward
+    /// model ([`moves::drive_plan`]), within the profile's tool budget (tiers 4 and 5).
+    pub fn drive_move(
+        &mut self,
+        world: &World,
+        content: &Content,
+        player: PlayerId,
+        players: usize,
+        me: tt_proto::WormId,
+    ) -> Option<Vec<Step>> {
+        if self.profile.tool_budget == 0 {
+            return None;
+        }
+        let worm = world.worms.get(me)?;
+        let (_, v) = world.vehicle_of(me)?;
+        let kind = content.vehicles.get(v.kind.0 as usize)?;
+        let shots = search::candidates_with(world, content, worm.team, search::Arms::Riding(kind));
+        let wind = self.profile.wind_aware;
+        let budget = self.profile.tool_budget * 2;
+        let mut spent = 0;
+        let mut ends = moves::drive_ends(
+            world, content, player, players, me, &shots, wind, &mut spent, budget,
+        );
+        // The filter ranks the drives; the forward model has the last word on the best
+        // three and on staying put (the filter alone overrates some spots, #275).
+        ends.sort_by_key(|e| core::cmp::Reverse(e.0));
+        let here = moves::forward_value(
+            world, content, player, players, me, &shots, wind, &mut spent,
+        )
+        .unwrap_or(Fx::ZERO);
+        let mut best: Option<(Fx, Vec<Step>)> = None;
+        for (_, sim, steps) in ends.into_iter().take(3) {
+            if spent >= budget || self.expired() {
+                break;
+            }
+            let Some(v) =
+                moves::forward_value(&sim, content, player, players, me, &shots, wind, &mut spent)
+            else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|(b, _)| v > *b) {
+                best = Some((v, steps));
+            }
+        }
+        let (value, steps) = best?;
+        (value >= here + Fx::from_int(10)).then_some(steps)
     }
 
     /// Vehicles (#270), once a turn: call one in when its weapons' best filtered shot beats
