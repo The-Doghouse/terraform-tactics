@@ -192,7 +192,13 @@ This section is law.
 - Tooling: `cargo xtask new-replay <name> [--ticks N --seed S --players P] [--demo | --match [--weapon ID] | --bot]` records a
   fixture; `cargo xtask bless-replays <names|--all> --reason "..."` re-records checksums after
   an **intentional** sim change (with a `SIM_VERSION` bump, reason copied into the PR body).
-  `cargo xtask ci` runs `verify-replays` too. `cargo xtask verify-replay <file>` checks any single
+  `cargo xtask ci` runs `verify-replays` too.
+  `cargo xtask regen-fixtures [--reason ...]` (#108) regenerates every fixture from its
+  `new-replay` arguments in `tests/replays/fixtures.ron`, re-searching the bot match's seed
+  until it ends with a winner. Unchanged content regenerates byte-identically. Add a manifest
+  line with each new fixture: a test fails otherwise, and `regen-fixtures --init` infers and
+  verifies lines for new files. `bless-replays` refuses a fixture that records `SelectWeapon`
+  once the content hash has changed. `cargo xtask verify-replay <file>` checks any single
   replay, such as a match the game auto-saved. Format and API: `tt-replay` crate docs.
 
 ---
@@ -676,7 +682,7 @@ ticks, last 3 s, hold the turn while alive, and drown in water. `DirectionOnly` 
 keep the shot level. Cluster bomblets are ordinary weapons
 tagged `Fragment` (`Limited(0)` ammo, never in crates, hidden by UIs). `WeaponId`s are
 indices into the id-sorted table, so adding a weapon shifts them. Regenerate any fixture
-that records `SelectWeapon` with `new-replay`; don't re-bless it.
+that records `SelectWeapon` (`cargo xtask regen-fixtures` does them all); don't re-bless it.
 
 ### 7.4 Weapon configuration (user-facing)
 

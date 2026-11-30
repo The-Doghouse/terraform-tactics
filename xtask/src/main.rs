@@ -8,6 +8,7 @@ use std::process::Command;
 mod assets;
 mod clients;
 mod duel;
+mod fixtures;
 mod sweep;
 
 /// Allowed internal dependency edges, mirroring the CLAUDE.md §2 diagram.
@@ -166,6 +167,7 @@ fn main() -> Result<()> {
         Some("verify-replays") => verify_replays(),
         Some("verify-replay") => verify_replay(&args[1..]),
         Some("bless-replays") => bless_replays(&args[1..]),
+        Some("regen-fixtures") => fixtures::run(&args[1..]),
         Some("new-replay") => new_replay(&args[1..]),
         Some("replay-digest") => replay_digest(&args[1..]),
         Some("determinism-i686") => determinism_i686(&args[1..]),
@@ -189,6 +191,10 @@ fn main() -> Result<()> {
                 "  verify-replay <file>...       verify specific replays (e.g. a saved match)"
             );
             eprintln!("  bless-replays <names|--all> --reason <why>");
+            eprintln!("  regen-fixtures [--reason <why>] [--init]");
+            eprintln!(
+                "                             regenerate every fixture from tests/replays/fixtures.ron"
+            );
             eprintln!(
                 "                             re-record checksums after an INTENTIONAL sim change"
             );
@@ -571,6 +577,13 @@ fn bless_replays(args: &[String]) -> Result<()> {
             continue;
         }
         let replay = tt_replay::read(std::fs::File::open(&path)?)?;
+        // New content shifts WeaponIds: re-blessing would make it select another weapon.
+        if replay.header.content_hash != content.hash && fixtures::selects_weapons(&replay) {
+            bail!(
+                "bless-replays: {stem} selects weapons by id and the content changed; \
+                 regenerate it with `cargo xtask regen-fixtures` instead"
+            );
+        }
         let bytes = tt_replay::rebless(&replay, &content, FIXTURE_INTERVAL)?;
         std::fs::write(&path, bytes)?;
         println!("bless-replays: re-blessed {stem} (reason: {reason})");
@@ -579,6 +592,11 @@ fn bless_replays(args: &[String]) -> Result<()> {
 }
 
 fn new_replay(args: &[String]) -> Result<()> {
+    new_replay_in(&workspace_root().join(REPLAY_DIR), args)
+}
+
+/// `new-replay`, writing `<dir>/<name>.ttrp`.
+fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
     strict_args(
         "new-replay",
         args,
@@ -673,7 +691,7 @@ fn new_replay(args: &[String]) -> Result<()> {
             custom: Default::default(),
         });
         let inputs = bot_match(&header, &match_content, players as usize, ticks)?;
-        return write_fixture(name, &header, &inputs, &content);
+        return write_fixture(dir, name, &header, &inputs, &content);
     }
     let mut lcg = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     let inputs: Vec<_> = (0..ticks)
@@ -753,18 +771,17 @@ fn new_replay(args: &[String]) -> Result<()> {
             input
         })
         .collect();
-    write_fixture(name, &header, &inputs, &content)
+    write_fixture(dir, name, &header, &inputs, &content)
 }
 
 fn write_fixture(
+    dir: &std::path::Path,
     name: &str,
     header: &tt_replay::ReplayHeader,
     inputs: &[tt_proto::TickInput],
     content: &tt_sim::Content,
 ) -> Result<()> {
-    let path = workspace_root()
-        .join(REPLAY_DIR)
-        .join(format!("{name}.ttrp"));
+    let path = dir.join(format!("{name}.ttrp"));
     if path.exists() {
         bail!("{} already exists", path.display());
     }
@@ -1014,5 +1031,34 @@ mod strict_tests {
         dev["resolve"]["nodes"][1]["deps"][0]["dep_kinds"][0]["kind"] = serde_json::json!("dev");
         let errs = impure_paths(&dev).unwrap();
         assert!(!errs.iter().any(|e| e.contains("libm")), "{errs:?}");
+    }
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    #[test]
+    fn every_fixture_is_in_the_manifest() {
+        // #108: regen-fixtures can only regenerate what the manifest lists.
+        let m = super::fixtures::load_manifest().expect("tests/replays/fixtures.ron");
+        let files: Vec<String> = super::replay_files()
+            .expect("fixtures")
+            .iter()
+            .map(|p| {
+                p.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        let missing: Vec<&String> = files.iter().filter(|f| !m.contains_key(*f)).collect();
+        let stale: Vec<&String> = m.keys().filter(|k| !files.contains(k)).collect();
+        assert!(
+            missing.is_empty(),
+            "fixtures not in the manifest: {missing:?}"
+        );
+        assert!(
+            stale.is_empty(),
+            "manifest entries without a fixture: {stale:?}"
+        );
     }
 }
