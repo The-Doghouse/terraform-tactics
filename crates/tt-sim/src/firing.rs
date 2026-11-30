@@ -756,8 +756,10 @@ mod tests {
         let me = p.w.active.expect("active").worm;
         let other = p.w.worms.iter().map(|(id, _)| id).find(|&id| id != me);
         let other = other.expect("other");
-        let at = p.w.worms.get(me).expect("me").pos + Vec2Fx::from_ints(gap, 0);
-        p.w.worms.get_mut(other).expect("o").pos = at;
+        // In front of the shooter, whichever way `face_enemy` turned it.
+        let my = p.w.worms.get(me).expect("me").pos;
+        let dir = if my.x < Fx::from_int(500) { 1 } else { -1 };
+        p.w.worms.get_mut(other).expect("o").pos = my + Vec2Fx::from_ints(dir * gap, 0);
         let before = p.w.worms.get(other).expect("o").health;
         p.tick(Buttons::FIRE, None);
         p.tick(Buttons::empty(), None);
@@ -766,6 +768,56 @@ mod tests {
             "{weapon} fired"
         );
         before - p.w.worms.get(other).expect("o").health
+    }
+
+    /// Fire `weapon` once, level, at a full-health enemy `gap` px away: (damage, its speed
+    /// right after, px/tick).
+    fn burst(c: &Content, weapon: &str, gap: i32) -> (Fx, Fx) {
+        let mut w = duel(c);
+        let mut p = Pad {
+            w: &mut w,
+            c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select(weapon);
+        p.face_enemy();
+        let me = p.w.active.expect("active").worm;
+        let other = p.w.worms.iter().map(|(id, _)| id).find(|&id| id != me);
+        let other = other.expect("other");
+        let my = p.w.worms.get(me).expect("me").pos;
+        let dir = if my.x < Fx::from_int(500) { 1 } else { -1 };
+        p.w.worms.get_mut(other).expect("o").pos = my + Vec2Fx::from_ints(dir * gap, 0);
+        let before = p.w.worms.get(other).expect("o").health;
+        p.tick(Buttons::FIRE, None);
+        let o = p.w.worms.get(other).expect("o");
+        (before - o.health, o.vel.length())
+    }
+
+    #[test]
+    fn bullet_bursts_hurt_but_do_not_one_shot() {
+        // #176: a minigun burst killed a 100 HP worm at 40 px, and the uzi took 50; the
+        // stacked knockback hit the 12 px/tick speed cap.
+        let c = content();
+        let cap = 12;
+        for (weapon, close_max) in [("minigun", 55), ("uzi", 35), ("shotgun", 25)] {
+            let row: std::vec::Vec<(i32, i64, i64)> = [40, 100, 200, 400]
+                .into_iter()
+                .map(|gap| {
+                    let (dmg, speed) = burst(&c, weapon, gap);
+                    (gap, dmg.floor_int(), (speed * 10).floor_int())
+                })
+                .collect();
+            std::println!("{weapon} (gap, hp, speed×10): {row:?}");
+            for &(gap, dmg, speed) in &row {
+                assert!(dmg <= close_max, "{weapon} at {gap} px: {dmg} HP");
+                assert!(
+                    speed < cap * 10,
+                    "{weapon} at {gap} px flings at {speed}/10"
+                );
+            }
+            assert!(row[0].1 >= 20, "{weapon} still hurts up close: {row:?}");
+        }
     }
 
     #[test]

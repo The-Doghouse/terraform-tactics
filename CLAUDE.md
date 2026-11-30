@@ -551,6 +551,11 @@ the press. Hitscan rays use the `WEAPON_SPREAD` stream. Ammo is per team, and
 - **Ammo at 0** deselects the weapon.
 - **Hitscan rays start at the worm's centre (#177),** lengthened by the muzzle offset, so a
   worm overlapping the shooter is hit. Melee already reached it.
+- **Bullet bursts (#176):** every ray resolves in one tick, so per-ray damage is low.
+  - Minigun: 20 rays × 2 HP, 6°, knockback 0.1, so about 40 HP point blank.
+  - Uzi: 10 rays × 3 HP, 6°, knockback 0.12, so about 30 HP.
+  - The test `bullet_bursts_hurt_but_do_not_one_shot` pins the bounds and the knockback
+    staying under the speed cap.
 - **A beam doesn't hit the worm it comes out of (#171):** the owner is skipped when the beam
   starts inside its disk, as Utility beams (lightning rod, blowtorch) do.
 - **A tool that can't engage** (a rope that hits nothing, a parachute on the ground, low

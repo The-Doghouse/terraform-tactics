@@ -10,7 +10,7 @@ use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{MapParams, MapSize, MapTypeId, SimEvent, TeamId, ThemeId, TickInput};
 use tt_sim::{Content, MapRequirements, World};
 
-const GOLDEN: u128 = 0xbb7b_7d85_fd8d_fbfe_4d10_9ebc_7ab0_7d23;
+const GOLDEN: u128 = 0x2d9a_4aa0_a94b_da72_22ef_1b07_5928_dddc;
 
 fn content() -> Content {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
