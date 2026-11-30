@@ -1405,10 +1405,19 @@ weapon overrides resolved base → theme → scheme → lobby into a flat table,
 `SchemeRules`, and the scheme hash. `World` takes its `Rules` from that content
 (`Rules::for_content`) and folds the scheme hash into the seed. Gravity and fall damage
 are multipliers on the built-in values. The sim reads only match timers, worm health and
-count, gravity, wind range and drift, fall damage, step height and sudden death; the other sections are
+count, gravity, wind range and drift, fall damage, step height, sudden death, and `misc` artillery mode, worm
+select and friendly fire; the other sections are
 validated and hashed, waiting for their systems. Scheme RON uses `implicit_some`, so
 override fields take bare values. `tt-app --scheme <id>` (default `intermediate`) and
-`new-replay --scheme <id>` pick a preset. See `docs/adr/0002-schemes-and-match-content.md`.
+`new-replay --scheme <id>` pick a preset. `misc` rules in the sim (`Rules`):
+- **`artilleryMode`:** the active worm can't walk or jump, and Movement-category weapons
+  report no ammo.
+- **`friendlyFire: false`:** a weapon fired by one worm doesn't hurt its teammates. The
+  shooter still takes its own blast, and knockback still applies.
+- **`wormSelect`:** `Sequential`, `Random` (the `WORM_SELECT` stream), or `Manual`. Under
+  `Manual`, `Command::SelectWorm` (X in the app) switches to a living teammate until the
+  worm moves or fires.
+- **`teamHealthPool`:** not implemented yet (#217). See `docs/adr/0002-schemes-and-match-content.md`.
 
 ---
 

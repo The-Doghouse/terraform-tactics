@@ -50,6 +50,6 @@ pub mod worm;
 pub use tt_content::Content;
 pub use tt_mapgen::Requirements as MapRequirements;
 pub use world::{
-    ActiveWorm, Diagnostics, EventQueue, Rules, World, CHECKSUM_INTERVAL, MAX_DEBUG_CARVE_RADIUS,
-    TICK, TICKS_PER_SECOND,
+    ActiveWorm, Diagnostics, EventQueue, Rules, World, WormSelect, CHECKSUM_INTERVAL,
+    MAX_DEBUG_CARVE_RADIUS, TICK, TICKS_PER_SECOND,
 };

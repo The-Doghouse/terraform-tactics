@@ -109,6 +109,9 @@ pub(crate) fn step_all(world: &mut World) {
         if f.ticks_left % BURN_INTERVAL == 0 {
             let wids: Vec<tt_proto::WormId> = world.worms.iter().map(|(w, _)| w).collect();
             for wid in wids {
+                if world.friendly_spared(wid, f.source) {
+                    continue;
+                }
                 let Some(w) = world.worms.get_mut(wid) else {
                     continue;
                 };

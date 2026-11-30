@@ -124,6 +124,12 @@ impl World {
             }
         };
         let rounds = self.turn.turn_number.saturating_sub(1) / self.teams.len().max(1) as u32;
+        // Artillery mode: no movement tools (none left, as far as anyone can tell).
+        let ammo = if self.rules.artillery && w.category == tt_content::weapon::Category::Movement {
+            Some(0)
+        } else {
+            ammo
+        };
         Some(WeaponStatus {
             ammo,
             locked_rounds: w.delay_turns.saturating_sub(rounds),

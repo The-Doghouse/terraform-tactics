@@ -661,6 +661,16 @@ impl Game {
             self.input.set_grid_open(self.grid.open);
         }
         for a in &actions {
+            // X under `wormSelect: Manual`: switch to the next living teammate before moving.
+            if *a == UiAction::CycleOwnWorms
+                && self.world.rules.worm_select == tt_sim::WormSelect::Manual
+                && self.world.turn.phase == TurnPhase::Aim
+                && !self.world.turn.worm_committed
+            {
+                if let Some(next) = self.next_own_worm() {
+                    self.input.push_command(Command::SelectWorm { worm: next });
+                }
+            }
             if *a == UiAction::CenterCamera {
                 self.camera.release();
                 if let Some(w) = self.world.active.and_then(|a| self.world.worms.get(a.worm)) {
@@ -671,6 +681,22 @@ impl Game {
             }
         }
         actions
+    }
+
+    /// The next living, unfrozen worm of the turn's team after the current one.
+    fn next_own_worm(&self) -> Option<tt_proto::WormId> {
+        let team = self.world.turn.team?;
+        let worms = &self.world.teams.get(team.0 as usize)?.worms;
+        let cur = self.world.turn.worm?;
+        let i = worms.iter().position(|&w| w == cur)?;
+        (1..worms.len())
+            .map(|k| worms[(i + k) % worms.len()])
+            .find(|&w| {
+                self.world
+                    .worms
+                    .get(w)
+                    .is_some_and(|x| x.is_alive() && x.frozen_turns == 0)
+            })
     }
 
     /// What the weapon grid lists for the team whose turn it is: every non-`Fragment`
@@ -1029,6 +1055,20 @@ mod tests {
         let snap = SceneSnapshot::capture(&g.world, &g.content);
         assert!(snap.projectiles.iter().all(|p| p.waiting));
         assert!(snap.active.is_some_and(|a| !a.aiming));
+    }
+
+    #[test]
+    fn x_switches_worms_under_manual_select() {
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        g.world.rules.worm_select = tt_sim::WormSelect::Manual;
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        let first = g.world.turn.worm;
+        key(&mut g, "KeyX", 1);
+        through_delay(&mut g);
+        assert_ne!(g.world.turn.worm, first, "switched");
+        assert_eq!(g.world.active.map(|a| a.worm), g.world.turn.worm);
     }
 
     #[test]
