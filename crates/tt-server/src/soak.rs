@@ -49,6 +49,12 @@ pub struct SoakConfig {
     pub latency_ms: u64,
     /// Extra random delay on unreliable datagrams, up to this many ms (reorders them).
     pub jitter_ms: u64,
+    /// Test a drop (§12.5): client `.0` goes silent once it reaches tick `.1`.
+    pub drop_client: Option<(usize, u64)>,
+    /// A silent peer pauses the match after this long, ms.
+    pub peer_timeout_ms: u64,
+    /// A paused match drops the silent peer after this long, ms.
+    pub pause_grace_ms: u64,
     /// Report a checksum every this many ticks (`tt_sim::CHECKSUM_INTERVAL` by default).
     pub checksum_interval: u64,
     /// Test the desync path: after client `.0` steps to tick `.1`, nudge its RNG.
@@ -69,6 +75,9 @@ impl SoakConfig {
             loss_per_mille: 0,
             latency_ms: 0,
             jitter_ms: 0,
+            drop_client: None,
+            peer_timeout_ms: 3_000,
+            pause_grace_ms: 30_000,
             checksum_interval: tt_sim::CHECKSUM_INTERVAL,
             inject_desync: None,
             desync_dir: None,
@@ -132,6 +141,8 @@ struct Peer {
     world: World,
     ai: Vec<(PlayerId, tt_ai::AiPlayer)>,
     checksums: BTreeMap<u64, u128>,
+    /// Went silent (a dropped client): no longer polled or stepped.
+    gone: bool,
 }
 
 /// Iterations without any client stepping before the run is declared hung.
@@ -199,7 +210,11 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
     let mut session = Session::new(
         link(host_ep, 0),
         SessionConfig {
-            authority: AuthorityConfig::new(players, peers_map),
+            authority: AuthorityConfig {
+                peer_timeout_ms: cfg.peer_timeout_ms,
+                pause_grace_ms: cfg.pause_grace_ms,
+                ..AuthorityConfig::new(players, peers_map)
+            },
             manifest: manifest.clone(),
             setup: encode_setup(&cfg.header),
             checksum_interval: cfg.checksum_interval,
@@ -270,6 +285,7 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
                             world,
                             ai,
                             checksums,
+                            gone: false,
                         });
                         break;
                     }
@@ -281,7 +297,9 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
     let mut peers: Vec<Peer> = peers.into_iter().flatten().collect();
 
     let done = |p: &Peer| {
-        p.world.tick >= cfg.max_ticks || matches!(p.world.turn.phase, TurnPhase::MatchOver { .. })
+        p.gone
+            || p.world.tick >= cfg.max_ticks
+            || matches!(p.world.turn.phase, TurnPhase::MatchOver { .. })
     };
     let mut idle = 0u32;
     // Fast-forward (8 ticks per 16 ms) unless latency is simulated: then real-time pace.
@@ -292,7 +310,22 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         session.poll(now);
         let mut stepped = false;
         for (i, p) in peers.iter_mut().enumerate() {
+            if cfg
+                .drop_client
+                .is_some_and(|(d, t)| d == i && p.world.tick >= t)
+            {
+                p.gone = true;
+            }
+            if p.gone {
+                continue;
+            }
             p.client.poll(now)?;
+            // Players taken over from a dropped peer: this client's AI plays them.
+            for slot in p.client.take_adopted() {
+                let profile = tt_ai::Profile::for_difficulty(cfg.ai_level);
+                let seed = cfg.header.seed ^ (0xA1 + slot.0 as u64);
+                p.ai.push((slot, tt_ai::AiPlayer::new(profile, seed)));
+            }
             for _ in 0..steps_per_poll {
                 if done(p) || !p.client.ready() || p.client.desync().is_some() {
                     break;
@@ -332,7 +365,7 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         now += 16;
         clock.set(now);
         session.poll(now);
-        for p in &mut peers {
+        for p in peers.iter_mut().filter(|p| !p.gone) {
             p.client.poll(now)?;
         }
     }

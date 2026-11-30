@@ -217,7 +217,12 @@ impl<T: Transport> SessionClient<T> {
                 }
                 // Lockstep traffic can't arrive before Start on an ordered transport; on
                 // others it is resent, so dropping it is safe.
-                HostMsg::Frames { .. } | HostMsg::Pong { .. } | HostMsg::Desync { .. } => {}
+                HostMsg::Frames { .. }
+                | HostMsg::Pong { .. }
+                | HostMsg::Desync { .. }
+                | HostMsg::Paused { .. }
+                | HostMsg::Resumed
+                | HostMsg::Takeover { .. } => {}
             }
         }
         Ok(None)

@@ -433,8 +433,14 @@ impl ApplicationHandler for App {
                 st.stat_sim += stats.sim_ms;
                 if st.stat_time >= 0.5 {
                     let gpu_ms: f32 = st.renderer.timings().iter().map(|t| t.ms).sum();
+                    // Until the HUD's net status (§11.2), a pause shows in the title.
+                    let paused = st
+                        .game
+                        .paused_for()
+                        .map(|p| format!(" | PAUSED: waiting for peer {}", p.0))
+                        .unwrap_or_default();
                     st.window.set_title(&format!(
-                        "Terraform Tactics — {:.0} fps | frame {:.2} ms | sim {:.3} ms/frame | gpu {:.3} ms | tick {}",
+                        "Terraform Tactics — {:.0} fps | frame {:.2} ms | sim {:.3} ms/frame | gpu {:.3} ms | tick {}{paused}",
                         st.stat_frames as f64 / st.stat_time,
                         st.stat_time * 1e3 / st.stat_frames as f64,
                         st.stat_sim / st.stat_frames as f64,

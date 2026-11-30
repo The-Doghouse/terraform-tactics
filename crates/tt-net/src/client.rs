@@ -185,6 +185,10 @@ pub struct LockstepClient<T> {
     desync: Option<crate::checksum::Desync>,
     started: bool,
     over_sent: bool,
+    /// The host paused the match waiting for this peer, for up to this many ms.
+    paused: Option<(PeerId, u64)>,
+    /// Players taken over from a dropped peer, not yet collected by [`Self::take_adopted`].
+    adopted: Vec<PlayerId>,
 }
 
 impl<T: Transport> LockstepClient<T> {
@@ -212,6 +216,8 @@ impl<T: Transport> LockstepClient<T> {
             desync: None,
             started: false,
             over_sent: false,
+            paused: None,
+            adopted: Vec::new(),
         }
     }
 
@@ -359,6 +365,13 @@ impl<T: Transport> LockstepClient<T> {
                         self.desync = Some(crate::checksum::Desync { tick, values });
                     }
                 }
+                HostMsg::Paused { peer, grace_ms } => self.paused = Some((peer, grace_ms)),
+                HostMsg::Resumed => self.paused = None,
+                HostMsg::Takeover { players, to } => {
+                    if to == self.transport.local_id() {
+                        self.adopt(&players);
+                    }
+                }
                 // Session messages ([`crate::session`]); a late duplicate is harmless.
                 HostMsg::Setup { .. }
                 | HostMsg::Reject(_)
@@ -414,6 +427,35 @@ impl<T: Transport> LockstepClient<T> {
         self.assign_inputs();
         self.send_inputs()?;
         Ok(Some(stepped))
+    }
+
+    /// Take over `players` from a dropped peer (§12.5): they become this client's slots,
+    /// with empty input for the ticks already assigned.
+    fn adopt(&mut self, players: &[PlayerId]) {
+        for &p in players {
+            if self.cfg.slots.contains(&p) {
+                continue;
+            }
+            self.cfg.slots.push(p);
+            self.held.push(Buttons::empty());
+            self.since_assigned.push(Buttons::empty());
+            self.commands.push(VecDeque::new());
+            for tick in &mut self.unacked {
+                tick.push(PlayerInput::EMPTY);
+            }
+            self.adopted.push(p);
+        }
+    }
+
+    /// The match is paused while the host waits for `peer` to come back (up to `ms`).
+    pub fn paused(&self) -> Option<(PeerId, u64)> {
+        self.paused
+    }
+
+    /// Players this client took over from dropped peers since the last call: play them
+    /// (e.g. with an AI).
+    pub fn take_adopted(&mut self) -> Vec<PlayerId> {
+        std::mem::take(&mut self.adopted)
     }
 
     /// Assign inputs to every tick below `next_step + delay` (see the module docs).

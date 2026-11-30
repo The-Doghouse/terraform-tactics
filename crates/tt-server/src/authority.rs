@@ -47,6 +47,11 @@ pub struct AuthorityConfig {
     pub resend_ms: u64,
     /// Most ticks closed in one poll (bounds a catch-up burst).
     pub max_closes_per_poll: u32,
+    /// A peer silent this long pauses the match, ms (§12.5).
+    pub peer_timeout_ms: u64,
+    /// How long a paused match waits for the silent peer before dropping it and handing
+    /// its players to another peer's AI, ms (§12.5: 30 s).
+    pub pause_grace_ms: u64,
 }
 
 impl AuthorityConfig {
@@ -58,6 +63,8 @@ impl AuthorityConfig {
             grace_ms: 250,
             resend_ms: 16,
             max_closes_per_poll: 16,
+            peer_timeout_ms: 3_000,
+            pause_grace_ms: 30_000,
         }
     }
 }
@@ -73,6 +80,10 @@ pub struct AuthorityStats {
     pub bad_messages: u64,
     /// Sends the transport refused (a peer went away).
     pub send_errors: u64,
+    /// Times the match paused for a silent peer.
+    pub pauses: u64,
+    /// Peers dropped after the pause grace (their players taken over).
+    pub drops: u64,
 }
 
 /// Host-side lockstep loop. See the [module docs](self).
@@ -88,6 +99,12 @@ pub struct Authority<T> {
     halted_at: Option<u64>,
     over: BTreeMap<PeerId, u64>,
     stats: AuthorityStats,
+    /// When each peer was last heard from, ms.
+    heard: BTreeMap<PeerId, u64>,
+    /// The match is paused for this silent peer since this time (ms).
+    paused: Option<(PeerId, u64)>,
+    /// Dropped peers (their players belong to someone else now).
+    dropped: BTreeSet<PeerId>,
 }
 
 impl<T: Transport> Authority<T> {
@@ -103,7 +120,90 @@ impl<T: Transport> Authority<T> {
             halted_at: None,
             over: BTreeMap::new(),
             stats: AuthorityStats::default(),
+            heard: BTreeMap::new(),
+            paused: None,
+            dropped: BTreeSet::new(),
         }
+    }
+
+    /// The silent peer the match is paused for, if any.
+    pub fn paused_for(&self) -> Option<PeerId> {
+        self.paused.map(|(p, _)| p)
+    }
+
+    /// Peer timeouts (§12.5): a silent peer pauses the match; it resumes when the peer is
+    /// heard again, or after `pause_grace_ms` the peer is dropped and the lowest connected
+    /// peer takes its players over (with its AI).
+    fn watch_peers(&mut self, now_ms: u64) {
+        let peers: Vec<PeerId> = self.cfg.peers.keys().copied().collect();
+        if peers.len() < 2 {
+            return; // a lone (local) peer: nobody to wait for or take over
+        }
+        for &p in &peers {
+            self.heard.entry(p).or_insert(now_ms);
+        }
+        let silent = |a: &Self, p: PeerId| {
+            a.heard
+                .get(&p)
+                .is_some_and(|&t| now_ms >= t + a.cfg.peer_timeout_ms)
+        };
+        match self.paused {
+            Some((peer, since)) => {
+                if !silent(self, peer) {
+                    self.paused = None;
+                    self.waiting_since = None;
+                    let msg = encode(&HostMsg::Resumed);
+                    self.broadcast(Channel::Reliable, |_| Some(msg.clone()));
+                } else if now_ms >= since + self.cfg.pause_grace_ms {
+                    self.drop_peer(peer);
+                }
+            }
+            None => {
+                let over = self.over.len() == self.cfg.peers.len();
+                if let Some(&peer) = peers.iter().find(|&&p| {
+                    !self.dropped.contains(&p) && !self.over.contains_key(&p) && silent(self, p)
+                }) {
+                    if !over {
+                        self.paused = Some((peer, now_ms));
+                        self.stats.pauses += 1;
+                        let msg = encode(&HostMsg::Paused {
+                            peer,
+                            grace_ms: self.cfg.pause_grace_ms,
+                        });
+                        self.broadcast(Channel::Reliable, |_| Some(msg.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Hand `peer`'s players to the lowest connected peer and resume.
+    fn drop_peer(&mut self, peer: PeerId) {
+        self.paused = None;
+        self.waiting_since = None;
+        self.dropped.insert(peer);
+        self.stats.drops += 1;
+        let players = self.cfg.peers.get(&peer).cloned().unwrap_or_default();
+        let taker = self
+            .cfg
+            .peers
+            .keys()
+            .copied()
+            .find(|p| !self.dropped.contains(p));
+        if let (Some(to), false) = (taker, players.is_empty()) {
+            if let Some(v) = self.cfg.peers.get_mut(&peer) {
+                v.clear();
+            }
+            if let Some(v) = self.cfg.peers.get_mut(&to) {
+                v.extend(players.iter().copied());
+            }
+            let msg = encode(&HostMsg::Takeover { players, to });
+            self.broadcast(Channel::Reliable, |_| Some(msg.clone()));
+        }
+        // A dropped peer can't report the end; count it as done.
+        self.over.insert(peer, self.host.next_tick());
+        let msg = encode(&HostMsg::Resumed);
+        self.broadcast(Channel::Reliable, |_| Some(msg.clone()));
     }
 
     /// The input assembler (its `log()` is the match's input log).
@@ -140,8 +240,13 @@ impl<T: Transport> Authority<T> {
     /// One loop iteration at wall time `now_ms`: receive, close ticks, send frames. Returns
     /// how many ticks closed.
     pub fn poll(&mut self, now_ms: u64) -> u32 {
-        self.receive();
-        let closed = self.close_ticks(now_ms);
+        self.receive_at(now_ms);
+        self.watch_peers(now_ms);
+        let closed = if self.paused.is_some() {
+            0 // waiting for the silent peer
+        } else {
+            self.close_ticks(now_ms)
+        };
         for d in self.host.take_desyncs() {
             if self.halted_at.is_none() {
                 self.halted_at = Some(d.tick);
@@ -173,8 +278,11 @@ impl<T: Transport> Authority<T> {
         closed
     }
 
-    fn receive(&mut self) {
+    fn receive_at(&mut self, now_ms: u64) {
         while let Some(pkt) = self.transport.recv() {
+            if self.cfg.peers.contains_key(&pkt.from) && !self.dropped.contains(&pkt.from) {
+                self.heard.insert(pkt.from, now_ms);
+            }
             let (Some(owned), Ok(msg)) = (
                 self.cfg.peers.get(&pkt.from),
                 decode::<ClientMsg>(&pkt.bytes),
@@ -375,7 +483,11 @@ mod tests {
         let mut b_ep = net.next().unwrap();
         let mut auth = Authority::new(
             host_ep,
-            AuthorityConfig::new(2, peers(&[(1, &[0]), (2, &[1])])),
+            AuthorityConfig {
+                // This test is about closing ticks, not peer timeouts (#51).
+                peer_timeout_ms: u64::MAX / 4,
+                ..AuthorityConfig::new(2, peers(&[(1, &[0]), (2, &[1])]))
+            },
         );
         // Nobody has sent anything: no closes, however long we wait.
         for t in 0..20 {
