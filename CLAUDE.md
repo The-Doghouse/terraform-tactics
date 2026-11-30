@@ -1170,7 +1170,9 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
 - **App modes:** Menu, then Starting, then Playing. `Game::new_with` runs on a worker
   thread (map generation, waiting for players). The Lobby screen shows the lobby code from
   `on_code` until the match arrives.
-- **Shortcuts:** command-line match flags skip the menu (`Args::direct`). Esc in a match
+- **Shortcuts:** command-line match flags skip the menu (`Args::direct`). They still set
+  up off the window thread through the Lobby screen, so `--host` shows the code with a Copy
+  button instead of freezing (#265). Release builds keep a plain window title. Esc in a match
   pauses. Q then saves the replay and returns to the menu (#258).
 - **Rendering:** egui goes through `egui-winit` and `egui-wgpu` into the surface. Texture
   deltas must be applied and then cleared, because egui asserts on unhandled ones.
@@ -1202,7 +1204,7 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
 | Crate ping | off-screen arrow + icon | |
 | Event banner | incoming environmental event, telegraphed | |
 | Chat / emotes | bottom-left, per-match | T opens a line, Enter sends, Esc cancels; lines fade after 12 s (#288) |
-| Net status | ping, tick drift, desync warning | only when relevant |
+| Net status | "Waiting for peer 2... (dropping in 24 s)" (amber), "Desync at tick N - match halted. Dump saved to …" (red), under the team bar | only when relevant (`Game::net_status`, #265). Ping and drift are not shown yet |
 | Active-worm marker + turn banner | team-coloured arrow over the controlled worm while it can act; "TEAM 2 - Boris (AI)" for 1.5 s on turn start, with (AI)/(remote) when it isn't yours | `HudState::announce_turn`, `ActiveSnap::can_act` (#250) |
 | Damage numbers + event text | floating "-23", "+Banana Bomb", "Frozen 2 turns" | damage numbers rise 40 px over 1.2 s, hits within 0.3 s merge, hurt worms keep their plate in flight for 2 s (`HudState::on_events`/`float_text`, #249); crate contents, heals, "Poisoned", "Frozen N turns" and "Dud!" float the same way, stacked per worm (#252) |
 | Kill feed | "Boris (Team 2) drowned", "... was killed by Ada" | bottom-left under the chat, 4 s, last 3 lines with the team glyph; a smoke puff covers the gravestone swap (#252) |

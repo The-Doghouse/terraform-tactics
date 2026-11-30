@@ -75,6 +75,31 @@ pub struct MatchConfig {
     pub net: NetMode,
 }
 
+/// The net status line (#265): a desync `(tick, dump dir)` wins; else a pause for
+/// `(peer, grace ms)` that this client has seen for `elapsed` seconds.
+pub fn net_status_text(
+    desync: Option<(u64, Option<PathBuf>)>,
+    paused: Option<(PeerId, u64)>,
+    elapsed: f64,
+) -> Option<String> {
+    if let Some((tick, dump)) = desync {
+        return Some(match dump {
+            Some(dir) => format!(
+                "Desync at tick {tick} - match halted. Dump saved to {}",
+                dir.display()
+            ),
+            None => format!("Desync at tick {tick} - match halted"),
+        });
+    }
+    let (peer, grace_ms) = paused?;
+    let left = (grace_ms as f64 / 1000.0 - elapsed).max(0.0);
+    Some(format!(
+        "Waiting for peer {}... (dropping in {} s)",
+        peer.0,
+        left.ceil() as u64
+    ))
+}
+
 /// One team's match stats (#264).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TeamStats {
@@ -300,6 +325,10 @@ pub struct Game {
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
+    /// Where this peer's desync dump went (shown in the net status, #265).
+    pub desync_dump: Option<PathBuf>,
+    /// The peer the match is paused for, and when this client first saw it (#265).
+    pause_seen: Option<(PeerId, f64)>,
     /// The turn the camera last saw (a change releases a manual camera).
     camera_turn: (u32, Option<TeamId>),
     /// What a shot did (#254): `(blast point, hurt worms, hold until)`, followed after the
@@ -542,6 +571,8 @@ impl Game {
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
+            desync_dump: None,
+            pause_seen: None,
             camera_turn: (0, None),
             focus: None,
             fit_zoom_from: None,
@@ -761,7 +792,10 @@ impl Game {
             if let Some(d) = self.client.desync().cloned() {
                 eprintln!("net: desync at tick {}; the match is halted", d.tick);
                 match self.dump_desync(&d) {
-                    Ok(Some(dir)) => eprintln!("net: desync dump in {}", dir.display()),
+                    Ok(Some(dir)) => {
+                        eprintln!("net: desync dump in {}", dir.display());
+                        self.desync_dump = Some(dir);
+                    }
                     Ok(None) => {}
                     Err(e) => eprintln!("net: desync dump: {e}"),
                 }
@@ -1326,6 +1360,31 @@ impl Game {
     /// The match is paused waiting for this peer to come back (§12.5).
     pub fn paused_for(&self) -> Option<PeerId> {
         self.client.paused().map(|(p, _)| p)
+    }
+
+    /// The HUD's network status line, when there is something to say (§11.2, #265): a
+    /// desync that halted the match, or a pause waiting for a peer, with the time left
+    /// before it is dropped and an AI takes over.
+    pub fn net_status(&mut self) -> Option<String> {
+        let desync = self
+            .client
+            .desync()
+            .map(|d| (d.tick, self.desync_dump.clone()));
+        let paused = self.client.paused();
+        let elapsed = match paused {
+            None => {
+                self.pause_seen = None;
+                0.0
+            }
+            Some((peer, _)) => match self.pause_seen {
+                Some((p, t)) if p == peer => self.time - t,
+                _ => {
+                    self.pause_seen = Some((peer, self.time));
+                    0.0
+                }
+            },
+        };
+        net_status_text(desync, paused, elapsed)
     }
 
     /// The host's session phase (§12.5), when it runs inline.
@@ -2503,6 +2562,26 @@ mod tests {
         };
         assert!(g.overlay_key("KeyR"));
         assert_eq!(g.request, Some(Request::Restart));
+    }
+
+    #[test]
+    fn net_status_says_what_the_network_is_doing() {
+        // #265.
+        assert_eq!(net_status_text(None, None, 0.0), None);
+        assert_eq!(
+            net_status_text(None, Some((PeerId(2), 30_000)), 6.2).as_deref(),
+            Some("Waiting for peer 2... (dropping in 24 s)")
+        );
+        let dir = PathBuf::from("/tmp/dump");
+        assert_eq!(
+            net_status_text(Some((812, Some(dir))), Some((PeerId(2), 30_000)), 0.0).as_deref(),
+            Some("Desync at tick 812 - match halted. Dump saved to /tmp/dump"),
+            "a desync wins"
+        );
+        // A healthy local match says nothing.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        g.update(STEP_S);
+        assert_eq!(g.net_status(), None);
     }
 
     #[test]
