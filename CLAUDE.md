@@ -395,6 +395,18 @@ pub struct Terrain {
   material id, a depth-from-edge field (computed as an 8-bit distance transform on dirty
   chunks only), and a theme atlas. This gives the classic "crust + fill" look with carved
   edges that re-crust correctly.
+- The patterns are procedural in `terrain.wgsl` (`pattern_color`), with no atlas. The
+  hand-painted pass (#332) added these to the classic family of styles (classic, pixel8,
+  mono):
+  - **Brush strokes** (`brush`): soil, rock, bedrock, ice and snow vary in broad streaks
+    whose direction drifts across the map.
+  - **Embedded stones:** sparse, irregular stones in soil, lit on top and shaded below,
+    with a dark rim.
+  - **Roots:** thin dark roots thread through the 30 px of soil under the grass crust.
+  - **Grass tufts:** clumps of tapering, leaning blades stand up to about 7 px proud of
+    grassy surfaces that face up. They're drawn in the air just outside the terrain, so
+    they re-grow on every crater rim that faces up. Flat and vector keep their clean
+    silhouettes.
 
 ---
 
