@@ -183,6 +183,10 @@ impl Content {
         }
         let weapons = WeaponTable::new(resolve_all(&defs)?);
         let rules = scheme.rules().map_err(BuildError::Invalid)?;
+        // Vehicle overrides are part of the scheme, which the scheme hash covers.
+        let vehicles =
+            vehicle::apply_overrides(&self.vehicles, &scheme.vehicles.overrides, &scheme.id)
+                .map_err(BuildError::Invalid)?;
         #[derive(Serialize)]
         struct Canonical<'a> {
             format: u32,
@@ -207,7 +211,7 @@ impl Content {
             effects: self.effects.clone(),
             themes: self.themes.clone(),
             theme_weather: self.theme_weather.clone(),
-            vehicles: self.vehicles.clone(),
+            vehicles,
             maps: self.maps.clone(),
             scheme: Some(MatchScheme {
                 id: scheme.id.clone(),
@@ -421,6 +425,15 @@ impl Content {
         }
         if !errors.is_empty() {
             return Err(BuildError::Resolve(errors));
+        }
+        // Presets' vehicle overrides must name loaded kinds and fit them.
+        for sc in self.schemes.values() {
+            if let Err(e) = vehicle::apply_overrides(&resolved, &sc.vehicles.overrides, &sc.id) {
+                report.merge(e);
+            }
+        }
+        if !report.ok {
+            return Err(BuildError::Invalid(report));
         }
         if !resolved.is_empty() {
             let mut bytes = self.hash.to_le_bytes().to_vec();

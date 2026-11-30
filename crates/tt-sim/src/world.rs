@@ -106,6 +106,10 @@ impl Rules {
             r.crates.weights =
                 crate::crates::CrateRules::from_content(content, &m.def.crates.exclusions);
             r.crates.trap_blast = content.weapons.id_of("crate_trap");
+            r.crates.vehicle_calls = crate::crates::CrateRules::vehicle_calls(content);
+            r.crates.vehicle_chance =
+                tt_content::fixed::decimal_to_fx(m.def.crates.vehicle_crate_chance)
+                    .unwrap_or(Fx::ZERO);
             let v = &m.def.vehicles;
             r.vehicles.enabled = v.enabled;
             r.vehicles.persist = v.persist_between_turns;
@@ -811,5 +815,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x443c_00a5_fe0d_7277_6845_9652_c4b2_e5fd;
+    const GOLDEN: u128 = 0x3c30_c775_d2fb_a1f7_1100_3234_ad8d_0e96;
 }

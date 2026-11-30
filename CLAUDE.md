@@ -823,7 +823,9 @@ cellular automaton:
 - Implemented in `tt_sim::crates` (`World::crates`), dropped in the turn machine's
   `CrateDrop` phase. The `CRATES` stream rolls `crates.rate`, then the contents: a trap
   (`trapChance`, which runs the `crate_trap` blast weapon), health (3 in 10), or a weapon
-  weighted by `crate_probability`. `Fragment` weapons, weapons with infinite ammo in the match (their crate would be empty),
+  weighted by `crate_probability`, or a vehicle call-in (`vehicleCrateChance`, §9.2).
+  `Fragment` weapons, weapons with infinite ammo in the match (their crate would be empty),
+  call-ins the match can't use,
   and `crates.exclusions` are skipped,
   and the weights are resolved into `Rules::crates` from the match content. A crate lands
   on a random column's top surface above water, parachuting down at 1.25 px/tick. Blasts
@@ -908,7 +910,15 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
   or off the map, the vehicle sinks with no blast.
 - **Turn end:** riders get out unless `persistBetweenTurns`. Call-ins respect
   `vehicles.enabled` and `allowedKinds`.
-- **Still to do:** scheme overrides, vehicle crates and AI riding are #148.
+- **Scheme overrides** (#148): `vehicles.overrides` maps a kind to `health`,
+  `damageScale`, `fuelTicks`, `speed` (top speed for a helicopter) and `jump` (walkers
+  only). `tt_content::vehicle::apply_overrides` resolves them in `Content::for_match`.
+  Unknown kinds and fields that don't apply are errors, and the scheme hash covers them.
+  There's no lobby vehicle layer yet; it waits for a lobby UI (#63).
+- **Vehicle crates** (#148): with `crates.vehicleCrateChance`, a crate holds one call-in,
+  picked evenly among the kinds the match allows. Call-ins for kinds the match can't use
+  never come in crates.
+- **Still to do:** AI riding (#270), and sprite sizing plus a fuel gauge (#271).
 
 ### 9.3 Mines & objects
 
@@ -1535,7 +1545,8 @@ map:      type, theme, size(Small|Medium|Large|Huge|Custom{w,h}), cavern, object
 env:      enabled, events_per_match, earliest_turn, weights, theme_bias
 ai:       count, difficulty_per_slot, think_ms, takeover_on_drop
 weapons:  per-weapon overrides (§7.4)
-vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns
+vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns, overrides{kind: health,
+          damage_scale, fuel_ticks, speed, jump}
 misc:     artillery_mode, worm_select(Random|Sequential|Manual), place_worms_manually,
           friendly_fire, donor_cards, anti_sink, blood, replay_auto_save
 ```

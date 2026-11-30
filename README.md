@@ -214,7 +214,8 @@ Scheme(
     description: "Short turns, two-shot bananas, early sudden death.",
     match: (turn_time_s: 25.0, retreat_time_s: 2.0, worm_health: 150.0),
     physics: (wind_range: 0.5, gravity: 1.0),
-    crates: (rate: 0.5, trap_chance: 0.05),
+    crates: (rate: 0.5, trap_chance: 0.05, vehicle_crate_chance: 0.2),
+    vehicles: (enabled: true, overrides: { "tank": (health: 200.0, speed: 1.0) }),
     sudden_death: (trigger_turn: 20, mode: HealthTo1, water_rise_px_per_turn: 30.0),
     misc: (worm_select: Manual, friendly_fire: false),
     weapons: {
@@ -232,6 +233,9 @@ A few useful knobs:
   (`WaterRise`, `HealthTo1`, `Armageddon` or `None`), `water_rise_px_per_turn`.
 - `misc`: `artillery_mode`, `worm_select` (`Sequential`, `Random` or `Manual`),
   `friendly_fire`.
+- `vehicles`: `enabled`, `allowed_kinds`, `fuel_scale`, `persist_between_turns`, and
+  `overrides` per vehicle (`health`, `damage_scale`, `fuel_ticks`, `speed`, and `jump` for
+  the mech). `crates.vehicle_crate_chance` is the chance a crate holds a vehicle.
 - `weapons` overrides per weapon: `ammo` (`Infinite` or `Limited(n)`), `damage`,
   `damage_scale`, `radius_scale`, `delay_turns`, `crate_probability`, `uses_per_turn`,
   `ends_turn`, `power`, `fuse_seconds`, `wind_factor`, `cluster_count`, `homing_strength`.
