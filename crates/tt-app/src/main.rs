@@ -1138,10 +1138,15 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     } else {
         "    O: tips off"
     };
-    let sub = if game.local_only {
-        format!("Esc: resume    Q: quit to menu    R: restart{tips}")
+    let surrender = if game.can_surrender() {
+        "    S: surrender"
     } else {
-        format!("Esc: resume    Q: leave the match    R: restart{tips}    (online: the match continues)")
+        ""
+    };
+    let sub = if game.local_only {
+        format!("Esc: resume    Q: quit to menu    R: restart{surrender}{tips}")
+    } else {
+        format!("Esc: resume    Q: leave the match    R: restart{surrender}{tips}    (online: the match continues)")
     };
     batch.text_centered(
         &sub,
@@ -1150,6 +1155,16 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
         size,
         [0.9, 0.9, 0.9, 1.0],
     );
+    // A destructive key waits for its second press (§11.4, #345).
+    if let Some(p) = game.confirm_prompt() {
+        batch.text_centered(
+            p,
+            viewport.x / 2.0,
+            y + big * 1.6 + size * 2.0,
+            size,
+            [1.0, 0.8, 0.4, 1.0],
+        );
+    }
 }
 
 /// Why the last input did nothing (#253): centred above the wind bar, on a plate.

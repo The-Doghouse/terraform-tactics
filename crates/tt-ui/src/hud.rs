@@ -312,6 +312,40 @@ pub fn plate_text(palette: u8, alpha: f32, style: tt_render::style::GraphicsStyl
     [0.5 + 0.5 * c[0], 0.5 + 0.5 * c[1], 0.5 + 0.5 * c[2], alpha]
 }
 
+/// Where an off-screen marker for screen point `p` sits: on the viewport's edge, inset by
+/// `inset` (and `top` from the top, below the team bar), along the line from the centre,
+/// with the unit direction towards `p`. `None` when `p` is the centre.
+pub fn edge_marker(p: Vec2, vp: Vec2, inset: f32, top: f32) -> Option<(Vec2, Vec2)> {
+    let centre = vp / 2.0;
+    let d = p - centre;
+    let len = d.length();
+    if len < 1e-3 {
+        return None;
+    }
+    let dir = d / len;
+    let (lo, hi) = (
+        Vec2::new(inset, top.max(inset)),
+        Vec2::new(vp.x - inset, vp.y - inset),
+    );
+    // Scale the ray from the centre until it meets the inset rectangle.
+    let tx = if dir.x > 0.0 {
+        (hi.x - centre.x) / dir.x
+    } else if dir.x < 0.0 {
+        (lo.x - centre.x) / dir.x
+    } else {
+        f32::INFINITY
+    };
+    let ty = if dir.y > 0.0 {
+        (hi.y - centre.y) / dir.y
+    } else if dir.y < 0.0 {
+        (lo.y - centre.y) / dir.y
+    } else {
+        f32::INFINITY
+    };
+    let at = centre + dir * tx.min(ty).max(0.0);
+    Some((at.clamp(lo, hi), dir))
+}
+
 impl HudState {
     /// A turn began: show "TEAM 2 — Boris" for [`TURN_BANNER_SECONDS`], with `who` (e.g.
     /// "AI", "remote") after it when the turn isn't this player's to play.
@@ -1124,6 +1158,28 @@ impl HudState {
                 small,
                 [1.0, 1.0, 1.0, a],
             );
+        }
+
+        // --- Crate pings (§11.2, #345): off-screen crates get a marker on the screen edge,
+        // pointing their way ---
+        for c in &cur.crates {
+            let p = camera.world_to_screen(c.pos);
+            let m = 28.0 * u;
+            if p.x >= -m && p.x <= vp.x + m && p.y >= -m && p.y <= vp.y + m {
+                continue;
+            }
+            if let Some((at, dir)) = edge_marker(p, vp, 44.0 * u, bar_bottom + 40.0 * u) {
+                let size = 34.0 * u;
+                batch.panel(at - Vec2::splat(size / 2.0), Vec2::splat(size), PLATE);
+                batch.icon(c.sprite, at, Vec2::splat(22.0 * u), false, WHITE);
+                // A pointer just outside the plate, towards the crate.
+                let tip = at + dir * (size * 0.5 + 6.0 * u);
+                batch.rect(
+                    tip - Vec2::splat(4.0 * u),
+                    Vec2::splat(8.0 * u),
+                    [1.0, 0.85, 0.3, 1.0],
+                );
+            }
         }
 
         // --- The worm you control (#250): a bobbing arrow above its nameplate ---
@@ -2081,6 +2137,60 @@ mod tests {
             label(&with(heli(225.0, 900.0, None))),
             None,
             "nobody aboard"
+        );
+    }
+
+    #[test]
+    fn off_screen_crates_get_an_edge_marker() {
+        // #345 / §11.2: crate pings.
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
+        let crate_at = |x: f32, y: f32| tt_render::scene::CrateSnap {
+            id: tt_proto::CrateId(tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            }),
+            pos: Vec2::new(x, y),
+            sprite: "crate/health",
+            parachute: false,
+        };
+        let icons = |s: &SceneSnapshot| -> Vec<Vec2> {
+            build(s, &cam)
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    HudItem::Icon { region, center, .. } if region == "crate/health" => {
+                        Some(*center)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        // On screen: no ping (the crate itself shows).
+        let on = SceneSnapshot {
+            crates: vec![crate_at(600.0, 500.0)],
+            ..snap()
+        };
+        assert!(icons(&on).is_empty());
+        // Far to the right: a marker on the right edge, at the crate's height.
+        let off = SceneSnapshot {
+            crates: vec![crate_at(5000.0, 500.0)],
+            ..snap()
+        };
+        let m = icons(&off);
+        assert_eq!(m.len(), 1);
+        assert!(m[0].x > 1800.0 && m[0].x < 1920.0, "{:?}", m[0]);
+        assert!((m[0].y - 540.0).abs() < 1.0, "{:?}", m[0]);
+        // Edge maths: up-left stays inside the inset box, below the team bar.
+        let (at, dir) = edge_marker(
+            Vec2::new(-500.0, -900.0),
+            Vec2::new(1920.0, 1080.0),
+            40.0,
+            120.0,
+        )
+        .expect("a marker");
+        assert!(
+            at.x >= 40.0 && at.y >= 120.0 && dir.x < 0.0 && dir.y < 0.0,
+            "{at:?}"
         );
     }
 

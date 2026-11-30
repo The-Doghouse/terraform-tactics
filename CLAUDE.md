@@ -1384,7 +1384,7 @@ thin light rim.
 | Held weapon | the selected projectile weapon's round in the active worm's hands, along the aim (`TurnSnap::held`, #267) | Overlay layer |
 | Weapon wheel / grid (`Tab`) | categorized grid, ammo counts, delay locks | keyboard navigable, radial option |
 | Aim HUD | weapon name with ammo (`Grenade x3`), angle readout, `FUSE 3s [1-5]`, shots left, power charge bar, a control hint per aim mode quoting the player's bindings (#255), a dotted aim line to a crosshair 90 px out with a tapered power wedge filling it while charging, and the angle to 0.1° while fine aim is held (#256), trajectory hint (optional per scheme) | arc hint off in "pro" schemes |
-| Crate ping | off-screen arrow + icon | |
+| Crate ping | off-screen crates: the crate icon on a plate at the screen edge (below the team bar), with a pointer towards it (`hud::edge_marker`, #345) | |
 | Event banner | incoming environmental event, telegraphed | |
 | Chat / emotes | bottom-left, per-match | T opens a line, Enter sends, Esc cancels; lines fade after 12 s (#288) |
 | Net status | "Waiting for peer 2... (dropping in 24 s)" (amber), "Desync at tick N - match halted. Dump saved to …" (red), under the team bar | only when relevant (`Game::net_status`, #265). Ping and drift are not shown yet |
@@ -1392,7 +1392,7 @@ thin light rim.
 | Damage numbers + event text | floating "-23", "+Banana Bomb", "Frozen 2 turns" | damage numbers rise 40 px over 1.2 s, hits within 0.3 s merge, hurt worms keep their plate in flight for 2 s (`HudState::on_events`/`float_text`, #249); crate contents, heals, "Poisoned", "Frozen N turns" and "Dud!" float the same way, stacked per worm (#252) |
 | Kill feed | "Boris (Team 2) drowned", "... was killed by Ada" | bottom-left under the chat, 4 s, last 3 lines with the team glyph; a smoke puff covers the gravestone swap (#252) |
 | End-of-match screen | winner banner, a table of damage dealt, kills, turns and best single turn per team (`Game::stats`, tallied from `Damaged`/`Died`: shooter's team, enemies only), the camera framing the survivors | Enter: next seed · R: rematch (same seed) · Esc: menu (#264) |
-| Pause / quit overlay | Esc: resume · Q: quit · R: restart | a local match stops stepping while paused; online it plays on. At the end, Enter needs a fresh press 1 s after the result (`Game::overlay_key`, #258) |
+| Pause / quit overlay | Esc: resume · Q Q: quit · R R: restart · S S: surrender (own turn) · the second press within 3 s, with a "Press Q again" prompt (#345) | a local match stops stepping while paused; online it plays on. At the end, Enter needs a fresh press 1 s after the result (`Game::overlay_key`, #258) |
 
 Implemented in `tt_ui::hud` (layout) and `tt_render::hud` (one-draw batcher: rects, panels,
 atlas icons, SDF text). Panels are the HUD skin (#333). `HudBatch::panel` draws every
@@ -1409,7 +1409,9 @@ digit *d* is row *d* and Super has no digit. While it's open, the arrows move it
 Space selects, and Esc closes. The input mapper keeps those keys from the worm, and any key still held when the grid
 closes stays swallowed until released, so the confirming Enter/Space can't jump or fire. Locked
 weapons show their remaining rounds, ammo shows as `xN`, and `Fragment` weapons are hidden. Long names wrap
-to two lines, and the header names the highlighted weapon in full. Digits jump to rows while it
+to two lines, and the header names the highlighted weapon in full. The mouse works too
+(#345): hovering highlights a cell and a click selects it (`WeaponGrid::cell_at`, the
+same layout as drawing). Digits jump to rows while it
 is open, even with a timed weapon selected.
 Availability comes from `World::weapon_status`. Sizes scale with `HudStyle::scale` and never go below 14 px at 1080p. With more than four teams the team
 bar uses two columns. The event banner always sits below it. Overlapping nameplates stack
@@ -1487,7 +1489,8 @@ presentation-only prediction.
 
 - **Keyboard-only must be complete.** Air-strike targeting via arrow keys + Ctrl is required,
   not a stub.
-- Every destructive confirmation (surrender, leave match) needs an explicit second key.
+- Every destructive confirmation (surrender, leave match) needs an explicit second key
+  (`Game::confirm`, #345).
 - Colour-blind-safe team palettes (8 teams) verified against deuteranopia/protanopia sims;
   team identity is also encoded by a shape glyph on nameplates, never colour alone. The test
   `team_colours_stay_distinct_under_colour_vision_deficiencies` (#66) holds every pair of

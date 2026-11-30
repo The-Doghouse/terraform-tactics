@@ -166,10 +166,26 @@ impl Game {
             return true;
         }
         if self.paused {
+            // Quit, restart and surrender take the same key twice (§11.4, #345).
+            let again = |k: &str, c: Option<(&'static str, f64)>, now: f64| {
+                c.is_some_and(|(p, t)| p == k && now - t < CONFIRM_S)
+            };
+            let (now, c) = (self.wall, self.confirm);
+            self.confirm = None;
             match key {
                 "Escape" => self.paused = false,
-                "KeyQ" => self.request = Some(Request::Quit),
-                "KeyR" => self.request = Some(Request::Restart),
+                "KeyQ" if again("KeyQ", c, now) => self.request = Some(Request::Quit),
+                "KeyR" if again("KeyR", c, now) => self.request = Some(Request::Restart),
+                "KeyS" if self.local_active_team().is_none() => {
+                    self.refuse("You can surrender on your own turn");
+                }
+                "KeyS" if again("KeyS", c, now) => {
+                    self.input.push_command(Command::Surrender);
+                    self.paused = false;
+                }
+                "KeyQ" => self.confirm = Some(("KeyQ", now)),
+                "KeyR" => self.confirm = Some(("KeyR", now)),
+                "KeyS" => self.confirm = Some(("KeyS", now)),
                 "KeyO" => self.tips_off(),
                 _ => {}
             }
@@ -189,9 +205,26 @@ impl Game {
         false
     }
 
+    /// The pause overlay's pending confirmation, while one waits for its second key.
+    pub fn confirm_prompt(&self) -> Option<&'static str> {
+        let (k, t) = self.confirm?;
+        (self.wall - t < CONFIRM_S).then_some(match k {
+            "KeyQ" if self.local_only => "Press Q again to quit to the menu",
+            "KeyQ" => "Press Q again to leave the match",
+            "KeyR" => "Press R again to restart",
+            _ => "Press S again to surrender",
+        })
+    }
+
+    /// Whether S on the pause overlay can surrender now (a local human's turn).
+    pub fn can_surrender(&self) -> bool {
+        self.local_active_team().is_some()
+    }
+
     /// Open the pause overlay; held keys are released so nothing keeps moving.
     pub fn pause(&mut self) {
         self.paused = true;
+        self.confirm = None;
         self.input.clear();
         if self.sound_state.2 {
             self.sound_state.2 = false;
@@ -278,6 +311,9 @@ fn map_zoom(viewport: Vec2, map: Vec2) -> f32 {
 /// How long the camera holds on a shot's outcome before returning to the shooter (#254).
 const FOCUS_HOLD_S: f64 = 1.5;
 
+/// How long a destructive pause key waits for its second press, seconds (#345).
+const CONFIRM_S: f64 = 3.0;
+
 /// The running game.
 pub struct Game {
     /// The match definition (also the replay header).
@@ -340,6 +376,11 @@ pub struct Game {
     pub bookmarks: Vec<u64>,
     /// The pause overlay is up (Esc, #258). A local match stops stepping meanwhile.
     pub paused: bool,
+    /// A destructive pause key pressed once (Q, R or S) and when (wall time): it needs the
+    /// same key again within [`CONFIRM_S`] (§11.4, #345).
+    confirm: Option<(&'static str, f64)>,
+    /// Wall time, seconds: runs while paused too (for confirmations).
+    wall: f64,
     /// Every team plays on this machine: pausing stops the match.
     pub local_only: bool,
     /// Game time the match ended, for the end screen's Enter delay (#258).
@@ -614,6 +655,8 @@ impl Game {
             trajectory_on: false,
             bookmarks: Vec::new(),
             paused: false,
+            confirm: None,
+            wall: 0.0,
             local_only: cfg.net == NetMode::Local,
             over_at: None,
             request: None,
@@ -786,6 +829,7 @@ impl Game {
     /// Advance wall-clock time by `dt` seconds: run whole sim ticks, update the camera.
     pub fn update(&mut self, dt: f64) -> FrameStats {
         self.drain_chat();
+        self.wall += dt;
         // Paused locally: nothing steps and no input goes out, so no ticks close (#258).
         if self.paused && self.local_only {
             self.frame_events.clear();
@@ -1708,9 +1752,27 @@ impl Game {
 
     /// The mouse moved to screen `pos`: the targeting cursor follows it (#262).
     pub fn mouse_moved(&mut self, screen: Vec2) {
+        // An open weapon grid takes the mouse: hovering highlights a cell (#345).
+        if self.grid.open {
+            if let Some(c) = self.grid_cell_at(screen) {
+                self.grid.cursor = c;
+            }
+            return;
+        }
         let w = self.camera.render_camera().screen_to_world(screen);
         let ctx = Self::map_context(&self.world, &self.content);
         self.input.place_cursor([w.x, w.y], &ctx, false);
+    }
+
+    /// The weapon grid cell under screen `pos`, laid out as it is drawn.
+    fn grid_cell_at(&self, screen: Vec2) -> Option<(usize, usize)> {
+        let entries = self.grid_entries();
+        self.grid.cell_at(
+            &entries,
+            self.camera.camera.viewport,
+            self.input.settings.hud_scale.clamp(1.0, 2.0),
+            screen,
+        )
     }
 
     /// Ctrl+Tab: the cursor jumps to the next living enemy worm, in arena order (#262).
@@ -1823,6 +1885,32 @@ impl Game {
     /// Left click at screen `pos`: confirm the targeting cursor there if the selected weapon
     /// uses one. Returns whether it did (otherwise the click is free for other uses).
     pub fn click_target(&mut self, screen: Vec2) -> bool {
+        // An open weapon grid takes the click: a cell selects its weapon, as Enter does
+        // (#345); a click elsewhere is used up.
+        if self.grid.open {
+            if let Some(c) = self.grid_cell_at(screen) {
+                self.grid.cursor = c;
+                let entries = self.grid_entries();
+                match self
+                    .grid
+                    .highlighted(&entries)
+                    .and_then(tt_ui::weapon_grid::refusal)
+                {
+                    Some(why) => self.refuse(why),
+                    None => {
+                        if let Some(weapon) = self.grid.handle(
+                            UiAction::GridConfirm,
+                            &entries,
+                            self.world.turn.weapon,
+                        ) {
+                            self.input.push_command(Command::SelectWeapon { weapon });
+                        }
+                        self.input.set_grid_open(self.grid.open);
+                    }
+                }
+            }
+            return true;
+        }
         let w = self.camera.render_camera().screen_to_world(screen);
         let ctx = Self::map_context(&self.world, &self.content);
         if ctx.cursor == CursorMode::None {
@@ -2521,15 +2609,42 @@ mod tests {
         }
         assert!(g.world.tick > tick);
         g.pause();
+        // Destructive keys take a second press (§11.4, #345).
+        g.overlay_key("KeyQ");
+        assert_eq!(g.request, None, "one Q only asks");
+        assert!(g.confirm_prompt().is_some_and(|p| p.contains("Q again")));
         g.overlay_key("KeyQ");
         assert_eq!(g.request, Some(Request::Quit));
         g.request = None;
         g.overlay_key("KeyR");
+        g.overlay_key("KeyQ");
+        assert_eq!(g.request, None, "a different key cancels");
+        g.overlay_key("KeyR");
+        assert_eq!(g.request, None);
+        for _ in 0..200 {
+            g.update(STEP_S);
+        }
+        g.overlay_key("KeyR");
+        assert_eq!(g.request, None, "too late: it asks again");
+        g.overlay_key("KeyR");
         assert_eq!(g.request, Some(Request::Restart));
+
         // Not paused, not over: keys are the worm's.
         g.request = None;
         g.paused = false;
         assert!(!g.overlay_key("Enter"));
+        // Surrender: S twice on your own turn ends it for your team.
+        g.pause();
+        assert!(g.can_surrender());
+        let team = g.world.turn.team.expect("team");
+        g.overlay_key("KeyS");
+        assert!(g.paused);
+        g.overlay_key("KeyS");
+        assert!(!g.paused, "it resumes so the surrender goes through");
+        for _ in 0..20 {
+            g.update(STEP_S);
+        }
+        assert!(g.world.teams[team.0 as usize].surrendered);
     }
 
     #[test]

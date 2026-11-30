@@ -101,6 +101,65 @@ fn rows(entries: &[GridEntry]) -> Vec<Vec<&GridEntry>> {
         .collect()
 }
 
+/// A row's label: "1 Ballistic", or the bare name past the digit rows.
+fn label(r: usize) -> String {
+    if r < 9 {
+        format!("{} {}", r + 1, row_name(ROWS[r]))
+    } else {
+        row_name(ROWS[r]).to_string()
+    }
+}
+
+/// Where the grid and its cells go on screen (shared by drawing and mouse hits).
+struct Layout {
+    u: f32,
+    text: f32,
+    small: f32,
+    cw: f32,
+    ch: f32,
+    gap: f32,
+    head: f32,
+    label_w: f32,
+    origin: Vec2,
+    w: f32,
+    h: f32,
+    /// The non-empty rows, top to bottom.
+    shown: Vec<usize>,
+}
+
+fn layout(entries: &[GridEntry], viewport: Vec2, scale: f32) -> Layout {
+    let u = (viewport.y / 1080.0).max(0.5) * scale;
+    let grid = rows(entries);
+    let shown: Vec<usize> = (0..grid.len()).filter(|&r| !grid[r].is_empty()).collect();
+    let cols = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let text = (15.0 * u).max(14.0);
+    let small = (14.0 * u).max(14.0);
+    let (cw, ch, gap) = (170.0 * u, 58.0 * u, 4.0 * u);
+    let head = 56.0 * u;
+    let label_w = shown
+        .iter()
+        .map(|&r| HudBatch::text_width(&label(r), text))
+        .fold(0.0, f32::max)
+        + 6.0 * gap;
+    let w = label_w + cols as f32 * (cw + gap) + gap;
+    let h = shown.len() as f32 * (ch + gap) + gap + head;
+    let origin = (viewport - Vec2::new(w, h)) * 0.5;
+    Layout {
+        u,
+        text,
+        small,
+        cw,
+        ch,
+        gap,
+        head,
+        label_w,
+        origin,
+        w,
+        h,
+        shown,
+    }
+}
+
 impl WeaponGrid {
     /// React to a UI action. Returns a weapon to select (send `SelectWeapon`), if any.
     /// `current` is the selected weapon.
@@ -208,6 +267,32 @@ impl WeaponGrid {
             .copied()
     }
 
+    /// The cell `(row, column)` under screen point `at`, as [`WeaponGrid::draw`] lays it
+    /// out (mouse hover and click, #345). `None` off the cells or while closed.
+    pub fn cell_at(
+        &self,
+        entries: &[GridEntry],
+        viewport: Vec2,
+        scale: f32,
+        at: Vec2,
+    ) -> Option<(usize, usize)> {
+        if !self.open {
+            return None;
+        }
+        let l = layout(entries, viewport, scale);
+        let grid = rows(entries);
+        for (i, &r) in l.shown.iter().enumerate() {
+            let y = l.origin.y + l.head + i as f32 * (l.ch + l.gap);
+            for c in 0..grid[r].len() {
+                let min = Vec2::new(l.origin.x + l.label_w + c as f32 * (l.cw + l.gap), y);
+                if at.x >= min.x && at.x < min.x + l.cw && at.y >= min.y && at.y < min.y + l.ch {
+                    return Some((r, c));
+                }
+            }
+        }
+        None
+    }
+
     /// Draw the grid (if open) centred on screen. `scale` is the HUD scale (1 = 1080p).
     pub fn draw(
         &self,
@@ -220,29 +305,21 @@ impl WeaponGrid {
         if !self.open {
             return;
         }
-        let u = (viewport.y / 1080.0).max(0.5) * scale;
+        let Layout {
+            u,
+            text,
+            small,
+            cw,
+            ch,
+            gap,
+            head,
+            label_w,
+            origin,
+            w,
+            h,
+            shown,
+        } = layout(entries, viewport, scale);
         let grid = rows(entries);
-        let shown: Vec<usize> = (0..grid.len()).filter(|&r| !grid[r].is_empty()).collect();
-        let cols = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
-        let text = (15.0 * u).max(14.0);
-        let small = (14.0 * u).max(14.0);
-        let label = |r: usize| {
-            if r < 9 {
-                format!("{} {}", r + 1, row_name(ROWS[r]))
-            } else {
-                row_name(ROWS[r]).to_string()
-            }
-        };
-        let (cw, ch, gap) = (170.0 * u, 58.0 * u, 4.0 * u);
-        let head = 56.0 * u;
-        let label_w = shown
-            .iter()
-            .map(|&r| HudBatch::text_width(&label(r), text))
-            .fold(0.0, f32::max)
-            + 6.0 * gap;
-        let w = label_w + cols as f32 * (cw + gap) + gap;
-        let h = shown.len() as f32 * (ch + gap) + gap + head;
-        let origin = (viewport - Vec2::new(w, h)) * 0.5;
         batch.panel(origin, Vec2::new(w, h), [0.02, 0.03, 0.06, 0.92]);
         // Header: the highlighted weapon in full (cells may wrap or shorten long names).
         if let Some(e) = self.highlighted(entries) {
@@ -263,7 +340,7 @@ impl WeaponGrid {
             );
         }
         batch.text(
-            "Arrows or 1-9 move, Enter selects, Esc closes",
+            "Arrows or 1-9 move (or point), Enter or click selects, Esc closes",
             origin + Vec2::new(gap * 2.0, 8.0 * u + text + 6.0 * u),
             small,
             MUTED,
@@ -433,6 +510,39 @@ mod tests {
         let first = s.iter().find(|e| e.usable()).map(|e| e.weapon);
         assert!(first.is_some());
         assert_eq!(g.handle(UiAction::NextWeapon, &s, None), first);
+    }
+
+    #[test]
+    fn the_mouse_finds_the_cell_it_points_at() {
+        // #345: hover and click use the same layout as drawing.
+        let (mut g, s) = (WeaponGrid::default(), set());
+        let vp = Vec2::new(1920.0, 1080.0);
+        assert_eq!(g.cell_at(&s, vp, 1.0, vp / 2.0), None, "closed");
+        g.handle(UiAction::WeaponGrid, &s, Some(WeaponId(3)));
+        let mut b = HudBatch::default();
+        g.draw(&mut b, &s, None, vp, 1.0);
+        // Each drawn cell (170 x 58 at 1080p) maps back to a distinct cell.
+        let cells: Vec<Vec2> = b
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                tt_render::hud::HudItem::Panel { min, size, .. }
+                    if (size.x - 170.0).abs() < 0.5 && (size.y - 58.0).abs() < 0.5 =>
+                {
+                    Some(*min + *size / 2.0)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cells.len(), s.len());
+        let mut hit: Vec<(usize, usize)> = cells
+            .iter()
+            .map(|c| g.cell_at(&s, vp, 1.0, *c).expect("a cell"))
+            .collect();
+        hit.sort_unstable();
+        hit.dedup();
+        assert_eq!(hit.len(), s.len());
+        assert_eq!(g.cell_at(&s, vp, 1.0, Vec2::ZERO), None, "outside the grid");
     }
 
     #[test]
