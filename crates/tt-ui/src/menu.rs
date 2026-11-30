@@ -105,6 +105,8 @@ pub enum Screen {
     SchemeEditor,
     /// The map editor.
     MapEditor,
+    /// Saved replays to watch (#362).
+    Replays,
     /// Waiting for the match to begin: hosting (with the code to share) or joining.
     Lobby {
         /// What is happening ("Waiting for players", "Joining").
@@ -132,6 +134,8 @@ pub enum MenuAction {
         /// The mask.
         mask: tt_content::map::Rgba,
     },
+    /// Watch this saved replay (#362).
+    WatchReplay(std::path::PathBuf),
     /// Leave the lobby screen (the app cancels what it was doing).
     CancelLobby,
     /// Exit the game.
@@ -162,6 +166,8 @@ pub struct Menu {
     map_editor: Option<crate::map_editor::MapEditor>,
     /// A one-line note on the main screen (e.g. "Saved scheme …").
     pub note: Option<String>,
+    /// Saved replays, newest first: `(label, path)` (#362). The app fills it.
+    replays: Vec<(String, std::path::PathBuf)>,
 }
 
 impl Menu {
@@ -183,7 +189,13 @@ impl Menu {
             editor: None,
             map_editor: None,
             note: None,
+            replays: Vec::new(),
         }
+    }
+
+    /// The saved replays the Replays screen lists, newest first (#362).
+    pub fn set_replays(&mut self, replays: Vec<(String, std::path::PathBuf)>) {
+        self.replays = replays;
     }
 
     /// Give the menu the base content, which the scheme editor validates against.
@@ -350,6 +362,7 @@ impl Menu {
                         Screen::Play | Screen::Host => self.setup_screen(ui, &mut action),
                         Screen::Join => self.join(ui, &mut action),
                         Screen::Settings => self.settings_screen(ui, &mut action),
+                        Screen::Replays => self.replays_screen(ui, &mut action),
                         Screen::Lobby {
                             status,
                             code,
@@ -390,11 +403,12 @@ impl Menu {
                 self.setup.net = Net::Local;
                 self.screen = Screen::Play;
             }
-            let (host, join, schemes, maps, settings, quit) = (
+            let (host, join, schemes, maps, replays, settings, quit) = (
                 t("menu-host"),
                 t("menu-join"),
                 t("menu-scheme-editor"),
                 t("menu-map-editor"),
+                t("menu-replays"),
                 t("menu-settings"),
                 t("menu-quit"),
             );
@@ -417,6 +431,9 @@ impl Menu {
             {
                 self.open_map_editor();
             }
+            if ui.add_sized(w, egui::Button::new(replays)).clicked() {
+                self.screen = Screen::Replays;
+            }
             if ui.add_sized(w, egui::Button::new(settings)).clicked() {
                 self.screen = Screen::Settings;
             }
@@ -428,6 +445,40 @@ impl Menu {
                 ui.weak(n);
             }
         });
+    }
+
+    /// Saved replays (#362): one button each, newest first.
+    fn replays_screen(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+        let t = |k: &str| self.strings.get(k);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(t("menu-replays")).strong());
+        });
+        ui.add_space(8.0);
+        if self.replays.is_empty() {
+            ui.label(t("replays-empty"));
+        }
+        egui::ScrollArea::vertical()
+            .max_height(420.0)
+            .show(ui, |ui| {
+                for (i, (label, path)) in self.replays.iter().enumerate() {
+                    let b = ui.add_sized(
+                        egui::vec2(ui.available_width(), 32.0),
+                        egui::Button::new(label),
+                    );
+                    if i == 0 && ui.memory(|m| m.focused().is_none()) {
+                        b.request_focus();
+                    }
+                    if b.clicked() {
+                        *action = Some(MenuAction::WatchReplay(path.clone()));
+                    }
+                }
+            });
+        ui.add_space(8.0);
+        ui.weak(t("replays-hint"));
+        ui.add_space(8.0);
+        if ui.button(t("settings-back")).clicked() {
+            self.screen = Screen::Main;
+        }
     }
 
     fn combo(
@@ -890,6 +941,7 @@ mod tests {
             Screen::Host,
             Screen::Join,
             Screen::Settings,
+            Screen::Replays,
         ] {
             m.screen = s.clone();
             frame(&ctx, &mut m, vec![]);
@@ -910,6 +962,25 @@ mod tests {
         frame(&ctx, &mut m, key(egui::Key::Enter));
         frame(&ctx, &mut m, vec![]);
         assert_eq!(m.screen, Screen::Play);
+        frame(&ctx, &mut m, key(egui::Key::Escape));
+        assert_eq!(m.screen, Screen::Main);
+    }
+
+    #[test]
+    fn keyboard_only_picks_a_replay() {
+        // #362: the first replay has focus; Enter watches it, Esc goes back.
+        let ctx = egui::Context::default();
+        let mut m = Menu::new(catalog(), Settings::default());
+        m.set_replays(vec![
+            ("newest".into(), "/r/b.ttrp".into()),
+            ("older".into(), "/r/a.ttrp".into()),
+        ]);
+        m.screen = Screen::Replays;
+        frame(&ctx, &mut m, vec![]);
+        let picked = frame(&ctx, &mut m, key(egui::Key::Enter));
+        let picked = picked.or_else(|| frame(&ctx, &mut m, vec![]));
+        assert_eq!(picked, Some(MenuAction::WatchReplay("/r/b.ttrp".into())));
+        m.screen = Screen::Replays;
         frame(&ctx, &mut m, key(egui::Key::Escape));
         assert_eq!(m.screen, Screen::Main);
     }

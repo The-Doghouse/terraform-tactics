@@ -161,6 +161,7 @@ cargo run --release -p tt-app -- [options]      # the binary is called terraform
 | `--host-via-relay ADDR:PORT` | Host an online match through a relay, for when you can't open a port (see [Online play](#online-play)). |
 | `--remote N` | With `--host` or `--host-via-relay`: the last N teams join over the network. Default 1. |
 | `--join CODE` | Join an online match with the host's lobby code. |
+| `--replay FILE` | Watch a saved match (see Replays). |
 | `--no-vsync` | Uncapped frame rate. |
 | `--debug-carve` | Left click carves a crater (testing). |
 | `--headless` | Run offscreen and write a screenshot (with `--frames N`, `--out FILE`). |
@@ -324,8 +325,24 @@ parse is reported, and the defaults are used.
 ## Replays
 
 Every match is saved when it ends (or when you quit) to `~/.terraform-tactics/replays/`. A
-replay holds only the inputs, so a whole match is a few KB. Check that one still plays back
-exactly:
+replay holds only the inputs, so a whole match is a few KB.
+
+Watch one from **Replays** on the main menu, or with `terraform-tactics --replay FILE`:
+
+| Key | While watching |
+| --- | --- |
+| `Space` | Pause or resume |
+| `ArrowUp` / `ArrowDown` (or `]` / `[`) | Faster or slower (¼× to 8×) |
+| `ArrowRight` / `ArrowLeft` | One tick forward or back, while paused |
+| `PageDown` / `PageUp` | Jump 30 s forward or back |
+| `Home` / `End` | The start or the end |
+| `B` | The next F5 bookmark |
+| `Esc` | Back to the replay list |
+
+The camera follows the action as in a match; drag or scroll to look around and `Z` to
+follow again. A replay saved by another version of the game, or with different content,
+won't open, and says why. If playback ever stops matching the recording, a red line says
+so. Check a replay without watching it:
 
 ```sh
 cargo xtask verify-replay ~/.terraform-tactics/replays/match-<time>-seed<seed>.ttrp
