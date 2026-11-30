@@ -84,10 +84,12 @@ pub enum NetMode {
     /// Host-and-play, with the last `remote` teams played by peers joining over QUIC on
     /// `bind`. The lobby code to share is printed; the match starts once they have joined.
     Host {
-        /// UDP address to listen on.
+        /// UDP address to listen on, or the relay's address when `via_relay`.
         bind: std::net::SocketAddr,
         /// Teams played remotely (one per peer).
         remote: u8,
+        /// Take players through the relay at `bind` (for a host behind NAT, #50).
+        via_relay: bool,
     },
     /// Join the match hosted at this lobby code; the host decides the match.
     Join(LobbyCode),
@@ -284,8 +286,14 @@ impl Game {
             anyhow::bail!("in-memory transport");
         };
         let host_link: Link = match &cfg.net {
-            NetMode::Host { bind, .. } if remote > 0 => {
-                let quic = QuicEndpoint::host_from(*bind, 2)?;
+            NetMode::Host {
+                bind, via_relay, ..
+            } if remote > 0 => {
+                let quic = if *via_relay {
+                    QuicEndpoint::host_via_relay(*bind, 2)?
+                } else {
+                    QuicEndpoint::host_from(*bind, 2)?
+                };
                 if let Some(code) = quic.lobby_code() {
                     on_code(code);
                 }
@@ -1270,13 +1278,26 @@ mod tests {
 
     #[test]
     fn a_remote_player_joins_over_quic_and_both_sides_agree() {
-        // #231: host-and-play with the second team joining over QUIC on loopback; both
-        // teams are AI so turns pass by themselves.
+        // #231: host-and-play with the second team joining over QUIC on loopback.
+        remote_match(None);
+    }
+
+    #[test]
+    fn a_remote_player_joins_through_a_relay_and_both_sides_agree() {
+        // #50: the same, with the host registered at a relay.
+        let relay = tt_net::Relay::spawn("127.0.0.1:0".parse().unwrap()).expect("relay");
+        remote_match(Some(relay.local_addr()));
+    }
+
+    /// Host one team and have a second `Game` join for the other; both teams are AI, so
+    /// turns pass by themselves.
+    fn remote_match(relay: Option<std::net::SocketAddr>) {
         let mut host_cfg = cfg(false);
         host_cfg.ai_teams = 1;
         host_cfg.net = NetMode::Host {
-            bind: "127.0.0.1:0".parse().unwrap(),
+            bind: relay.unwrap_or_else(|| "127.0.0.1:0".parse().unwrap()),
             remote: 1,
+            via_relay: relay.is_some(),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let host = std::thread::spawn(move || {

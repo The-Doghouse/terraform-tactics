@@ -11,6 +11,9 @@
 //! - **Trust.** The host makes a fresh self-signed certificate. Its SHA-256 fingerprint
 //!   travels in the [`LobbyCode`], and a client accepts only that certificate (pinning),
 //!   with no certificate authorities.
+//! - **Relay.** A host behind NAT can go through a [`crate::relay::Relay`] instead
+//!   ([`QuicEndpoint::host_via_relay`]). Its lobby code then starts with `relay:` and names
+//!   the relay's address, and clients connect through the relay with no other change.
 //! - **Threads.** The [`Transport`] side is synchronous and non-blocking, like the in-memory
 //!   one. Each endpoint runs `quinn` on its own current-thread tokio runtime in a background
 //!   thread and talks to it over channels. Dropping the endpoint shuts it down.
@@ -63,17 +66,32 @@ impl std::error::Error for QuicError {}
 pub type Fingerprint = [u8; 32];
 
 /// What a client needs to join: the host's address and its certificate fingerprint.
-/// Written as `<addr>#<64 hex digits>`, e.g. `203.0.113.7:7777#9f86d0…`.
+/// Written as `<addr>#<64 hex digits>`, e.g. `203.0.113.7:7777#9f86d0…`. A host behind a
+/// relay is `relay:<relay addr>#<64 hex digits>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LobbyCode {
-    /// Host address.
+    /// Host address, or the relay's when `relayed`.
     pub addr: SocketAddr,
     /// Pinned certificate fingerprint.
     pub fingerprint: Fingerprint,
+    /// Reach the host through the relay at `addr` ([`crate::relay`]).
+    pub relayed: bool,
+}
+
+impl LobbyCode {
+    /// The relay lobby id: the fingerprint's first 8 bytes.
+    pub fn lobby_id(&self) -> crate::relay::LobbyId {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&self.fingerprint[..8]);
+        u64::from_le_bytes(b)
+    }
 }
 
 impl fmt::Display for LobbyCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.relayed {
+            write!(f, "relay:")?;
+        }
         write!(f, "{}#", self.addr)?;
         for b in self.fingerprint {
             write!(f, "{b:02x}")?;
@@ -86,7 +104,11 @@ impl std::str::FromStr for LobbyCode {
     type Err = QuicError;
     fn from_str(s: &str) -> Result<Self, QuicError> {
         let bad = || QuicError::BadLobbyCode(s.to_string());
-        let (addr, hex) = s.rsplit_once('#').ok_or_else(bad)?;
+        let (relayed, rest) = match s.strip_prefix("relay:") {
+            Some(r) => (true, r),
+            None => (false, s),
+        };
+        let (addr, hex) = rest.rsplit_once('#').ok_or_else(bad)?;
         let addr: SocketAddr = addr.parse().map_err(|_| bad())?;
         if hex.len() != 64 || !hex.is_ascii() {
             return Err(bad());
@@ -95,7 +117,11 @@ impl std::str::FromStr for LobbyCode {
         for (i, b) in fingerprint.iter_mut().enumerate() {
             *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
         }
-        Ok(LobbyCode { addr, fingerprint })
+        Ok(LobbyCode {
+            addr,
+            fingerprint,
+            relayed,
+        })
     }
 }
 
@@ -221,11 +247,27 @@ impl QuicEndpoint {
     /// [`QuicEndpoint::host`], numbering remote peers from `first_id` (host-and-play keeps
     /// the low ids for its in-memory local client, see [`crate::Mux`]).
     pub fn host_from(bind: SocketAddr, first_id: u16) -> Result<QuicEndpoint, QuicError> {
+        Self::host_with(Via::Direct(bind), first_id)
+    }
+
+    /// Host through the relay at `relay` (#50): register a lobby there and take clients
+    /// through it. Numbers remote peers from `first_id`, like [`QuicEndpoint::host_from`].
+    /// The lobby code names the relay.
+    pub fn host_via_relay(relay: SocketAddr, first_id: u16) -> Result<QuicEndpoint, QuicError> {
+        Self::host_with(Via::Relay(relay), first_id)
+    }
+
+    fn host_with(via: Via, first_id: u16) -> Result<QuicEndpoint, QuicError> {
         let setup = |e: &dyn fmt::Display| QuicError::Setup(e.to_string());
         let cert = rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_string()])
             .map_err(|e| setup(&e))?;
         let der = cert.cert.der().clone();
         let fingerprint = fingerprint_of(der.as_ref());
+        let code = move |addr| LobbyCode {
+            addr,
+            fingerprint,
+            relayed: matches!(via, Via::Relay(_)),
+        };
         let key = PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
         let mut tls = rustls::ServerConfig::builder_with_provider(provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -254,20 +296,24 @@ impl QuicEndpoint {
                     }
                 };
                 rt.block_on(async move {
-                    let endpoint = match quinn::Endpoint::server(server, bind) {
+                    let lobby = code(via.addr()).lobby_id();
+                    let endpoint = match server_endpoint(via, server, lobby).await {
                         Ok(e) => e,
                         Err(e) => {
                             let _ = ready_tx.send(Err(QuicError::Setup(e.to_string())));
                             return;
                         }
                     };
-                    let addr = endpoint.local_addr();
+                    let addr = match via {
+                        Via::Direct(_) => endpoint.local_addr(),
+                        Via::Relay(relay) => Ok(relay),
+                    };
                     let _ = ready_tx.send(addr.map_err(|e| QuicError::Setup(e.to_string())));
                     host_loop(endpoint, out_rx, in_tx, peers2, first_id.max(1)).await;
                 });
             })
             .map_err(|e| setup(&e))?;
-        let local_addr = ready_rx
+        let public = ready_rx
             .recv()
             .map_err(|e| QuicError::Setup(e.to_string()))??;
         Ok(QuicEndpoint {
@@ -275,11 +321,8 @@ impl QuicEndpoint {
             out: out_tx,
             inbox: in_rx,
             peers,
-            local_addr,
-            lobby: Some(LobbyCode {
-                addr: local_addr,
-                fingerprint,
-            }),
+            local_addr: public,
+            lobby: Some(code(public)),
             thread: Some(thread),
         })
     }
@@ -309,6 +352,7 @@ impl QuicEndpoint {
             "0.0.0.0:0".parse().expect("literal")
         };
         let host_addr = code.addr;
+        let relay = code.relayed.then(|| (code.addr, code.lobby_id()));
 
         let (out_tx, out_rx) = amsc::unbounded_channel();
         let (in_tx, in_rx) = mpsc::channel();
@@ -324,7 +368,7 @@ impl QuicEndpoint {
                     }
                 };
                 rt.block_on(async move {
-                    match client_connect(bind, client, host_addr).await {
+                    match client_connect(bind, client, host_addr, relay).await {
                         Ok((endpoint, conn, send, recv, id)) => {
                             let local = endpoint.local_addr().unwrap_or(bind);
                             let _ = ready_tx.send(Ok((id, local)));
@@ -547,13 +591,87 @@ type Connected = (
     PeerId,
 );
 
+/// How a host is reached.
+#[derive(Clone, Copy, Debug)]
+enum Via {
+    /// Listening on this address.
+    Direct(SocketAddr),
+    /// Through the relay at this address.
+    Relay(SocketAddr),
+}
+
+impl Via {
+    fn addr(self) -> SocketAddr {
+        match self {
+            Via::Direct(a) | Via::Relay(a) => a,
+        }
+    }
+}
+
+/// Any local address of the same family as `peer`.
+fn unspecified_for(peer: SocketAddr) -> SocketAddr {
+    if peer.is_ipv6() {
+        "[::]:0".parse().expect("literal")
+    } else {
+        "0.0.0.0:0".parse().expect("literal")
+    }
+}
+
+/// How long a host waits for the relay to accept its lobby.
+const RELAY_REGISTER_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn server_endpoint(
+    via: Via,
+    server: quinn::ServerConfig,
+    lobby: crate::relay::LobbyId,
+) -> std::io::Result<quinn::Endpoint> {
+    match via {
+        Via::Direct(bind) => quinn::Endpoint::server(server, bind),
+        Via::Relay(relay) => {
+            let sock = crate::relay::RelaySocket::open(
+                unspecified_for(relay),
+                relay,
+                crate::relay::Role::Host(lobby),
+                RELAY_REGISTER_TIMEOUT,
+            )
+            .await?;
+            quinn::Endpoint::new_with_abstract_socket(
+                quinn::EndpointConfig::default(),
+                Some(server),
+                Arc::new(sock),
+                Arc::new(quinn::TokioRuntime),
+            )
+        }
+    }
+}
+
 async fn client_connect(
     bind: SocketAddr,
     cfg: quinn::ClientConfig,
     host: SocketAddr,
+    relay: Option<(SocketAddr, crate::relay::LobbyId)>,
 ) -> Result<Connected, QuicError> {
     let err = |e: &dyn fmt::Display| QuicError::Connect(e.to_string());
-    let endpoint = quinn::Endpoint::client(bind).map_err(|e| err(&e))?;
+    let endpoint = match relay {
+        None => quinn::Endpoint::client(bind).map_err(|e| err(&e))?,
+        Some((relay, lobby)) => {
+            let sock = crate::relay::RelaySocket::open(
+                bind,
+                relay,
+                crate::relay::Role::Client(lobby),
+                Duration::ZERO,
+            )
+            .await
+            .map_err(|e| err(&e))?;
+            quinn::Endpoint::new_with_abstract_socket(
+                quinn::EndpointConfig::default(),
+                None,
+                Arc::new(sock),
+                Arc::new(quinn::TokioRuntime),
+            )
+            .map_err(|e| err(&e))?
+        }
+    };
     let conn = endpoint
         .connect_with(cfg, host, SERVER_NAME)
         .map_err(|e| err(&e))?
@@ -625,11 +743,16 @@ mod tests {
 
     #[test]
     fn lobby_codes_round_trip() {
-        let code = LobbyCode {
+        let mut code = LobbyCode {
             addr: "203.0.113.7:7777".parse().unwrap(),
             fingerprint: core::array::from_fn(|i| i as u8 * 7),
+            relayed: false,
         };
         let s = code.to_string();
+        assert_eq!(s.parse::<LobbyCode>().unwrap(), code);
+        code.relayed = true;
+        let s = code.to_string();
+        assert!(s.starts_with("relay:203.0.113.7:7777#"), "{s}");
         assert_eq!(s.parse::<LobbyCode>().unwrap(), code);
         assert!("203.0.113.7:7777#abc".parse::<LobbyCode>().is_err());
         assert!("nonsense".parse::<LobbyCode>().is_err());
@@ -676,6 +799,54 @@ mod tests {
             a.send(PeerId(5), Channel::Reliable, b"x"),
             Err(TransportError::UnknownPeer(PeerId(5)))
         );
+    }
+
+    #[test]
+    fn host_and_clients_talk_through_a_relay() {
+        let relay = crate::relay::Relay::spawn(loopback()).expect("relay");
+        let mut host = QuicEndpoint::host_via_relay(relay.local_addr(), 1).expect("host");
+        let code = host.lobby_code().expect("code");
+        assert!(code.relayed && code.addr == relay.local_addr());
+        let code: LobbyCode = code.to_string().parse().expect("round trip");
+        let mut a = QuicEndpoint::connect(&code, Duration::from_secs(5)).expect("a");
+        let mut b = QuicEndpoint::connect(&code, Duration::from_secs(5)).expect("b");
+        assert_eq!((a.local_id(), b.local_id()), (PeerId(1), PeerId(2)));
+        let t0 = Instant::now();
+        while host.peers().len() < 2 && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        for k in 0..20u8 {
+            a.send(PeerId(0), Channel::Reliable, &[k; 3000]).unwrap();
+        }
+        let got = collect(&mut host, 20);
+        assert_eq!(got.len(), 20);
+        assert!(got
+            .iter()
+            .enumerate()
+            .all(|(k, p)| p.from == PeerId(1) && p.bytes == [k as u8; 3000]));
+        host.send(PeerId(2), Channel::Reliable, b"hello b").unwrap();
+        assert_eq!(collect(&mut b, 1)[0].bytes, b"hello b");
+        b.send(PeerId(0), Channel::Unreliable, &[9; MAX_DATAGRAM])
+            .unwrap();
+        let d = collect(&mut host, 1);
+        assert_eq!(d.len(), 1, "a full datagram crosses the relay");
+        assert_eq!((d[0].from, d[0].channel), (PeerId(2), Channel::Unreliable));
+        // A tampered code can't reach the lobby (or the pinned certificate).
+        let mut wrong = code;
+        wrong.fingerprint[0] ^= 1;
+        assert!(QuicEndpoint::connect(&wrong, Duration::from_secs(2)).is_err());
+    }
+
+    #[test]
+    fn hosting_needs_a_live_relay() {
+        // Nothing listens here: registration times out instead of hanging.
+        let dead = std::net::UdpSocket::bind(loopback()).expect("bind");
+        let addr = dead.local_addr().expect("addr");
+        drop(dead);
+        assert!(matches!(
+            QuicEndpoint::host_via_relay(addr, 1),
+            Err(QuicError::Setup(_))
+        ));
     }
 
     #[test]
