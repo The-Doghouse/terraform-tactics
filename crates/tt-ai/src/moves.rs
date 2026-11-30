@@ -81,7 +81,10 @@ pub fn stand_at(world: &World, x: i32, top: i32, bottom: i32) -> Option<Vec2Fx> 
     if fy >= sea || (fy - head..fy).any(|y| t.is_solid(x, y)) {
         return None;
     }
-    Some(Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(fy + 1) - r))
+    Some(Vec2Fx::new(
+        Fx::from_int(x) + Fx::HALF,
+        Fx::from_int(fy + 1) - r,
+    ))
 }
 
 /// Candidate spots for a flight from `from`: every 40 px within [`JET_SPAN`], on ground
@@ -112,11 +115,17 @@ pub fn value_at(
 
 /// The steps of one jetpack flight toward `dir`.
 fn flight(jet: WeaponId, dir: i32, up: u32, side: u32) -> Vec<Step> {
-    let across = if dir < 0 { Buttons::LEFT } else { Buttons::RIGHT };
+    let across = if dir < 0 {
+        Buttons::LEFT
+    } else {
+        Buttons::RIGHT
+    };
     let mut s = vec![
         Step::Cmd(Command::SelectWeapon { weapon: jet }),
-        Step::Hold(Buttons::FIRE, 1),
-        Step::Hold(Buttons::UP | across, up),
+        // Engage and thrust in one hold: a separate FIRE tap would end with an idle
+        // release tick, and a jetpack on the ground with no thrust lands at once. FIRE only
+        // acts on the press, so holding it through the climb is harmless.
+        Step::Hold(Buttons::FIRE | Buttons::UP | across, up),
     ];
     if side > 0 {
         s.push(Step::Hold(across, side));

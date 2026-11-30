@@ -49,8 +49,17 @@ fn duel(c: &Content, mut t: Terrain, me: IVec2, them: IVec2) -> (World, WormId) 
     for id in ids {
         let feet = if id == a { me } else { them };
         if let Some(x) = w.worms.get_mut(id) {
-            x.pos = Vec2Fx::new(Fx::from_int(feet.x) + Fx::HALF, Fx::from_int(feet.y + 1) - r);
+            x.pos = Vec2Fx::new(
+                Fx::from_int(feet.x) + Fx::HALF,
+                Fx::from_int(feet.y + 1) - r,
+            );
         }
+    }
+    // Let them settle onto their feet.
+    for _ in 0..30 {
+        let t = TickInput::empty(w.tick, 2);
+        w.step(&t, c);
+        w.events.drain().for_each(drop);
     }
     (w, a)
 }
@@ -85,7 +94,11 @@ fn a_jetpack_flight_is_found_with_the_forward_model_and_lands_on_the_cliff() {
     let mut queue = std::collections::VecDeque::from(vec![PlayerInput::EMPTY; 3]);
     let mut flew = false;
     for _ in 0..600 {
-        queue.push_back(if exec.is_done() { PlayerInput::EMPTY } else { exec.next(&sim, me) });
+        queue.push_back(if exec.is_done() {
+            PlayerInput::EMPTY
+        } else {
+            exec.next(&sim, me)
+        });
         let mut input = TickInput::empty(sim.tick, 2);
         input.players[player.0 as usize] = queue.pop_front().expect("q");
         sim.step(&input, &c);
@@ -99,14 +112,46 @@ fn a_jetpack_flight_is_found_with_the_forward_model_and_lands_on_the_cliff() {
     let wm = sim.worms.get(me).expect("w");
     assert!(flew, "it flew");
     assert_eq!(wm.motion.mode, MovementMode::Walk, "landed");
-    assert!(wm.pos.y < Fx::from_int(300), "on top of the cliff: {:?}", wm.pos);
-    assert!((wm.pos.x - spot.x).abs() < Fx::from_int(30), "near the spot: {:?}", wm.pos);
+    assert!(
+        wm.pos.y < Fx::from_int(300),
+        "on top of the cliff: {:?}",
+        wm.pos
+    );
+    assert!(
+        (wm.pos.x - spot.x).abs() < Fx::from_int(30),
+        "near the spot: {:?}",
+        wm.pos
+    );
     assert_eq!(wm.health, Fx::from_int(100), "unhurt");
 }
 
 #[test]
 fn sealed_in_rock_it_teleports_out_and_lower_tiers_never_use_tools() {
-    let c = content();
+    // Cursor strikes reach the enemy from anywhere, and the AI rightly prefers them; so
+    // take them away (ammo 0) for a worm that truly can hurt nobody from where it is.
+    let base =
+        tt_content::load::load_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+            .expect("content")
+            .0;
+    let mut s = base.schemes["intermediate"].clone();
+    for (_, w) in base.weapons.iter() {
+        let strike = w.aim == tt_content::weapon::AimMode::FreeCursor
+            && !w
+                .effects
+                .iter()
+                .any(|e| matches!(e, tt_content::weapon::EffectSpec::Teleport))
+            && !w.tags.contains(&tt_content::weapon::Tag::Fragment);
+        if strike {
+            s.weapons.insert(
+                w.id.clone(),
+                tt_content::scheme::WeaponOverride {
+                    ammo: Some(tt_content::weapon::Ammo::Limited(0)),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    let c = base.for_match(&s, None).expect("scheme");
     // Solid rock from y = 250 down, with a sealed pocket at (150, 400); open ground at
     // the top for the enemy.
     let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
@@ -133,4 +178,3 @@ fn sealed_in_rock_it_teleports_out_and_lower_tiers_never_use_tools() {
     let mut low = AiPlayer::new(Profile::for_difficulty(3), 1);
     assert_eq!(low.tool_move(&w, &c, player, 2, me), None);
 }
-

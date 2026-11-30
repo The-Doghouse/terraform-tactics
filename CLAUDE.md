@@ -998,7 +998,18 @@ not done yet.
     passes.
   - A strike is valued where its bombs would first hit (a roof), not at the target.
   - On cavern, 5 vs 1 matches now end in 12–17k ticks (they used to hit the 60k cap).
-- Movement tools are #145.
+- **Movement tools (#145, tiers 4–5, `Profile::tool_budget`):** these live in
+  `tt_ai::moves` and `AiPlayer::tool_move`. They run once per turn, after the walking check.
+  - **Jetpack:** spots within 280 px that walking can't reach (another `ReachField` area,
+    or an unsafe path) and that beat staying put by 10 HP get an open-loop flight. It
+    engages and climbs in one hold, then moves across, then coasts. It's chosen by playing
+    candidates on a cloned world and accepted only if the worm lands on its feet, unhurt,
+    within 24 px. Open-loop input is immune to the lockstep delay. The AI then waits until
+    it is standing before it plans a shot.
+  - **Teleport:** it ends the turn, so the AI uses it only when nothing can be hit from
+    here (best filtered shot under 5 HP, cursor strikes included), and goes to the map spot
+    with the best shot.
+  - **Rope:** not used yet (#273).
 - In a match, AI input goes through the lockstep client like a human's, so it reaches the
   sim `delay` ticks (2–8) after the AI computed it from the world. Open-loop steps (hold for
   N ticks, `SetAim`) are unaffected. Closed-loop steps, which press until the world shows a

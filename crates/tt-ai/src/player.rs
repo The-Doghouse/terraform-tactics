@@ -161,12 +161,15 @@ impl AiPlayer {
     /// [`AiPlayer::prepare`] one (hosts can do that on a worker thread with a world copy).
     pub fn needs_plan(&self, world: &World, player: PlayerId) -> bool {
         // On its feet (not mid-flight after a jetpack plan, or knocked into the air).
-        let standing = world.active.and_then(|a| world.worms.get(a.worm)).is_some_and(|w| {
-            matches!(
-                w.motion.mode,
-                tt_sim::worm::MovementMode::Walk | tt_sim::worm::MovementMode::Riding
-            )
-        });
+        let standing = world
+            .active
+            .and_then(|a| world.worms.get(a.worm))
+            .is_some_and(|w| {
+                matches!(
+                    w.motion.mode,
+                    tt_sim::worm::MovementMode::Walk | tt_sim::worm::MovementMode::Riding
+                )
+            });
         standing
             && world.active.is_some_and(|a| a.player == player)
             && matches!(world.turn.phase, TurnPhase::Aim)
