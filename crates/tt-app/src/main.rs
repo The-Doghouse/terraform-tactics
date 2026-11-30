@@ -465,13 +465,18 @@ impl App {
             audio: new_audio(&game_settings_audio()),
         };
         // Match flags on the command line skip the menu (scripts, tests, old habits).
+        // It's set up off the window thread like a menu start, so hosting shows the lobby
+        // screen (with the code to copy) instead of a frozen window (#265).
         if self.args.direct {
             let vp = Vec2::new(st.config.width as f32, st.config.height as f32);
             let cfg = self.args.match_config();
-            let game = Game::new(&cfg, vp)?;
-            st.renderer.set_palette(&st.gpu, &game.palette());
-            st.match_cfg = Some(cfg);
-            begin(&mut st, game);
+            st.ui.menu.lobby(match cfg.net {
+                NetMode::Local => "Building the map",
+                NetMode::Host { .. } => "Waiting for players",
+                NetMode::Join(_) => "Joining",
+            });
+            st.match_cfg = Some(cfg.clone());
+            st.mode = Mode::Starting(start_match(cfg, vp));
         }
         Ok(st)
     }
@@ -854,12 +859,14 @@ impl ApplicationHandler for App {
                 st.stat_sim += stats.sim_ms;
                 if st.stat_time >= 0.5 {
                     let gpu_ms: f32 = st.renderer.timings().iter().map(|t| t.ms).sum();
-                    // Until the HUD's net status (§11.2), a pause shows in the title.
+                    // Frame stats in the title for debug builds only (#265); the net
+                    // status is on the HUD.
                     let paused = game
                         .paused_for()
                         .map(|p| format!(" | PAUSED: waiting for peer {}", p.0))
                         .unwrap_or_default();
-                    st.window.set_title(&format!(
+                    if cfg!(debug_assertions) {
+                        st.window.set_title(&format!(
                         "Terraform Tactics — {:.0} fps | frame {:.2} ms | sim {:.3} ms/frame | gpu {:.3} ms | tick {}{paused}",
                         st.stat_frames as f64 / st.stat_time,
                         st.stat_time * 1e3 / st.stat_frames as f64,
@@ -867,6 +874,7 @@ impl ApplicationHandler for App {
                         gpu_ms,
                         game.world.tick
                     ));
+                    }
                     (st.stat_frames, st.stat_time, st.stat_sim) = (0, 0.0, 0.0);
                 }
             }
@@ -945,6 +953,29 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
         batch.text_centered(line, viewport.x / 2.0, y, size, [1.0, 1.0, 1.0, 1.0]);
         y += size * 1.8;
     }
+}
+
+/// The network status strip (§11.2, #265): under the team bar, amber while waiting for a
+/// peer and red on a desync. Only shown when there's something to say.
+fn net_overlay(game: &mut Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    let Some(text) = game.net_status() else {
+        return;
+    };
+    let u = viewport.y / 1080.0;
+    let size = (18.0 * u).max(14.0);
+    let w = tt_render::hud::HudBatch::text_width(&text, size);
+    let y = viewport.y * 0.18;
+    let bg = if text.starts_with("Desync") {
+        [0.45, 0.05, 0.04, 0.9]
+    } else {
+        [0.45, 0.3, 0.02, 0.9]
+    };
+    batch.rect(
+        Vec2::new(viewport.x / 2.0 - w / 2.0 - 14.0 * u, y - 8.0 * u),
+        Vec2::new(w + 28.0 * u, size + 16.0 * u),
+        bg,
+    );
+    batch.text_centered(&text, viewport.x / 2.0, y, size, [1.0, 1.0, 1.0, 1.0]);
 }
 
 /// The pause overlay (#258): dims the scene and lists the keys.
@@ -1054,6 +1085,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     let vp = game.camera.camera.viewport;
     let mut batch = std::mem::take(&mut game.hud.1);
     chat_overlay(game, &mut batch, vp);
+    net_overlay(game, &mut batch, vp);
     pause_overlay(game, &mut batch, vp);
     toast_overlay(game, &mut batch, vp);
     end_screen(game, &mut batch, vp);
