@@ -271,6 +271,8 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     },
     quick_slots: [Some("bazooka"), Some("grenade"), Some("ninja_rope")],
     audio: (master: 0.8, sfx: 1.0, voice: 0.6, music: 0.5, ambience: 0.4),
+    // HUD text size, 1.0 to 2.0 (text never goes below 14 px anyway).
+    hud_scale: 1.25,
 )
 ```
 
