@@ -90,6 +90,9 @@ pub struct Listener {
 pub struct Context {
     /// Fire cue per weapon (`Weapon::sounds.fire`), indexed by `WeaponId`.
     pub fire_cues: Vec<String>,
+    /// Impact cue per weapon (`Weapon::sounds.impact`), indexed by `WeaponId`. Played when
+    /// the weapon hurts a worm, for `hit/*` cues (explosions already sound by size).
+    pub impact_cues: Vec<String>,
     /// Team index of each worm (for speech).
     pub team_of: BTreeMap<WormId, u8>,
 }
@@ -136,7 +139,18 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
         }
     };
     let mut speech: Vec<(u8, SpeechCue)> = Vec::new();
+    let mut hits: Vec<WeaponId> = Vec::new();
     for e in events {
+        if let SimEvent::Damaged {
+            source: DamageSource::Weapon { weapon, .. },
+            ..
+        } = e
+        {
+            // One hit sound per weapon per frame (a shotgun blast is one sound).
+            if !hits.contains(weapon) && impact_cue(ctx, *weapon).is_some() {
+                hits.push(*weapon);
+            }
+        }
         match e {
             SimEvent::Fired { weapon, pos, .. } => {
                 let cue = fire_cue(ctx, *weapon);
@@ -194,6 +208,16 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             _ => {}
         }
     }
+    for w in hits {
+        if let Some(cue) = impact_cue(ctx, w) {
+            out.push(PlayRequest {
+                bus: Bus::Sfx,
+                cue: cue.to_string(),
+                pan: 0.0,
+                gain_db: -2.0,
+            });
+        }
+    }
     // One line per team per frame (the most important: death > victory > hurt > rest).
     speech.sort_by_key(|(t, c)| (*t, priority(*c)));
     speech.dedup_by_key(|(t, _)| *t);
@@ -215,6 +239,13 @@ fn priority(c: SpeechCue) -> u8 {
         SpeechCue::Hurt => 2,
         _ => 3,
     }
+}
+
+fn impact_cue(ctx: &Context, w: WeaponId) -> Option<&str> {
+    ctx.impact_cues
+        .get(w.0 as usize)
+        .map(String::as_str)
+        .filter(|s| s.starts_with("hit/"))
 }
 
 fn fire_cue(ctx: &Context, w: WeaponId) -> &str {
@@ -286,6 +317,26 @@ mod tests {
         let p = plan(&[fired(0), fired(1), fired(9)], &l(), &ctx);
         let cues: Vec<&str> = p.iter().map(|r| r.cue.as_str()).collect();
         assert_eq!(cues, ["fire/rocket", "fire/generic", "fire/generic"]);
+    }
+
+    #[test]
+    fn non_explosive_hits_play_their_impact_cue_once_per_frame() {
+        let ctx = Context {
+            impact_cues: vec!["hit/pellet".into(), "explode/medium".into()],
+            ..Default::default()
+        };
+        let dmg = |w: u16, i: u32| SimEvent::Damaged {
+            worm: worm(i),
+            amount: 10,
+            source: DamageSource::Weapon {
+                weapon: WeaponId(w),
+                by: None,
+            },
+        };
+        // Two pellets on two worms, plus an explosive weapon's damage.
+        let p = plan(&[dmg(0, 1), dmg(0, 2), dmg(1, 1)], &l(), &ctx);
+        let cues: Vec<&str> = p.iter().map(|r| r.cue.as_str()).collect();
+        assert_eq!(cues, ["hit/pellet"]);
     }
 
     #[test]

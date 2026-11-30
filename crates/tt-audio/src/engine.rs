@@ -90,19 +90,56 @@ fn bank() -> BTreeMap<&'static str, Vec<StaticSoundData>> {
     add("mine/beep", vec![synth::beep(1200.0)]);
     add("mine/fizzle", vec![synth::fizzle(10)]);
     add("teleport", vec![synth::zap()]);
+    add("fire/zap", vec![synth::zap()]);
+    add("fire/flame", vec![synth::hiss(0.6, 31)]);
+    add("fire/fuse", vec![synth::hiss(0.9, 32)]);
+    add("fire/bow", vec![synth::twang()]);
+    add("fire/super", vec![synth::power_up()]);
+    add("move/whoosh", vec![synth::whoosh(33), synth::whoosh(34)]);
+    add("hit/punch", vec![synth::thud(35), synth::thud(36)]);
+    add("hit/bullet", vec![synth::ricochet(37), synth::ricochet(38)]);
     b
 }
 
-/// Cue → bank key: exact, else by family (`fire/*` → generic shot, `explode/*` → medium,
-/// launches and planes → rocket, placing and melee → throw).
-fn resolve(bank: &BTreeMap<&'static str, Vec<StaticSoundData>>, cue: &str) -> &'static str {
-    if let Some(k) = bank.keys().find(|k| **k == cue) {
+/// Every key [`bank`] fills, so cue resolution can be checked without synthesizing.
+const KEYS: &[&str] = &[
+    "explode/small",
+    "explode/medium",
+    "explode/large",
+    "explode/huge",
+    "fire/generic",
+    "fire/rocket",
+    "fire/throw",
+    "bounce",
+    "splash",
+    "pickup",
+    "mine/beep",
+    "mine/fizzle",
+    "teleport",
+    "fire/zap",
+    "fire/flame",
+    "fire/fuse",
+    "fire/bow",
+    "fire/super",
+    "move/whoosh",
+    "hit/punch",
+    "hit/bullet",
+];
+
+/// The bank key a cue plays: itself, else its family (`fire/*` → generic shot,
+/// `explode/*` → medium, launches and planes → rocket, movement tools → whoosh, placing
+/// and melee → throw, blows → thud, bullets and arrows → ricochet).
+pub fn resolve_cue(cue: &str) -> &'static str {
+    if let Some(k) = KEYS.iter().find(|k| **k == cue) {
         return k;
     }
     match cue {
         crate::plan::QUAKE_CUE => "explode/large",
         c if c.starts_with("explode/") => "explode/medium",
         "fire/mortar" | "air/plane" => "fire/rocket",
+        "fire/rope" | "fire/jet" | "place/chute" | "place/bungee" => "move/whoosh",
+        "hit/bat" | "hit/prod" => "hit/punch",
+        c if c.starts_with("hit/") => "hit/bullet",
         c if c.starts_with("place/") || c.starts_with("melee/") => "fire/throw",
         _ => "fire/generic",
     }
@@ -223,7 +260,7 @@ impl AudioEngine {
             let sound = if let Some(rest) = r.cue.strip_prefix("speech:") {
                 self.speech_line(rest)
             } else {
-                let key = resolve(&self.bank, &r.cue);
+                let key = resolve_cue(&r.cue);
                 let n = self.bank.get(key).map_or(0, Vec::len);
                 let k = self.rand(n);
                 self.bank.get(key).and_then(|v| v.get(k)).cloned()
@@ -259,6 +296,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keys_list_exactly_the_bank() {
+        let b = bank();
+        let mut keys: Vec<&str> = KEYS.to_vec();
+        keys.sort_unstable();
+        assert_eq!(b.keys().copied().collect::<Vec<_>>(), keys);
+    }
+
+    #[test]
     fn every_cue_family_resolves_into_the_bank() {
         let b = bank();
         for cue in [
@@ -279,7 +324,7 @@ mod tests {
             "teleport",
             "anything",
         ] {
-            assert!(b.contains_key(resolve(&b, cue)), "{cue}");
+            assert!(b.contains_key(resolve_cue(cue)), "{cue}");
         }
     }
 
