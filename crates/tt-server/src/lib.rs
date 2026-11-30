@@ -21,6 +21,3 @@ pub use authority::{
     spawn, Authority, AuthorityConfig, AuthorityStats, HostHandle, HostLoop, LateJoin,
 };
 pub use session::{PeerState, Session, SessionConfig};
-
-// Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
-use tt_mapgen as _;

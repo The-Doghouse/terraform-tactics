@@ -390,6 +390,368 @@
         }
       }
     },
+    "/maps/generate": {
+      "post": {
+        "tags": [
+          "maps"
+        ],
+        "operationId": "generate",
+        "parameters": [
+          {
+            "name": "teams",
+            "in": "query",
+            "description": "Teams the map must seat (default 4).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "worms_per_team",
+            "in": "query",
+            "description": "Worms per team (default 4).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "MapParams (camelCase; Fx fields as raw i64)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unplayable or invalid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/maps/import": {
+      "post": {
+        "tags": [
+          "maps"
+        ],
+        "operationId": "import",
+        "requestBody": {
+          "description": "Parts: `def` (MapDef JSON) and `mask` (PNG)",
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Registered for the session"
+          },
+          "409": {
+            "description": "A match is live",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid mask or mapping",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/maps/themes": {
+      "get": {
+        "tags": [
+          "maps"
+        ],
+        "operationId": "themes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MapTheme"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/maps/types": {
+      "get": {
+        "tags": [
+          "maps"
+        ],
+        "operationId": "types",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MapType"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/maps/validate": {
+      "post": {
+        "tags": [
+          "maps"
+        ],
+        "operationId": "validate",
+        "parameters": [
+          {
+            "name": "teams",
+            "in": "query",
+            "description": "Teams the map must seat (default 4).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "worms_per_team",
+            "in": "query",
+            "description": "Worms per team (default 4).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "MapParams",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The game's verdict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapVerdict"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/maps/{id}": {
+      "get": {
+        "tags": [
+          "maps"
+        ],
+        "operationId": "get_map",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Map id from /maps/generate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/maps/{id}/mask.png": {
+      "get": {
+        "tags": [
+          "maps"
+        ],
+        "operationId": "mask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Map id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Greyscale PNG, 255 = solid",
+            "content": {
+              "image/png": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/maps/{id}/preview.png": {
+      "get": {
+        "tags": [
+          "maps"
+        ],
+        "operationId": "preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Map id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "width",
+            "in": "query",
+            "description": "Width, px (default: the map's, at most 4096).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "height",
+            "in": "query",
+            "description": "Height, px (default: keeps the aspect ratio).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG",
+            "content": {
+              "image/png": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/themes": {
       "get": {
         "tags": [
@@ -1498,6 +1860,152 @@
           }
         }
       },
+      "MapInfo": {
+        "type": "object",
+        "description": "What generation produced.",
+        "required": [
+          "mapId",
+          "seed",
+          "mapType",
+          "fellBack",
+          "attempts",
+          "solidPerMille",
+          "width",
+          "height",
+          "spawnPoints",
+          "previewPngUrl",
+          "params"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attempts made.",
+            "minimum": 0
+          },
+          "fellBack": {
+            "type": "boolean",
+            "description": "The requested generator failed and `classic_hills` was used (§6.3)."
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Height, px.",
+            "minimum": 0
+          },
+          "mapId": {
+            "type": "string",
+            "description": "Cache id."
+          },
+          "mapType": {
+            "type": "string",
+            "description": "The generator that made it (`classic_hills` after a fallback)."
+          },
+          "params": {
+            "type": "object",
+            "description": "The request."
+          },
+          "previewPngUrl": {
+            "type": "string",
+            "description": "Where to fetch the preview."
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The seed used.",
+            "minimum": 0
+          },
+          "solidPerMille": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Non-air share, per mille.",
+            "minimum": 0
+          },
+          "spawnPoints": {
+            "type": "integer",
+            "description": "Valid spawn points.",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Width, px.",
+            "minimum": 0
+          }
+        }
+      },
+      "MapTheme": {
+        "type": "object",
+        "description": "A theme (`GET /maps/themes`).",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`MapParams::theme`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          }
+        }
+      },
+      "MapType": {
+        "type": "object",
+        "description": "A map type (`GET /maps/types`).",
+        "required": [
+          "id",
+          "name",
+          "paramsSchema"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`MapParams::map_type`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "paramsSchema": {
+            "type": "object",
+            "description": "Its `custom` parameters: key, description, kind with range and default (`Fx` values\nas raw `i64`)."
+          }
+        }
+      },
+      "MapVerdict": {
+        "type": "object",
+        "description": "`POST /maps/validate`'s verdict.",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not (the pipeline's error), if not."
+          },
+          "map": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MapInfo",
+                "description": "What was made, if playable."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "Playable."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An RFC 9457 problem detail.",
@@ -1646,6 +2154,10 @@
     {
       "name": "themes",
       "description": "Themes (§6.4)"
+    },
+    {
+      "name": "maps",
+      "description": "Map generation, previews and imports (§6)"
     }
   ]
 }
