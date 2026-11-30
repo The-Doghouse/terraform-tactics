@@ -17,3 +17,5 @@ settings-volume-ambience = Ambiance
 settings-language = Langue
 settings-back = Retour
 settings-save = Enregistrer
+settings-press-key = Appuyez sur une touche... (Échap annule)
+settings-reset-keys = Touches par défaut

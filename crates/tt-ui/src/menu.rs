@@ -10,7 +10,7 @@
 //! Everything is keyboard-reachable (§11.4): Tab and Shift+Tab move between widgets, and
 //! Enter or Space activate them. Esc goes back a screen. Text is at least 18 px.
 
-use crate::input::{AudioSettings, Settings};
+use crate::input::{Action, AudioSettings, Bindings, KeyName, Settings};
 use egui::{Color32, FontId, RichText, TextStyle};
 
 /// Map sizes offered.
@@ -154,6 +154,9 @@ pub struct Menu {
     settings: Settings,
     /// Interface strings in the settings' language (#69).
     strings: crate::i18n::Strings,
+    /// Rebinding (#67): the action waiting for a key, and which of its keys it replaces
+    /// (`None` adds one).
+    capture: Option<(Action, Option<usize>)>,
     content: Option<std::sync::Arc<tt_content::Content>>,
     editor: Option<crate::scheme_editor::SchemeEditor>,
     map_editor: Option<crate::map_editor::MapEditor>,
@@ -174,6 +177,7 @@ impl Menu {
             join_code: String::new(),
             seed_text: "1".into(),
             strings: crate::i18n::Strings::new(&settings.language),
+            capture: None,
             settings,
             content: None,
             editor: None,
@@ -262,6 +266,33 @@ impl Menu {
                     error: Some(e),
                 }
             }
+        }
+    }
+
+    /// The settings screen is waiting for a key to bind (the window loop then sends raw key
+    /// names here instead of to egui, so modifiers and pads bind too).
+    pub fn capturing(&self) -> bool {
+        self.capture.is_some()
+    }
+
+    /// Wait for a key for `action`: replacing its `slot`th key, or adding one (`None`).
+    pub fn start_capture(&mut self, action: Action, slot: Option<usize>) {
+        self.capture = Some((action, slot));
+    }
+
+    /// Bind `key` to the action being rebound. Escape cancels instead.
+    pub fn capture_key(&mut self, key: KeyName) {
+        let Some((action, slot)) = self.capture.take() else {
+            return;
+        };
+        if key.0 == "Escape" {
+            return;
+        }
+        let keys = self.settings.bindings.0.entry(action).or_default();
+        match slot {
+            Some(i) if i < keys.len() => keys[i] = key,
+            _ if !keys.contains(&key) => keys.push(key),
+            _ => {}
         }
     }
 
@@ -607,12 +638,12 @@ impl Menu {
         self.settings.seen_controls = !again;
         ui.add_space(12.0);
         ui.label(RichText::new(t("settings-controls")).strong());
-        ui.label(st.fmt(
-            "settings-controls-hint",
-            &[("path", "~/.terraform-tactics/settings.ron")],
-        ));
+        ui.label(t("settings-rebind-hint"));
+        let mut remove: Option<(Action, usize)> = None;
+        let mut start: Option<(Action, Option<usize>)> = None;
+        let capture = self.capture;
         egui::ScrollArea::vertical()
-            .max_height(260.0)
+            .max_height(300.0)
             .show(ui, |ui| {
                 egui::Grid::new("keys")
                     .num_columns(2)
@@ -620,23 +651,74 @@ impl Menu {
                     .show(ui, |ui| {
                         for (act, keys) in self.settings.bindings.0.iter() {
                             ui.label(format!("{act:?}"));
-                            ui.label(
-                                keys.iter()
-                                    .map(|k| k.0.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(", "),
-                            );
+                            ui.horizontal_wrapped(|ui| {
+                                for (i, k) in keys.iter().enumerate() {
+                                    let waiting = capture == Some((*act, Some(i)));
+                                    let text = if waiting {
+                                        t("settings-press-key")
+                                    } else {
+                                        crate::hud::key_label(&k.0)
+                                    };
+                                    if ui.button(text).clicked() {
+                                        start = Some((*act, Some(i)));
+                                    }
+                                    if ui.small_button("x").clicked() {
+                                        remove = Some((*act, i));
+                                    }
+                                }
+                                let adding = capture == Some((*act, None));
+                                let plus = if adding {
+                                    t("settings-press-key")
+                                } else {
+                                    "+".into()
+                                };
+                                if ui.small_button(plus).clicked() {
+                                    start = Some((*act, None));
+                                }
+                            });
                             ui.end_row();
                         }
                     });
             });
+        if let Some(s) = start {
+            self.capture = Some(s);
+        }
+        if let Some((a, i)) = remove {
+            if let Some(keys) = self.settings.bindings.0.get_mut(&a) {
+                if i < keys.len() {
+                    keys.remove(i);
+                }
+            }
+        }
+        if ui.button(t("settings-reset-keys")).clicked() {
+            self.settings.bindings = Bindings::default();
+        }
+        // Conflicts (§11.3): the same key for two actions in one context. Save waits for them.
+        let conflicts = self.settings.bindings.conflicts();
+        for (key, acts) in &conflicts {
+            let names: Vec<String> = acts.iter().map(|a| format!("{a:?}")).collect();
+            ui.colored_label(
+                Color32::from_rgb(0xff, 0x7a, 0x6a),
+                st.fmt(
+                    "settings-conflict",
+                    &[
+                        ("key", &crate::hud::key_label(&key.0)),
+                        ("actions", &names.join(", ")),
+                    ],
+                ),
+            );
+        }
+        let can_save = conflicts.is_empty();
         ui.add_space(12.0);
         let (back, save) = (t("settings-back"), t("settings-save"));
         ui.horizontal(|ui| {
             if ui.button(back).clicked() {
                 self.screen = Screen::Main;
             }
-            if ui.button(RichText::new(save).strong()).clicked() {
+            if ui
+                .add_enabled(can_save, egui::Button::new(RichText::new(save).strong()))
+                .clicked()
+            {
                 *action = Some(MenuAction::SaveSettings(self.settings.clone()));
                 self.screen = Screen::Main;
             }
@@ -823,5 +905,32 @@ mod tests {
             Some(MenuAction::CancelLobby)
         );
         assert_eq!(m.screen, Screen::Main);
+    }
+
+    #[test]
+    fn rebinding_replaces_adds_cancels_and_shows_conflicts() {
+        // #67.
+        let mut m = Menu::new(Catalog::default(), Settings::default());
+        let fire = |m: &Menu| m.settings().bindings.0[&Action::Fire].clone();
+        m.start_capture(Action::Fire, Some(0));
+        assert!(m.capturing());
+        m.capture_key(KeyName::from("KeyF"));
+        assert!(!m.capturing());
+        assert_eq!(fire(&m)[0].0, "KeyF", "replaced");
+        m.start_capture(Action::Fire, None);
+        m.capture_key(KeyName::from("ControlLeft"));
+        assert!(
+            fire(&m).iter().any(|k| k.0 == "ControlLeft"),
+            "added (modifiers bind)"
+        );
+        let before = fire(&m);
+        m.start_capture(Action::Fire, None);
+        m.capture_key(KeyName::from("Escape"));
+        assert_eq!(fire(&m), before, "Esc cancels");
+        // WalkLeft on ArrowRight clashes with WalkRight (both Movement).
+        assert!(m.settings().bindings.conflicts().is_empty());
+        m.start_capture(Action::WalkLeft, Some(0));
+        m.capture_key(KeyName::from("ArrowRight"));
+        assert!(!m.settings().bindings.conflicts().is_empty());
     }
 }
