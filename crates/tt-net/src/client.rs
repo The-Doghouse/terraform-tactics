@@ -142,6 +142,9 @@ impl core::fmt::Display for NetError {
 
 impl std::error::Error for NetError {}
 
+/// Furthest ahead of the next tick to step that a received frame is kept, ticks.
+pub const FRAME_WINDOW: u64 = 1 << 16;
+
 impl From<TransportError> for NetError {
     fn from(e: TransportError) -> Self {
         NetError::Transport(e)
@@ -306,7 +309,14 @@ impl<T: Transport> LockstepClient<T> {
                     consumed,
                 } => {
                     for (k, players) in frames.into_iter().enumerate() {
-                        let tick = first + k as u64;
+                        let Some(tick) = first.checked_add(k as u64) else {
+                            break;
+                        };
+                        // Frames come from the first one this client lacks; one far beyond
+                        // is crafted or corrupt, and would grow `frames` without bound (#184).
+                        if tick >= self.next_step.saturating_add(FRAME_WINDOW) {
+                            break;
+                        }
                         if players.len() != self.cfg.players {
                             return Err(NetError::BadFrame {
                                 tick,
@@ -595,6 +605,31 @@ mod tests {
         assert_eq!(inputs[0][0].command, Some(Command::SkipTurn));
         assert_eq!(inputs[0][1].buttons, Buttons::LEFT);
         assert_eq!(inputs[0][1].command, None);
+    }
+
+    #[test]
+    fn crafted_frame_ticks_are_ignored_not_stored() {
+        // #184: `first + k` overflowed, and frames at any future tick were kept.
+        let (mut c, mut host) = client_and_host();
+        c.poll(0).unwrap();
+        for first in [u64::MAX, FRAME_WINDOW, 1 << 40] {
+            host.send(
+                PeerId(1),
+                Channel::Unreliable,
+                &encode(&HostMsg::Frames {
+                    first,
+                    frames: vec![vec![PlayerInput::EMPTY]; 2],
+                    consumed: 0,
+                }),
+            )
+            .unwrap();
+        }
+        c.poll(10).unwrap();
+        assert!(
+            c.frames.is_empty(),
+            "{:?}",
+            c.frames.keys().collect::<Vec<_>>()
+        );
     }
 
     #[test]
