@@ -757,6 +757,21 @@ impl SceneState {
                 SimEvent::Damaged { worm, .. } => {
                     self.anims.entry(*worm).or_default().hurt_until = self.time + 0.45;
                 }
+                // A puff where the worm was, covering the swap to its gravestone (#252).
+                SimEvent::Died { worm, .. } => {
+                    if let Some(p) = self.anims.get(worm).and_then(|a| a.last_pos) {
+                        self.burst(
+                            Smoke,
+                            p,
+                            14,
+                            (20.0, 70.0),
+                            (0.5, 1.0),
+                            (8.0, 14.0),
+                            [0.85, 0.85, 0.85, 0.7],
+                            Vec2::new(0.0, -30.0),
+                        );
+                    }
+                }
                 _ => {}
             }
         }

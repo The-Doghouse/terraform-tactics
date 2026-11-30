@@ -89,6 +89,41 @@ pub struct HudState {
     floaters: Vec<Floater>,
     /// When each worm was last hurt: its plate stays up during flight for a while.
     hurt_at: Vec<(tt_proto::WormId, f32)>,
+    /// Kill feed lines: `(text, palette, when)` (#252).
+    kills: Vec<(String, u8, f32)>,
+}
+
+/// How long a kill feed line shows, seconds.
+pub const KILL_FEED_SECONDS: f32 = 4.0;
+
+/// "Boris (Team 2) drowned", "... was killed by Ada".
+fn kill_line(
+    cur: &SceneSnapshot,
+    worm: tt_proto::WormId,
+    source: &tt_proto::DamageSource,
+) -> String {
+    use tt_proto::DamageSource as D;
+    let name = |id: tt_proto::WormId| {
+        let i = cur.worms.iter().position(|w| w.id == id)?;
+        Some((worm_name(i), team_name(cur.worms[i].palette)))
+    };
+    let (who, team) = name(worm).unwrap_or(("A worm", String::from("?")));
+    let how = match source {
+        D::Weapon { by: Some(k), .. } if *k == worm => {
+            String::from("was caught in their own blast")
+        }
+        D::Weapon { by: Some(k), .. } => match name(*k) {
+            Some((killer, _)) => format!("was killed by {killer}"),
+            None => String::from("was killed"),
+        },
+        D::Weapon { by: None, .. } => String::from("was blown up"),
+        D::Fall => String::from("fell to their death"),
+        D::Drown => String::from("drowned"),
+        D::Environment => String::from("was claimed by the elements"),
+        D::SuddenDeath => String::from("fell to sudden death"),
+        D::Poison => String::from("succumbed to poison"),
+    };
+    format!("{who} ({team}) {how}")
 }
 
 /// One piece of floating text, rising from a worm (or a fixed world point).
@@ -103,6 +138,8 @@ struct Floater {
     born: f32,
     /// Damage so far, while hits are still merging into it.
     damage: Option<u32>,
+    /// Stack position among text born together on one worm (0 = top line).
+    slot: u8,
 }
 
 /// How long floating text lives, seconds.
@@ -129,6 +166,7 @@ fn team_color(palette: u8, alpha: f32) -> Rgba {
 
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const PANEL: Rgba = [0.0, 0.0, 0.0, 0.45];
+const HEAL: Rgba = [0.45, 1.0, 0.45, 1.0];
 
 impl HudState {
     /// A turn began: show "TEAM 2 — Boris" for [`TURN_BANNER_SECONDS`], with `who` (e.g.
@@ -165,6 +203,7 @@ impl HudState {
         color: Rgba,
         time: f32,
     ) {
+        let slot = self.slot_for(worm, time);
         self.floaters.push(Floater {
             worm,
             at,
@@ -172,45 +211,126 @@ impl HudState {
             color,
             born: time,
             damage: None,
+            slot,
         });
     }
 
-    /// React to this frame's sim events: damage numbers, and hurt worms' plates.
-    pub fn on_events(&mut self, events: &[tt_proto::SimEvent], cur: &SceneSnapshot, time: f32) {
+    /// The next free line for text on `worm`, so lines born together don't overdraw.
+    fn slot_for(&self, worm: Option<tt_proto::WormId>, time: f32) -> u8 {
+        let n = self
+            .floaters
+            .iter()
+            .filter(|f| worm.is_some() && f.worm == worm && time - f.born < 0.4)
+            .count();
+        n.min(4) as u8
+    }
+
+    /// React to this frame's sim events: damage numbers, hurt worms' plates (#249), event
+    /// text and the kill feed (#252). `weapon_name` names a weapon for crate pickups.
+    pub fn on_events(
+        &mut self,
+        events: &[tt_proto::SimEvent],
+        cur: &SceneSnapshot,
+        time: f32,
+        weapon_name: &dyn Fn(tt_proto::WeaponId) -> String,
+    ) {
+        use tt_proto::{CrateContents, SimEvent};
         self.floaters.retain(|f| time - f.born < FLOAT_SECONDS);
         self.hurt_at.retain(|(_, t)| time - *t < HURT_PLATE_SECONDS);
+        self.kills.retain(|(_, _, t)| time - *t < KILL_FEED_SECONDS);
         for e in events {
-            let tt_proto::SimEvent::Damaged { worm, amount, .. } = e else {
-                continue;
+            let (worm, text, color) = match e {
+                SimEvent::Damaged { worm, amount, .. } => {
+                    self.on_damage(*worm, *amount, cur, time);
+                    continue;
+                }
+                SimEvent::CrateCollected { worm, contents, .. } => match contents {
+                    CrateContents::Weapon(w) => (*worm, format!("+{}", weapon_name(*w)), WHITE),
+                    CrateContents::Health(hp) => (*worm, format!("+{hp}"), HEAL),
+                    CrateContents::Trap => (*worm, "Trap!".to_owned(), [1.0, 0.35, 0.3, 1.0]),
+                },
+                SimEvent::Healed { worm, amount } if *amount > 0 => {
+                    (*worm, format!("+{amount}"), HEAL)
+                }
+                SimEvent::Poisoned { worm, .. } => {
+                    (*worm, "Poisoned".to_owned(), [0.75, 0.55, 1.0, 1.0])
+                }
+                SimEvent::Frozen { worm, turns } => (
+                    *worm,
+                    match turns {
+                        1 => "Frozen 1 turn".to_owned(),
+                        n => format!("Frozen {n} turns"),
+                    },
+                    [0.6, 0.9, 1.0, 1.0],
+                ),
+                SimEvent::MineDud { pos, .. } => {
+                    // Presentation only: Q32.32 to f32 for drawing.
+                    let f = |v: tt_fixed::Fx| v.raw() as f32 / 4_294_967_296.0;
+                    let at = Vec2::new(f(pos.x), f(pos.y) - 6.0);
+                    self.float_text(None, at, "Dud!".to_owned(), [0.8, 0.8, 0.8, 1.0], time);
+                    continue;
+                }
+                SimEvent::Died { worm, source } => {
+                    let line = kill_line(cur, *worm, source);
+                    let palette = cur
+                        .worms
+                        .iter()
+                        .find(|w| w.id == *worm)
+                        .map_or(0, |w| w.palette);
+                    self.kills.push((line, palette, time));
+                    if self.kills.len() > 4 {
+                        self.kills.remove(0);
+                    }
+                    continue;
+                }
+                _ => continue,
             };
-            if *amount == 0 {
-                continue;
+            if let Some(w) = cur.worms.iter().find(|w| w.id == worm) {
+                self.float_text(Some(worm), w.pos, text, color, time);
             }
-            match self.hurt_at.iter_mut().find(|(w, _)| w == worm) {
-                Some(h) => h.1 = time,
-                None => self.hurt_at.push((*worm, time)),
-            }
-            let merging = self.floaters.iter_mut().find(|f| {
-                f.worm == Some(*worm) && f.damage.is_some() && time - f.born < MERGE_SECONDS
-            });
-            if let Some(f) = merging {
-                let d = f.damage.unwrap_or(0) + u32::from(*amount);
-                f.damage = Some(d);
-                f.text = format!("-{d}");
-                continue;
-            }
-            let Some(w) = cur.worms.iter().find(|w| w.id == *worm) else {
-                continue;
-            };
-            self.floaters.push(Floater {
-                worm: Some(*worm),
-                at: w.pos,
-                text: format!("-{amount}"),
-                color: team_color(w.palette, 1.0),
-                born: time,
-                damage: Some(u32::from(*amount)),
-            });
         }
+    }
+
+    /// A damage number, merged with one on the same worm from the last 0.3 s.
+    fn on_damage(&mut self, worm: tt_proto::WormId, amount: u16, cur: &SceneSnapshot, time: f32) {
+        if amount == 0 {
+            return;
+        }
+        match self.hurt_at.iter_mut().find(|(w, _)| *w == worm) {
+            Some(h) => h.1 = time,
+            None => self.hurt_at.push((worm, time)),
+        }
+        let merging = self
+            .floaters
+            .iter_mut()
+            .find(|f| f.worm == Some(worm) && f.damage.is_some() && time - f.born < MERGE_SECONDS);
+        if let Some(f) = merging {
+            let d = f.damage.unwrap_or(0) + u32::from(amount);
+            f.damage = Some(d);
+            f.text = format!("-{d}");
+            return;
+        }
+        let Some(w) = cur.worms.iter().find(|w| w.id == worm) else {
+            return;
+        };
+        let slot = self.slot_for(Some(worm), time);
+        self.floaters.push(Floater {
+            worm: Some(worm),
+            at: w.pos,
+            text: format!("-{amount}"),
+            color: team_color(w.palette, 1.0),
+            born: time,
+            damage: Some(u32::from(amount)),
+            slot,
+        });
+    }
+
+    /// Kill feed lines showing now, oldest first.
+    pub fn kill_feed(&self, time: f32) -> impl Iterator<Item = &str> {
+        self.kills
+            .iter()
+            .filter(move |(_, _, t)| time - *t < KILL_FEED_SECONDS)
+            .map(|(l, _, _)| l.as_str())
     }
 
     /// Floating text alive now: `(text, age seconds)`.
@@ -568,7 +688,8 @@ impl HudState {
             let t = age / FLOAT_SECONDS;
             let size = 22.0 * u;
             let top = camera.world_to_screen(at - Vec2::new(0.0, cur.worm_radius * 3.8))
-                - Vec2::new(0.0, size * 3.6 + FLOAT_RISE * u * t);
+                - Vec2::new(0.0, size * 3.6 + FLOAT_RISE * u * t)
+                + Vec2::new(0.0, f32::from(f.slot) * size * 1.15);
             let a = ((1.0 - t) / 0.25).clamp(0.0, 1.0);
             let x = top.x - HudBatch::text_width(&f.text, size) / 2.0;
             let o = (1.5 * u).max(1.0);
@@ -590,6 +711,37 @@ impl HudState {
                 Vec2::new(x, top.y),
                 size,
                 [f.color[0], f.color[1], f.color[2], a],
+            );
+        }
+
+        // --- Kill feed (#252): bottom left, under the chat, newest at the bottom ---
+        let live: Vec<&(String, u8, f32)> = self
+            .kills
+            .iter()
+            .filter(|(_, _, t)| time - *t < KILL_FEED_SECONDS)
+            .collect();
+        let mut ky = vp.y - 34.0 * u;
+        for (line, palette, t) in live.iter().rev().take(3) {
+            let a = ((KILL_FEED_SECONDS - (time - t)) / 0.5).clamp(0.0, 1.0);
+            ky -= small * 1.5;
+            let w = HudBatch::text_width(line, small);
+            batch.rect(
+                Vec2::new(18.0 * u, ky - 4.0 * u),
+                Vec2::new(w + 12.0 * u + small, small + 8.0 * u),
+                [0.0, 0.0, 0.0, 0.55 * a],
+            );
+            batch.icon(
+                &format!("glyph/{}", palette % 8),
+                Vec2::new(24.0 * u + small / 2.0, ky + small / 2.0),
+                Vec2::splat(small * 0.9),
+                false,
+                team_color(*palette, a),
+            );
+            batch.text(
+                line,
+                Vec2::new(28.0 * u + small, ky),
+                small,
+                [1.0, 1.0, 1.0, a],
             );
         }
 
@@ -1082,12 +1234,12 @@ mod tests {
             source: tt_proto::DamageSource::Fall,
         };
         let mut h = HudState::default();
-        h.on_events(&[hit(12)], &s, 1.0);
-        h.on_events(&[hit(8)], &s, 1.2); // within 0.3 s: one number
-        h.on_events(&[], &s, 1.6);
+        h.on_events(&[hit(12)], &s, 1.0, &|_| String::new());
+        h.on_events(&[hit(8)], &s, 1.2, &|_| String::new()); // within 0.3 s: one number
+        h.on_events(&[], &s, 1.6, &|_| String::new());
         let shown: Vec<_> = h.floating(1.6).map(|(t, _)| t.to_owned()).collect();
         assert_eq!(shown, ["-20"]);
-        h.on_events(&[hit(5)], &s, 1.7); // later: a new number
+        h.on_events(&[hit(5)], &s, 1.7, &|_| String::new()); // later: a new number
         assert_eq!(h.floating(1.7).count(), 2);
         assert_eq!(h.floating(3.5).count(), 0, "gone after 1.2 s");
 
@@ -1126,5 +1278,103 @@ mod tests {
             !names.iter().any(|t| t == NAMES[0]),
             "the other is hidden: {names:?}"
         );
+    }
+
+    #[test]
+    fn event_text_and_kill_feed() {
+        // #252.
+        use tt_proto::{CrateContents, DamageSource, SimEvent};
+        let id = |i: u32| {
+            tt_proto::WormId(tt_proto::EntityId {
+                index: i,
+                generation: 0,
+            })
+        };
+        let worm = |i: u32| tt_render::scene::WormSnap {
+            id: id(i),
+            pos: Vec2::new(100.0 * i as f32, 600.0),
+            vel: Vec2::ZERO,
+            facing: 1.0,
+            mode: tt_sim::worm::MovementMode::Walk,
+            aim_deg: 0.0,
+            palette: i as u8,
+            health: 80.0,
+            frozen: false,
+            poisoned: false,
+            rope: None,
+        };
+        let s = SceneSnapshot {
+            worms: vec![worm(0), worm(1)],
+            worm_radius: 5.0,
+            ..snap()
+        };
+        let mut h = HudState::default();
+        let events = [
+            SimEvent::CrateCollected {
+                id: tt_proto::CrateId(tt_proto::EntityId {
+                    index: 0,
+                    generation: 0,
+                }),
+                worm: id(0),
+                contents: CrateContents::Weapon(tt_proto::WeaponId(3)),
+            },
+            SimEvent::Healed {
+                worm: id(0),
+                amount: 25,
+            },
+            SimEvent::Frozen {
+                worm: id(1),
+                turns: 2,
+            },
+            SimEvent::Poisoned {
+                worm: id(1),
+                per_turn: 5,
+            },
+            SimEvent::Died {
+                worm: id(1),
+                source: DamageSource::Weapon {
+                    weapon: tt_proto::WeaponId(0),
+                    by: Some(id(0)),
+                },
+            },
+            SimEvent::Died {
+                worm: id(0),
+                source: DamageSource::Drown,
+            },
+        ];
+        h.on_events(&events, &s, 1.0, &|w| format!("W{}", w.0));
+        let texts: Vec<_> = h.floating(1.0).map(|(t, _)| t.to_owned()).collect();
+        assert_eq!(texts, ["+W3", "+25", "Frozen 2 turns", "Poisoned"]);
+        let slots: Vec<u8> = h.floaters.iter().map(|f| f.slot).collect();
+        assert_eq!(slots, [0, 1, 0, 1], "lines on one worm stack");
+        let feed: Vec<_> = h.kill_feed(1.0).collect();
+        assert_eq!(
+            feed,
+            [
+                format!("{} (Team 2) was killed by {}", NAMES[1], NAMES[0]),
+                format!("{} (Team 1) drowned", NAMES[0]),
+            ]
+        );
+        assert_eq!(h.kill_feed(5.5).count(), 0, "gone after 4 s");
+        // Drawn: the feed sits in the bottom-left quarter.
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
+        let mut b = HudBatch::default();
+        h.build(
+            &mut b,
+            &s,
+            &s,
+            1.0,
+            &cam,
+            None,
+            1.5,
+            0.016,
+            HudStyle::default(),
+        );
+        let at = b.items.iter().find_map(|i| match i {
+            HudItem::Text { text, pos, .. } if text.ends_with("drowned") => Some(*pos),
+            _ => None,
+        });
+        let at = at.expect("feed drawn");
+        assert!(at.x < 480.0 && at.y > 810.0, "{at:?}");
     }
 }

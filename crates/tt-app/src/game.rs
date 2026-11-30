@@ -990,9 +990,19 @@ impl Game {
             let (state, _) = &mut self.hud;
             state.announce_turn(&self.snapshots.1, team.0, worm, who, self.time as f32);
         }
-        self.hud
-            .0
-            .on_events(&self.frame_events, &self.snapshots.1, self.time as f32);
+        let content = &self.content;
+        let weapon_name = |w: tt_proto::WeaponId| {
+            content
+                .weapons
+                .get(w)
+                .map_or_else(|| String::from("weapon"), |w| w.name.clone())
+        };
+        self.hud.0.on_events(
+            &self.frame_events,
+            &self.snapshots.1,
+            self.time as f32,
+            &weapon_name,
+        );
         let echo = self.echo();
         let camera = self.camera.render_camera();
         let entries = if self.grid.open {
