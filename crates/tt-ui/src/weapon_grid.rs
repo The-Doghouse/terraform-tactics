@@ -67,6 +67,17 @@ pub struct GridEntry {
     pub locked_rounds: u32,
 }
 
+/// Why `e` can't be selected now ("Holy Hand Grenade: locked for 3 more rounds"), if it
+/// can't (#253).
+pub fn refusal(e: &GridEntry) -> Option<String> {
+    match (e.locked_rounds, e.ammo) {
+        (0, Some(0)) => Some(format!("{}: none left", e.name)),
+        (0, _) => None,
+        (1, _) => Some(format!("{}: locked for 1 more round", e.name)),
+        (n, _) => Some(format!("{}: locked for {n} more rounds", e.name)),
+    }
+}
+
 impl GridEntry {
     /// Selectable now.
     pub fn usable(&self) -> bool {

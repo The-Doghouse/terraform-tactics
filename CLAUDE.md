@@ -1267,6 +1267,12 @@ presentation-only prediction.
 - **No silent refusals.** Every player input the sim ignores (locked weapon, no ammo, a tool
   that can't engage, the wrong phase) shows a visible reason and plays a sound. These are
   derived presentation-side from read-only `World` queries (#253).
+  - `Game::refuse` shows a 2 s toast above the wind bar and plays `ui/deny`
+    (`AudioEngine::play_ui`).
+  - Selections are checked with `weapon_status` (`weapon_grid::refusal`), and weapon keys
+    after a shot are refused.
+  - A tool or call-in fired with no `Fired` within `delay + 2` ticks names the reason
+    ("Nothing to attach to", "Only while falling", …).
 - **Every `SimEvent` variant has a presentation:** a visual, a sound, or an explicit,
   commented opt-out. A new variant without one is a review failure (#252).
 - **Documented keys must work.** A default binding whose `UiAction` has no handler is a

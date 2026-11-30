@@ -88,6 +88,7 @@ fn bank() -> BTreeMap<&'static str, Vec<StaticSoundData>> {
     add("splash", vec![synth::splash(8), synth::splash(9)]);
     add("pickup", vec![synth::chime()]);
     add("mine/beep", vec![synth::beep(1200.0)]);
+    add("ui/deny", vec![synth::deny()]);
     add("mine/fizzle", vec![synth::fizzle(10)]);
     add("teleport", vec![synth::zap()]);
     add("fire/zap", vec![synth::zap()]);
@@ -114,6 +115,7 @@ const KEYS: &[&str] = &[
     "splash",
     "pickup",
     "mine/beep",
+    "ui/deny",
     "mine/fizzle",
     "teleport",
     "fire/zap",
@@ -272,6 +274,15 @@ impl AudioEngine {
             let _ = l.buses[bus_index(r.bus)].play(s);
         }
         reqs
+    }
+
+    /// Play an interface cue (e.g. `ui/deny`), centred, on the SFX bus.
+    pub fn play_ui(&mut self, cue: &str) {
+        let key = resolve_cue(cue);
+        let sound = self.bank.get(key).and_then(|v| v.first()).cloned();
+        if let (Some(sound), Some(l)) = (sound, &mut self.live) {
+            let _ = l.buses[bus_index(Bus::Sfx)].play(sound);
+        }
     }
 
     /// `"<team>:<Cue>"` → a babbled line from that team's bank (banks assigned round-robin).
