@@ -93,6 +93,41 @@ fn lossy_network_still_agrees() {
 }
 
 #[test]
+fn latency_and_loss_still_agree() {
+    // #52: 200 ms RTT (100 ms each way, plus up to 20 ms jitter on datagrams) and 1% loss,
+    // at real-time pace. Every peer still agrees, and the log replays.
+    let c = content();
+    let mut cfg = cfg(&c, 4, Clients::PerPlayer, 10, 2400);
+    cfg.latency_ms = 100;
+    cfg.jitter_ms = 20;
+    let r = run(&cfg, &c).expect("run");
+    assert!(r.agree, "{:?}", r.desync);
+    assert!(r.ticks >= 2000, "the delay keeps up: {} ticks", r.ticks);
+    assert!(r.turns >= 2, "turns {}", r.turns);
+    replay_matches(&cfg, &c, &r);
+}
+
+/// The Phase 5 exit criterion (§18), as a soak: 8 players, 200 ms RTT, 1% loss, 50 turns,
+/// zero desyncs. Slow (minutes in release): `cargo test -p tt-server --release --test soak
+/// -- --ignored`, or `tt-server --headless --teams 8 --latency 100 --loss 10`.
+#[test]
+#[ignore]
+fn phase_5_exit_eight_players_200ms_1pct_loss_50_turns() {
+    let c = content();
+    let mut cfg = cfg(&c, 8, Clients::PerPlayer, 10, 60 * 60 * 60);
+    cfg.latency_ms = 100;
+    cfg.jitter_ms = 20;
+    let mut turns = 0;
+    let r = run(&cfg, &c).expect("run");
+    turns += r.turns;
+    assert!(r.agree, "{:?}", r.desync);
+    assert!(turns >= 50 || r.over, "{turns} turns in {} ticks", r.ticks);
+    if r.over {
+        assert_eq!(r.phase, tt_net::Phase::PostMatch);
+    }
+}
+
+#[test]
 fn a_match_played_to_the_end_reaches_post_match() {
     let c = content();
     let mut cfg = cfg(&c, 2, Clients::PerPlayer, 0, 60 * 60 * 20);
