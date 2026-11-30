@@ -1096,8 +1096,13 @@ pan/zoom with middle-drag and wheel; cinematic auto-zoom on explosions (toggleab
 `auto_zoom` is on and the blast is on screen, it also adds a short zoom punch about the
 blast point. Both live only in `render_camera()`, and screen-space HUD never shakes.
 Two rules apply as the camera work lands:
-- The camera holds on a shot's outcome (blast, flung worms) for a minimum time before
-  returning to the shooter (#254).
+- The camera holds on a shot's outcome for a minimum time before returning to the shooter
+  (#254). That's `Game::follow`:
+  - After the projectiles are gone it follows the fastest hurt worm, else the last blast,
+    for 1.5 s and through Settle.
+  - Several projectiles are framed by their centroid, with the zoom eased out to fit, then
+    restored.
+  - Poison ticks aren't an outcome, and a manual pan still wins.
 - The default zoom is set by on-screen worm size, not by fitting the map (#260).
 
 A pan or wheel zoom sets `CameraController::manual`, which stops the follow. The game hands
