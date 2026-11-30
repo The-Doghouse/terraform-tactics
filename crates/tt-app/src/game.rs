@@ -477,6 +477,11 @@ impl Game {
             self.camera.release();
         }
         let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        if let Some([x, y]) = self.input.steered_cursor() {
+            self.camera.target = Some(Vec2::new(x, y));
+            self.camera.target_velocity = Vec2::ZERO;
+            return;
+        }
         let target = self
             .world
             .projectiles
@@ -601,6 +606,7 @@ impl Game {
                 .and_then(|w| w.fuse.as_ref())
                 .is_some_and(|f| f.adjustable),
             weapons: Some(&content.weapons),
+            bounds: Some([world.terrain.width() as f32, world.terrain.height() as f32]),
             cursor: match weapon {
                 Some(w) if aiming => CursorMode::of(&w.aim),
                 _ => CursorMode::None,
