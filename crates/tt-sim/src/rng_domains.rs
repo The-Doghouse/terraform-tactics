@@ -40,6 +40,8 @@ pub const SPEECH: u64 = domain("speech");
 pub const SUDDEN_DEATH: u64 = domain("sudden_death");
 /// Flame scatter (`Burn`).
 pub const FIRE: u64 = domain("fire");
+/// Which worm plays (`worm_select: Random`).
+pub const WORM_SELECT: u64 = domain("worm_select");
 
 /// Every domain, for the uniqueness test. Keep in sync.
 pub const ALL: &[(&str, u64)] = &[
@@ -54,6 +56,7 @@ pub const ALL: &[(&str, u64)] = &[
     ("speech", SPEECH),
     ("sudden_death", SUDDEN_DEATH),
     ("fire", FIRE),
+    ("worm_select", WORM_SELECT),
 ];
 
 #[cfg(test)]

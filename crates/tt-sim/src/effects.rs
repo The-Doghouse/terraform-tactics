@@ -174,6 +174,12 @@ pub(crate) fn blast(
 ) {
     let r_worm = world.rules.movement.radius;
     let ids: Vec<WormId> = world.worms.iter().map(|(id, _)| id).collect();
+    // Friendly fire off: teammates still get knocked about, but take no damage.
+    let spared: Vec<WormId> = ids
+        .iter()
+        .copied()
+        .filter(|&id| world.friendly_spared(id, source))
+        .collect();
     for wid in ids {
         if Some(wid) == immune {
             continue;
@@ -210,6 +216,9 @@ pub(crate) fn blast(
             }
         }
         let dmg = (damage * f).round();
+        if spared.contains(&wid) {
+            continue;
+        }
         worm::damage(w, wid, dmg, source, &mut world.events);
     }
     // Vehicles: explosive damage scaled by their kind, and a heavier shove (§9.2). A
@@ -437,6 +446,9 @@ fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
         .map(|(id, _)| id)
         .collect();
     for id in ids {
+        if world.friendly_spared(id, ctx.source()) {
+            continue;
+        }
         if let Some(w) = world.worms.get_mut(id) {
             worm::damage(w, id, total, ctx.source(), &mut world.events);
         }

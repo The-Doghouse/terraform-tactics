@@ -45,6 +45,25 @@ pub struct Rules {
     pub liquid: crate::liquid::LiquidRules,
     /// Sudden death (§4.3, §14).
     pub sudden_death: crate::sudden_death::SuddenDeathRules,
+    /// `misc.artilleryMode`: worms can't walk or jump, and movement tools are unavailable.
+    pub artillery: bool,
+    /// `misc.friendlyFire` off: weapons don't hurt the shooter's teammates.
+    pub no_friendly_fire: bool,
+    /// `misc.wormSelect`: which worm plays each turn.
+    pub worm_select: WormSelect,
+}
+
+/// Which worm of a team plays its turn (`misc.wormSelect`, §14).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WormSelect {
+    /// The team's worms in turn.
+    #[default]
+    Sequential,
+    /// A random living worm.
+    Random,
+    /// As `Sequential`, but the player may switch worms (`Command::SelectWorm`) until the
+    /// chosen worm has moved or fired.
+    Manual,
 }
 
 impl Rules {
@@ -89,6 +108,14 @@ impl Rules {
             r.vehicles.persist = v.persist_between_turns;
             r.vehicles.fuel_scale =
                 tt_content::fixed::decimal_to_fx(v.fuel_scale).unwrap_or(Fx::ONE);
+            let misc = &m.def.misc;
+            r.artillery = misc.artillery_mode;
+            r.no_friendly_fire = !misc.friendly_fire;
+            r.worm_select = match misc.worm_select {
+                tt_content::scheme::WormSelect::Sequential => WormSelect::Sequential,
+                tt_content::scheme::WormSelect::Random => WormSelect::Random,
+                tt_content::scheme::WormSelect::Manual => WormSelect::Manual,
+            };
             let sd = &m.def.sudden_death;
             use crate::sudden_death::SuddenDeathKind as K;
             use tt_content::scheme::SuddenDeathMode as M;
@@ -394,13 +421,26 @@ impl World {
         let charging = self.turn.phase == TurnPhase::Charge;
         let intent = self.active.map(|a| {
             let player = |t: &TickInput| t.get(a.player).buttons;
-            let i = if charging {
+            let mut i = if charging {
                 Intent::default()
             } else {
                 Intent::from_buttons(player(input), player(&self.prev_input))
             };
+            if self.rules.artillery {
+                // Artillery: aim and fire only.
+                i.dir = 0;
+                i.jump = false;
+                i.back_jump = false;
+            }
             (a.worm, i)
         });
+        // Manual worm select: the choice is fixed once the worm moves.
+        if intent
+            .as_ref()
+            .is_some_and(|(_, i)| i.dir != 0 || i.jump || i.back_jump)
+        {
+            self.turn.worm_committed = true;
+        }
         // Low gravity: the movement tool (active worm, this turn) and the environmental
         // event (everyone).
         let env_g = self.env_gravity();
@@ -756,5 +796,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xbd5e_59be_0cdc_2b4b_f7e8_5b2b_7f74_0c18;
+    const GOLDEN: u128 = 0x1111_4cb6_eecc_24a7_3091_11c9_d1e7_f70f;
 }

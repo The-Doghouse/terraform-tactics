@@ -142,6 +142,8 @@ pub struct TurnState {
     pub sudden_death: bool,
     /// Ticks spent in the current Flight (capped at [`FLIGHT_CAP_TICKS`]).
     pub flight_ticks: u32,
+    /// The turn's worm has moved or fired: `Command::SelectWorm` no longer switches.
+    pub worm_committed: bool,
 }
 
 /// Longest a Flight may last, ticks: 60 s, the lifetime of any projectile (§4.5). Only
@@ -317,6 +319,7 @@ pub fn fired(world: &mut World, more_shots: bool) {
         world.active = None;
         world.turn.phase = TurnPhase::Flight;
         world.turn.flight_ticks = 0;
+        world.turn.worm_committed = true;
         world.turn.after_flight = if more_shots {
             AfterSettle::Aim
         } else {
@@ -331,6 +334,7 @@ pub(crate) fn pre_step(world: &mut World, input: &TickInput) {
         let player = world.teams[team.0 as usize].player;
         match &input.get(player).command {
             Some(Command::SkipTurn) => world.settle(AfterSettle::EndTurn),
+            Some(Command::SelectWorm { worm }) => world.select_worm(team, *worm),
             Some(Command::Surrender) => {
                 world.teams[team.0 as usize].surrendered = true;
                 world.settle(AfterSettle::EndTurn);
@@ -435,6 +439,48 @@ impl World {
             <= 1
     }
 
+    /// With friendly fire off, a weapon's damage to `victim` is dropped when another worm
+    /// of the victim's team fired it (the shooter still hurts itself).
+    pub(crate) fn friendly_spared(&self, victim: WormId, source: tt_proto::DamageSource) -> bool {
+        let tt_proto::DamageSource::Weapon { by: Some(by), .. } = source else {
+            return false;
+        };
+        let team = |id| self.worms.get(id).map(|w| w.team);
+        self.rules.no_friendly_fire
+            && by != victim
+            && team(by).is_some()
+            && team(by) == team(victim)
+    }
+
+    /// `Command::SelectWorm` under `wormSelect: Manual`: switch the turn to another living
+    /// worm of `team`, while the current one hasn't moved or fired.
+    fn select_worm(&mut self, team: TeamId, worm: WormId) {
+        let ok = self.rules.worm_select == crate::world::WormSelect::Manual
+            && self.turn.phase == TurnPhase::Aim
+            && !self.turn.worm_committed
+            && self.turn.worm != Some(worm)
+            && self.teams[team.0 as usize].worms.contains(&worm)
+            && self
+                .worms
+                .get(worm)
+                .is_some_and(|w| w.is_alive() && w.frozen_turns == 0);
+        if !ok {
+            return;
+        }
+        self.turn.worm = Some(worm);
+        self.turn.start_health = self.worms.get(worm).map_or(Fx::ZERO, |w| w.health);
+        if let Some(i) = self.teams[team.0 as usize]
+            .worms
+            .iter()
+            .position(|&w| w == worm)
+        {
+            let n = self.teams[team.0 as usize].worms.len();
+            self.teams[team.0 as usize].next_worm = ((i + 1) % n) as u32;
+        }
+        self.give_control();
+        self.events.push(SimEvent::TurnStarted { team, worm });
+    }
+
     fn give_control(&mut self) {
         if let (Some(team), Some(worm)) = (self.turn.team, self.turn.worm) {
             self.active = Some(ActiveWorm {
@@ -470,8 +516,16 @@ impl World {
         self.tick_poison();
         let t = &self.teams[team.0 as usize];
         let n = t.worms.len();
+        let start = match self.rules.worm_select {
+            crate::world::WormSelect::Random if n > 0 => {
+                let mut rng = self.rng.fork(crate::rng_domains::WORM_SELECT);
+                rng.below(n as u64) as usize
+            }
+            _ => t.next_worm as usize,
+        };
+        let t = &self.teams[team.0 as usize];
         let pick = (0..n)
-            .map(|k| (t.next_worm as usize + k) % n)
+            .map(|k| (start + k) % n)
             .find(|&i| self.worms.get(t.worms[i]).is_some_and(|w| w.is_alive()));
         let Some(i) = pick else {
             // No living worm (cannot happen for a living team); end the turn.
@@ -492,6 +546,7 @@ impl World {
             return;
         }
         self.turn.worm = Some(worm);
+        self.turn.worm_committed = false;
         self.turn.turn_ticks_left = self.rules.turn.turn_ticks;
         self.turn.start_health = self.worms.get(worm).map_or(Fx::ZERO, |w| w.health);
         self.turn.phase = TurnPhase::Aim;
@@ -777,6 +832,133 @@ mod tests {
                 command: Some(c.clone()),
             }
         }
+    }
+
+    fn until_aim(w: &mut World) {
+        while w.turn.phase != TurnPhase::Aim {
+            idle(w, 1);
+        }
+    }
+
+    #[test]
+    fn artillery_mode_pins_worms_and_removes_movement_tools() {
+        let c = content();
+        let mut w = two_teams();
+        w.rules.artillery = true;
+        until_aim(&mut w);
+        let a = w.active.expect("active");
+        let p = a.player.0 as usize;
+        let x0 = w.worms.get(a.worm).expect("w").pos;
+        for _ in 0..60 {
+            tick(&mut w, |i| {
+                i.players[p].buttons = tt_proto::Buttons::RIGHT | tt_proto::Buttons::JUMP
+            });
+        }
+        let now = w.worms.get(a.worm).expect("w");
+        assert_eq!(now.pos.x, x0.x, "no walking");
+        assert!(now.pos.y >= x0.y, "no jumping");
+        let team = w.turn.team.expect("team");
+        let rope = c.weapons.id_of("ninja_rope").expect("rope");
+        let bazooka = c.weapons.id_of("bazooka").expect("bazooka");
+        assert!(!w.weapon_status(&c, team, rope).expect("s").usable());
+        assert!(w.weapon_status(&c, team, bazooka).expect("s").usable());
+    }
+
+    #[test]
+    fn friendly_fire_off_spares_teammates_but_not_enemies_or_the_shooter() {
+        let c = content();
+        let mut w = two_teams();
+        w.rules.no_friendly_fire = true;
+        until_aim(&mut w);
+        let bazooka = c.weapons.id_of("bazooka").expect("bazooka");
+        let team0: Vec<WormId> = w.teams[0].worms.clone();
+        let team1: Vec<WormId> = w.teams[1].worms.clone();
+        let hit = |w: &mut World, victim: WormId, by: WormId| {
+            let at = w.worms.get(victim).expect("v").pos;
+            let source = tt_proto::DamageSource::Weapon {
+                weapon: bazooka,
+                by: Some(by),
+            };
+            crate::effects::blast(
+                w,
+                at,
+                Fx::from_int(10),
+                tt_content::weapon::Falloff::None,
+                Fx::from_int(30),
+                Fx::ZERO,
+                None,
+                source,
+                None,
+            );
+            w.worms.get(victim).expect("v").health
+        };
+        let hp = Fx::from_int(100);
+        assert_eq!(hit(&mut w, team0[1], team0[0]), hp, "teammate spared");
+        assert!(hit(&mut w, team1[0], team0[0]) < hp, "enemy hurt");
+        assert!(
+            hit(&mut w, team0[0], team0[0]) < hp,
+            "the shooter still hurts itself"
+        );
+        w.rules.no_friendly_fire = false;
+        assert!(hit(&mut w, team0[1], team0[0]) < hp, "on by default");
+    }
+
+    #[test]
+    fn manual_worm_select_switches_until_the_worm_moves() {
+        let mut w = two_teams();
+        w.rules.worm_select = crate::world::WormSelect::Manual;
+        until_aim(&mut w);
+        let a = w.active.expect("active");
+        let p = a.player.0 as usize;
+        let team = w.turn.team.expect("team");
+        let other = *w.teams[team.0 as usize]
+            .worms
+            .iter()
+            .find(|&&x| x != a.worm)
+            .expect("teammate");
+        tick(&mut w, cmd(p, Command::SelectWorm { worm: other }));
+        assert_eq!(w.active.map(|x| x.worm), Some(other));
+        assert_eq!(w.turn.worm, Some(other));
+        // Once it has moved, the choice is fixed.
+        tick(&mut w, |i| i.players[p].buttons = tt_proto::Buttons::LEFT);
+        tick(&mut w, cmd(p, Command::SelectWorm { worm: a.worm }));
+        assert_eq!(w.turn.worm, Some(other));
+        // An enemy worm is never selectable, and Sequential ignores the command.
+        let mut w = two_teams();
+        until_aim(&mut w);
+        let a = w.active.expect("active");
+        let p = a.player.0 as usize;
+        let team = w.turn.team.expect("team");
+        let mate = *w.teams[team.0 as usize]
+            .worms
+            .iter()
+            .find(|&&x| x != a.worm)
+            .expect("teammate");
+        tick(&mut w, cmd(p, Command::SelectWorm { worm: mate }));
+        assert_eq!(w.turn.worm, Some(a.worm), "Sequential: no switching");
+    }
+
+    #[test]
+    fn random_worm_select_picks_living_worms_deterministically() {
+        let picks = |seed: u64| {
+            let mut w = two_teams();
+            w.rng = tt_rng::Pcg64::from_seed(seed);
+            w.rules.worm_select = crate::world::WormSelect::Random;
+            let mut out = Vec::new();
+            for _ in 0..4 {
+                until_aim(&mut w);
+                out.push(w.turn.worm.expect("worm"));
+                let p = w.active.expect("a").player.0 as usize;
+                tick(&mut w, cmd(p, Command::SkipTurn));
+                while w.turn.phase == TurnPhase::Aim {
+                    idle(&mut w, 1);
+                }
+            }
+            out
+        };
+        assert_eq!(picks(5), picks(5));
+        let all: Vec<_> = (0..4).map(picks).collect();
+        assert!(all.windows(2).any(|p| p[0] != p[1]), "varies with the seed");
     }
 
     #[test]
