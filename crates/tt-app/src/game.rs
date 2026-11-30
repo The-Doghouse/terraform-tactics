@@ -2030,7 +2030,7 @@ impl Game {
             &entries,
             self.world.turn.weapon,
             camera.viewport,
-            1.0,
+            self.input.settings.hud_scale.clamp(1.0, 2.0),
         );
         if let Some([x, y]) = self.input.cursor() {
             tt_ui::hud::target_cursor(
