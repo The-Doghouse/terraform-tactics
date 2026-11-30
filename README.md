@@ -19,7 +19,12 @@ cargo xtask assets           # generate sprites and the font (once, and after ar
 cargo run --release -p tt-app
 ```
 
-This starts a hot-seat match with two teams on a medium map. Without `cargo xtask assets`
+This opens the main menu. **Play** sets up a match on this machine: choose teams, AI
+players and their level, the scheme, map, theme, size and seed. **Host online** and **Join
+online** play over the network. **Settings** has the volumes and lists the controls. The
+menus work from the keyboard: Tab moves between controls, Enter or Space picks one, and
+Esc goes back. Any match option on the command line (see below) skips the menu and starts
+that match straight away. Without `cargo xtask assets`
 the game still runs, but draws worms as coloured boxes.
 
 ## How to play
@@ -52,7 +57,7 @@ earthquakes, acid rain, snow, fog, sandstorms, tides and eruptions.
 announced on the banner. The sea then rises every turn (in some schemes every worm also drops
 to 1 HP, or meteors fall) until someone wins.
 
-When a match ends, Enter starts a new one and Esc quits.
+When a match ends, Enter starts a new one. Esc leaves the match for the main menu (the replay is saved).
 
 ## Controls
 
@@ -80,7 +85,7 @@ Every binding can be changed in `settings.ron` (see [Settings](#settings)). Key 
 | Centre the camera on your worm | `KeyZ` |
 | Pick another worm (schemes with manual worm select) | `KeyX` |
 | Toggle the trajectory hint | `KeyC` |
-| Pause / quit | `Escape` |
+| Leave the match (back to the menu) | `Escape` |
 | Dev console (debug builds) | `Backquote` |
 | Replay bookmark | `F5` |
 

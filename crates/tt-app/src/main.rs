@@ -1,10 +1,11 @@
 //! Terraform Tactics — the game binary (CLAUDE.md §2, §4.1, §10).
 //!
-//! A local hot-seat match (Phase 2): `--teams N` teams of 4 on a generated `classic_hills`
-//! map, one keyboard (§11.3 controls; F1–F3 select bazooka/grenade/shotgun). The match is
+//! The game opens on its main menu (§11.1): play locally, host, join, or change settings.
+//! Any match flag on the command line (`--teams`, `--map`, `--host`, `--join`, …) skips the
+//! menu and starts that match, as before; F1–F3 select bazooka/grenade/shotgun. The match is
 //! recorded live and auto-saved to `~/.terraform-tactics/replays/` when it ends or on quit;
 //! verify it with `cargo xtask verify-replay <file>`. Right/middle-drag pans, wheel zooms,
-//! Esc quits, Enter starts a new match after one ends. `--debug-carve` re-enables
+//! Esc returns to the menu, Enter starts a new match after one ends. `--debug-carve` re-enables
 //! click-to-carve. FPS, sim and GPU timings are shown in the title bar.
 //!
 //! `--headless [--frames N] [--out FILE]` runs the same game offscreen with scripted clicks
@@ -31,7 +32,6 @@ use winit::window::{Window, WindowId};
 use tt_audio::{AudioEngine, SpeechBank, Volumes};
 use tt_content as _;
 use tt_fixed as _;
-use tt_mapgen as _;
 use tt_replay as _;
 
 struct Args {
@@ -49,6 +49,8 @@ struct Args {
     ai_teams: u8,
     ai_level: u8,
     net: NetMode,
+    /// A match flag was given: skip the menu and start that match.
+    direct: bool,
 }
 
 impl Args {
@@ -91,6 +93,7 @@ fn parse_args() -> Result<Args> {
         ai_teams: 0,
         ai_level: 3,
         net: NetMode::Local,
+        direct: false,
     };
     let mut host_bind: Option<std::net::SocketAddr> = None;
     let mut remote = 1u8;
@@ -148,6 +151,13 @@ fn parse_args() -> Result<Args> {
                 std::process::exit(0);
             }
             other => anyhow::bail!("unknown argument {other} (try --help)"),
+        }
+        // Anything that describes a match skips the menu.
+        if !matches!(
+            arg.as_str(),
+            "--no-vsync" | "--headless" | "--frames" | "--out"
+        ) {
+            a.direct = true;
         }
     }
     if let Some(bind) = host_bind {
@@ -256,7 +266,12 @@ struct State {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
-    game: Game,
+    /// Menus, the lobby, or a match.
+    mode: Mode,
+    /// How the current match was set up (Enter after it ends replays it with the next seed).
+    match_cfg: Option<MatchConfig>,
+    /// egui for the menus (§11.1).
+    ui: MenuUi,
     last: Instant,
     cursor: Vec2,
     dragging: bool,
@@ -267,9 +282,120 @@ struct State {
     audio: AudioEngine,
 }
 
+/// What the window shows.
+enum Mode {
+    /// The main menu and its screens.
+    Menu,
+    /// A match being set up on a worker thread (map generation, waiting for players).
+    Starting(std::sync::mpsc::Receiver<Starting>),
+    /// A match.
+    Playing(Box<Game>),
+}
+
+/// Messages from the thread setting a match up.
+enum Starting {
+    /// The lobby code to share (hosting).
+    Code(String),
+    /// The match, or why it couldn't start.
+    Done(std::result::Result<Box<Game>, String>),
+}
+
+/// egui and the menu.
+struct MenuUi {
+    ctx: egui::Context,
+    state: egui_winit::State,
+    renderer: egui_wgpu::Renderer,
+    menu: tt_ui::menu::Menu,
+}
+
 struct App {
     args: Args,
     state: Option<State>,
+}
+
+/// What the menu can offer, from the loaded content.
+fn catalog() -> tt_ui::menu::Catalog {
+    let mut c = tt_ui::menu::Catalog::default();
+    if let Ok(content) = game::load_content() {
+        c.schemes = content
+            .schemes
+            .values()
+            .map(|s| (s.id.clone(), s.name.clone()))
+            .collect();
+        c.themes = content.themes.keys().cloned().collect();
+        c.maps = tt_mapgen::Registry::standard()
+            .iter()
+            .map(|g| g.id().to_owned())
+            .filter(|id| id != tt_mapgen::imported::ID)
+            .chain(content.maps.keys().cloned())
+            .collect();
+    }
+    c
+}
+
+/// A `MatchConfig` from the menu's choices.
+fn config_from(
+    setup: &tt_ui::menu::MatchSetup,
+    args: &Args,
+) -> std::result::Result<MatchConfig, String> {
+    use tt_ui::menu::Net;
+    let size = match setup.size.as_str() {
+        "medium" => MapSize::Medium,
+        "large" => MapSize::Large,
+        "huge" => MapSize::Huge,
+        _ => MapSize::Small,
+    };
+    let net = match &setup.net {
+        Net::Local => NetMode::Local,
+        Net::Host {
+            bind,
+            remote,
+            via_relay,
+        } => NetMode::Host {
+            bind: bind
+                .parse()
+                .map_err(|_| format!("{bind:?} isn't an ADDR:PORT"))?,
+            remote: *remote,
+            via_relay: *via_relay,
+        },
+        Net::Join { code } => NetMode::Join(code.parse().map_err(|e| format!("{e}"))?),
+    };
+    let mut cfg = args.match_config();
+    cfg.seed = setup.seed;
+    cfg.size = size;
+    cfg.teams = setup.teams;
+    cfg.scheme = setup.scheme.clone();
+    cfg.map_type = setup.map.clone();
+    cfg.theme = setup.theme.clone();
+    cfg.ai_teams = setup.ai_teams;
+    cfg.ai_level = setup.ai_level;
+    cfg.net = net;
+    Ok(cfg)
+}
+
+/// Set a match up on a worker thread: generating a map takes a moment, and hosting or
+/// joining waits on other players. The lobby screen shows meanwhile.
+fn start_match(cfg: MatchConfig, viewport: Vec2) -> std::sync::mpsc::Receiver<Starting> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let code_tx = tx.clone();
+    std::thread::spawn(move || {
+        let made = Game::new_with(&cfg, viewport, move |code| {
+            let _ = code_tx.send(Starting::Code(code.to_string()));
+        })
+        .map(Box::new)
+        .map_err(|e| format!("{e:#}"));
+        let _ = tx.send(Starting::Done(made));
+    });
+    rx
+}
+
+/// Hand a freshly set-up match to the renderer and play it.
+fn begin(st: &mut State, game: Game) {
+    st.renderer.set_background(&game.background());
+    st.renderer
+        .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
+    st.mode = Mode::Playing(Box::new(game));
+    st.last = Instant::now();
 }
 
 impl App {
@@ -295,20 +421,35 @@ impl App {
         };
         surface.configure(&gpu.device, &config);
         let mut renderer = Renderer::new(&gpu, config.format, (config.width, config.height));
-        let game = Game::new(
-            &self.args.match_config(),
-            Vec2::new(config.width as f32, config.height as f32),
-        )?;
-        renderer.set_background(&game.background());
-        renderer.set_palette(&gpu, &game.palette());
         load_sprites(&mut renderer, &gpu);
-        Ok(State {
+        let ctx = egui::Context::default();
+        tt_ui::menu::apply_style(&ctx);
+        let ui = MenuUi {
+            state: egui_winit::State::new(
+                ctx.clone(),
+                egui::ViewportId::ROOT,
+                &window,
+                Some(window.scale_factor() as f32),
+                None,
+                Some(gpu.device.limits().max_texture_dimension_2d as usize),
+            ),
+            renderer: egui_wgpu::Renderer::new(&gpu.device, config.format, Default::default()),
+            menu: tt_ui::menu::Menu::new(
+                catalog(),
+                tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
+                    .unwrap_or_default(),
+            ),
+            ctx,
+        };
+        let mut st = State {
             window,
             gpu,
             surface,
             config,
             renderer,
-            game,
+            mode: Mode::Menu,
+            match_cfg: None,
+            ui,
             last: Instant::now(),
             cursor: Vec2::ZERO,
             dragging: false,
@@ -316,7 +457,144 @@ impl App {
             stat_time: 0.0,
             stat_sim: 0.0,
             audio: new_audio(&game_settings_audio()),
-        })
+        };
+        // Match flags on the command line skip the menu (scripts, tests, old habits).
+        if self.args.direct {
+            let vp = Vec2::new(st.config.width as f32, st.config.height as f32);
+            let cfg = self.args.match_config();
+            let game = Game::new(&cfg, vp)?;
+            st.renderer.set_palette(&st.gpu, &game.palette());
+            st.match_cfg = Some(cfg);
+            begin(&mut st, game);
+        }
+        Ok(st)
+    }
+}
+
+/// One frame of the menus (or the lobby screen): poll a match being set up, draw egui,
+/// and act on what the player chose.
+fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
+    let mut msgs = Vec::new();
+    if let Mode::Starting(rx) = &st.mode {
+        while let Ok(m) = rx.try_recv() {
+            msgs.push(m);
+        }
+    }
+    for m in msgs {
+        match m {
+            Starting::Code(c) => st.ui.menu.set_lobby_code(c),
+            Starting::Done(Ok(game)) => {
+                begin(st, *game);
+                return;
+            }
+            Starting::Done(Err(e)) => {
+                st.mode = Mode::Menu;
+                st.ui.menu.set_error(e);
+            }
+        }
+    }
+    let raw = st.ui.state.take_egui_input(&st.window);
+    let mut action = None;
+    let menu = &mut st.ui.menu;
+    let mut out = st.ui.ctx.run_ui(raw, |ui| action = menu.show(ui));
+    st.ui
+        .state
+        .handle_platform_output(&st.window, out.platform_output);
+    let jobs = st
+        .ui
+        .ctx
+        .tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [st.config.width, st.config.height],
+        pixels_per_point: out.pixels_per_point,
+    };
+    for (id, deltas) in &out.textures_delta.set {
+        for delta in deltas {
+            st.ui
+                .renderer
+                .update_texture(&st.gpu.device, &st.gpu.queue, *id, delta);
+        }
+    }
+    match st.surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(frame)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+            let view = frame.texture.create_view(&Default::default());
+            let mut enc = st
+                .gpu
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("menu"),
+                });
+            let extra = st.ui.renderer.update_buffers(
+                &st.gpu.device,
+                &st.gpu.queue,
+                &mut enc,
+                &jobs,
+                &screen,
+            );
+            {
+                let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("menu"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                let mut pass = pass.forget_lifetime();
+                st.ui.renderer.render(&mut pass, &jobs, &screen);
+            }
+            st.gpu
+                .queue
+                .submit(extra.into_iter().chain(std::iter::once(enc.finish())));
+            st.window.pre_present_notify();
+            st.gpu.queue.present(frame);
+        }
+        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {}
+        _ => st.surface.configure(&st.gpu.device, &st.config),
+    }
+    for id in &out.textures_delta.free {
+        st.ui.renderer.free_texture(id);
+    }
+    // Every delta is applied above; egui asserts none is dropped unhandled.
+    out.textures_delta.clear();
+    use tt_ui::menu::{MenuAction, Net};
+    match action {
+        Some(MenuAction::Start(setup)) => match config_from(&setup, args) {
+            Ok(cfg) => {
+                let status = match setup.net {
+                    Net::Local => "Building the map",
+                    Net::Host { .. } => "Waiting for players",
+                    Net::Join { .. } => "Joining",
+                };
+                st.ui.menu.lobby(status);
+                let vp = Vec2::new(st.config.width as f32, st.config.height as f32);
+                st.match_cfg = Some(cfg.clone());
+                st.mode = Mode::Starting(start_match(cfg, vp));
+            }
+            Err(e) => st.ui.menu.set_error(e),
+        },
+        Some(MenuAction::SaveSettings(s)) => {
+            let path = game::data_dir().join("settings.ron");
+            let saved = s.to_ron().map_err(|e| e.to_string()).and_then(|text| {
+                std::fs::create_dir_all(game::data_dir())
+                    .and_then(|_| std::fs::write(&path, text))
+                    .map_err(|e| e.to_string())
+            });
+            match saved {
+                Ok(()) => st.audio.set_volumes(game_settings_audio()),
+                Err(e) => st.ui.menu.set_error(format!("{}: {e}", path.display())),
+            }
+        }
+        // Dropping the receiver abandons the setup; the thread ends on its own.
+        Some(MenuAction::CancelLobby) => st.mode = Mode::Menu,
+        Some(MenuAction::Quit) => el.exit(),
+        None => {}
     }
 }
 
@@ -337,40 +615,57 @@ impl ApplicationHandler for App {
         let Some(st) = self.state.as_mut() else {
             return;
         };
-        match event {
+        // Common to every mode.
+        match &event {
             WindowEvent::CloseRequested => {
-                quit(&mut st.game);
-                el.exit();
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if let PhysicalKey::Code(code) = event.physical_key {
-                    let key = key_name(code);
-                    match event.state {
-                        ElementState::Pressed => st.game.input.key_down(key),
-                        ElementState::Released => st.game.input.key_up(&key),
-                    }
+                if let Mode::Playing(game) = &mut st.mode {
+                    quit(game);
                 }
+                el.exit();
+                return;
             }
-            WindowEvent::Focused(false) => st.game.input.clear(),
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 st.config.width = size.width;
                 st.config.height = size.height;
                 st.surface.configure(&st.gpu.device, &st.config);
                 st.renderer.resize(&st.gpu, (size.width, size.height));
-                st.game.camera.camera.viewport = Vec2::new(size.width as f32, size.height as f32);
+                if let Mode::Playing(game) = &mut st.mode {
+                    game.camera.camera.viewport = Vec2::new(size.width as f32, size.height as f32);
+                }
             }
+            _ => {}
+        }
+        let Mode::Playing(game) = &mut st.mode else {
+            if let WindowEvent::RedrawRequested = event {
+                menu_frame(st, el, &self.args);
+            } else {
+                let _ = st.ui.state.on_window_event(&st.window, &event);
+            }
+            return;
+        };
+        match event {
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    let key = key_name(code);
+                    match event.state {
+                        ElementState::Pressed => game.input.key_down(key),
+                        ElementState::Released => game.input.key_up(&key),
+                    }
+                }
+            }
+            WindowEvent::Focused(false) => game.input.clear(),
             WindowEvent::CursorMoved { position, .. } => {
                 let p = Vec2::new(position.x as f32, position.y as f32);
                 if st.dragging {
-                    st.game.camera.pan_screen(p - st.cursor);
+                    game.camera.pan_screen(p - st.cursor);
                 }
                 st.cursor = p;
             }
             WindowEvent::MouseInput { state, button, .. } => match (button, state) {
                 (MouseButton::Left, ElementState::Pressed) => {
                     // Cursor weapons take the click (§11.3); otherwise debug carve if enabled.
-                    if !st.game.click_target(st.cursor) && st.game.header.debug_input {
-                        st.game.click(st.cursor)
+                    if !game.click_target(st.cursor) && game.header.debug_input {
+                        game.click(st.cursor)
                     }
                 }
                 (MouseButton::Right | MouseButton::Middle, s) => {
@@ -383,54 +678,57 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
                 };
-                st.game.camera.zoom_at(1.15f32.powf(lines), st.cursor);
+                game.camera.zoom_at(1.15f32.powf(lines), st.cursor);
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
                 let dt = (now - st.last).as_secs_f64();
                 st.last = now;
-                for a in st.game.ui_actions() {
-                    // No menu yet: Pause (Esc) quits, as before.
+                let mut to_menu = false;
+                for a in game.ui_actions() {
+                    // Esc leaves the match for the main menu (the replay is saved).
                     if a == tt_ui::input::UiAction::Pause {
-                        quit(&mut st.game);
-                        el.exit();
+                        to_menu = true;
                     }
                 }
+                if to_menu {
+                    quit(game);
+                    st.mode = Mode::Menu;
+                    st.ui.menu.screen = tt_ui::menu::Screen::Main;
+                    st.window.set_title("Terraform Tactics");
+                    return;
+                }
                 // Enter after the match: a new match with the next seed.
-                if st.game.is_over()
-                    && st
-                        .game
-                        .input
-                        .held_buttons()
-                        .contains(tt_proto::Buttons::JUMP)
-                {
-                    self.args.seed += 1;
-                    let vp = st.game.camera.camera.viewport;
-                    match Game::new(&self.args.match_config(), vp) {
+                if game.is_over() && game.input.held_buttons().contains(tt_proto::Buttons::JUMP) {
+                    let vp = game.camera.camera.viewport;
+                    let mut cfg = st
+                        .match_cfg
+                        .clone()
+                        .unwrap_or_else(|| self.args.match_config());
+                    cfg.seed = cfg.seed.wrapping_add(1);
+                    st.match_cfg = Some(cfg.clone());
+                    match Game::new(&cfg, vp) {
                         Ok(g) => {
-                            st.game = g;
-                            st.renderer.set_background(&st.game.background());
-                            st.renderer.set_terrain(
-                                &st.gpu,
-                                &st.game.world.terrain,
-                                &st.game.palette(),
-                            );
+                            **game = g;
+                            st.renderer.set_background(&game.background());
+                            st.renderer
+                                .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
                         }
                         Err(e) => eprintln!("new match: {e}"),
                     }
                 }
-                st.game.update_cursor(dt as f32);
-                let stats = st.game.update(dt);
-                let ctx = st.game.audio_context();
+                game.update_cursor(dt as f32);
+                let stats = game.update(dt);
+                let ctx = game.audio_context();
                 st.audio
-                    .on_events(&st.game.frame_events, &st.game.listener(), &ctx);
-                st.renderer.sync_terrain(&st.gpu, &st.game.world.terrain);
-                prepare_scene(&mut st.renderer, &mut st.game);
+                    .on_events(&game.frame_events, &game.listener(), &ctx);
+                st.renderer.sync_terrain(&st.gpu, &game.world.terrain);
+                prepare_scene(&mut st.renderer, game);
                 match st.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                         let view = frame.texture.create_view(&Default::default());
-                        st.renderer.render(&st.gpu, &view, &st.game.frame_params());
+                        st.renderer.render(&st.gpu, &view, &game.frame_params());
                         st.window.pre_present_notify();
                         st.gpu.queue.present(frame);
                     }
@@ -444,8 +742,7 @@ impl ApplicationHandler for App {
                 if st.stat_time >= 0.5 {
                     let gpu_ms: f32 = st.renderer.timings().iter().map(|t| t.ms).sum();
                     // Until the HUD's net status (§11.2), a pause shows in the title.
-                    let paused = st
-                        .game
+                    let paused = game
                         .paused_for()
                         .map(|p| format!(" | PAUSED: waiting for peer {}", p.0))
                         .unwrap_or_default();
@@ -455,7 +752,7 @@ impl ApplicationHandler for App {
                         st.stat_time * 1e3 / st.stat_frames as f64,
                         st.stat_sim / st.stat_frames as f64,
                         gpu_ms,
-                        st.game.world.tick
+                        game.world.tick
                     ));
                     (st.stat_frames, st.stat_time, st.stat_sim) = (0, 0.0, 0.0);
                 }
@@ -585,6 +882,165 @@ fn new_audio(volumes: &Volumes) -> AudioEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Draw `menu` offscreen through egui-wgpu (as `menu_frame` does) and read it back as
+    /// RGBA8.
+    fn render_menu(gpu: &Gpu, menu: &mut tt_ui::menu::Menu, size: (u32, u32)) -> Vec<u8> {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let ctx = egui::Context::default();
+        tt_ui::menu::apply_style(&ctx);
+        let mut r = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(size.0 as f32, size.1 as f32),
+            )),
+            ..Default::default()
+        };
+        // Two passes: the first lays out (sizes and fonts), the second draws settled.
+        let mut first = ctx.run_ui(raw.clone(), |ui| {
+            let _ = menu.show(ui);
+        });
+        for (id, deltas) in &first.textures_delta.set {
+            for d in deltas {
+                r.update_texture(&gpu.device, &gpu.queue, *id, d);
+            }
+        }
+        first.textures_delta.clear();
+        let mut out = ctx.run_ui(raw, |ui| {
+            let _ = menu.show(ui);
+        });
+        let jobs = ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [size.0, size.1],
+            pixels_per_point: out.pixels_per_point,
+        };
+        for (id, deltas) in &out.textures_delta.set {
+            for d in deltas {
+                r.update_texture(&gpu.device, &gpu.queue, *id, d);
+            }
+        }
+        out.textures_delta.clear();
+        let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("menu shot"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let extra = r.update_buffers(&gpu.device, &gpu.queue, &mut enc, &jobs, &screen);
+        {
+            let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("menu shot"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            let mut pass = pass.forget_lifetime();
+            r.render(&mut pass, &jobs, &screen);
+        }
+        let row = (size.0 * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("menu readback"),
+            size: (row * size.1) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(size.1),
+                },
+            },
+            wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue
+            .submit(extra.into_iter().chain(std::iter::once(enc.finish())));
+        let (tx, rx) = std::sync::mpsc::channel();
+        buf.map_async(wgpu::MapMode::Read, .., move |res| {
+            let _ = tx.send(res.is_ok());
+        });
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(rx.recv().unwrap_or(false), "map");
+        let mapped = buf.get_mapped_range(..).expect("mapped");
+        let mut px = Vec::with_capacity((size.0 * size.1 * 4) as usize);
+        for y in 0..size.1 as usize {
+            let start = y * row as usize;
+            px.extend_from_slice(&mapped[start..start + size.0 as usize * 4]);
+        }
+        px
+    }
+
+    #[test]
+    fn every_menu_screen_renders_offscreen() {
+        // #63: the menus draw through egui-wgpu; the PNGs are for review
+        // (target/screenshots/menu-*.png). Skipped without a GPU adapter.
+        let Ok(gpu) = Gpu::new_headless() else {
+            eprintln!("skipped: no GPU adapter");
+            return;
+        };
+        use tt_ui::menu::{Menu, Screen};
+        let mut menu = Menu::new(catalog(), tt_ui::input::Settings::default());
+        assert!(
+            !catalog().schemes.is_empty(),
+            "the shipped schemes are offered"
+        );
+        let size = (1600u32, 900u32);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screenshots");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        for (name, screen) in [
+            ("main", Screen::Main),
+            ("play", Screen::Play),
+            ("host", Screen::Host),
+            ("join", Screen::Join),
+            ("settings", Screen::Settings),
+            ("lobby", Screen::Lobby {
+                status: "Waiting for players".into(),
+                code: Some("203.0.113.7:7777#9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into()),
+                error: None,
+            }),
+        ] {
+            menu.screen = screen;
+            let px = render_menu(&gpu, &mut menu, size);
+            // Not blank: the title's accent colour shows somewhere.
+            let accent = px.as_chunks::<4>().0.iter().any(|p| p[0] > 200 && (120..200).contains(&p[1]) && p[2] < 110);
+            assert!(accent, "{name}: no accent-coloured title");
+            let file = std::fs::File::create(dir.join(format!("menu-{name}.png"))).expect("create");
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), size.0, size.1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().expect("header").write_image_data(&px).expect("png");
+        }
+    }
 
     #[test]
     fn key_names_match_default_bindings() {

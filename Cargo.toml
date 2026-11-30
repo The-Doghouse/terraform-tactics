@@ -47,6 +47,9 @@ pollster   = "1.0"
 png        = "0.18"
 rayon      = "1.11"
 winit      = "0.30"
+egui       = { version = "0.37", features = ["default_fonts"] }
+egui-wgpu  = "0.37"
+egui-winit = { version = "0.37", default-features = false, features = ["links", "wayland", "x11"] }
 serde_json = "1.0"
 tokio      = { version = "1", default-features = false, features = ["rt", "time"] }
 quinn      = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }

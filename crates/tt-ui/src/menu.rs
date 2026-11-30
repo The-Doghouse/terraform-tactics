@@ -1,0 +1,660 @@
+//! Main menu, match setup, lobby and settings (§11.1, #63), in egui with the game's own
+//! style ([`apply_style`]).
+//!
+//! The menu is pure UI: [`Menu::show`] draws the current [`Screen`] and returns a
+//! [`MenuAction`] when the player commits to something. The app performs it: it starts a
+//! match from a [`MatchSetup`], saves settings, or quits. While a match is being set up,
+//! hosting or joining can wait on other players, so the app shows the [`Screen::Lobby`]
+//! screen (with the lobby code to share) until the match begins.
+//!
+//! Everything is keyboard-reachable (§11.4): Tab and Shift+Tab move between widgets, and
+//! Enter or Space activate them. Esc goes back a screen. Text is at least 18 px.
+
+use crate::input::{AudioSettings, Settings};
+use egui::{Color32, FontId, RichText, TextStyle};
+
+/// Map sizes offered.
+pub const SIZES: [&str; 4] = ["small", "medium", "large", "huge"];
+
+/// What the menu can offer: loaded schemes, map types and themes (ids and names).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Catalog {
+    /// `(id, name)` of each scheme preset.
+    pub schemes: Vec<(String, String)>,
+    /// Map types, generators and imported maps alike (`--map` values).
+    pub maps: Vec<String>,
+    /// Theme ids.
+    pub themes: Vec<String>,
+}
+
+/// How the match is played.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Net {
+    /// Everyone on this machine.
+    Local,
+    /// Host for players joining over the network: listen on `bind`, or register at the
+    /// relay at `bind` when `via_relay`.
+    Host {
+        /// `ADDR:PORT`.
+        bind: String,
+        /// Teams played remotely.
+        remote: u8,
+        /// `bind` is a relay (§12.3).
+        via_relay: bool,
+    },
+    /// Join the match behind this lobby code.
+    Join {
+        /// The code the host shared.
+        code: String,
+    },
+}
+
+/// A match to start, as chosen in the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchSetup {
+    /// Teams, 2–8.
+    pub teams: u8,
+    /// The last this-many teams are AI.
+    pub ai_teams: u8,
+    /// AI tier, 1–5.
+    pub ai_level: u8,
+    /// Scheme preset id.
+    pub scheme: String,
+    /// Map type (`None`: the scheme's).
+    pub map: Option<String>,
+    /// Theme (`None`: the scheme's).
+    pub theme: Option<String>,
+    /// One of [`SIZES`].
+    pub size: String,
+    /// Match seed.
+    pub seed: u64,
+    /// Local, host or join.
+    pub net: Net,
+}
+
+impl Default for MatchSetup {
+    fn default() -> Self {
+        MatchSetup {
+            teams: 2,
+            ai_teams: 1,
+            ai_level: 3,
+            scheme: "intermediate".into(),
+            map: None,
+            theme: None,
+            size: "small".into(),
+            seed: 1,
+            net: Net::Local,
+        }
+    }
+}
+
+/// Which screen is up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// Title and the main choices.
+    Main,
+    /// Match setup for local play.
+    Play,
+    /// Match setup for hosting.
+    Host,
+    /// Enter a lobby code.
+    Join,
+    /// Volumes and controls.
+    Settings,
+    /// Waiting for the match to begin: hosting (with the code to share) or joining.
+    Lobby {
+        /// What is happening ("Waiting for players", "Joining").
+        status: String,
+        /// The lobby code, once known.
+        code: Option<String>,
+        /// Why it failed, if it did (the player can go back).
+        error: Option<String>,
+    },
+}
+
+/// What the player committed to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAction {
+    /// Start (or host, or join) this match.
+    Start(MatchSetup),
+    /// Save these settings.
+    SaveSettings(Settings),
+    /// Leave the lobby screen (the app cancels what it was doing).
+    CancelLobby,
+    /// Exit the game.
+    Quit,
+}
+
+/// The menu's state between frames.
+#[derive(Clone, Debug)]
+pub struct Menu {
+    /// Current screen.
+    pub screen: Screen,
+    /// The match being set up.
+    pub setup: MatchSetup,
+    catalog: Catalog,
+    host_bind: String,
+    host_remote: u8,
+    host_relay: bool,
+    join_code: String,
+    seed_text: String,
+    settings: Settings,
+}
+
+impl Menu {
+    /// A menu over `catalog`, with `settings` for the settings screen.
+    pub fn new(catalog: Catalog, settings: Settings) -> Menu {
+        Menu {
+            screen: Screen::Main,
+            setup: MatchSetup::default(),
+            catalog,
+            host_bind: "0.0.0.0:7777".into(),
+            host_remote: 1,
+            host_relay: false,
+            join_code: String::new(),
+            seed_text: "1".into(),
+            settings,
+        }
+    }
+
+    /// Show the lobby screen with `status` (the app calls this when it starts a match that
+    /// waits on the network).
+    pub fn lobby(&mut self, status: &str) {
+        self.screen = Screen::Lobby {
+            status: status.into(),
+            code: None,
+            error: None,
+        };
+    }
+
+    /// The lobby code to show, once the host has one.
+    pub fn set_lobby_code(&mut self, c: String) {
+        if let Screen::Lobby { code, .. } = &mut self.screen {
+            *code = Some(c);
+        }
+    }
+
+    /// Setting the match up failed: say why on the lobby screen.
+    pub fn set_error(&mut self, e: String) {
+        match &mut self.screen {
+            Screen::Lobby { error, .. } => *error = Some(e),
+            _ => {
+                self.screen = Screen::Lobby {
+                    status: "Couldn't start the match".into(),
+                    code: None,
+                    error: Some(e),
+                }
+            }
+        }
+    }
+
+    /// The settings being edited.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Draw the current screen into the root `ui` (from `egui::Context::run_ui`); `Some`
+    /// when the player commits to an action.
+    pub fn show(&mut self, root: &mut egui::Ui) -> Option<MenuAction> {
+        let mut action = None;
+        let back = root.input(|i| i.key_pressed(egui::Key::Escape));
+        egui::CentralPanel::default().show(root, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(24.0);
+                ui.label(RichText::new("TERRAFORM TACTICS").heading().color(ACCENT));
+                ui.add_space(16.0);
+            });
+            if self.screen == Screen::Main {
+                self.main(ui, &mut action);
+                return;
+            }
+            // Forms sit in a centred column, not against the window's edge.
+            let width = 760.0f32.min(ui.available_width());
+            let margin = ((ui.available_width() - width) / 2.0).max(0.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(margin);
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    match self.screen.clone() {
+                        Screen::Main => {}
+                        Screen::Play | Screen::Host => self.setup_screen(ui, &mut action),
+                        Screen::Join => self.join(ui, &mut action),
+                        Screen::Settings => self.settings_screen(ui, &mut action),
+                        Screen::Lobby {
+                            status,
+                            code,
+                            error,
+                        } => Self::lobby_screen(
+                            ui,
+                            &status,
+                            code.as_deref(),
+                            error.as_deref(),
+                            &mut action,
+                        ),
+                    }
+                });
+            });
+        });
+        if back && action.is_none() {
+            match self.screen {
+                Screen::Main => {}
+                Screen::Lobby { .. } => action = Some(MenuAction::CancelLobby),
+                _ => self.screen = Screen::Main,
+            }
+        }
+        if matches!(action, Some(MenuAction::CancelLobby)) {
+            self.screen = Screen::Main;
+        }
+        action
+    }
+
+    fn main(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+        ui.vertical_centered(|ui| {
+            let w = egui::vec2(280.0, 44.0);
+            let play = ui.add_sized(w, egui::Button::new("Play"));
+            if ui.memory(|m| m.focused().is_none()) {
+                play.request_focus();
+            }
+            if play.clicked() {
+                self.setup.net = Net::Local;
+                self.screen = Screen::Play;
+            }
+            if ui.add_sized(w, egui::Button::new("Host online")).clicked() {
+                self.screen = Screen::Host;
+            }
+            if ui.add_sized(w, egui::Button::new("Join online")).clicked() {
+                self.screen = Screen::Join;
+            }
+            if ui.add_sized(w, egui::Button::new("Settings")).clicked() {
+                self.screen = Screen::Settings;
+            }
+            if ui.add_sized(w, egui::Button::new("Quit")).clicked() {
+                *action = Some(MenuAction::Quit);
+            }
+        });
+    }
+
+    fn combo(
+        ui: &mut egui::Ui,
+        label: &str,
+        value: &mut Option<String>,
+        options: &[String],
+        none: &str,
+    ) {
+        ui.label(label);
+        egui::ComboBox::from_id_salt(label)
+            .width(260.0)
+            .selected_text(value.clone().unwrap_or_else(|| none.into()))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(value, None, none);
+                for o in options {
+                    ui.selectable_value(value, Some(o.clone()), o);
+                }
+            });
+        ui.end_row();
+    }
+
+    fn setup_screen(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+        let hosting = self.screen == Screen::Host;
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(if hosting { "Host a match" } else { "Play" }).strong());
+        });
+        ui.add_space(8.0);
+        egui::Grid::new("setup")
+            .num_columns(2)
+            .spacing([24.0, 10.0])
+            .show(ui, |ui| {
+                let s = &mut self.setup;
+                ui.label("Teams");
+                ui.add(egui::Slider::new(&mut s.teams, 2..=8));
+                ui.end_row();
+                ui.label("AI teams (the last ones)");
+                let max_ai = s.teams.saturating_sub(1);
+                s.ai_teams = s.ai_teams.min(max_ai);
+                ui.add(egui::Slider::new(&mut s.ai_teams, 0..=max_ai));
+                ui.end_row();
+                ui.label("AI level");
+                ui.add(egui::Slider::new(&mut s.ai_level, 1..=5));
+                ui.end_row();
+                ui.label("Scheme");
+                let current = self
+                    .catalog
+                    .schemes
+                    .iter()
+                    .find(|(id, _)| *id == s.scheme)
+                    .map_or(s.scheme.clone(), |(_, n)| n.clone());
+                egui::ComboBox::from_id_salt("scheme")
+                    .width(260.0)
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (id, name) in &self.catalog.schemes {
+                            ui.selectable_value(&mut s.scheme, id.clone(), name);
+                        }
+                    });
+                ui.end_row();
+                Self::combo(ui, "Map", &mut s.map, &self.catalog.maps, "the scheme's");
+                Self::combo(
+                    ui,
+                    "Theme",
+                    &mut s.theme,
+                    &self.catalog.themes,
+                    "the scheme's",
+                );
+                ui.label("Size");
+                egui::ComboBox::from_id_salt("size")
+                    .width(260.0)
+                    .selected_text(s.size.clone())
+                    .show_ui(ui, |ui| {
+                        for z in SIZES {
+                            ui.selectable_value(&mut s.size, z.to_owned(), z);
+                        }
+                    });
+                ui.end_row();
+                ui.label("Seed");
+                if ui.text_edit_singleline(&mut self.seed_text).changed() {
+                    if let Ok(v) = self.seed_text.trim().parse() {
+                        s.seed = v;
+                    }
+                }
+                ui.end_row();
+                if hosting {
+                    ui.label(if self.host_relay {
+                        "Relay address"
+                    } else {
+                        "Listen on"
+                    });
+                    ui.text_edit_singleline(&mut self.host_bind);
+                    ui.end_row();
+                    ui.label("");
+                    ui.checkbox(&mut self.host_relay, "Through a relay (behind a router)");
+                    ui.end_row();
+                    ui.label("Remote teams (the last ones)");
+                    let max = s.teams.saturating_sub(1).max(1);
+                    self.host_remote = self.host_remote.clamp(1, max);
+                    ui.add(egui::Slider::new(&mut self.host_remote, 1..=max));
+                    ui.end_row();
+                }
+            });
+        ui.add_space(16.0);
+        ui.horizontal(|ui| {
+            if ui.button("Back").clicked() {
+                self.screen = Screen::Main;
+            }
+            let go = if hosting { "Host" } else { "Start" };
+            if ui.button(RichText::new(go).strong()).clicked() {
+                let mut setup = self.setup.clone();
+                setup.net = if hosting {
+                    Net::Host {
+                        bind: self.host_bind.trim().to_owned(),
+                        remote: self.host_remote,
+                        via_relay: self.host_relay,
+                    }
+                } else {
+                    Net::Local
+                };
+                *action = Some(MenuAction::Start(setup));
+            }
+        });
+    }
+
+    fn join(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new("Join a match").strong());
+            ui.add_space(8.0);
+            ui.label("Paste the lobby code the host shared:");
+            let edit = ui.add(egui::TextEdit::singleline(&mut self.join_code).desired_width(560.0));
+            if ui.memory(|m| m.focused().is_none()) {
+                edit.request_focus();
+            }
+            ui.add(
+                egui::Slider::new(&mut self.setup.ai_teams, 0..=1).text("Let the AI play my team"),
+            );
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Back").clicked() {
+                    self.screen = Screen::Main;
+                }
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (ui.button(RichText::new("Join").strong()).clicked() || enter)
+                    && !self.join_code.trim().is_empty()
+                {
+                    let mut setup = self.setup.clone();
+                    setup.net = Net::Join {
+                        code: self.join_code.trim().to_owned(),
+                    };
+                    *action = Some(MenuAction::Start(setup));
+                }
+            });
+        });
+    }
+
+    fn settings_screen(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+        ui.label(RichText::new("Sound").strong());
+        let a: &mut AudioSettings = &mut self.settings.audio;
+        egui::Grid::new("audio")
+            .num_columns(2)
+            .spacing([24.0, 10.0])
+            .show(ui, |ui| {
+                for (name, v) in [
+                    ("Master", &mut a.master),
+                    ("Effects", &mut a.sfx),
+                    ("Voices", &mut a.voice),
+                    ("Music", &mut a.music),
+                    ("Ambience", &mut a.ambience),
+                ] {
+                    ui.label(name);
+                    ui.add(egui::Slider::new(v, 0.0..=1.0).show_value(false));
+                    ui.end_row();
+                }
+            });
+        ui.add_space(12.0);
+        ui.label(RichText::new("Controls").strong());
+        ui.label("To change a key, edit ~/.terraform-tactics/settings.ron.");
+        egui::ScrollArea::vertical()
+            .max_height(260.0)
+            .show(ui, |ui| {
+                egui::Grid::new("keys")
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (act, keys) in self.settings.bindings.0.iter() {
+                            ui.label(format!("{act:?}"));
+                            ui.label(
+                                keys.iter()
+                                    .map(|k| k.0.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                            );
+                            ui.end_row();
+                        }
+                    });
+            });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            if ui.button("Back").clicked() {
+                self.screen = Screen::Main;
+            }
+            if ui.button(RichText::new("Save").strong()).clicked() {
+                *action = Some(MenuAction::SaveSettings(self.settings.clone()));
+                self.screen = Screen::Main;
+            }
+        });
+    }
+
+    fn lobby_screen(
+        ui: &mut egui::Ui,
+        status: &str,
+        code: Option<&str>,
+        error: Option<&str>,
+        action: &mut Option<MenuAction>,
+    ) {
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(status).strong());
+            ui.add_space(12.0);
+            if let Some(c) = code {
+                ui.label("Players join with this code:");
+                // Wrapped and selectable: a code is ~85 characters.
+                ui.add(
+                    egui::Label::new(RichText::new(c).monospace())
+                        .wrap()
+                        .selectable(true),
+                );
+                if ui.button("Copy code").clicked() {
+                    ui.ctx().copy_text(c.to_owned());
+                }
+            }
+            if let Some(e) = error {
+                ui.add_space(8.0);
+                ui.colored_label(Color32::from_rgb(0xff, 0x7a, 0x6a), e);
+            } else {
+                ui.add_space(8.0);
+                ui.spinner();
+            }
+            ui.add_space(12.0);
+            if ui.button("Back").clicked() {
+                *action = Some(MenuAction::CancelLobby);
+            }
+        });
+    }
+}
+
+/// The game's orange accent.
+pub const ACCENT: Color32 = Color32::from_rgb(0xff, 0xa0, 0x3c);
+
+/// The menus' look: dark slate panels, the orange accent, rounded widgets, and large
+/// text (§11.4: never under 14 px; menus use 18).
+pub fn apply_style(ctx: &egui::Context) {
+    let mut style = (*ctx.global_style()).clone();
+    style.text_styles = [
+        (TextStyle::Heading, FontId::proportional(40.0)),
+        (TextStyle::Body, FontId::proportional(18.0)),
+        (TextStyle::Button, FontId::proportional(20.0)),
+        (TextStyle::Monospace, FontId::monospace(16.0)),
+        (TextStyle::Small, FontId::proportional(15.0)),
+    ]
+    .into();
+    style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+    style.spacing.button_padding = egui::vec2(16.0, 8.0);
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = Color32::from_rgb(0x16, 0x1b, 0x24);
+    v.window_fill = Color32::from_rgb(0x1e, 0x25, 0x31);
+    v.extreme_bg_color = Color32::from_rgb(0x10, 0x14, 0x1b);
+    v.selection.bg_fill = Color32::from_rgb(0xc8, 0x6a, 0x1e);
+    v.hyperlink_color = ACCENT;
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.corner_radius = egui::CornerRadius::same(6);
+    }
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x2a, 0x33, 0x42);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x3a, 0x45, 0x58);
+    v.widgets.active.weak_bg_fill = Color32::from_rgb(0xc8, 0x6a, 0x1e);
+    // Keyboard focus must be obvious (§11.4).
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(2.0, ACCENT);
+    v.selection.stroke = egui::Stroke::new(2.0, ACCENT);
+    style.visuals = v;
+    ctx.set_global_style(style);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog() -> Catalog {
+        Catalog {
+            schemes: vec![
+                ("intermediate".into(), "Intermediate".into()),
+                ("pro".into(), "Pro".into()),
+            ],
+            maps: vec!["classic_hills".into(), "cavern".into()],
+            themes: vec!["grassland".into()],
+        }
+    }
+
+    /// Run one frame with `events` (keys pressed this frame).
+    fn frame(ctx: &egui::Context, menu: &mut Menu, events: Vec<egui::Event>) -> Option<MenuAction> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = None;
+        let mut full = ctx.run_ui(input, |ui| out = menu.show(ui));
+        full.textures_delta.clear(); // no renderer here
+        out
+    }
+
+    fn key(k: egui::Key) -> Vec<egui::Event> {
+        let m = egui::Modifiers::default();
+        vec![
+            egui::Event::Key {
+                key: k,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: m,
+            },
+            egui::Event::Key {
+                key: k,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: m,
+            },
+        ]
+    }
+
+    #[test]
+    fn every_screen_draws() {
+        let ctx = egui::Context::default();
+        apply_style(&ctx);
+        let mut m = Menu::new(catalog(), Settings::default());
+        for s in [
+            Screen::Main,
+            Screen::Play,
+            Screen::Host,
+            Screen::Join,
+            Screen::Settings,
+        ] {
+            m.screen = s.clone();
+            frame(&ctx, &mut m, vec![]);
+            assert_eq!(m.screen, s, "drawing doesn't change the screen");
+        }
+        m.lobby("Waiting for players");
+        m.set_lobby_code("127.0.0.1:7777#abcd".into());
+        frame(&ctx, &mut m, vec![]);
+        assert!(matches!(&m.screen, Screen::Lobby { code: Some(_), .. }));
+    }
+
+    #[test]
+    fn keyboard_only_reaches_a_local_match() {
+        // §11.4: Enter on the focused first button opens Play; Esc goes back.
+        let ctx = egui::Context::default();
+        let mut m = Menu::new(catalog(), Settings::default());
+        frame(&ctx, &mut m, vec![]); // focus lands on Play
+        frame(&ctx, &mut m, key(egui::Key::Enter));
+        frame(&ctx, &mut m, vec![]);
+        assert_eq!(m.screen, Screen::Play);
+        frame(&ctx, &mut m, key(egui::Key::Escape));
+        assert_eq!(m.screen, Screen::Main);
+    }
+
+    #[test]
+    fn errors_and_cancel_from_the_lobby() {
+        let ctx = egui::Context::default();
+        let mut m = Menu::new(catalog(), Settings::default());
+        m.set_error("bad lobby code".into());
+        assert!(matches!(&m.screen, Screen::Lobby { error: Some(e), .. } if e == "bad lobby code"));
+        assert_eq!(
+            frame(&ctx, &mut m, key(egui::Key::Escape)),
+            Some(MenuAction::CancelLobby)
+        );
+        assert_eq!(m.screen, Screen::Main);
+    }
+}

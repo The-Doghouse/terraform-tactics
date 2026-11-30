@@ -1062,7 +1062,7 @@ fn join(
     }
 }
 
-fn load_content() -> anyhow::Result<Content> {
+pub(crate) fn load_content() -> anyhow::Result<Content> {
     let candidates = [
         PathBuf::from("content"),
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
