@@ -172,6 +172,28 @@ fn a_late_spectator_fast_forwards_and_agrees() {
 }
 
 #[test]
+fn a_run_that_never_steps_reports_a_hang() {
+    // #190: with every datagram lost nothing steps; the run used to end "agree=true".
+    let c = content();
+    let cfg = cfg(&c, 2, Clients::PerPlayer, 1000, 2000);
+    let r = run(&cfg, &c).expect("run");
+    assert!(r.hung, "ticks {}", r.ticks);
+    assert!(!r.over);
+}
+
+#[test]
+fn a_match_that_cant_be_built_is_an_error() {
+    // #190: a bad map type used to give an idle world and a "successful" run.
+    let c = content();
+    let mut cfg = cfg(&c, 2, Clients::PerPlayer, 0, 600);
+    if let Some(m) = cfg.header.map_params.as_mut() {
+        m.map_type = MapTypeId("nonsense".into());
+    }
+    let e = run(&cfg, &c).expect_err("no such map");
+    assert!(e.to_string().contains("match setup"), "{e}");
+}
+
+#[test]
 fn a_match_played_to_the_end_reaches_post_match() {
     let c = content();
     let mut cfg = cfg(&c, 2, Clients::PerPlayer, 0, 60 * 60 * 20);

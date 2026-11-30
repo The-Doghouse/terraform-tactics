@@ -188,11 +188,12 @@ fn main() -> Result<()> {
     let r = soak::run(&cfg, &content)?;
     let dt = t0.elapsed().as_secs_f64();
     println!(
-        "ticks={} ({:.0} s of play) turns={} over={} phase={:?} agree={} checksum={:032x} forced_closes={} in {dt:.2}s ({:.0}x real time)",
+        "ticks={} ({:.0} s of play) turns={} over={} hung={} phase={:?} agree={} checksum={:032x} forced_closes={} in {dt:.2}s ({:.0}x real time)",
         r.ticks,
         r.ticks as f64 / 60.0,
         r.turns,
         r.over,
+        r.hung,
         r.phase,
         r.agree,
         r.checksum,
@@ -206,6 +207,12 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &r.dump {
         println!("desync dump: {}", dir.display());
+    }
+    if r.hung {
+        bail!(
+            "the match hung at tick {} (nothing stepped for a long while)",
+            r.ticks
+        );
     }
     if !r.agree {
         match &r.desync {
