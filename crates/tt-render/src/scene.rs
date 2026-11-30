@@ -294,6 +294,10 @@ pub struct TurnSnap {
     pub hint: AimHint,
     /// Seconds left of the Ready hand-over, while it waits for a key (#263).
     pub ready: Option<f32>,
+    /// A shot is playing out (Fire, Flight, Settle): the HUD shows it's waiting (#267).
+    pub waiting: bool,
+    /// The sprite of the selected weapon's projectile, drawn in the worm's hands (#267).
+    pub held: Option<String>,
 }
 
 impl SceneSnapshot {
@@ -377,6 +381,7 @@ impl SceneSnapshot {
                     world.turn.phase,
                     tt_sim::turn::TurnPhase::Aim | tt_sim::turn::TurnPhase::Charge
                 ),
+
                 aim_range,
             }
         });
@@ -436,6 +441,14 @@ impl SceneSnapshot {
             shots_left: weapon
                 .filter(|w| w.uses_per_turn > 1)
                 .map(|w| w.uses_per_turn.saturating_sub(world.turn.shots)),
+            held: weapon.and_then(|w| match &w.launch {
+                tt_content::weapon::LaunchKind::Projectile(p) => Some(p.sprite.clone()),
+                _ => None,
+            }),
+            waiting: matches!(
+                world.turn.phase,
+                TurnPhase::Fire | TurnPhase::Flight | TurnPhase::Settle { .. }
+            ),
             ready: match world.turn.phase {
                 TurnPhase::Ready { ticks_left } => Some(ticks_left as f32 / tps),
                 _ => None,
@@ -997,6 +1010,17 @@ impl SceneState {
                 let c = team_color_linear(w.palette);
                 // A dotted aim line out to the crosshair, and the power wedge filling along
                 // it while charging (#256). Dark under-dots keep it readable on any sky.
+                // The weapon in its hands (#267): the round it fires, pointed along the aim.
+                if let Some(held) = cur.turn.held.as_deref().filter(|h| atlas.has(h)) {
+                    let rot = dir.y.atan2(dir.x);
+                    self.instances[Layer::Overlay as usize].push(SpriteInstance::new(
+                        atlas.region(held),
+                        pos + dir * (cur.worm_radius + 3.0),
+                        rot,
+                        1.0,
+                        [1.0; 4],
+                    ));
+                }
                 for (p, size, tint) in aim_dots(pos, dir, cur.turn.charge) {
                     let ov = &mut self.instances[Layer::Overlay as usize];
                     ov.push(
