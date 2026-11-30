@@ -24,6 +24,19 @@ ron = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlAnchorElement",
+    "Storage",
+    "Blob",
+    "Url",
+] }
+
 [dev-dependencies]
 criterion = { workspace = true }
 
