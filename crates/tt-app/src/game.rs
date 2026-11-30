@@ -990,6 +990,9 @@ impl Game {
             let (state, _) = &mut self.hud;
             state.announce_turn(&self.snapshots.1, team.0, worm, who, self.time as f32);
         }
+        self.hud
+            .0
+            .on_events(&self.frame_events, &self.snapshots.1, self.time as f32);
         let echo = self.echo();
         let camera = self.camera.render_camera();
         let entries = if self.grid.open {

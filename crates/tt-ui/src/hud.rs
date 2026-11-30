@@ -85,7 +85,34 @@ pub struct HudState {
     max_health: Vec<f32>,
     /// The turn banner: `(palette, text, shown until)` (#250).
     turn_banner: Option<(u8, String, f32)>,
+    /// World-anchored floating text (damage numbers, #249; event text, #252).
+    floaters: Vec<Floater>,
+    /// When each worm was last hurt: its plate stays up during flight for a while.
+    hurt_at: Vec<(tt_proto::WormId, f32)>,
 }
+
+/// One piece of floating text, rising from a worm (or a fixed world point).
+#[derive(Clone, Debug)]
+struct Floater {
+    /// Follows this worm while it lives; else stays at `at`.
+    worm: Option<tt_proto::WormId>,
+    /// World position (the worm's last known one).
+    at: Vec2,
+    text: String,
+    color: Rgba,
+    born: f32,
+    /// Damage so far, while hits are still merging into it.
+    damage: Option<u32>,
+}
+
+/// How long floating text lives, seconds.
+pub const FLOAT_SECONDS: f32 = 1.2;
+/// How far it rises, px at 1080p.
+const FLOAT_RISE: f32 = 40.0;
+/// Hits on one worm this close together show as one number.
+const MERGE_SECONDS: f32 = 0.3;
+/// A hurt worm's plate stays visible during flight this long.
+const HURT_PLATE_SECONDS: f32 = 2.0;
 
 /// How long the turn banner shows, seconds.
 pub const TURN_BANNER_SECONDS: f32 = 1.5;
@@ -126,6 +153,72 @@ impl HudState {
             text.push_str(&format!(" ({w})"));
         }
         self.turn_banner = Some((palette, text, time + TURN_BANNER_SECONDS));
+    }
+
+    /// Float `text` up from `worm` (or the world point `at`), in `color`. Reusable by any
+    /// event text (#252).
+    pub fn float_text(
+        &mut self,
+        worm: Option<tt_proto::WormId>,
+        at: Vec2,
+        text: String,
+        color: Rgba,
+        time: f32,
+    ) {
+        self.floaters.push(Floater {
+            worm,
+            at,
+            text,
+            color,
+            born: time,
+            damage: None,
+        });
+    }
+
+    /// React to this frame's sim events: damage numbers, and hurt worms' plates.
+    pub fn on_events(&mut self, events: &[tt_proto::SimEvent], cur: &SceneSnapshot, time: f32) {
+        self.floaters.retain(|f| time - f.born < FLOAT_SECONDS);
+        self.hurt_at.retain(|(_, t)| time - *t < HURT_PLATE_SECONDS);
+        for e in events {
+            let tt_proto::SimEvent::Damaged { worm, amount, .. } = e else {
+                continue;
+            };
+            if *amount == 0 {
+                continue;
+            }
+            match self.hurt_at.iter_mut().find(|(w, _)| w == worm) {
+                Some(h) => h.1 = time,
+                None => self.hurt_at.push((*worm, time)),
+            }
+            let merging = self.floaters.iter_mut().find(|f| {
+                f.worm == Some(*worm) && f.damage.is_some() && time - f.born < MERGE_SECONDS
+            });
+            if let Some(f) = merging {
+                let d = f.damage.unwrap_or(0) + u32::from(*amount);
+                f.damage = Some(d);
+                f.text = format!("-{d}");
+                continue;
+            }
+            let Some(w) = cur.worms.iter().find(|w| w.id == *worm) else {
+                continue;
+            };
+            self.floaters.push(Floater {
+                worm: Some(*worm),
+                at: w.pos,
+                text: format!("-{amount}"),
+                color: team_color(w.palette, 1.0),
+                born: time,
+                damage: Some(u32::from(*amount)),
+            });
+        }
+    }
+
+    /// Floating text alive now: `(text, age seconds)`.
+    pub fn floating(&self, time: f32) -> impl Iterator<Item = (&str, f32)> {
+        self.floaters
+            .iter()
+            .filter(move |f| time - f.born < FLOAT_SECONDS)
+            .map(move |f| (f.text.as_str(), time - f.born))
     }
 
     /// The turn banner's text, while it shows.
@@ -239,11 +332,17 @@ impl HudState {
         // Hidden while something flies; a charge sitting on the ground doesn't count.
         let flying = cur.projectiles.iter().any(|p| !p.waiting);
         let fade = ((camera.zoom - 0.35) / 0.25).clamp(0.0, 1.0);
-        if !flying && fade > 0.0 {
+        let recently_hurt = |id: tt_proto::WormId| {
+            self.hurt_at
+                .iter()
+                .any(|(w, t)| *w == id && time - *t < HURT_PLATE_SECONDS)
+        };
+        if fade > 0.0 {
             // Placed plates (min, max), so clustered worms' plates stack instead of overdrawing.
             let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
             for (i, w) in cur.worms.iter().enumerate() {
-                if w.mode == tt_sim::worm::MovementMode::Dead {
+                // While things fly only the plates of worms just hurt stay up (#249).
+                if w.mode == tt_sim::worm::MovementMode::Dead || (flying && !recently_hurt(w.id)) {
                     continue;
                 }
                 let before = prev
@@ -446,6 +545,52 @@ impl HudState {
                     );
                 }
             }
+        }
+
+        // --- Floating text (#249): rises and fades, on a dark outline for contrast ---
+        for f in &self.floaters {
+            let age = time - f.born;
+            if !(0.0..FLOAT_SECONDS).contains(&age) {
+                continue;
+            }
+            let at = f
+                .worm
+                .and_then(|id| {
+                    let w = cur.worms.iter().find(|w| w.id == id)?;
+                    let before = prev
+                        .worms
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map_or(w.pos, |p| p.pos);
+                    Some(before.lerp(w.pos, alpha))
+                })
+                .unwrap_or(f.at);
+            let t = age / FLOAT_SECONDS;
+            let size = 22.0 * u;
+            let top = camera.world_to_screen(at - Vec2::new(0.0, cur.worm_radius * 3.8))
+                - Vec2::new(0.0, size * 3.6 + FLOAT_RISE * u * t);
+            let a = ((1.0 - t) / 0.25).clamp(0.0, 1.0);
+            let x = top.x - HudBatch::text_width(&f.text, size) / 2.0;
+            let o = (1.5 * u).max(1.0);
+            for d in [
+                Vec2::new(-o, 0.0),
+                Vec2::new(o, 0.0),
+                Vec2::new(0.0, -o),
+                Vec2::new(0.0, o),
+            ] {
+                batch.text(
+                    &f.text,
+                    Vec2::new(x, top.y) + d,
+                    size,
+                    [0.0, 0.0, 0.0, 0.85 * a],
+                );
+            }
+            batch.text(
+                &f.text,
+                Vec2::new(x, top.y),
+                size,
+                [f.color[0], f.color[1], f.color[2], a],
+            );
         }
 
         // --- The worm you control (#250): a bobbing arrow above its nameplate ---
@@ -889,5 +1034,97 @@ mod tests {
         names.sort_by(f32::total_cmp);
         assert_eq!(names.len(), 3);
         assert!(names.windows(2).all(|w| w[1] - w[0] >= 14.0), "{names:?}");
+    }
+
+    #[test]
+    fn damage_numbers_merge_rise_and_keep_hurt_plates_up_in_flight() {
+        // #249.
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
+        let id = |i: u32| {
+            tt_proto::WormId(tt_proto::EntityId {
+                index: i,
+                generation: 0,
+            })
+        };
+        let worm = |i: u32, x: f32| tt_render::scene::WormSnap {
+            id: id(i),
+            pos: Vec2::new(x, 600.0),
+            vel: Vec2::ZERO,
+            facing: 1.0,
+            mode: tt_sim::worm::MovementMode::Walk,
+            aim_deg: 0.0,
+            palette: i as u8,
+            health: 80.0,
+            frozen: false,
+            poisoned: false,
+            rope: None,
+        };
+        let s = SceneSnapshot {
+            worms: vec![worm(0, 400.0), worm(1, 600.0)],
+            worm_radius: 5.0,
+            projectiles: vec![tt_render::scene::ProjSnap {
+                id: tt_proto::ProjectileId(tt_proto::EntityId {
+                    index: 0,
+                    generation: 0,
+                }),
+                pos: Vec2::new(500.0, 300.0),
+                vel: Vec2::new(1.0, 0.0),
+                sprite: String::new(),
+                trail: false,
+                fiery: false,
+                waiting: false,
+            }],
+            ..snap()
+        };
+        let hit = |amount| tt_proto::SimEvent::Damaged {
+            worm: id(1),
+            amount,
+            source: tt_proto::DamageSource::Fall,
+        };
+        let mut h = HudState::default();
+        h.on_events(&[hit(12)], &s, 1.0);
+        h.on_events(&[hit(8)], &s, 1.2); // within 0.3 s: one number
+        h.on_events(&[], &s, 1.6);
+        let shown: Vec<_> = h.floating(1.6).map(|(t, _)| t.to_owned()).collect();
+        assert_eq!(shown, ["-20"]);
+        h.on_events(&[hit(5)], &s, 1.7); // later: a new number
+        assert_eq!(h.floating(1.7).count(), 2);
+        assert_eq!(h.floating(3.5).count(), 0, "gone after 1.2 s");
+
+        let ys = |t: f32, h: &mut HudState| {
+            let mut b = HudBatch::default();
+            h.build(
+                &mut b,
+                &s,
+                &s,
+                1.0,
+                &cam,
+                None,
+                t,
+                0.016,
+                HudStyle::default(),
+            );
+            b
+        };
+        let b = ys(1.75, &mut h);
+        let y_of = |b: &HudBatch, text: &str| {
+            b.items.iter().rev().find_map(|i| match i {
+                HudItem::Text { text: t, pos, .. } if t == text => Some(pos.y),
+                _ => None,
+            })
+        };
+        let early = y_of(&b, "-5").expect("drawn");
+        let later = y_of(&ys(2.5, &mut h), "-5").expect("still drawn");
+        assert!(later < early, "it rises: {early} -> {later}");
+        // A projectile flies: only the hurt worm keeps its plate.
+        let names = texts(&ys(1.75, &mut h));
+        assert!(
+            names.iter().any(|t| t == NAMES[1]),
+            "hurt worm's plate: {names:?}"
+        );
+        assert!(
+            !names.iter().any(|t| t == NAMES[0]),
+            "the other is hidden: {names:?}"
+        );
     }
 }
