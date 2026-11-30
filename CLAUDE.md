@@ -1402,7 +1402,9 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
 - Audio is *never* in the determinism path.
 - Implemented in `tt-audio`. `plan` is a pure function: `SimEvent`s plus a camera
   `Listener` produce play requests (bus, cue, pan, distance gain), and speech is limited
-  to one line per team per frame. `AudioEngine` runs kira with four sub-track buses, a
+  to one line per team per frame. `Throttle` then gives each team's voice a 1.5 s cooldown
+  (death and victory cut through), skips "hurt" for environment damage such as lava, and
+  plays one earthquake rumble at a time. `AudioEngine` runs kira with four sub-track buses, a
   looping wind ambience, and per-bus volumes from `settings.ron` (`audio`). It runs
   silent without an output device. Placeholder sounds are synthesized at startup
   (`synth`); cue names match `Weapon::sounds`, with family fallbacks. `tt-app` supplies
