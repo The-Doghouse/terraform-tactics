@@ -101,6 +101,8 @@ pub enum Screen {
     Join,
     /// Volumes and controls.
     Settings,
+    /// The scheme editor (§11.5).
+    SchemeEditor,
     /// Waiting for the match to begin: hosting (with the code to share) or joining.
     Lobby {
         /// What is happening ("Waiting for players", "Joining").
@@ -119,6 +121,8 @@ pub enum MenuAction {
     Start(MatchSetup),
     /// Save these settings.
     SaveSettings(Settings),
+    /// Save this scheme as a preset.
+    SaveScheme(Box<tt_content::scheme::Scheme>),
     /// Leave the lobby screen (the app cancels what it was doing).
     CancelLobby,
     /// Exit the game.
@@ -139,6 +143,10 @@ pub struct Menu {
     join_code: String,
     seed_text: String,
     settings: Settings,
+    content: Option<std::sync::Arc<tt_content::Content>>,
+    editor: Option<crate::scheme_editor::SchemeEditor>,
+    /// A one-line note on the main screen (e.g. "Saved scheme …").
+    pub note: Option<String>,
 }
 
 impl Menu {
@@ -154,7 +162,40 @@ impl Menu {
             join_code: String::new(),
             seed_text: "1".into(),
             settings,
+            content: None,
+            editor: None,
+            note: None,
         }
+    }
+
+    /// Give the menu the base content, which the scheme editor validates against.
+    pub fn with_content(mut self, content: std::sync::Arc<tt_content::Content>) -> Menu {
+        self.content = Some(content);
+        self
+    }
+
+    /// Open the scheme editor on a copy of the selected preset (needs [`Menu::with_content`]).
+    pub fn open_editor(&mut self) {
+        if let Some(c) = &self.content {
+            let mut copy = c
+                .schemes
+                .get(&self.setup.scheme)
+                .or_else(|| c.schemes.values().next())
+                .cloned()
+                .unwrap_or_default();
+            copy.id = format!("{}_custom", copy.id);
+            copy.name = format!("{} (custom)", copy.name);
+            self.editor = Some(crate::scheme_editor::SchemeEditor::new(c.clone(), &copy));
+            self.screen = Screen::SchemeEditor;
+        }
+    }
+
+    /// A newly saved scheme preset: offer it, and pick it for the next match.
+    pub fn add_scheme(&mut self, id: &str, name: &str) {
+        if !self.catalog.schemes.iter().any(|(i, _)| i == id) {
+            self.catalog.schemes.push((id.to_owned(), name.to_owned()));
+        }
+        self.setup.scheme = id.to_owned();
     }
 
     /// Show the lobby screen with `status` (the app calls this when it starts a match that
@@ -217,6 +258,17 @@ impl Menu {
                     ui.set_width(width);
                     match self.screen.clone() {
                         Screen::Main => {}
+                        Screen::SchemeEditor => match self.editor.as_mut().and_then(|e| e.show(ui))
+                        {
+                            Some(crate::scheme_editor::EditorAction::Save(s)) => {
+                                action = Some(MenuAction::SaveScheme(s));
+                                self.screen = Screen::Main;
+                            }
+                            Some(crate::scheme_editor::EditorAction::Back) => {
+                                self.screen = Screen::Main
+                            }
+                            None => {}
+                        },
                         Screen::Play | Screen::Host => self.setup_screen(ui, &mut action),
                         Screen::Join => self.join(ui, &mut action),
                         Screen::Settings => self.settings_screen(ui, &mut action),
@@ -265,11 +317,22 @@ impl Menu {
             if ui.add_sized(w, egui::Button::new("Join online")).clicked() {
                 self.screen = Screen::Join;
             }
+            let editable = self.content.is_some();
+            if ui
+                .add_enabled(editable, egui::Button::new("Scheme editor").min_size(w))
+                .clicked()
+            {
+                self.open_editor();
+            }
             if ui.add_sized(w, egui::Button::new("Settings")).clicked() {
                 self.screen = Screen::Settings;
             }
             if ui.add_sized(w, egui::Button::new("Quit")).clicked() {
                 *action = Some(MenuAction::Quit);
+            }
+            if let Some(n) = &self.note {
+                ui.add_space(8.0);
+                ui.weak(n);
             }
         });
     }

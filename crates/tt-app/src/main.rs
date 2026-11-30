@@ -434,11 +434,17 @@ impl App {
                 Some(gpu.device.limits().max_texture_dimension_2d as usize),
             ),
             renderer: egui_wgpu::Renderer::new(&gpu.device, config.format, Default::default()),
-            menu: tt_ui::menu::Menu::new(
-                catalog(),
-                tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
-                    .unwrap_or_default(),
-            ),
+            menu: {
+                let m = tt_ui::menu::Menu::new(
+                    catalog(),
+                    tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
+                        .unwrap_or_default(),
+                );
+                match game::load_content() {
+                    Ok(c) => m.with_content(Arc::new(c)),
+                    Err(_) => m,
+                }
+            },
             ctx,
         };
         let mut st = State {
@@ -589,6 +595,31 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
             match saved {
                 Ok(()) => st.audio.set_volumes(game_settings_audio()),
                 Err(e) => st.ui.menu.set_error(format!("{}: {e}", path.display())),
+            }
+        }
+        Some(MenuAction::SaveScheme(scheme)) => {
+            // Into the content directory, so it is a preset from now on (§11.5).
+            let saved = game::content_dir()
+                .ok_or_else(|| "no content directory".to_owned())
+                .and_then(|dir| {
+                    let text =
+                        ron::ser::to_string_pretty(&*scheme, ron::ser::PrettyConfig::default())
+                            .map_err(|e| e.to_string())?;
+                    let path = dir.join("schemes").join(format!("{}.ron", scheme.id));
+                    std::fs::write(&path, format!("// Saved from the scheme editor.\n{text}\n"))
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    Ok(path)
+                });
+            match saved {
+                Ok(path) => {
+                    st.ui.menu.add_scheme(&scheme.id, &scheme.name);
+                    st.ui.menu.note = Some(format!(
+                        "Saved scheme {:?} to {}",
+                        scheme.id,
+                        path.display()
+                    ));
+                }
+                Err(e) => st.ui.menu.note = Some(format!("Couldn't save the scheme: {e}")),
             }
         }
         // Dropping the receiver abandons the setup; the thread ends on its own.
@@ -1009,7 +1040,8 @@ mod tests {
             return;
         };
         use tt_ui::menu::{Menu, Screen};
-        let mut menu = Menu::new(catalog(), tt_ui::input::Settings::default());
+        let mut menu = Menu::new(catalog(), tt_ui::input::Settings::default())
+            .with_content(Arc::new(game::load_content().expect("content")));
         assert!(
             !catalog().schemes.is_empty(),
             "the shipped schemes are offered"
@@ -1023,13 +1055,18 @@ mod tests {
             ("host", Screen::Host),
             ("join", Screen::Join),
             ("settings", Screen::Settings),
+            ("scheme-editor", Screen::SchemeEditor),
             ("lobby", Screen::Lobby {
                 status: "Waiting for players".into(),
                 code: Some("203.0.113.7:7777#9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into()),
                 error: None,
             }),
         ] {
-            menu.screen = screen;
+            if screen == Screen::SchemeEditor {
+                menu.open_editor();
+            } else {
+                menu.screen = screen;
+            }
             let px = render_menu(&gpu, &mut menu, size);
             // Not blank: the title's accent colour shows somewhere.
             let accent = px.as_chunks::<4>().0.iter().any(|p| p[0] > 200 && (120..200).contains(&p[1]) && p[2] < 110);

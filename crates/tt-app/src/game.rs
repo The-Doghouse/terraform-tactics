@@ -1062,6 +1062,16 @@ fn join(
     }
 }
 
+/// The content directory the game loads (`./content`, else the repo's).
+pub(crate) fn content_dir() -> Option<PathBuf> {
+    [
+        PathBuf::from("content"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+    ]
+    .into_iter()
+    .find(|d| d.join("weapons").is_dir())
+}
+
 pub(crate) fn load_content() -> anyhow::Result<Content> {
     let candidates = [
         PathBuf::from("content"),

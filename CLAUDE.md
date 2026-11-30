@@ -1266,6 +1266,22 @@ weapon ammo/damage/delay/probability), vehicles, AI. Must support import/export 
 diff-against-preset view, and validation errors inline. **The editor and
 `POST /schemes/validate` share one validator in `tt-content::validate`.**
 
+Implemented in `tt_ui::scheme_editor` (#64). It opens from the main menu's "Scheme editor"
+on a copy of the selected preset.
+- **JSON-driven:** it edits the scheme's JSON, so new `Scheme` fields appear without
+  editor changes.
+  - Sections are collapsible, and widgets are chosen by value type, with combo boxes from
+    `choices` for known enums.
+  - Optional fields set from a template and unset again. Ammo has its own widget.
+  - The open maps (`weapons`, `vehicles.overrides`, `environment.weights`) add and remove
+    entries from the loaded ids.
+- **Validation:** every edit reads back into a `Scheme` and runs `Content::for_match`.
+  Errors are mapped to field paths and shown under the field, or listed at the top.
+- **Diff and transfer:** "Differences from a preset" diffs against any preset.
+  Import/export copies RON or JSON, and import reads either.
+- **Save:** only valid schemes save. "Save as preset" writes
+  `content/schemes/<id>.ron`, which loads back as a preset, and selects it for Play.
+
 ---
 
 ## 12. Networking (`tt-net`, `tt-server`)

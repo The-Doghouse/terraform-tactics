@@ -21,7 +21,8 @@ cargo run --release -p tt-app
 
 This opens the main menu. **Play** sets up a match on this machine: choose teams, AI
 players and their level, the scheme, map, theme, size and seed. **Host online** and **Join
-online** play over the network. **Settings** has the volumes and lists the controls. The
+online** play over the network. **Scheme editor** edits a copy of a preset, checks it as you go, compares it with any
+preset, and saves it as a new preset. **Settings** has the volumes and lists the controls. The
 menus work from the keyboard: Tab moves between controls, Enter or Space picks one, and
 Esc goes back. Any match option on the command line (see below) skips the menu and starts
 that match straight away. Without `cargo xtask assets`

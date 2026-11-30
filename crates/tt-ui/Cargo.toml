@@ -16,4 +16,5 @@ egui = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 ron = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
