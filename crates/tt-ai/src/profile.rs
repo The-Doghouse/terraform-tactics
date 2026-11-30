@@ -25,6 +25,9 @@ pub struct Profile {
     /// Standing spots (within ±160 px, reachable on foot) weighed before shooting; 0 = shoot
     /// from where it stands.
     pub walk_spots: usize,
+    /// Forward-simulated ticks for planning movement-tool use (jetpack flights) per turn;
+    /// 0 = no tools (tiers 1–3).
+    pub tool_budget: u64,
 }
 
 impl Profile {
@@ -52,6 +55,11 @@ impl Profile {
                 3 => 2,
                 4 => 4,
                 _ => 8,
+            },
+            tool_budget: match d {
+                1..=3 => 0,
+                4 => 3_000,
+                _ => 6_000,
             },
         }
     }

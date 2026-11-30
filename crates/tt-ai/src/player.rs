@@ -1,5 +1,6 @@
 //! [`AiPlayer`]: plans a shot whenever its worm may aim, then feeds the plan's inputs.
 
+use crate::moves;
 use crate::profile::Profile;
 use crate::search::{self, Scored};
 use crate::shot::{Executor, Shot, Step};
@@ -25,6 +26,15 @@ pub struct Decision {
     pub simulated: usize,
     /// Forward-simulated ticks spent.
     pub ticks: u64,
+}
+
+/// A movement-tool plan (#145): the steps to perform it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolMove {
+    /// Fly a jetpack to a better spot, then plan a shot from there.
+    Jetpack(Vec<Step>),
+    /// Teleport to a spot with a shot for next turn (ends the turn).
+    Teleport(Vec<Step>),
 }
 
 /// An AI-controlled player. Feed it the world every tick; it answers with that player's
@@ -150,7 +160,18 @@ impl AiPlayer {
     /// Whether `player`'s worm may aim and this AI has no plan in hand: the moment to
     /// [`AiPlayer::prepare`] one (hosts can do that on a worker thread with a world copy).
     pub fn needs_plan(&self, world: &World, player: PlayerId) -> bool {
-        world.active.is_some_and(|a| a.player == player)
+        // On its feet (not mid-flight after a jetpack plan, or knocked into the air).
+        let standing = world
+            .active
+            .and_then(|a| world.worms.get(a.worm))
+            .is_some_and(|w| {
+                matches!(
+                    w.motion.mode,
+                    tt_sim::worm::MovementMode::Walk | tt_sim::worm::MovementMode::Riding
+                )
+            });
+        standing
+            && world.active.is_some_and(|a| a.player == player)
             && matches!(world.turn.phase, TurnPhase::Aim)
             && self.exec.as_ref().is_none_or(Executor::is_done)
             && !self.skip
@@ -166,10 +187,20 @@ impl AiPlayer {
         let turn = world.turn.turn_number;
         if self.walked != Some(turn) && self.profile.walk_spots > 0 {
             self.walked = Some(turn);
+            let (lo, _) = self.profile.reaction;
             if let Some(x) = self.better_spot(world, content, active.worm) {
-                let (lo, _) = self.profile.reaction;
                 self.exec = Some(Executor::new([Step::Wait(lo), Step::WalkTo(x)]));
                 self.shooting = false;
+                return;
+            }
+            if let Some(m) = self.tool_move(world, content, player, players, active.worm) {
+                let teleport = matches!(m, ToolMove::Teleport(_));
+                let steps = match m {
+                    ToolMove::Jetpack(s) | ToolMove::Teleport(s) => s,
+                };
+                self.exec = Some(Executor::new(core::iter::once(Step::Wait(lo)).chain(steps)));
+                // A teleport ends the turn like a shot; a flight lands and plans again.
+                self.shooting = teleport;
                 return;
             }
         }
@@ -242,6 +273,83 @@ impl AiPlayer {
         }
         best.filter(|(v, _)| *v >= here + Fx::from_int(10))
             .map(|(_, x)| x)
+    }
+
+    /// Tiers 4–5 (#145): a jetpack flight to a spot walking can't reach whose best shot
+    /// beats the best from here by at least 10 HP; else, when nothing can be hit from here,
+    /// a teleport to a spot with a shot worth at least 20 HP. Flights are checked on the
+    /// forward model within [`Profile::tool_budget`] ticks.
+    pub fn tool_move(
+        &mut self,
+        world: &World,
+        content: &Content,
+        player: PlayerId,
+        players: usize,
+        me: tt_proto::WormId,
+    ) -> Option<ToolMove> {
+        if self.profile.tool_budget == 0 {
+            return None;
+        }
+        let worm = world.worms.get(me)?;
+        if worm.motion.mode != tt_sim::worm::MovementMode::Walk {
+            return None;
+        }
+        let shots = search::candidates(world, content, worm.team);
+        let wind = self.profile.wind_aware;
+        let here = moves::value_at(world, content, me, &shots, worm.pos, wind);
+        if let Some(jet) = moves::jetpack(world, content, worm.team) {
+            let r = world.rules.movement.radius;
+            let feet = tt_proto::IVec2::new(
+                worm.pos.x.floor_int() as i32,
+                (worm.pos.y + r).floor_int() as i32 - 1,
+            );
+            let field =
+                tt_mapgen::ReachField::new(&world.terrain, &tt_mapgen::ReachRules::default());
+            let home = field.component_at(feet);
+            let mut spots: Vec<(Fx, tt_fixed::Vec2Fx)> = moves::tool_spots(world, worm.pos)
+                .into_iter()
+                .filter(|at| {
+                    // Only where walking can't take it (or not safely).
+                    let x = at.x.floor_int() as i32;
+                    let fy = (at.y + r).floor_int() as i32 - 1;
+                    home.is_none()
+                        || field.component_at(tt_proto::IVec2::new(x, fy)) != home
+                        || !search::safe_walk(world, worm.pos, x)
+                })
+                .map(|at| (moves::value_at(world, content, me, &shots, at, wind), at))
+                .filter(|(v, _)| *v >= here + Fx::from_int(10))
+                .collect();
+            // Best first; ties to the nearer spot.
+            spots.sort_by_key(|(v, at)| (-*v, (at.x - worm.pos.x).abs()));
+            let mut spent = 0;
+            for (_, at) in spots.into_iter().take(2) {
+                if self.expired() {
+                    break;
+                }
+                if let Some(steps) = moves::jet_plan(
+                    world,
+                    content,
+                    player,
+                    players,
+                    me,
+                    jet,
+                    at,
+                    &mut spent,
+                    self.profile.tool_budget,
+                ) {
+                    return Some(ToolMove::Jetpack(steps));
+                }
+            }
+        }
+        if here < Fx::from_int(5) {
+            let tp = moves::teleporter(world, content, worm.team)?;
+            let at = moves::teleport_target(world, content, me, &shots, wind, Fx::from_int(20))?;
+            return Some(ToolMove::Teleport(vec![
+                Step::Cmd(Command::SelectWeapon { weapon: tp }),
+                Step::Cmd(Command::Target { at }),
+            ]));
+        }
+        None
     }
 
     /// The wall-clock deadline (if any) has passed.

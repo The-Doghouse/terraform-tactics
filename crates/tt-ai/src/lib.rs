@@ -18,6 +18,10 @@
 //! 5. **Error** ([`Profile`]): aim and power are nudged by the difficulty's error, and the
 //!    plan is executed over the following ticks with human-ish reaction delays.
 //!
+//! **Moving first.** Before shooting, once a turn, tiers 3+ may walk to a better spot
+//! ([`AiPlayer::better_spot`]). Tiers 4–5 also fly there with a jetpack when walking can't
+//! reach it, or teleport when nothing can be hit from here ([`moves`]).
+//!
 //! **Budget.** Thinking is bounded by *forward-simulated ticks* ([`Profile::sim_budget`]),
 //! not wall time, so an AI's choices are a pure function of the world and its seed:
 //! reproducible in tests and soak runs. Hosts that must respect `scheme.ai_think_ms` pass a
@@ -28,6 +32,7 @@
 #![deny(clippy::float_arithmetic)]
 #![warn(missing_docs)]
 
+pub mod moves;
 pub mod player;
 pub mod profile;
 pub mod search;
