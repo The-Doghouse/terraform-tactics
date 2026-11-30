@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 mod assets;
+mod clients;
 mod duel;
 mod sweep;
 
@@ -147,6 +148,7 @@ fn main() -> Result<()> {
         Some("mapgen-sweep") => sweep::run(&args[1..]),
         Some("ai-duel") => duel::run(&args[1..]),
         Some("gen-openapi") => gen_openapi(&args[1..]),
+        Some("gen-clients") => clients::run(&workspace_root(), &args[1..]),
         _ => {
             eprintln!("usage: cargo xtask <command>");
             eprintln!(
@@ -166,10 +168,13 @@ fn main() -> Result<()> {
                 "                             re-record checksums after an INTENTIONAL sim change"
             );
             eprintln!("  ai-duel [--a TIER] [--b TIER] [--games N] [--map TYPE]");
+            eprintln!("                             AI win-rate harness: tier A vs tier B (§9.4)");
             eprintln!(
                 "  gen-openapi [--check]      write docs/openapi.json (or fail if it is stale)"
             );
-            eprintln!("                             AI win-rate harness: tier A vs tier B (§9.4)");
+            eprintln!(
+                "  gen-clients [--check]      write the TS + Python API clients from docs/openapi.json"
+            );
             eprintln!("  mapgen-sweep [--seeds N] [--sizes small,…] [--types a,b]");
             eprintln!(
                 "                             every map type × size × seed must validate (§6.3)"
@@ -307,6 +312,7 @@ fn ci() -> Result<()> {
     )?;
     verify_replays()?;
     gen_openapi(&["--check".into()])?;
+    clients::run(&workspace_root(), &["--check".into()])?;
     println!("ci: all green");
     Ok(())
 }

@@ -369,6 +369,16 @@ JSON part and a `mask` PNG). Schemes have the same endpoints as weapons. `/repla
 `~/.terraform-tactics/replays/`) and serves their files. `POST /replays/verify` takes a
 `.ttrp` file and checks that it plays back exactly. Lobbies are on the way.
 
+Ready-made clients are in `clients/`: TypeScript (`clients/ts`, plain `fetch`) and Python
+(`clients/python`, standard library only).
+
+```python
+import sys; sys.path.insert(0, "clients/python")
+from terraform_tactics import Client
+api = Client("http://127.0.0.1:7820", "<token>")
+print(api.version(), [w["id"] for w in api.list_weapons(category="Air")])
+```
+
 ```sh
 cargo run --release -p tt-server -- --api 127.0.0.1:7820
 curl -H "Authorization: Bearer <token>" http://127.0.0.1:7820/version

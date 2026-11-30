@@ -28,6 +28,8 @@ jobs:
       - run: cargo xtask check-deps
       - name: OpenAPI spec matches docs/openapi.json (§13.1)
         run: cargo xtask gen-openapi --check
+      - name: Generated API clients match (§13.1)
+        run: cargo xtask gen-clients --check
 
   test:
     strategy:

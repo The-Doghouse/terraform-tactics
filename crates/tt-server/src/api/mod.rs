@@ -205,7 +205,7 @@ impl FromRef<AppState> for content::Store {
 }
 
 /// Health check (public).
-#[utoipa::path(get, path = "/health", tag = "meta",
+#[utoipa::path(get, path = "/health", operation_id = "health", tag = "meta",
     responses((status = 200, description = "Up", body = Health)))]
 async fn health() -> Json<Health> {
     Json(Health {
@@ -214,7 +214,7 @@ async fn health() -> Json<Health> {
 }
 
 /// Build, protocol, sim and content versions.
-#[utoipa::path(get, path = "/version", tag = "meta",
+#[utoipa::path(get, path = "/version", operation_id = "version", tag = "meta",
     security(("bearer" = [])),
     responses(
         (status = 200, description = "Versions", body = Version),
@@ -254,14 +254,14 @@ macro_rules! kind_api {
             use super::content::{self, Item, ListQuery, PersistQuery, Store, ValidationReport};
             use super::*;
 
-            #[utoipa::path(get, path = $list, tag = $tag, security(("bearer" = [])),
+            #[utoipa::path(get, path = $list, tag = $tag, operation_id = concat!("list_", $tag), security(("bearer" = [])),
                 params(ListQuery),
                 responses((status = 200, description = "Items (X-Total-Count has the total)", body = Vec<Item>)))]
             pub async fn list(s: State<Store>, q: Query<ListQuery>) -> Response {
                 content::list::<$T>(s, q).await
             }
 
-            #[utoipa::path(get, path = $one, tag = $tag, security(("bearer" = [])),
+            #[utoipa::path(get, path = $one, tag = $tag, operation_id = concat!("get_", $tag), security(("bearer" = [])),
                 params(("id" = String, Path, description = "Item id")),
                 responses((status = 200, body = Item),
                     (status = 404, body = Problem, content_type = "application/problem+json")))]
@@ -269,7 +269,7 @@ macro_rules! kind_api {
                 content::get_one::<$T>(s, id).await
             }
 
-            #[utoipa::path(post, path = $list, tag = $tag, security(("bearer" = [])),
+            #[utoipa::path(post, path = $list, tag = $tag, operation_id = concat!("create_", $tag), security(("bearer" = [])),
                 params(PersistQuery),
                 request_body(content = Object, description = "The definition (camelCase JSON)"),
                 responses((status = 201, body = Item),
@@ -286,7 +286,7 @@ macro_rules! kind_api {
                 }
             }
 
-            #[utoipa::path(put, path = $one, tag = $tag, security(("bearer" = [])),
+            #[utoipa::path(put, path = $one, tag = $tag, operation_id = concat!("replace_", $tag), security(("bearer" = [])),
                 params(("id" = String, Path, description = "Item id"), PersistQuery),
                 request_body(content = Object, description = "The definition (camelCase JSON)"),
                 responses((status = 200, description = "Replaced", body = Item), (status = 201, description = "Created", body = Item),
@@ -304,7 +304,7 @@ macro_rules! kind_api {
                 }
             }
 
-            #[utoipa::path(delete, path = $one, tag = $tag, security(("bearer" = [])),
+            #[utoipa::path(delete, path = $one, tag = $tag, operation_id = concat!("delete_", $tag), security(("bearer" = [])),
                 params(("id" = String, Path, description = "Item id")),
                 responses((status = 204, description = "Deleted"),
                     (status = 409, description = "Shipped content, or a match is live", body = Problem, content_type = "application/problem+json")))]
@@ -312,7 +312,7 @@ macro_rules! kind_api {
                 content::delete::<$T>(s, id).await
             }
 
-            #[utoipa::path(post, path = $val, tag = $tag, security(("bearer" = [])),
+            #[utoipa::path(post, path = $val, tag = $tag, operation_id = concat!("validate_", $tag), security(("bearer" = [])),
                 request_body(content = Object, description = "The definition to check"),
                 responses((status = 200, body = ValidationReport)))]
             pub async fn validate(
@@ -370,7 +370,7 @@ kind_api!(
 );
 
 /// Everything loaded, with per-item hashes.
-#[utoipa::path(get, path = "/catalog", tag = "content", security(("bearer" = [])),
+#[utoipa::path(get, path = "/catalog", operation_id = "catalog", tag = "content", security(("bearer" = [])),
     responses((status = 200, body = content::Catalog)))]
 async fn catalog(s: State<content::Store>) -> Response {
     content::catalog(s).await
@@ -392,19 +392,19 @@ mod map_api {
         .into_response()
     }
 
-    #[utoipa::path(get, path = "/maps/types", tag = "maps", security(("bearer" = [])),
+    #[utoipa::path(get, path = "/maps/types", operation_id = "map_types", tag = "maps", security(("bearer" = [])),
         responses((status = 200, body = Vec<MapType>)))]
     pub async fn types() -> Json<Vec<MapType>> {
         maps::types().await
     }
 
-    #[utoipa::path(get, path = "/maps/themes", tag = "maps", security(("bearer" = [])),
+    #[utoipa::path(get, path = "/maps/themes", operation_id = "map_themes", tag = "maps", security(("bearer" = [])),
         responses((status = 200, body = Vec<MapTheme>)))]
     pub async fn themes(s: State<Store>) -> Response {
         maps::themes(s).await
     }
 
-    #[utoipa::path(post, path = "/maps/generate", tag = "maps", security(("bearer" = [])),
+    #[utoipa::path(post, path = "/maps/generate", operation_id = "generate_map", tag = "maps", security(("bearer" = [])),
         params(MatchSize),
         request_body(content = Object, description = "MapParams (camelCase; Fx fields as raw i64)"),
         responses((status = 201, body = MapInfo),
@@ -421,7 +421,7 @@ mod map_api {
         }
     }
 
-    #[utoipa::path(post, path = "/maps/validate", tag = "maps", security(("bearer" = [])),
+    #[utoipa::path(post, path = "/maps/validate", operation_id = "validate_map", tag = "maps", security(("bearer" = [])),
         params(MatchSize),
         request_body(content = Object, description = "MapParams"),
         responses((status = 200, description = "The game's verdict", body = MapVerdict)))]
@@ -436,7 +436,7 @@ mod map_api {
         }
     }
 
-    #[utoipa::path(get, path = "/maps/{id}", tag = "maps", security(("bearer" = [])),
+    #[utoipa::path(get, path = "/maps/{id}", operation_id = "get_map", tag = "maps", security(("bearer" = [])),
         params(("id" = String, Path, description = "Map id from /maps/generate")),
         responses((status = 200, body = MapInfo),
             (status = 404, body = Problem, content_type = "application/problem+json")))]
@@ -444,7 +444,7 @@ mod map_api {
         maps::get_map(c, id).await
     }
 
-    #[utoipa::path(get, path = "/maps/{id}/preview.png", tag = "maps", security(("bearer" = [])),
+    #[utoipa::path(get, path = "/maps/{id}/preview.png", operation_id = "map_preview", tag = "maps", security(("bearer" = [])),
         params(("id" = String, Path, description = "Map id"), PreviewSize),
         responses((status = 200, description = "PNG", content_type = "image/png")))]
     pub async fn preview(
@@ -456,14 +456,14 @@ mod map_api {
         maps::preview(s, c, id, q).await
     }
 
-    #[utoipa::path(get, path = "/maps/{id}/mask.png", tag = "maps", security(("bearer" = [])),
+    #[utoipa::path(get, path = "/maps/{id}/mask.png", operation_id = "map_mask", tag = "maps", security(("bearer" = [])),
         params(("id" = String, Path, description = "Map id")),
         responses((status = 200, description = "Greyscale PNG, 255 = solid", content_type = "image/png")))]
     pub async fn mask(c: State<Maps>, id: Path<String>) -> Response {
         maps::mask(c, id).await
     }
 
-    #[utoipa::path(post, path = "/maps/import", tag = "maps", security(("bearer" = [])),
+    #[utoipa::path(post, path = "/maps/import", operation_id = "import_map", tag = "maps", security(("bearer" = [])),
         request_body(content = Object, content_type = "multipart/form-data",
             description = "Parts: `def` (MapDef JSON) and `mask` (PNG)"),
         responses((status = 201, description = "Registered for the session"),
@@ -480,14 +480,14 @@ mod replay_api {
     use super::replays::{self, ReplayDir, ReplayInfo, ReplayQuery, VerifyResult};
     use super::*;
 
-    #[utoipa::path(get, path = "/replays", tag = "replays", security(("bearer" = [])),
+    #[utoipa::path(get, path = "/replays", operation_id = "list_replays", tag = "replays", security(("bearer" = [])),
         params(ReplayQuery),
         responses((status = 200, description = "Newest first (X-Total-Count has the total)", body = Vec<ReplayInfo>)))]
     pub async fn list(d: State<ReplayDir>, q: Query<ReplayQuery>) -> Response {
         replays::list(d, q).await
     }
 
-    #[utoipa::path(get, path = "/replays/{id}", tag = "replays", security(("bearer" = [])),
+    #[utoipa::path(get, path = "/replays/{id}", operation_id = "get_replay", tag = "replays", security(("bearer" = [])),
         params(("id" = String, Path, description = "Replay id (file stem)")),
         responses((status = 200, body = ReplayInfo),
             (status = 404, body = Problem, content_type = "application/problem+json")))]
@@ -495,14 +495,14 @@ mod replay_api {
         replays::get_one(d, id).await
     }
 
-    #[utoipa::path(get, path = "/replays/{id}/download", tag = "replays", security(("bearer" = [])),
+    #[utoipa::path(get, path = "/replays/{id}/download", operation_id = "download_replay", tag = "replays", security(("bearer" = [])),
         params(("id" = String, Path, description = "Replay id")),
         responses((status = 200, description = "The .ttrp file", content_type = "application/octet-stream")))]
     pub async fn download(d: State<ReplayDir>, id: Path<String>) -> Response {
         replays::download(d, id).await
     }
 
-    #[utoipa::path(post, path = "/replays/verify", tag = "replays", security(("bearer" = [])),
+    #[utoipa::path(post, path = "/replays/verify", operation_id = "verify_replay", tag = "replays", security(("bearer" = [])),
         request_body(content = String, content_type = "application/octet-stream",
             description = "A .ttrp file"),
         responses((status = 200, description = "The determinism check (§3.4)", body = VerifyResult)))]
@@ -807,7 +807,14 @@ pub fn router(cfg: ApiConfig) -> Router {
 
 /// Serve on `addr` until the process ends.
 pub async fn serve(addr: SocketAddr, cfg: ApiConfig) -> std::io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    serve_listener(tokio::net::TcpListener::bind(addr).await?, cfg).await
+}
+
+/// Serve on a bound listener (e.g. port 0 in tests) until the process ends.
+pub async fn serve_listener(
+    listener: tokio::net::TcpListener,
+    cfg: ApiConfig,
+) -> std::io::Result<()> {
     axum::serve(
         listener,
         router(cfg).into_make_service_with_connect_info::<SocketAddr>(),
