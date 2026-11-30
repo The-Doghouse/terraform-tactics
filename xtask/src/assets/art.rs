@@ -826,9 +826,99 @@ pub fn sprites() -> (Vec<Item>, BTreeMap<String, Animation>) {
     projectiles(&mut items);
     more_projectiles(&mut items);
     objects(&mut items);
+    effects(&mut items, &mut anims);
     glyphs(&mut items);
     hud_and_particles(&mut items);
     (items, anims)
+}
+
+/// Ellipse centred on `(cx, cy)` with radii `(a, b)` (an approximate distance, good for
+/// anti-aliasing).
+fn ellipse(cx: f32, cy: f32, a: f32, b: f32) -> impl Fn(f32, f32) -> f32 {
+    move |x, y| {
+        let (u, v) = ((x - cx) / a, (y - cy) / b);
+        ((u * u + v * v).sqrt() - 1.0) * a.min(b)
+    }
+}
+
+/// #72: a crate's parachute canopy and the explosion flipbook.
+fn effects(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
+    // Canopy: a striped dome with a scalloped hem, and four lines down to the crate's top
+    // (the pivot).
+    let (w, h) = (40u32, 36u32);
+    let mut c = Canvas::new(w, h);
+    let (cx, top) = (20.0, 15.0);
+    for x in [-14.0f32, -5.0, 5.0, 14.0] {
+        c.fill(capsule(cx + x, top, cx + x * 0.25, 35.0, 0.45), |_, _| {
+            hex(0x5a4a3a)
+        });
+    }
+    let dome = move |x: f32, y: f32| {
+        let scallop = (y - top) - 1.6 * ((x - cx) * 0.5).cos().abs();
+        ellipse(cx, top, 19.0, 13.0)(x, y).max(scallop)
+    };
+    c.fill(dome, move |x, y| {
+        let gore = (((x - cx) / 19.0).clamp(-1.0, 1.0).asin() / PI * 5.0 + 2.5).floor() as i32;
+        let base = if gore % 2 == 0 {
+            hex(0xe8463a)
+        } else {
+            hex(0xf6f2e8)
+        };
+        // Lit from above: darker towards the hem.
+        mix(
+            base,
+            hex(0x3a2a2a),
+            ((y - 3.0) / 14.0).clamp(0.0, 1.0) * 0.35,
+        )
+    });
+    items.push(item("crate/parachute", c, [20, 35]));
+
+    // Explosion flipbook: a white-hot fireball that swells, cools to orange and red, and
+    // breaks into smoke, inside a fading shock ring. Drawn additively bright by the renderer.
+    const N: usize = 6;
+    let mut frames = Vec::new();
+    for i in 0..N {
+        let t = i as f32 / (N - 1) as f32;
+        let mut c = Canvas::new(64, 64);
+        let ring_r = 10.0 + 20.0 * t;
+        let ring_a = (1.0 - t) * 0.8;
+        if ring_a > 0.05 {
+            let ring = move |x: f32, y: f32| (circle(32.0, 32.0, ring_r)(x, y)).abs() - 1.2;
+            c.fill(ring, move |_, _| {
+                let mut k = hex(0xfff0c0);
+                k[3] = ring_a;
+                k
+            });
+        }
+        let r = 9.0 + 17.0 * t.sqrt();
+        let core = mix(hex(0xfffff0), hex(0x6a5a50), t);
+        let edge = mix(hex(0xffa020), hex(0x3a302a), t);
+        let alpha = 1.0 - 0.55 * t * t;
+        // Lumpy outline once it starts to break up.
+        let lump = move |x: f32, y: f32| {
+            let a = (y - 32.0).atan2(x - 32.0);
+            let k = i as f32;
+            circle(32.0, 32.0, r)(x, y)
+                - t * (2.2 * (a * 7.0 + k).sin() + 1.3 * (a * 11.0 - 2.0 * k).sin())
+        };
+        c.fill(lump, move |x, y| {
+            let d = (((x - 32.0).powi(2) + (y - 32.0).powi(2)).sqrt() / r).clamp(0.0, 1.0);
+            let mut k = mix(core, edge, d * d);
+            k[3] = alpha;
+            k
+        });
+        let name = format!("fx/blast/{i}");
+        frames.push(name.clone());
+        items.push(item(&name, c, [32, 32]));
+    }
+    anims.insert(
+        "fx/blast".into(),
+        Animation {
+            frames,
+            frame_ms: 55,
+            looping: false,
+        },
+    );
 }
 
 // ---------------------------------------------------------------------- terrain tiles

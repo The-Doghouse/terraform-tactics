@@ -694,14 +694,10 @@ impl SpriteInstance {
         }
     }
 
-    /// The same sprite drawn at `size` world px.
+    /// The same sprite drawn at `size` world px. The pivot is a fraction of the size, so it
+    /// stays on the same point of the art.
     fn sized(mut self, size: Vec2) -> Self {
-        let k = [
-            size.x / self.size[0].max(1e-6),
-            size.y / self.size[1].max(1e-6),
-        ];
         self.size = size.to_array();
-        self.pivot = [self.pivot[0] * k[0], self.pivot[1] * k[1]];
         self
     }
 }
@@ -742,9 +738,16 @@ pub struct SceneState {
     time: f32,
     /// Spin angle of each thrown projectile, integrated from its velocity.
     spins: BTreeMap<ProjectileId, f32>,
+    /// Explosion flipbooks playing (#72): position, radius (world px) and age (s).
+    blasts: Vec<(Vec2, f32, f32)>,
     /// The graphics style (team colours follow it); [`crate::Renderer::set_style`] sets it.
     pub style: GraphicsStyle,
 }
+
+/// How long the `fx/blast` flipbook plays, s (6 frames of 55 ms).
+const BLAST_S: f32 = 0.33;
+/// At most this many flipbooks play at once; a cluster's later blasts replace the oldest.
+const MAX_BLASTS: usize = 24;
 
 impl Default for SceneState {
     fn default() -> Self {
@@ -756,6 +759,7 @@ impl Default for SceneState {
             trail_accum: 0.0,
             time: 0.0,
             spins: BTreeMap::new(),
+            blasts: Vec::new(),
             style: GraphicsStyle::Classic,
         }
     }
@@ -807,6 +811,10 @@ impl SceneState {
             match e {
                 SimEvent::Explosion { pos, radius, .. } => {
                     let (p, r) = (v2(*pos), fx(*radius).clamp(4.0, 400.0));
+                    if self.blasts.len() >= MAX_BLASTS {
+                        self.blasts.remove(0);
+                    }
+                    self.blasts.push((p, r, 0.0));
                     let n = (r / 2.0) as u32;
                     self.burst(
                         Smoke,
@@ -1143,7 +1151,8 @@ impl SceneState {
             self.instances[Layer::Main as usize].push(flame);
         }
 
-        // Crates (pivot at the base; a gentle sway while parachuting until #72 adds a canopy).
+        // Crates (pivot at the base). Under its parachute a crate sways, and the canopy (#72)
+        // hangs from its top, swaying about the same point.
         for c in &cur.crates {
             let before = prev.crates.iter().find(|q| q.id == c.id).map(|q| q.pos);
             let base = lerp(before, c.pos) + Vec2::new(0.0, cur.crate_radius);
@@ -1152,6 +1161,18 @@ impl SceneState {
             } else {
                 0.0
             };
+            if c.parachute && atlas.has("crate/parachute") {
+                let r = atlas.region(c.sprite);
+                let up = Vec2::new(0.0, -r.size[1] * r.pivot[1]);
+                let top = base + Vec2::from_angle(rot).rotate(up);
+                self.instances[Layer::Back as usize].push(SpriteInstance::new(
+                    atlas.region("crate/parachute"),
+                    top,
+                    rot,
+                    1.0,
+                    [1.0; 4],
+                ));
+            }
             self.instances[Layer::Main as usize].push(SpriteInstance::new(
                 atlas.region(c.sprite),
                 base,
@@ -1159,6 +1180,22 @@ impl SceneState {
                 1.0,
                 [1.0; 4],
             ));
+        }
+
+        // Explosion flipbooks (#72), over everything in the world; bright, so bloom picks
+        // them up. The art's fireball spans about 52 px at its widest.
+        for b in &mut self.blasts {
+            b.2 += dt;
+        }
+        self.blasts.retain(|b| b.2 < BLAST_S);
+        if atlas.has("fx/blast/0") {
+            for &(p, r, age) in &self.blasts {
+                let region = atlas.frame("fx/blast", age, "fx/blast/0");
+                let size = Vec2::from(region.size) * (2.0 * r / 52.0);
+                self.instances[Layer::Overlay as usize].push(
+                    SpriteInstance::new(region, p, 0.0, 1.0, [2.2, 1.8, 1.5, 1.0]).sized(size),
+                );
+            }
         }
 
         // Projectiles + trails.
@@ -1768,6 +1805,14 @@ mod tests {
         ]);
         assert!(s.pending_particles() > 40);
         assert!(s.anims[&worm].hurt_until > 0.0);
+        assert_eq!(s.blasts.len(), 1, "the explosion flipbook starts (#72)");
+        let blast = SimEvent::Explosion {
+            pos: tt_fixed::Vec2Fx::from_ints(0, 0),
+            radius: tt_fixed::Fx::from_int(10),
+            shake: tt_fixed::Fx::ZERO,
+        };
+        s.on_events(&vec![blast; 40]);
+        assert_eq!(s.blasts.len(), MAX_BLASTS, "capped");
     }
 
     #[test]

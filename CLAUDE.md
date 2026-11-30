@@ -846,8 +846,9 @@ cellular automaton:
   and the weights are resolved into `Rules::crates` from the match content. A crate lands
   on a random column's top surface above water, parachuting down at 1.25 px/tick. Blasts
   knock it loose. Any living worm touching it collects it (`CrateCollected` with
-  contents). Crates never hold a turn. Matches without a scheme drop no crates. Still to
-  do: utility/fuel/vehicle-only crates, crate pings (§11.2), and parachute art (#72).
+  contents). Crates never hold a turn. Matches without a scheme drop no crates. A falling
+  crate hangs under a striped `crate/parachute` canopy, which sways with it (#72). Still to
+  do: utility/fuel/vehicle-only crates and crate pings (§11.2).
 
 ### 9.2 Vehicles
 
@@ -1113,6 +1114,10 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
   - Pointed ones (`faces_velocity`) fly nose first; the rest spin.
   - `trail: Some("fire" | "spark")` leaves burning sparks instead of smoke.
   - A test fails if a weapon names a sprite the atlas lacks.
+  - Every explosion plays the `fx/blast` flipbook (#72): six 55 ms frames of a fireball that
+    swells, cools and breaks into smoke inside a fading shock ring. It's scaled to the blast
+    radius, drawn HDR-bright on the Overlay layer so bloom catches it, and at most 24 play
+    at once.
 - Lighting and post: `tt_render::lighting::LightState` turns `SimEvent`s into point lights
   (at most 64, faded on the frame clock) and draws them in one instanced draw that blends
   `scene × (1 + light × coverage)`. Coverage is the HDR alpha, read from a scene copy.
