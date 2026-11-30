@@ -885,6 +885,44 @@ impl HudState {
             }
         }
 
+        // --- Fuel gauge (#271): under the vehicle the active worm rides, if it burns fuel ---
+        let rider = cur.active.map(|a| a.worm);
+        if let Some(v) = cur
+            .vehicles
+            .iter()
+            .find(|v| v.rider.is_some() && v.rider == rider && v.fuel_max > 0.0)
+        {
+            let before = prev
+                .vehicles
+                .iter()
+                .find(|q| q.id == v.id)
+                .map_or(v.pos, |q| q.pos);
+            let at = camera.world_to_screen(before.lerp(v.pos, alpha) + Vec2::new(0.0, v.radius))
+                + Vec2::new(0.0, 8.0 * u);
+            let frac = (v.fuel / v.fuel_max).clamp(0.0, 1.0);
+            let (w, h) = (64.0 * u, 7.0 * u);
+            let label = format!("FUEL {}%", (frac * 100.0).round() as i32);
+            let lw = HudBatch::text_width(&label, small);
+            let total = w + 8.0 * u + lw;
+            let x = at.x - total / 2.0;
+            batch.rect(
+                Vec2::new(x - 6.0 * u, at.y - 4.0 * u),
+                Vec2::new(total + 12.0 * u, small + 8.0 * u),
+                PLATE,
+            );
+            let by = at.y + (small - h) / 2.0;
+            batch.rect(Vec2::new(x, by), Vec2::new(w, h), [1.0, 1.0, 1.0, 0.18]);
+            let col = if frac < 0.2 {
+                [1.0, 0.3, 0.25, 1.0]
+            } else if frac < 0.5 {
+                [1.0, 0.75, 0.25, 1.0]
+            } else {
+                [0.45, 0.9, 0.45, 1.0]
+            };
+            batch.rect(Vec2::new(x, by), Vec2::new(w * frac, h), col);
+            batch.text(&label, Vec2::new(x + w + 8.0 * u, at.y), small, WHITE);
+        }
+
         // --- Fuse countdowns (#261): whole seconds above timed projectiles ---
         for p in &cur.projectiles {
             let Some(left) = p.fuse_left else {
@@ -1839,5 +1877,61 @@ mod tests {
                 assert!(*sz >= MIN_TEXT - 1e-3, "{vp}: {t:?} at {sz} px");
             }
         }
+    }
+
+    #[test]
+    fn fuel_gauge_shows_for_a_fuelled_ridden_vehicle_only() {
+        // #271.
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
+        let me = tt_proto::WormId(tt_proto::EntityId {
+            index: 0,
+            generation: 0,
+        });
+        let heli = |fuel: f32, max: f32, rider| tt_render::scene::VehSnap {
+            id: tt_proto::VehicleId(tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            }),
+            pos: Vec2::new(500.0, 500.0),
+            radius: 11.0,
+            facing: 1.0,
+            sprite: "veh/helicopter".into(),
+            fuel,
+            fuel_max: max,
+            rider,
+        };
+        let with = |v| SceneSnapshot {
+            vehicles: vec![v],
+            ..snap()
+        };
+        let label = |s: &SceneSnapshot| {
+            texts(&build(s, &cam))
+                .into_iter()
+                .find(|t| t.starts_with("FUEL"))
+        };
+        assert_eq!(
+            label(&with(heli(225.0, 900.0, Some(me)))).as_deref(),
+            Some("FUEL 25%")
+        );
+        assert_eq!(
+            label(&with(heli(900.0, 0.0, Some(me)))),
+            None,
+            "a tank needs no fuel"
+        );
+        assert_eq!(
+            label(&with(heli(225.0, 900.0, None))),
+            None,
+            "nobody aboard"
+        );
+    }
+
+    #[test]
+    fn vehicles_are_drawn_the_size_they_collide_at() {
+        use tt_render::scene::vehicle_draw_size;
+        let s = vehicle_draw_size(Vec2::new(28.0, 32.0), 13.0);
+        assert!(
+            (s.y - 26.0).abs() < 1e-4 && (s.x - 22.75).abs() < 1e-4,
+            "{s}"
+        );
     }
 }
