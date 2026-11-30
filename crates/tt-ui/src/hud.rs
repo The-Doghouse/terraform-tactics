@@ -125,8 +125,16 @@ impl HudState {
         }
         let bar_w = 220.0 * u;
         let row_h = 22.0 * u;
-        let x0 = vp.x / 2.0 - bar_w / 2.0;
         let y0 = 12.0 * u;
+        // More than four teams: two columns, so the bar stays short (#161).
+        let n_teams = cur.teams.len();
+        let per_col = if n_teams > 4 {
+            n_teams.div_ceil(2)
+        } else {
+            n_teams.max(1)
+        };
+        let col_dx = bar_w + 200.0 * u;
+        let bar_bottom = y0 + per_col as f32 * (row_h + 4.0 * u);
         let max_all = self.max_health.iter().cloned().fold(1.0, f32::max);
         for (i, t) in cur.teams.iter().enumerate() {
             self.max_health[i] = self.max_health[i].max(t.health);
@@ -136,7 +144,14 @@ impl HudState {
             if (t.health - *shown).abs() < 0.5 {
                 *shown = t.health;
             }
-            let y = y0 + i as f32 * (row_h + 4.0 * u);
+            let (col, row) = (i / per_col, i % per_col);
+            let x0 = vp.x / 2.0 - bar_w / 2.0
+                + if n_teams > 4 {
+                    (col as f32 - 0.5) * col_dx
+                } else {
+                    0.0
+                };
+            let y = y0 + row as f32 * (row_h + 4.0 * u);
             let a = if t.alive { 1.0 } else { 0.35 };
             let name = team_name(t.palette);
             let name_w = HudBatch::text_width(&name, small);
@@ -183,6 +198,8 @@ impl HudState {
         let flying = cur.projectiles.iter().any(|p| !p.waiting);
         let fade = ((camera.zoom - 0.35) / 0.25).clamp(0.0, 1.0);
         if !flying && fade > 0.0 {
+            // Placed plates (min, max), so clustered worms' plates stack instead of overdrawing.
+            let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
             for (i, w) in cur.worms.iter().enumerate() {
                 if w.mode == tt_sim::worm::MovementMode::Dead {
                     continue;
@@ -195,12 +212,37 @@ impl HudState {
                 let pos = before.lerp(w.pos, alpha);
                 // Above the sprite's head (sprite top ≈ 3.8 radii above the disk centre) and
                 // the 10-px world team marker drawn there.
-                let head = camera
+                let mut head = camera
                     .world_to_screen(pos - Vec2::new(0.0, cur.worm_radius * 3.8 + 10.0))
                     - Vec2::new(0.0, small * 1.2);
                 let c = team_color(w.palette, fade);
                 let hp = format!("{}", w.health.ceil() as i32);
                 let name = NAMES[i % NAMES.len()];
+                // The plate's box: glyph + name on top, health below.
+                let half_w = (HudBatch::text_width(name, small) / 2.0 + small).max(small * 1.5);
+                let plate = |h: Vec2| {
+                    (
+                        Vec2::new(h.x - half_w, h.y - small * 1.6),
+                        Vec2::new(h.x + half_w, h.y + small * 1.0),
+                    )
+                };
+                let hits = |r: (Vec2, Vec2), q: &(Vec2, Vec2)| {
+                    r.0.x < q.1.x && q.0.x < r.1.x && r.0.y < q.1.y && q.0.y < r.1.y
+                };
+                for _ in 0..6 {
+                    let r = plate(head);
+                    match placed.iter().find(|q| hits(r, q)) {
+                        Some(q) => head.y -= r.1.y - q.0.y + 2.0 * u,
+                        None => break,
+                    }
+                }
+                let r = plate(head);
+                // Never over the team bar.
+                if r.0.y < bar_bottom && r.1.x > vp.x / 2.0 - col_dx && r.0.x < vp.x / 2.0 + col_dx
+                {
+                    continue;
+                }
+                placed.push(r);
                 batch.text_centered(&hp, head.x, head.y - small * 0.2, small, c);
                 let nw = HudBatch::text_width(name, small);
                 batch.text(
@@ -364,8 +406,8 @@ impl HudState {
             }
         }
 
-        // --- Environment banner (§8.3: always telegraphed) ---
-        let mut by = 70.0 * u;
+        // --- Environment banner (§8.3: always telegraphed), below the team bar ---
+        let mut by = (70.0 * u).max(bar_bottom + 14.0 * u);
         if let Some((name, turns)) = &cur.env_incoming {
             let when = match turns {
                 0 => "next turn".to_string(),
@@ -658,5 +700,99 @@ mod tests {
             b.items.first(),
             Some(HudItem::Rect { size, color, .. }) if *size == Vec2::new(1920.0, 1080.0) && color[3] == 0.5
         ));
+    }
+
+    fn build(s: &SceneSnapshot, cam: &Camera) -> HudBatch {
+        let mut b = HudBatch::default();
+        HudState::default().build(
+            &mut b,
+            s,
+            s,
+            1.0,
+            cam,
+            None,
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        b
+    }
+
+    #[test]
+    fn eight_teams_fit_above_the_event_banner() {
+        // #161: the banner at a fixed 70 px covered team rows 3–4, and 8 teams ran to 216 px.
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
+        let s = SceneSnapshot {
+            teams: (0..8)
+                .map(|p| TeamSnap {
+                    palette: p,
+                    health: 400.0,
+                    alive: true,
+                })
+                .collect(),
+            env_incoming: Some(("Earthquake!".into(), 0)),
+            ..snap()
+        };
+        let b = build(&s, &cam);
+        let (mut bars_bottom, mut banner_top) = (0.0f32, f32::MAX);
+        for i in &b.items {
+            if let HudItem::Rect { min, size, color } = i {
+                if *color == PANEL && size.x > 200.0 && min.y < 300.0 {
+                    bars_bottom = bars_bottom.max(min.y + size.y);
+                }
+                if color[0] > 0.4 && color[1] < 0.2 && color[3] < 0.8 {
+                    banner_top = banner_top.min(min.y); // the banner's red panel
+                }
+            }
+        }
+        assert!(bars_bottom > 0.0 && banner_top < f32::MAX);
+        assert!(
+            bars_bottom <= 4.0 * 26.0 + 12.0 + 1.0,
+            "two columns of four: {bars_bottom}"
+        );
+        assert!(
+            banner_top >= bars_bottom,
+            "banner {banner_top} under the bars {bars_bottom}"
+        );
+    }
+
+    #[test]
+    fn nameplates_of_clustered_worms_stack_instead_of_overlapping() {
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
+        let worm = |i: u32, x: f32| tt_render::scene::WormSnap {
+            id: tt_proto::WormId(tt_proto::EntityId {
+                index: i,
+                generation: 0,
+            }),
+            pos: Vec2::new(x, 600.0),
+            vel: Vec2::ZERO,
+            facing: 1.0,
+            mode: tt_sim::worm::MovementMode::Walk,
+            aim_deg: 0.0,
+            palette: (i % 2) as u8,
+            health: 100.0,
+            frozen: false,
+            poisoned: false,
+            rope: None,
+        };
+        let s = SceneSnapshot {
+            worms: vec![worm(0, 500.0), worm(1, 504.0), worm(2, 508.0)],
+            worm_radius: 5.0,
+            ..snap()
+        };
+        let b = build(&s, &cam);
+        let mut names: Vec<f32> = b
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                HudItem::Text { text, pos, .. } if NAMES[..3].contains(&text.as_str()) => {
+                    Some(pos.y)
+                }
+                _ => None,
+            })
+            .collect();
+        names.sort_by(f32::total_cmp);
+        assert_eq!(names.len(), 3);
+        assert!(names.windows(2).all(|w| w[1] - w[0] >= 14.0), "{names:?}");
     }
 }
