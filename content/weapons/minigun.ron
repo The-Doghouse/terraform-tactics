@@ -9,10 +9,10 @@ Weapon(
     ends_turn: true,
     crate_probability: 0.3,
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
-    launch: Hitscan(HitscanSpec(range_px: 1400.0, spread_deg: 8.0, rays: 20, pierce: 0)),
+    launch: Hitscan(HitscanSpec(range_px: 1400.0, spread_deg: 6.0, rays: 20, pierce: 0)),
     effects: [
         Explosion(ExplosionSpec(
-            damage: 5, radius_px: 8, falloff: None, knockback: 0.3,
+            damage: 2, radius_px: 8, falloff: None, knockback: 0.1,
             terrain_radius_px: 6, shake: 0.25,
         )),
     ],

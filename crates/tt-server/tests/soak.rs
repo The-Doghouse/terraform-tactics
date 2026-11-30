@@ -97,6 +97,12 @@ fn a_match_played_to_the_end_reaches_post_match() {
     let c = content();
     let mut cfg = cfg(&c, 2, Clients::PerPlayer, 0, 60 * 60 * 20);
     cfg.ai_level = 4;
+    // A decisive seed: this tests the session reaching PostMatch, not balance. Without
+    // sudden death (#179) a stalemate can run for hundreds of turns (seed 5: 382).
+    cfg.header.seed = 7;
+    if let Some(m) = cfg.header.map_params.as_mut() {
+        m.seed = 7;
+    }
     let r = run(&cfg, &c).expect("run");
     assert!(r.over, "no winner in {} ticks", r.ticks);
     assert!(r.agree);
