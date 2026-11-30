@@ -182,3 +182,102 @@ fn retreat_walks_away_from_a_live_charge() {
         tt_proto::Buttons::empty()
     );
 }
+
+fn first_worm(w: &World, team: u8) -> tt_proto::WormId {
+    w.worms
+        .iter()
+        .find(|(_, x)| x.team == TeamId(team) && x.is_alive())
+        .map(|(id, _)| id)
+        .expect("a worm")
+}
+
+/// Fill a box of bedrock around `at`, keeping a pocket for the worm there.
+fn entomb(w: &mut World, at: tt_proto::Vec2Fx, half: i32) {
+    let (cx, cy) = (at.x.floor_int() as i32, at.y.floor_int() as i32);
+    for y in cy - half..=cy + half {
+        for x in cx - half..=cx + half {
+            if (x - cx).pow(2) + (y - cy).pow(2) > 64 {
+                w.terrain.set(x, y, tt_terrain::materials::BEDROCK);
+            }
+        }
+    }
+    w.terrain.finish_tick();
+}
+
+#[test]
+fn an_air_strike_on_a_worm_under_a_roof_isnt_worth_much() {
+    // #187: strikes were valued at the target, ignoring the roof they'd hit first.
+    let c = content();
+    let mut w = world(&c, 3);
+    let me = first_worm(&w, 0);
+    let enemy = w.worms.get(first_worm(&w, 1)).expect("e").pos;
+    let strike = tt_ai::Shot {
+        weapon: c.weapons.id_of("air_strike").expect("air strike"),
+        facing: 1,
+        aim_cdeg: 0,
+        hold: 0,
+        target: Some(tt_proto::IVec2::new(
+            enemy.x.floor_int() as i32,
+            enemy.y.floor_int() as i32,
+        )),
+        fuse: None,
+    };
+    let open = tt_ai::search::estimate(&w, &c, me, &strike, false);
+    assert!(
+        open > Fx::ZERO,
+        "in the open it's worth something: {open:?}"
+    );
+    // A thick roof 80 px above the enemy: the bombs go off up there.
+    let (ex, ey) = (enemy.x.floor_int() as i32, enemy.y.floor_int() as i32);
+    for y in ey - 100..ey - 80 {
+        for x in ex - 60..ex + 60 {
+            w.terrain.set(x, y, tt_terrain::materials::ROCK);
+        }
+    }
+    w.terrain.finish_tick();
+    let roofed = tt_ai::search::estimate(&w, &c, me, &strike, false);
+    assert!(
+        roofed < open,
+        "the roof takes the blast: {roofed:?} vs {open:?}"
+    );
+    assert_eq!(roofed, Fx::ZERO, "nothing reaches the worm 80 px below");
+}
+
+#[test]
+fn with_nothing_worth_hitting_it_spends_no_limited_ammo() {
+    // #187: with every score ≤ 0 the softmax still picked a shot, burning strikes and
+    // donkeys at nothing. Now it fires an infinite weapon that does no harm, or passes.
+    let c = content();
+    for seed in 1..=3 {
+        let mut w = world(&c, seed);
+        let enemies: Vec<_> = w
+            .worms
+            .iter()
+            .filter(|(_, x)| x.team == TeamId(1))
+            .map(|(_, x)| x.pos)
+            .collect();
+        for at in enemies {
+            entomb(&mut w, at, 40);
+        }
+        while w.active.is_none() || w.turn.phase != TurnPhase::Aim {
+            let t = TickInput::empty(w.tick, 2);
+            w.step(&t, &c);
+        }
+        let player = w.active.expect("active").player;
+        let team = w.worms.get(w.active.expect("a").worm).expect("w").team;
+        let mut ai = AiPlayer::new(Profile::for_difficulty(5), seed);
+        if let Some(d) = ai.decide(&w, &c, player, 2) {
+            let ammo = w
+                .weapon_status(&c, team, d.chosen.weapon)
+                .and_then(|s| s.ammo);
+            assert_eq!(
+                ammo,
+                None,
+                "seed {seed}: spent a limited {:?} (score {:?})",
+                c.weapons.get(d.chosen.weapon).map(|x| &x.id),
+                d.score
+            );
+            assert!(d.score >= Fx::ZERO);
+        }
+    }
+}

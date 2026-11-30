@@ -201,7 +201,15 @@ pub fn estimate_from(
     let (damage, radius) =
         blast(content, shot.weapon).unwrap_or((Fx::from_int(20), Fx::from_int(12)));
     if let Some(t) = shot.target {
-        let at = Vec2Fx::new(Fx::from_int(t.x), Fx::from_int(t.y));
+        let mut at = Vec2Fx::new(Fx::from_int(t.x), Fx::from_int(t.y));
+        if matches!(w.launch, LaunchKind::AirStrike(_)) {
+            // Strikes fall from the sky and go off on the first thing they hit: under a
+            // roof that's the roof, not the target (#187).
+            let top = IVec2::new(t.x, -16);
+            if let Some(hit) = world.terrain.first_solid_along(top, t) {
+                at = Vec2Fx::new(Fx::from_int(hit.before.x), Fx::from_int(hit.before.y));
+            }
+        }
         return blast_value(world, team, at, damage, radius);
     }
     let aim = Fx::from_ratio(shot.aim_cdeg as i64, 100);
