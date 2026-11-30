@@ -89,11 +89,14 @@ fn files(kind: &str) -> Vec<String> {
     out
 }
 
+/// A content directory and how to parse (and validate) one of its files.
+type Kind = (&'static str, fn(&str));
+
 #[test]
 fn mutated_content_files_are_errors_not_panics() {
     use tt_content::load::*;
     let mut m = Mutator(0xC0_47E7);
-    let kinds: [(&str, fn(&str)); 7] = [
+    let kinds: [Kind; 7] = [
         ("weapons", |s| {
             if let Ok(w) = parse_weapon(s) {
                 let _ = tt_content::validate::validate_weapon(&w);
