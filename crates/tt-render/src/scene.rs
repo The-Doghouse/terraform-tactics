@@ -220,6 +220,22 @@ pub struct TeamSnap {
     pub alive: bool,
 }
 
+/// How the selected weapon is used: picks the weapon panel's control hint (#255).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AimHint {
+    /// No weapon.
+    #[default]
+    None,
+    /// Aim, then hold Fire to charge and release.
+    Charge,
+    /// Aim, then press Fire.
+    Tap,
+    /// Move the target cursor; confirming fires.
+    Cursor,
+    /// Pick a homing target with the cursor, then fire.
+    Homing,
+}
+
 /// Turn state for the HUD.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TurnSnap {
@@ -239,6 +255,12 @@ pub struct TurnSnap {
     pub charges: bool,
     /// `Some(winner palette)` once the match is over (`Some(None)` = draw).
     pub match_over: Option<Option<u8>>,
+    /// The selected weapon's uses left for this team (`None` = infinite).
+    pub ammo: Option<u32>,
+    /// Shots left this turn, for weapons with more than one use per turn.
+    pub shots_left: Option<u32>,
+    /// How the selected weapon is aimed and fired, for the control hint (#255).
+    pub hint: AimHint,
 }
 
 impl SceneSnapshot {
@@ -366,6 +388,24 @@ impl SceneSnapshot {
             match_over: match world.turn.phase {
                 TurnPhase::MatchOver { winner } => Some(winner.map(palette)),
                 _ => None,
+            },
+            ammo: world
+                .turn
+                .team
+                .zip(world.turn.weapon)
+                .and_then(|(t, w)| world.weapon_status(content, t, w))
+                .and_then(|s| s.ammo),
+            shots_left: weapon
+                .filter(|w| w.uses_per_turn > 1)
+                .map(|w| w.uses_per_turn.saturating_sub(world.turn.shots)),
+            hint: match weapon {
+                None => AimHint::None,
+                Some(w) => match w.aim {
+                    tt_content::weapon::AimMode::FreeCursor => AimHint::Cursor,
+                    tt_content::weapon::AimMode::Trajectory => AimHint::Homing,
+                    _ if w.charge.is_some() => AimHint::Charge,
+                    _ => AimHint::Tap,
+                },
             },
         };
         SceneSnapshot {
