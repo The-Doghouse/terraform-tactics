@@ -15,12 +15,18 @@ pub fn run(args: &[String]) -> Result<()> {
     let mut map = String::from("classic_hills");
     let mut it = args.iter();
     while let Some(x) = it.next() {
-        let mut val = || it.next().cloned().unwrap_or_default();
+        let flag = x.clone();
+        let mut val = || -> Result<String> {
+            it.next()
+                .filter(|v| !v.starts_with("--"))
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("ai-duel: {flag} needs a value"))
+        };
         match x.as_str() {
-            "--a" => a = val().parse()?,
-            "--b" => b = val().parse()?,
-            "--games" => games = val().parse()?,
-            "--map" => map = val(),
+            "--a" => a = val()?.parse()?,
+            "--b" => b = val()?.parse()?,
+            "--games" => games = val()?.parse()?,
+            "--map" => map = val()?,
             _ => bail!("usage: ai-duel [--a TIER] [--b TIER] [--games N] [--map TYPE]"),
         }
     }

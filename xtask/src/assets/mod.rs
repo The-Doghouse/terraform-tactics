@@ -62,6 +62,11 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
+    crate::strict_args("assets", args, &["--out", "--style"], &["--check"])?;
+    // Graphics styles (§10.5) other than classic have no generated art yet (#121).
+    if let Some(style) = flag(args, "--style").filter(|s| *s != "classic") {
+        anyhow::bail!("assets: --style {style} isn't generated yet (only classic; #121)");
+    }
     let out: PathBuf =
         flag(args, "--out").map_or_else(|| root.join("assets/generated"), PathBuf::from);
     let check = args.iter().any(|a| a == "--check");

@@ -584,6 +584,7 @@ class Client:
 
 /// Write (or with `--check`, compare) both clients.
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
+    crate::strict_args("gen-clients", args, &[], &["--check"])?;
     let spec_path = root.join("docs/openapi.json");
     let spec: Value = serde_json::from_str(
         &std::fs::read_to_string(&spec_path).with_context(|| spec_path.display().to_string())?,

@@ -113,7 +113,11 @@ The diagram is a summary; the **authoritative** edge list is `ALLOWED` in `xtask
 `SimEvent`, and `tt-render → tt-content` for weapon presentation data like sprite, trail and
 aim range, `tt-ai → tt-mapgen` for `ReachField` when choosing where to stand, and `tt-ui → tt-mapgen`
 for the map editor's parameter schemas and validation). Change both together. `check-deps` also rejects impure external crates (wgpu,
-tokio, rand, libm, …) in the deterministic crates.
+tokio, rand, libm, …) in the deterministic crates (`PURE`, `tt-content` included). That check
+follows the whole resolved graph, not just direct dependencies (#191). The only exceptions are
+`NOT_IN_SIM` edges the sim build never compiles: `tt-content → ron` (std loader) and
+`tt-proto`/`tt-content → utoipa` (the `openapi` feature). xtask commands reject unknown flags,
+missing values, unmatched replay names and empty sweeps.
 
 The deterministic chain (`tt-fixed`, `tt-rng`, `tt-proto`, `tt-terrain`, `tt-mapgen`,
 `tt-content`, `tt-sim`) is `no_std + alloc` without its default `std` feature — see
@@ -1143,8 +1147,8 @@ Rules:
   pipeline variants in the existing passes: terrain, background, sprites, particles,
   lighting/post and tonemap. Styles are never forked renderers. Each pass picks its
   variant at pipeline creation (cached per style) or branches on the uniform.
-- **Art per style is generated.** `cargo xtask assets --style <s>` produces each atlas
-  variant (`assets/generated/<style>/`), with the classic art as the fallback. Themes (§6.4)
+- **Art per style is generated.** `cargo xtask assets --style <s>` (only `classic` until
+  #121; others are refused) produces each atlas variant (`assets/generated/<style>/`), with the classic art as the fallback. Themes (§6.4)
   may override per-style palettes. A theme × style must never be unreadable, and the
   screenshot test enforces it.
 - **The HUD follows the style** (fonts, palette, panel shapes), but the §11.4 rules hold
