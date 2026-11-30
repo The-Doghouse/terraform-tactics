@@ -452,3 +452,60 @@ fn an_expired_deadline_cuts_the_whole_search_short_but_still_picks_a_shot() {
         "no walking search either"
     );
 }
+
+/// Ticks from player 0's first `TurnStarted` to its first `Fired`, and the aims its worm
+/// showed on the way (#343).
+fn first_shot(c: &Content, seed: u64, mut ai: AiPlayer) -> (u64, Vec<Fx>) {
+    let mut w = world(c, seed);
+    let mut started = None;
+    let mut aims = Vec::new();
+    while w.tick < 20_000 {
+        let mut input = TickInput::empty(w.tick, 2);
+        input.players[0] = ai.input(&w, c, PlayerId(0), 2);
+        if w.turn.team == Some(TeamId(1)) && matches!(w.turn.phase, TurnPhase::Aim) {
+            input.players[1].command = Some(tt_proto::Command::SkipTurn);
+        }
+        w.step(&input, c);
+        for e in w.events.drain() {
+            match e {
+                tt_proto::SimEvent::TurnStarted { team, .. }
+                    if team == TeamId(0) && started.is_none() =>
+                {
+                    started = Some(w.tick);
+                }
+                tt_proto::SimEvent::Fired { .. } if started.is_some() => {
+                    return (w.tick - started.unwrap_or(0), aims);
+                }
+                _ => {}
+            }
+        }
+        if started.is_some() {
+            if let Some(a) = w.active.and_then(|a| w.worms.get(a.worm)) {
+                if aims.last() != Some(&a.aim) {
+                    aims.push(a.aim);
+                }
+            }
+        }
+    }
+    panic!("never fired");
+}
+
+#[test]
+fn watchable_pacing_gives_people_time_to_follow_the_turn() {
+    // #343: the hand-over, a think, the weapon, the aim sweeping across, then the shot.
+    let c = content();
+    let fast = first_shot(&c, 2, AiPlayer::new(Profile::for_difficulty(5), 7));
+    let slow = first_shot(
+        &c,
+        2,
+        AiPlayer::new(Profile::for_difficulty(5), 7).with_pacing(tt_ai::Pacing::WATCHABLE),
+    );
+    assert!(slow.0 >= 180, "first shot after {} ticks", slow.0);
+    assert!(slow.0 > fast.0 + 150, "{} vs {}", slow.0, fast.0);
+    assert!(
+        slow.1.len() > fast.1.len() + 3,
+        "the aim moves over several ticks: {:?} vs {:?}",
+        slow.1.len(),
+        fast.1.len()
+    );
+}
