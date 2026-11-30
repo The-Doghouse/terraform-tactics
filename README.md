@@ -317,7 +317,15 @@ cargo run --release -p tt-server -- --headless --teams 8 --latency 100 --jitter 
     --replay match.ttrp     # simulated 200 ms RTT and 1% loss, saved as a replay
 ```
 
-Its other options are `--seed`, `--size`, `--scheme`, `--ticks N` (a cap), `--clients
+`--turns N` turns it into a soak test: it plays match after match on the following seeds
+until N turns have gone by. It fails on any hang, desync or fixed-point saturation.
+`--replay` then saves each match as `FILE.seedS.ttrp`.
+
+```sh
+cargo run --release -p tt-server -- --headless --teams 4 --ai-level 5 --turns 1000
+```
+
+Its other options are `--seed`, `--size`, `--scheme`, `--ticks N` (a cap per match), `--clients
 one|each`, `--content DIR`, `--desync-dir DIR` and `--inject-desync CLIENT@TICK` (for
 testing).
 

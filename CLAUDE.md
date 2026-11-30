@@ -1599,6 +1599,10 @@ It is `tt-server --headless [--teams N] [--ai-level L] [--clients one|each] [--l
   `SoakReport::hung`) or the match can't be built (`SoakError::Setup`).
   `--inject-desync` nudges one client's RNG to exercise that path.
 - `--replay` saves the input log, and `cargo xtask verify-replay` re-checks it.
+- `--turns N` (#57) is the soak. It plays back-to-back matches on seeds `S, S+1, …` until N
+  turns have been played, and fails on a hang, a disagreement, or a nonzero
+  `SoakReport::saturations`. The nightly runs 1000 turns (4 teams, tier 5) plus 300 turns
+  at 1% loss.
 - `--latency MS` (one way) and `--jitter MS` add delay, and with them clients step at
   real-time pace. The Phase 5 exit criterion runs as the ignored test
   `phase_5_exit_eight_players_200ms_1pct_loss_50_turns`, or as `tt-server --headless --teams 8
