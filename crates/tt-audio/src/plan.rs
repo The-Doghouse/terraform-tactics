@@ -1,7 +1,54 @@
 //! `SimEvent`s → what to play: pure, device-free and unit-tested.
 
 use std::collections::BTreeMap;
-use tt_proto::{SimEvent, SpeechCue, Vec2Fx, WeaponId, WormId};
+use tt_proto::{DamageSource, SimEvent, SpeechCue, Vec2Fx, WeaponId, WormId};
+
+/// Cue for an earthquake's rumble (`Quake` arrives every few ticks while one lasts).
+pub const QUAKE_CUE: &str = "quake/rumble";
+/// Seconds a team stays quiet after a line, except for death and victory.
+pub const VOICE_COOLDOWN_S: f64 = 1.5;
+/// Seconds between rumbles: about one rumble's length, so they chain instead of stacking.
+pub const QUAKE_COOLDOWN_S: f64 = 1.5;
+
+/// Per-frame rate limits on top of [`plan`]: a team's voice gets a cooldown, and an
+/// earthquake's rumble plays one at a time. Time is the caller's clock, in seconds.
+#[derive(Clone, Debug, Default)]
+pub struct Throttle {
+    voice_until: BTreeMap<u8, f64>,
+    quake_until: f64,
+}
+
+impl Throttle {
+    /// Drop what `reqs` would stack on lines and rumbles still playing at `now_s`.
+    pub fn filter(&mut self, reqs: Vec<PlayRequest>, now_s: f64) -> Vec<PlayRequest> {
+        reqs.into_iter()
+            .filter(|r| {
+                if r.cue == QUAKE_CUE {
+                    if now_s < self.quake_until {
+                        return false;
+                    }
+                    self.quake_until = now_s + QUAKE_COOLDOWN_S;
+                    return true;
+                }
+                let Some((team, cue)) = r
+                    .cue
+                    .strip_prefix("speech:")
+                    .and_then(|rest| rest.split_once(':'))
+                    .and_then(|(t, c)| Some((t.parse::<u8>().ok()?, c)))
+                else {
+                    return true;
+                };
+                let urgent = cue == "Death" || cue == "Victory";
+                let until = self.voice_until.entry(team).or_insert(f64::MIN);
+                if now_s < *until && !urgent {
+                    return false;
+                }
+                *until = now_s + VOICE_COOLDOWN_S;
+                true
+            })
+            .collect()
+    }
+}
 
 /// Mixer bus (§16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -112,7 +159,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             SimEvent::Splash { pos, .. } => sfx(&mut out, "splash", *pos, 0.0),
             SimEvent::Quake { .. } => out.push(PlayRequest {
                 bus: Bus::Sfx,
-                cue: "explode/large".into(),
+                cue: QUAKE_CUE.into(),
                 pan: 0.0,
                 gain_db: -10.0,
             }),
@@ -126,6 +173,8 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 gain_db: -2.0,
             }),
             SimEvent::TurnStarted { team, .. } => speech.push((team.0, SpeechCue::TurnStart)),
+            // Lava and acid hurt every few ticks: no "ouch" for each one (deaths still speak).
+            SimEvent::Damaged { source, .. } if *source == DamageSource::Environment => {}
             SimEvent::Damaged { worm, .. } => {
                 if let Some(t) = ctx.team_of.get(worm) {
                     speech.push((*t, SpeechCue::Hurt));
@@ -237,6 +286,51 @@ mod tests {
         let p = plan(&[fired(0), fired(1), fired(9)], &l(), &ctx);
         let cues: Vec<&str> = p.iter().map(|r| r.cue.as_str()).collect();
         assert_eq!(cues, ["fire/rocket", "fire/generic", "fire/generic"]);
+    }
+
+    #[test]
+    fn hurt_speech_cools_down_but_death_always_speaks() {
+        let mut ctx = Context::default();
+        ctx.team_of.insert(worm(1), 1);
+        let hurt = |source| SimEvent::Damaged {
+            worm: worm(1),
+            amount: 5,
+            source,
+        };
+        let voice = |r: &[PlayRequest]| r.iter().filter(|r| r.bus == Bus::Voice).count();
+        // Lava (environment) ticks never say "ouch".
+        assert_eq!(
+            voice(&plan(&[hurt(DamageSource::Environment)], &l(), &ctx)),
+            0
+        );
+        // Flames every 10 ticks for 3 s: one line per cooldown, not one per hit.
+        let mut th = Throttle::default();
+        let mut lines = 0;
+        for i in 0..18 {
+            let p = plan(&[hurt(DamageSource::Fall)], &l(), &ctx);
+            lines += voice(&th.filter(p, i as f64 / 6.0));
+        }
+        assert_eq!(lines, 2, "at 0 s and 1.5 s");
+        let died = SimEvent::Died {
+            worm: worm(1),
+            source: DamageSource::Fall,
+        };
+        let p = th.filter(plan(&[died], &l(), &ctx), 3.05);
+        assert_eq!(voice(&p), 1, "death cuts through the cooldown");
+    }
+
+    #[test]
+    fn an_earthquake_rumbles_one_at_a_time() {
+        let mut th = Throttle::default();
+        let quake = SimEvent::Quake { strength: Fx::ONE };
+        // A Quake every 6 ticks for 4 s.
+        let rumbles: usize = (0..40)
+            .map(|i| {
+                let p = plan(core::slice::from_ref(&quake), &l(), &Context::default());
+                th.filter(p, i as f64 * 0.1).len()
+            })
+            .sum();
+        assert_eq!(rumbles, 3, "at 0, 1.5 and 3 s");
     }
 
     #[test]

@@ -23,5 +23,5 @@ pub mod speech;
 pub mod synth;
 
 pub use engine::{AudioEngine, Volumes};
-pub use plan::{Bus, Context, Listener, PlayRequest};
+pub use plan::{Bus, Context, Listener, PlayRequest, Throttle};
 pub use speech::SpeechBank;

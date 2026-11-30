@@ -3,7 +3,7 @@
 //! Without an audio device (CI, headless runs, a machine with no output) [`AudioEngine::new`]
 //! still succeeds and the engine is silent: [`AudioEngine::is_live`] reports which.
 
-use crate::plan::{plan, Bus, Context, Listener, PlayRequest};
+use crate::plan::{plan, Bus, Context, Listener, PlayRequest, Throttle};
 use crate::speech::SpeechBank;
 use crate::synth;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundSettings};
@@ -100,6 +100,7 @@ fn resolve(bank: &BTreeMap<&'static str, Vec<StaticSoundData>>, cue: &str) -> &'
         return k;
     }
     match cue {
+        crate::plan::QUAKE_CUE => "explode/large",
         c if c.starts_with("explode/") => "explode/medium",
         "fire/mortar" | "air/plane" => "fire/rocket",
         c if c.starts_with("place/") || c.starts_with("melee/") => "fire/throw",
@@ -122,6 +123,9 @@ pub struct AudioEngine {
     voice: BTreeMap<(usize, SpeechCue, usize), StaticSoundData>,
     rng: u64,
     volumes: Volumes,
+    /// Voice and rumble rate limits, on the engine's own (wall) clock.
+    throttle: Throttle,
+    started: std::time::Instant,
 }
 
 fn bus_index(b: Bus) -> usize {
@@ -163,6 +167,8 @@ impl AudioEngine {
             voice,
             rng: 0x2545_F491_4F6C_DD1D,
             volumes,
+            throttle: Throttle::default(),
+            started: std::time::Instant::now(),
         };
         e.set_volumes(volumes);
         if let Some(l) = &mut e.live {
@@ -211,7 +217,8 @@ impl AudioEngine {
         listener: &Listener,
         ctx: &Context,
     ) -> Vec<PlayRequest> {
-        let reqs = plan(events, listener, ctx);
+        let now = self.started.elapsed().as_secs_f64();
+        let reqs = self.throttle.filter(plan(events, listener, ctx), now);
         for r in &reqs {
             let sound = if let Some(rest) = r.cue.strip_prefix("speech:") {
                 self.speech_line(rest)
