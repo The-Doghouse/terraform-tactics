@@ -3,7 +3,7 @@ Scheme(
     id: "pro",
     name: "Pro",
     description: "30 s turns, drifting wind, scarce power weapons, few crates.",
-    match: (turn_time_s: 30.0, retreat_time_s: 3.0),
+    match: (turn_time_s: 30.0, retreat_time_s: 3.0, turn_gap_s: 1.0),
     physics: (wind_drift: 0.1),
     crates: (rate: 0.1, trap_chance: 0.1),
     sudden_death: (trigger_turn: 30),

@@ -775,14 +775,21 @@ fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
         return write_fixture(dir, name, &header, &inputs, &content);
     }
     let mut lcg = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+    // The script is a 400-tick turn, then idle through the scheme's pause between turns
+    // (#342), so each turn starts where the script expects it.
+    let gap = match_content
+        .scheme
+        .as_ref()
+        .map_or(0, |s| u64::from(s.rules.interlude_ticks));
+    let period = 400 + gap;
     let inputs: Vec<_> = (0..ticks)
         .map(|t| {
             let mut input = tt_proto::TickInput::empty(t, players as usize);
-            if full_match {
+            if full_match && t % period < 400 {
                 // Every player sends the same script; only the active team's player is heard.
                 // Walk, careful-step, jump, backflip, back-jump, then skip the turn.
                 use tt_proto::Buttons as B;
-                let b = match t % 400 {
+                let b = match t % period {
                     20..=110 => B::RIGHT,
                     111..=150 => B::LEFT | B::FINE,
                     160 | 230 | 235 => B::JUMP,
@@ -791,7 +798,7 @@ fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
                     _ => B::empty(),
                 };
                 let mut b = b;
-                let mut command = (t % 400 == 399).then_some(tt_proto::Command::SkipTurn);
+                let mut command = (t % period == 399).then_some(tt_proto::Command::SkipTurn);
                 if let Some(wid) = weapon {
                     // Select, set a fuse, aim (30° up when charged, else 15° down), then fire: a
                     // 40-tick charge (released
@@ -814,7 +821,7 @@ fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
                             )
                         )
                     });
-                    b = match t % 400 {
+                    b = match t % period {
                         238 if chute => B::JUMP,
                         10..=39 if charged => B::UP,
                         10..=24 => B::DOWN,
@@ -822,7 +829,7 @@ fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
                         250 => B::FIRE,
                         _ => B::empty(),
                     };
-                    command = match t % 400 {
+                    command = match t % period {
                         5 => Some(tt_proto::Command::SelectWeapon { weapon: wid }),
                         6 => Some(tt_proto::Command::SetFuse { seconds: 2 }),
                         7 if targeted => Some(tt_proto::Command::Target {

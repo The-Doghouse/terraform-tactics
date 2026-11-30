@@ -41,6 +41,8 @@ pub struct TurnRules {
     pub settle_timeout_ticks: u32,
     /// The Ready hand-over before each turn, ticks (`match.readyTimeS`; 0 = none).
     pub ready_ticks: u32,
+    /// The pause between turns, ticks (`match.turnGapS`; 0 = none, #342).
+    pub interlude_ticks: u32,
 }
 
 impl Default for TurnRules {
@@ -50,6 +52,7 @@ impl Default for TurnRules {
             retreat_ticks: 3 * 60,
             settle_timeout_ticks: 10 * 60,
             ready_ticks: 0,
+            interlude_ticks: 0,
         }
     }
 }
@@ -76,6 +79,12 @@ pub enum TurnPhase {
     Deploy {
         /// Team about to play.
         team: TeamId,
+    },
+    /// The pause between turns (#342): nobody has control while the last turn's outcome
+    /// shows, then the next team deploys.
+    Interlude {
+        /// Ticks until the next team deploys.
+        ticks_left: u32,
     },
     /// Hand-over (#263): the turn clock waits until the active player presses something,
     /// or `ticks_left` runs out. The worm doesn't move meanwhile.
@@ -385,6 +394,12 @@ pub(crate) fn post_step(world: &mut World) {
                 t => TurnPhase::Ready { ticks_left: t },
             };
         }
+        TurnPhase::Interlude { ticks_left } => {
+            world.turn.phase = match ticks_left.saturating_sub(1) {
+                0 => world.next_deploy(),
+                t => TurnPhase::Interlude { ticks_left: t },
+            };
+        }
         TurnPhase::Aim | TurnPhase::Charge => {
             world.turn.turn_ticks_left = world.turn.turn_ticks_left.saturating_sub(1);
             if world.turn.turn_ticks_left == 0 || world.active_worm_hurt() || world.decided() {
@@ -527,7 +542,17 @@ impl World {
         }
     }
 
-    fn next_living_team(&self, after: Option<TeamId>) -> Option<TeamId> {
+    /// Where the turn goes after the between-turn phases: the next living team deploys.
+    fn next_deploy(&self) -> TurnPhase {
+        match self.next_living_team(self.turn.team) {
+            Some(team) => TurnPhase::Deploy { team },
+            None => TurnPhase::EndTurn,
+        }
+    }
+
+    /// The team that plays next, after `after` (read-only; presentation shows it during
+    /// the Interlude, #342).
+    pub fn next_living_team(&self, after: Option<TeamId>) -> Option<TeamId> {
         let n = self.teams.len();
         let start = after.map_or(0, |t| t.0 as usize + 1);
         (0..n)
@@ -638,9 +663,9 @@ fn transitions(world: &mut World) {
             }
             TurnPhase::EnvironmentalTick => {
                 crate::environment::tick_phase(world);
-                world.turn.phase = match world.next_living_team(world.turn.team) {
-                    Some(team) => TurnPhase::Deploy { team },
-                    None => TurnPhase::EndTurn,
+                world.turn.phase = match world.rules.turn.interlude_ticks {
+                    0 => world.next_deploy(),
+                    t => TurnPhase::Interlude { ticks_left: t },
                 };
             }
             _ => return,
@@ -787,6 +812,7 @@ mod tests {
             retreat_ticks: 30,
             settle_timeout_ticks: 90,
             ready_ticks: 0,
+            interlude_ticks: 0,
         };
         let spawns = (0..8).map(|i| IVec2::new(60 + i * 110, 199)).collect();
         (w, spawns)
@@ -1222,6 +1248,58 @@ mod tests {
         idle(&mut w, 10);
         assert_eq!(w.turn.phase, TurnPhase::Idle);
         assert_eq!(w.active, None);
+    }
+
+    #[test]
+    fn the_interlude_pauses_between_turns_with_nobody_in_control() {
+        // #342: a beat between turns; a decided match skips it.
+        let mut w = two_teams();
+        w.rules.turn.interlude_ticks = 50;
+        while w.active.is_none() {
+            tick(&mut w, |_| {});
+        }
+        let p = w.active.expect("active").player.0 as usize;
+        tick(&mut w, cmd(p, Command::SkipTurn));
+        let mut n = 0;
+        while !matches!(w.turn.phase, TurnPhase::Interlude { .. }) && n < 2000 {
+            tick(&mut w, |_| {});
+            n += 1;
+        }
+        assert!(matches!(w.turn.phase, TurnPhase::Interlude { .. }));
+        let first = w.turn.team;
+        let mut gap = 0;
+        while matches!(w.turn.phase, TurnPhase::Interlude { .. }) {
+            assert!(w.active.is_none(), "nobody has control");
+            tick(&mut w, |_| {});
+            gap += 1;
+        }
+        assert!((50..=52).contains(&gap), "{gap}");
+        tick(&mut w, |_| {});
+        assert!(w.active.is_some());
+        assert_ne!(w.turn.team, first, "the next team plays");
+        // A decided match ends without a pause.
+        let them: Vec<_> = w
+            .worms
+            .iter()
+            .filter(|(_, x)| x.team != w.turn.team.expect("team"))
+            .map(|(id, _)| id)
+            .collect();
+        for id in them {
+            if let Some(x) = w.worms.get_mut(id) {
+                x.health = Fx::ZERO;
+                x.motion.mode = crate::worm::MovementMode::Dead;
+            }
+        }
+        let p = w.active.expect("active").player.0 as usize;
+        tick(&mut w, cmd(p, Command::SkipTurn));
+        for _ in 0..200 {
+            if matches!(w.turn.phase, TurnPhase::MatchOver { .. }) {
+                break;
+            }
+            assert!(!matches!(w.turn.phase, TurnPhase::Interlude { .. }));
+            tick(&mut w, |_| {});
+        }
+        assert!(matches!(w.turn.phase, TurnPhase::MatchOver { .. }));
     }
 
     #[test]

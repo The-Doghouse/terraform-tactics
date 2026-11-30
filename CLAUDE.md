@@ -245,13 +245,18 @@ peers with different content files desync immediately and loudly rather than sub
 Idle → Deploy(team) → Ready → Aim → Charge → Fire → Flight → Settle → Retreat → EndTurn
                                    ↑_________________|   (multi-shot weapons)
                       ↓ any state can fall through to Settle on timeout
-EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next team)
+EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Interlude → Deploy(next team)
 ```
 
 - `Settle` waits for all bodies below a velocity threshold **or** a hard cap
   (`scheme.settle_timeout_ticks`) — never an unbounded wait, or an oscillating body hangs
   the match.
 - `Retreat` (configurable seconds) lets the active worm move after firing.
+- `Interlude { ticks_left }` (#342) is the pause between turns, after
+  `EnvironmentalTick` and before the next `Deploy`. Nobody has control while the last
+  turn's outcome shows. It lasts `match.turnGapS` (default 2 s, `pro` 1 s, `beginner` 3 s;
+  scheme-less matches skip it), a decided match skips it, and its ticks count toward
+  sudden death's match minutes. `World::next_living_team` names who plays next.
 - `Ready { ticks_left }` (#263) is the hand-over: the turn clock waits until the active
   player's first pressed button or command, which then applies as ordinary input, or until
   the scheme's `match.readyTimeS` runs out (default 5 s; scheme-less matches skip it).
@@ -1934,7 +1939,7 @@ Three layers, merged at startup:
 
 ```
 match:    teams(2..8), worms_per_team(1..8), worm_health, team_health_pool,
-          turn_time_s, retreat_time_s, ready_time_s, round_time_limit_min, hot_seat
+          turn_time_s, retreat_time_s, ready_time_s, turn_gap_s, round_time_limit_min, hot_seat
 sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Armageddon|None), water_rise_px_per_turn
 physics:  gravity, wind_range, wind_drift, fall_damage_scale, max_step_px, friction_scale
 crates:   rate, health_amount, weapon_weighting, trap_chance, vehicle_crate_chance

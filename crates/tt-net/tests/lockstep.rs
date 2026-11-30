@@ -49,6 +49,8 @@ fn new_world(c: &Content) -> World {
             worms: 2,
         })
         .collect();
+    // No pause between turns (#342): these runs count turns in a fixed number of frames.
+    w.rules.turn.interlude_ticks = 0;
     w.setup_match(&teams, &spawns, Fx::from_int(100))
         .expect("setup");
     w

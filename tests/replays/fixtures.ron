@@ -8,7 +8,7 @@
     "objects-match": "--seed 4 --players 2 --objects 60 --ticks 3600 --match --weapon bazooka",
     "scheme-blast-zone": "--seed 3 --players 2 --scheme blast_zone --ticks 9000 --match",
     "scheme-crazy-crates": "--seed 6 --players 2 --scheme crazy_crates --ticks 4000 --match --weapon bazooka",
-    "scheme-pro-banana": "--seed 13 --players 2 --scheme pro --ticks 2400 --match --weapon banana_bomb",
+    "scheme-pro-banana": "--seed 13 --players 2 --scheme pro --ticks 2800 --match --weapon banana_bomb",
     "scheme-survivor-4p": "--seed 9 --players 4 --scheme survivor --ticks 2400 --match",
     "weapon-acid-flask": "--seed 13 --players 2 --ticks 2400 --match --weapon acid_flask",
     "weapon-air-strike": "--seed 13 --players 2 --ticks 2400 --match --weapon air_strike",

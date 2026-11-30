@@ -260,7 +260,8 @@ Scheme(
 
 A few useful knobs:
 - `match`: `teams`, `worms_per_team`, `worm_health`, `team_health_pool`, `turn_time_s`,
-  `retreat_time_s`, `round_time_limit_min`.
+  `retreat_time_s`, `ready_time_s` (hand-over before a turn), `turn_gap_s` (pause between
+  turns, default 2 s), `round_time_limit_min`.
 - `sudden_death`: `trigger_turn` (0 means only the time limit triggers it), `mode`
   (`WaterRise`, `HealthTo1`, `Armageddon` or `None`), `water_rise_px_per_turn`.
 - `misc`: `artillery_mode`, `worm_select` (`Sequential`, `Random` or `Manual`),
