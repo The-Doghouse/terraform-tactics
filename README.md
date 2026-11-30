@@ -107,7 +107,7 @@ names:
 | Centre the camera on your worm | `KeyZ` |
 | Pick another worm (schemes with manual worm select) | `KeyX` |
 | Toggle the trajectory hint (schemes with `misc.trajectoryHint`, e.g. beginner) | `KeyC` |
-| Pause: then Esc resumes, Q quits to the menu (the replay is saved), R restarts | `Escape` |
+| Pause: then Esc resumes, Q quits to the menu (the replay is saved), R restarts, O turns the first-turn tips off | `Escape` |
 | Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
 | Zoom in / out (the mouse wheel zooms too) | `Equal`, `NumpadAdd` / `Minus`, `NumpadSubtract` |
@@ -292,6 +292,8 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     hud_scale: 1.25,
     // Interface language: "en-US" or "fr" (untranslated text falls back to English).
     language: "en-US",
+    // The first-turn tips were finished or turned off.
+    tutorial_done: false,
 )
 ```
 

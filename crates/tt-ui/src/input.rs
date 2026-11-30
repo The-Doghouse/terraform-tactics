@@ -274,6 +274,8 @@ pub struct Settings {
     pub hud_scale: f32,
     /// Interface language (`tt_ui::i18n::LANGUAGES`; unknown codes are English, #69).
     pub language: String,
+    /// The first-turn tutorial was finished or turned off (#68).
+    pub tutorial_done: bool,
 }
 
 /// Volume settings (`settings.ron`).
@@ -317,6 +319,7 @@ impl Default for Settings {
             seen_controls: false,
             hud_scale: 1.0,
             language: crate::i18n::FALLBACK.to_owned(),
+            tutorial_done: false,
         }
     }
 }
