@@ -21,7 +21,9 @@ cargo run --release -p tt-app
 
 This opens the main menu. **Play** sets up a match on this machine: choose teams, AI
 players and their level, the scheme, map, theme, size and seed. **Host online** and **Join
-online** play over the network. **Scheme editor** edits a copy of a preset, checks it as you go, compares it with any
+online** play over the network. **Map editor** generates a map of any type, lets you paint terrain (mouse, or Tab to the
+map then arrows and Space), checks that the game would accept it, and saves it as a
+hand-drawn map you can then pick under Map. **Scheme editor** edits a copy of a preset, checks it as you go, compares it with any
 preset, and saves it as a new preset. **Settings** has the volumes and lists the controls. The
 menus work from the keyboard: Tab moves between controls, Enter or Space picks one, and
 Esc goes back. Any match option on the command line (see below) skips the menu and starts

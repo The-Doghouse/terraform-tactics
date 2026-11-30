@@ -3,6 +3,7 @@
 //! - [`hud`] — in-match overlays (§11.2) laid out into a `tt_render::hud::HudBatch`.
 //! - [`input`] — rebindable keyboard → `PlayerInput` mapping, `settings.ron`, local echo.
 //! - [`menu`] — egui main menu, match setup, lobby and settings screens (§11.1).
+//! - [`map_editor`] — the map editor: generate, paint, import, validate, save (§11.1).
 //! - [`scheme_editor`] — the scheme editor (§11.5), validated by the shared validator.
 //! - [`weapon_grid`] — Tab weapon grid, hotbar digits and Q/E cycling (§11.2–11.3).
 //!
@@ -12,6 +13,7 @@
 
 pub mod hud;
 pub mod input;
+pub mod map_editor;
 pub mod menu;
 pub mod scheme_editor;
 pub mod weapon_grid;
