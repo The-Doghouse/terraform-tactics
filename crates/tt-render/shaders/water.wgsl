@@ -25,6 +25,14 @@ fn fs_water(in: FullscreenOut) -> @location(0) vec4<f32> {
         discard;
     }
     let depth = w.y - s;
+    // Vector (#123): a smooth depth gradient under a crisp 1.5-px surface stroke, no
+    // refraction wobble or caustics.
+    if (is_vector()) {
+        let deep_v = 1.0 - exp(-depth * 0.012);
+        var vc = mix(vec3<f32>(0.12, 0.42, 0.62), vec3<f32>(0.015, 0.06, 0.16), deep_v);
+        vc = mix(vc, vec3<f32>(0.9, 0.96, 1.0), stroke(depth * g.cam.z, 0.75));
+        return vec4<f32>(vc, 1.0);
+    }
     // Flat (#124): two solid tones (a shallow band, then deep) under a plain surface line.
     if (is_flat()) {
         var fc = select(vec3<f32>(0.03, 0.16, 0.32), vec3<f32>(0.10, 0.38, 0.58), depth < 24.0);

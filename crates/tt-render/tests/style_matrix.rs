@@ -15,9 +15,14 @@ fn every_style_and_theme_renders_cleanly_with_contrast() {
     };
     let themes = scene::themes();
     assert_eq!(themes.len(), 8);
+    assert_eq!(
+        IDS[0], "classic",
+        "classic renders first: vector is measured against it"
+    );
+    let mut classic_rough = Vec::new();
     for id in IDS {
         let style = GraphicsStyle::from_id(id, SEPIA).expect("style");
-        for t in &themes {
+        for (ti, t) in themes.iter().enumerate() {
             let (px, err) = scene::render(&gpu, t, style, (320, 180));
             assert_eq!(err, None, "{id} × {}: wgpu validation error", t.id);
             let (sd, range) = scene::contrast(&px);
@@ -28,6 +33,25 @@ fn every_style_and_theme_renders_cleanly_with_contrast() {
             );
             let solid = solid_share(&px);
             std::println!("{id} × {}: solid-colour share {solid:.3}", t.id);
+            if matches!(style, GraphicsStyle::Classic | GraphicsStyle::Vector) {
+                // Texture is sub-pixel at 320 px, so measure it on a larger render.
+                let (big, err) = scene::render(&gpu, t, style, (960, 540));
+                assert_eq!(err, None, "{id} × {}: wgpu validation error", t.id);
+                let rough = texture(&big, 960, 200);
+                std::println!("{id} × {}: texture {rough:.4}", t.id);
+                if style == GraphicsStyle::Classic {
+                    classic_rough.push(rough);
+                } else {
+                    // #123: smooth fills and no noise textures, so far less fine texture
+                    // than classic's patterned terrain and caustics.
+                    let base = classic_rough[ti];
+                    assert!(
+                        rough < base * 0.5,
+                        "vector × {}: texture {rough:.4} is not under half classic's {base:.4}",
+                        t.id
+                    );
+                }
+            }
             if style == GraphicsStyle::Flat {
                 // #124: a few solid colours, no patterns, lighting or bloom.
                 assert!(
@@ -64,6 +88,32 @@ fn every_style_and_theme_renders_cleanly_with_contrast() {
             }
         }
     }
+}
+
+/// Fine texture below row `top` (under the sky, whose anti-banding dither would count): the
+/// share of pixels whose luminance differs from the mean of their four neighbours by 1.2–3%.
+/// Noise patterns and caustics are low-contrast and cover whole areas; strokes and edges
+/// are high-contrast, so they mostly fall outside the band.
+fn texture(px: &[u8], w: usize, top: usize) -> f32 {
+    let l: Vec<f32> = px
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0)
+        .collect();
+    let h = l.len() / w;
+    let mut n = 0;
+    for y in top + 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x;
+            let m = (l[i - 1] + l[i + 1] + l[i - w] + l[i + w]) / 4.0;
+            let d = (l[i] - m).abs();
+            if d > 0.012 && d < 0.03 {
+                n += 1;
+            }
+        }
+    }
+    n as f32 / ((w - 2) * (h - top - 2)) as f32
 }
 
 /// HSV hue in degrees, or `None` when the colour is too grey or dark to have one.

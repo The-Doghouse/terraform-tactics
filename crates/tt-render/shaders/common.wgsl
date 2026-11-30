@@ -20,7 +20,19 @@ struct Globals {
 
 @group(0) @binding(0) var<uniform> g: Globals;
 
+const STYLE_VECTOR: f32 = 2.0;
 const STYLE_FLAT: f32 = 3.0;
+
+fn is_vector() -> bool {
+    return abs(g.style.x - STYLE_VECTOR) < 0.5;
+}
+
+// Vector strokes (#123): coverage of a line centred on a signed-distance edge, `half_px`
+// screen px each side, anti-aliased over about one screen px. `d_screen` is the signed
+// distance in screen px, so the stroke keeps its width at any zoom.
+fn stroke(d_screen: f32, half_px: f32) -> f32 {
+    return 1.0 - smoothstep(half_px - 0.5, half_px + 0.5, abs(d_screen));
+}
 const STYLE_MONO: f32 = 4.0;
 
 fn is_flat() -> bool {
