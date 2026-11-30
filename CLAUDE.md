@@ -248,6 +248,12 @@ EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next
   is grounded, no projectiles are in flight, and no debris is falling. The turn ends early
   when the active worm is hurt or at most one team is left. Replay worlds with a map set up
   one team of 4 per header player.
+- Sudden death is `tt_sim::sudden_death`. It starts at the `SuddenDeathCheck` after
+  `trigger_turn` turns, or after `round_time_limit_min` minutes of match ticks.
+  - `HealthTo1` drops every worm to 1 HP. `Armageddon` starts the `armageddon` event each turn.
+  - In every mode the sea then rises `water_rise_px_per_turn` px per turn, so matches end.
+  - It is telegraphed on the event banner three turns ahead. Matches without a scheme
+    have none.
 
 ### 4.4 Worm physics
 
@@ -1397,7 +1403,7 @@ weapon overrides resolved base → theme → scheme → lobby into a flat table,
 `SchemeRules`, and the scheme hash. `World` takes its `Rules` from that content
 (`Rules::for_content`) and folds the scheme hash into the seed. Gravity and fall damage
 are multipliers on the built-in values. The sim reads only match timers, worm health and
-count, gravity, wind range and drift, fall damage and step height; the other sections are
+count, gravity, wind range and drift, fall damage, step height and sudden death; the other sections are
 validated and hashed, waiting for their systems. Scheme RON uses `implicit_some`, so
 override fields take bare values. `tt-app --scheme <id>` (default `intermediate`) and
 `new-replay --scheme <id>` pick a preset. See `docs/adr/0002-schemes-and-match-content.md`.

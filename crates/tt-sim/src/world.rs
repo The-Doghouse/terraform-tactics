@@ -43,6 +43,8 @@ pub struct Rules {
     pub env: crate::environment::EnvRules,
     /// Liquid terrain (§8.2).
     pub liquid: crate::liquid::LiquidRules,
+    /// Sudden death (§4.3, §14).
+    pub sudden_death: crate::sudden_death::SuddenDeathRules,
 }
 
 impl Rules {
@@ -87,6 +89,28 @@ impl Rules {
             r.vehicles.persist = v.persist_between_turns;
             r.vehicles.fuel_scale =
                 tt_content::fixed::decimal_to_fx(v.fuel_scale).unwrap_or(Fx::ONE);
+            let sd = &m.def.sudden_death;
+            use crate::sudden_death::SuddenDeathKind as K;
+            use tt_content::scheme::SuddenDeathMode as M;
+            r.sudden_death = crate::sudden_death::SuddenDeathRules {
+                mode: match sd.mode {
+                    M::WaterRise => Some(K::WaterRise),
+                    M::HealthTo1 => Some(K::HealthTo1),
+                    M::Armageddon => Some(K::Armageddon),
+                    M::None => None,
+                },
+                trigger_turn: sd.trigger_turn,
+                // Minutes → ticks, through the one decimal → fixed conversion.
+                round_ticks: tt_content::fixed::decimal_to_fx(m.def.rules.round_time_limit_min)
+                    .map_or(0, |min| {
+                        (min * Fx::from_int(60 * TICKS_PER_SECOND as i32))
+                            .floor_int()
+                            .max(0) as u64
+                    }),
+                rise: tt_content::fixed::decimal_to_fx(sd.water_rise_px_per_turn)
+                    .unwrap_or(Fx::ZERO),
+                armageddon: content.effect_id("armageddon"),
+            };
         }
         r
     }
@@ -732,5 +756,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xe24d_9cde_ee7c_e65a_4c72_3b21_401f_806a;
+    const GOLDEN: u128 = 0xc5bf_70f1_c168_34b3_1ee1_f2d8_f03c_2e1f;
 }

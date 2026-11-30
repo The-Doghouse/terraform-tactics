@@ -40,6 +40,7 @@ pub mod liquid;
 pub mod objects;
 pub mod projectile;
 pub mod rng_domains;
+pub mod sudden_death;
 pub mod turn;
 pub mod vehicles;
 pub mod wind;

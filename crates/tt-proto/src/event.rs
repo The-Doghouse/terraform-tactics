@@ -244,6 +244,8 @@ pub enum SimEvent {
         /// Where it is now.
         to: Vec2Fx,
     },
+    /// Sudden death started (§4.3).
+    SuddenDeath,
     /// The match ended.
     MatchEnded {
         /// Winning team, or `None` for a draw.
