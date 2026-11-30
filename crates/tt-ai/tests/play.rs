@@ -356,3 +356,61 @@ fn turning_around_under_input_delay_doesnt_walk_the_worm() {
     assert_eq!(now.pos.x, x0, "without taking a step");
     assert!(exec.is_done());
 }
+
+/// Flat ground at y = 300 for x < 400, then a cliff down to the sea (water at 450).
+fn cliff_world(c: &Content) -> (World, tt_proto::WormId) {
+    let mut t = tt_terrain::Terrain::new(1024, 512, &tt_terrain::MaterialTable::standard());
+    for x in 0..1024 {
+        let top = if x < 400 { 300 } else { 500 };
+        for y in top..512 {
+            t.set(x, y, tt_terrain::materials::SOIL);
+        }
+    }
+    t.water_level = Fx::from_int(450);
+    t.finish_tick();
+    let mut w = World::with_terrain(1, c, t);
+    let r = w.rules.movement.radius;
+    let worm = w.spawn_worm(TeamId(0), tt_proto::IVec2::new(370, 299), Fx::from_int(100));
+    if let Some(x) = w.worms.get_mut(worm) {
+        x.pos.y = Fx::from_int(300) - r;
+    }
+    (w, worm)
+}
+
+#[test]
+fn walking_paths_into_the_sea_or_off_cliffs_are_unsafe() {
+    // #188: WalkTo held a direction toward a spot "reachable" in the field (by a drop),
+    // and the worm walked off a ledge and drowned.
+    let c = content();
+    let (w, me) = cliff_world(&c);
+    let at = w.worms.get(me).expect("w").pos;
+    assert!(tt_ai::search::safe_walk(&w, at, 200), "inland is fine");
+    assert!(
+        !tt_ai::search::safe_walk(&w, at, 440),
+        "over the cliff into the sea"
+    );
+}
+
+#[test]
+fn retreat_doesnt_run_off_a_ledge() {
+    let c = content();
+    let (mut w, me) = cliff_world(&c);
+    // A charge inland of the worm, which stands 8 px from the cliff edge.
+    if let Some(x) = w.worms.get_mut(me) {
+        x.pos.x = Fx::from_int(392);
+    }
+    let dynamite = c.weapons.id_of("dynamite").expect("dynamite");
+    w.spawn_projectile(
+        &c,
+        dynamite,
+        tt_fixed::Vec2Fx::from_ints(330, 290),
+        tt_fixed::Vec2Fx::ZERO,
+        None,
+        Some(300),
+    );
+    let input = tt_ai::search::retreat_input(&w, me);
+    assert!(
+        !input.buttons.contains(tt_proto::Buttons::RIGHT),
+        "it would walk off the cliff"
+    );
+}
