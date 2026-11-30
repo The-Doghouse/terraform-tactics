@@ -3941,6 +3941,7 @@ dependencies = [
  "tt-replay",
  "tt-server",
  "tt-sim",
+ "tt-terrain",
  "tt-ui",
  "wgpu",
  "winit",
