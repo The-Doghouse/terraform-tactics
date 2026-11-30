@@ -146,6 +146,7 @@ fn main() -> Result<()> {
         Some("assets") => assets::run(&workspace_root(), &args[1..]),
         Some("mapgen-sweep") => sweep::run(&args[1..]),
         Some("ai-duel") => duel::run(&args[1..]),
+        Some("gen-openapi") => gen_openapi(&args[1..]),
         _ => {
             eprintln!("usage: cargo xtask <command>");
             eprintln!(
@@ -165,6 +166,9 @@ fn main() -> Result<()> {
                 "                             re-record checksums after an INTENTIONAL sim change"
             );
             eprintln!("  ai-duel [--a TIER] [--b TIER] [--games N] [--map TYPE]");
+            eprintln!(
+                "  gen-openapi [--check]      write docs/openapi.json (or fail if it is stale)"
+            );
             eprintln!("                             AI win-rate harness: tier A vs tier B (§9.4)");
             eprintln!("  mapgen-sweep [--seeds N] [--sizes small,…] [--types a,b]");
             eprintln!(
@@ -183,6 +187,27 @@ fn main() -> Result<()> {
             bail!("unknown or missing command")
         }
     }
+}
+
+/// `gen-openapi [--check]`: write the API spec to `docs/openapi.json`, or with `--check`
+/// fail if the committed copy differs (§13.1).
+fn gen_openapi(args: &[String]) -> Result<()> {
+    let path = workspace_root().join("docs/openapi.json");
+    let spec = tt_server::api::openapi_json();
+    if args.iter().any(|a| a == "--check") {
+        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        if committed != spec {
+            bail!(
+                "{} is out of date: run `cargo xtask gen-openapi` and commit it",
+                path.display()
+            );
+        }
+        println!("gen-openapi: {} is up to date", path.display());
+    } else {
+        std::fs::write(&path, spec).with_context(|| path.display().to_string())?;
+        println!("gen-openapi: wrote {}", path.display());
+    }
+    Ok(())
 }
 
 fn check_deps() -> Result<()> {
@@ -281,6 +306,7 @@ fn ci() -> Result<()> {
         ],
     )?;
     verify_replays()?;
+    gen_openapi(&["--check".into()])?;
     println!("ci: all green");
     Ok(())
 }

@@ -15,5 +15,15 @@ tt-sim = { workspace = true, features = ["std"] }
 tt-ai = { workspace = true }
 tt-net = { workspace = true }
 tt-replay = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["net", "macros", "rt-multi-thread", "sync"] }
 anyhow = { workspace = true }
+axum = { workspace = true }
+utoipa = { workspace = true }
+utoipa-swagger-ui = { workspace = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
+getrandom = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true }
+http-body-util = { workspace = true }

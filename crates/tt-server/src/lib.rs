@@ -1,5 +1,6 @@
-//! Headless host: lockstep authority and (Phase 7) the OpenAPI service.
+//! Headless host: lockstep authority and the OpenAPI service.
 //!
+//! - [`api`]: the HTTP content and lobby service (§13): conventions, `/health`, `/version`.
 //! - [`authority`]: [`Authority`], the host's lockstep loop around `tt_net::LockstepHost`,
 //!   and [`spawn`], which runs it on tokio for host-and-play (§12.2).
 //! - [`session`]: [`Session`], the host side of the session state machine (§12.5): content
@@ -11,6 +12,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod api;
 pub mod authority;
 pub mod session;
 pub mod soak;

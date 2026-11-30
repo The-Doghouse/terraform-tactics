@@ -56,6 +56,12 @@ sha2       = "0.10"
 bytes      = "1"
 ron        = "0.12"
 kira       = { version = "0.12", default-features = false, features = ["cpal"] }
+axum       = "0.8"
+utoipa     = "6"
+utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
+getrandom  = "0.3"
+tower      = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 # dev
 proptest   = "1.12"
 criterion  = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }

@@ -345,6 +345,20 @@ Its other options are `--seed`, `--size`, `--scheme`, `--ticks N` (a cap per mat
 one|each`, `--content DIR`, `--desync-dir DIR` and `--inject-desync CLIENT@TICK` (for
 testing).
 
+## HTTP API
+
+`tt-server --api ADDR:PORT` runs the content and lobby API. On its own it serves just the API. Next to
+`--listen` or `--via-relay`, it runs beside the match. It prints a token: send it as
+`Authorization: Bearer <token>`. `--insecure-local` lets clients on the same machine skip
+the token (off by default). The interactive docs are at `/docs` and the spec at
+`/openapi.json`. Errors come back as `application/problem+json`. So far there are
+`/health` and `/version`; content, maps, schemes, lobbies and replays are on the way.
+
+```sh
+cargo run --release -p tt-server -- --api 127.0.0.1:7820
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:7820/version
+```
+
 ## For contributors
 
 The design, the determinism rules, the crate layout and the agent workflow are all in

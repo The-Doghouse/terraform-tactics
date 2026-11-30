@@ -1534,6 +1534,27 @@ GET    /rng/preview                     ?seed=&domain=   (debug builds only)
 - **Changing content mid-match is forbidden** and returns `409 Conflict` — it would desync
   every peer. The API must enforce this, not just document it.
 
+Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /health` and
+`GET /version`. The other endpoints are #59–#62.
+- `api::router_with(cfg, protected)` is how endpoint issues add routes: behind bearer auth
+  and the idempotency layer. `/health`, `/openapi.json` and `/docs` (Swagger UI, vendored)
+  are public.
+- `Problem` is the RFC 9457 body. `problem_type(class)` gives the stable URI, and unknown
+  routes and auth failures are problems too.
+- **Idempotency:** a mutating request with `Idempotency-Key` is cached per (method, path,
+  key) for 1024 entries and replayed with `Idempotent-Replayed: true`. A different body
+  under the same key gets a 422, and server errors aren't cached.
+- **Pagination:** `Pagination` plus `paginate`, giving `X-Total-Count` (default 50 per
+  page, at most 200).
+- **Auth:** `generate_token` makes a 128-bit hex token, compared in constant time.
+  `--insecure-local` admits loopback peers (via `ConnectInfo`) only.
+- **CLI:** `tt-server --api ADDR [--insecure-local]` runs alone, or in a background thread
+  beside `--listen` or `--via-relay`.
+- **Spec:** `cargo xtask gen-openapi` writes `docs/openapi.json`. `--check` runs in CI and
+  `cargo xtask ci`.
+- **Not yet:** typed clients (`xtask gen-clients`), and `tt-proto`'s `openapi` feature for
+  `ToSchema` on shared types. Both come with the endpoints that need them.
+
 ### 13.4 Validation is shared
 
 `tt-content::validate` is the single implementation used by the API, the in-game editors, and
