@@ -95,3 +95,41 @@ pub fn check_size(channel: Channel, len: usize) -> Result<(), TransportError> {
         Ok(())
     }
 }
+
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn local_id(&self) -> PeerId {
+        (**self).local_id()
+    }
+    fn send(&mut self, to: PeerId, channel: Channel, bytes: &[u8]) -> Result<(), TransportError> {
+        (**self).send(to, channel, bytes)
+    }
+    fn recv(&mut self) -> Option<Packet> {
+        (**self).recv()
+    }
+}
+
+/// Two transports as one, for a host with both local and remote peers (host-and-play with
+/// players joining over QUIC, #231): sends go to `a` when it knows the peer, else to `b`;
+/// receives drain `a` first. Both must use the same local id.
+#[derive(Debug)]
+pub struct Mux<A, B> {
+    /// The first transport (e.g. the in-memory link to the local client).
+    pub a: A,
+    /// The second (e.g. QUIC to remote peers).
+    pub b: B,
+}
+
+impl<A: Transport, B: Transport> Transport for Mux<A, B> {
+    fn local_id(&self) -> PeerId {
+        self.a.local_id()
+    }
+    fn send(&mut self, to: PeerId, channel: Channel, bytes: &[u8]) -> Result<(), TransportError> {
+        match self.a.send(to, channel, bytes) {
+            Err(TransportError::UnknownPeer(_)) => self.b.send(to, channel, bytes),
+            r => r,
+        }
+    }
+    fn recv(&mut self) -> Option<Packet> {
+        self.a.recv().or_else(|| self.b.recv())
+    }
+}

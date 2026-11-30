@@ -215,6 +215,12 @@ impl QuicEndpoint {
     /// Listen on `bind` as the host (`PeerId(0)`) with a fresh self-signed certificate.
     /// [`QuicEndpoint::lobby_code`] is what clients need to join.
     pub fn host(bind: SocketAddr) -> Result<QuicEndpoint, QuicError> {
+        Self::host_from(bind, 1)
+    }
+
+    /// [`QuicEndpoint::host`], numbering remote peers from `first_id` (host-and-play keeps
+    /// the low ids for its in-memory local client, see [`crate::Mux`]).
+    pub fn host_from(bind: SocketAddr, first_id: u16) -> Result<QuicEndpoint, QuicError> {
         let setup = |e: &dyn fmt::Display| QuicError::Setup(e.to_string());
         let cert = rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_string()])
             .map_err(|e| setup(&e))?;
@@ -257,7 +263,7 @@ impl QuicEndpoint {
                     };
                     let addr = endpoint.local_addr();
                     let _ = ready_tx.send(addr.map_err(|e| QuicError::Setup(e.to_string())));
-                    host_loop(endpoint, out_rx, in_tx, peers2).await;
+                    host_loop(endpoint, out_rx, in_tx, peers2, first_id.max(1)).await;
                 });
             })
             .map_err(|e| setup(&e))?;
@@ -488,10 +494,11 @@ async fn host_loop(
     mut out: amsc::UnboundedReceiver<Out>,
     inbox: mpsc::Sender<Packet>,
     peers: Arc<Mutex<Vec<PeerId>>>,
+    first_id: u16,
 ) {
     let (joined_tx, mut joined_rx) = amsc::unbounded_channel::<(PeerId, Link)>();
     let mut links: BTreeMap<PeerId, Link> = BTreeMap::new();
-    let mut next_id = 1u16;
+    let mut next_id = first_id;
     loop {
         tokio::select! {
             incoming = endpoint.accept() => {
