@@ -8,7 +8,7 @@ Weapon(
     ends_turn: true,
     aim: None,
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/bomblet",
+        sprite: "proj/banana_small",
         mass: 0.8,
         drag: 0.002,
         wind_factor: 0.0,

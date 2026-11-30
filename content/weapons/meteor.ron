@@ -8,13 +8,13 @@ Weapon(
     ends_turn: true,
     aim: None,
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/cluster",
+        sprite: "proj/meteor",
         mass: 2.0,
         drag: 0.0,
         wind_factor: 0.3,
         gravity_scale: 1.0,
         impact: Detonate,
-        trail: Some("smoke"),
+        trail: Some("fire"),
     )),
     effects: [
         Explosion(ExplosionSpec(

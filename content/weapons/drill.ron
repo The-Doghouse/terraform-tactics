@@ -11,7 +11,7 @@ Weapon(
     charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/rocket",
+        sprite: "proj/drill",
         mass: 1.0,
         drag: 0.002,
         wind_factor: 0.3,

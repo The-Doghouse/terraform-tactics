@@ -10,7 +10,7 @@ Weapon(
     crate_probability: 0.5,
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/cluster",
+        sprite: "proj/shell",
         mass: 1.0,
         drag: 0.002,
         wind_factor: 1.0,

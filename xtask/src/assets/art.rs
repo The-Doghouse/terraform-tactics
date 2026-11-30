@@ -219,6 +219,279 @@ fn projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/dynamite", d, [6, 22]));
 }
 
+/// Convex polygon (vertices counter-clockwise in screen space, y down) as an approximate
+/// SDF: the largest signed distance to its edge lines.
+fn poly(pts: &'static [(f32, f32)]) -> impl Fn(f32, f32) -> f32 {
+    move |x, y| {
+        let n = pts.len();
+        (0..n)
+            .map(|i| {
+                let (ax, ay) = pts[i];
+                let (bx, by) = pts[(i + 1) % n];
+                let (ex, ey) = (bx - ax, by - ay);
+                let len = (ex * ex + ey * ey).sqrt().max(1e-6);
+                // Outward normal for clockwise-on-screen order.
+                ((x - ax) * ey - (y - ay) * ex) / len
+            })
+            .fold(f32::MIN, f32::max)
+    }
+}
+
+/// Distinct shapes for the rest of the roster (#200): every family reads at a glance.
+/// Long things are drawn facing +x, because the renderer turns them along their velocity.
+fn more_projectiles(items: &mut Vec<Item>) {
+    // Banana: a yellow crescent with brown tips.
+    let banana = |w: u32, h: u32, s: f32| {
+        let mut c = Canvas::new(w, h);
+        let (cx, cy) = (w as f32 / 2.0, h as f32 * 0.05);
+        let band = move |x: f32, y: f32| {
+            circle(cx, cy, 8.2 * s)(x, y).max(-circle(cx, cy - 3.4 * s, 7.2 * s)(x, y))
+        };
+        c.shape(band, INK, 0.8 * s.max(0.7), move |x, y| {
+            mix(
+                hex(0xfff070),
+                hex(0xd8a818),
+                ((y - cy) / (8.0 * s)).clamp(0.0, 1.0) + (x - cx).abs() / (20.0 * s),
+            )
+        });
+        for d in [-1.0f32, 1.0] {
+            c.fill(circle(cx + d * 7.0 * s, cy + 3.2 * s, 1.1 * s), |_, _| {
+                hex(0x5a3a18)
+            });
+        }
+        c
+    };
+    items.push(item("proj/banana", banana(18, 12, 1.0), [9, 6]));
+    items.push(item("proj/banana_small", banana(11, 8, 0.6), [5, 4]));
+
+    // Holy hand grenade: a gold orb under a cross.
+    let mut h = Canvas::new(16, 20);
+    h.shape(circle(8.0, 13.0, 6.0), INK, 0.9, |x, y| {
+        mix(hex(0xfff2a0), hex(0xb88a18), ((x - 2.0) + (y - 7.0)) / 20.0)
+    });
+    h.fill(rbox(8.0, 13.0, 6.0, 0.9, 0.3), |_, _| hex(0x8a6010));
+    h.shape(rbox(8.0, 4.5, 1.0, 3.6, 0.3), INK, 0.7, |_, _| {
+        hex(0xf0c838)
+    });
+    h.shape(rbox(8.0, 3.8, 2.8, 0.9, 0.3), INK, 0.7, |_, _| {
+        hex(0xf0c838)
+    });
+    items.push(item("proj/holy", h, [8, 13]));
+
+    // Acid flask: round green glass with a cork.
+    let mut f = Canvas::new(14, 18);
+    f.shape(
+        |x, y| circle(7.0, 12.0, 5.0)(x, y).min(rbox(7.0, 5.0, 2.0, 3.5, 0.6)(x, y)),
+        INK,
+        0.8,
+        |x, y| mix(hex(0xb8ff60), hex(0x3a9a20), ((x - 2.0) + (y - 6.0)) / 18.0),
+    );
+    f.fill(rbox(7.0, 2.0, 2.4, 1.4, 0.5), |_, _| hex(0x9a6a3a));
+    f.fill(circle(5.0, 10.5, 1.3), |_, _| [1.0, 1.0, 1.0, 0.6]);
+    items.push(item("proj/flask", f, [7, 11]));
+
+    // Sticky bomb: a green blob with drips.
+    let mut st = Canvas::new(16, 16);
+    st.shape(
+        |x, y| {
+            circle(8.0, 7.0, 5.5)(x, y)
+                .min(capsule(4.5, 9.0, 4.5, 13.0, 1.2)(x, y))
+                .min(capsule(10.5, 10.0, 10.5, 14.0, 1.0)(x, y))
+        },
+        INK,
+        0.8,
+        |x, y| mix(hex(0x9ae04a), hex(0x2e7a1a), (x + y) / 26.0),
+    );
+    st.fill(circle(6.0, 5.0, 1.5), |_, _| [1.0, 1.0, 1.0, 0.55]);
+    items.push(item("proj/sticky", st, [8, 7]));
+
+    // Dragon ball: a glowing fireball.
+    let mut fb = Canvas::new(18, 18);
+    fb.fill(circle(9.0, 9.0, 8.5), |x, y| {
+        let d = ((x - 9.0).powi(2) + (y - 9.0).powi(2)).sqrt() / 8.5;
+        [
+            1.0,
+            0.55 + 0.4 * (1.0 - d),
+            0.1,
+            (1.0 - d).clamp(0.0, 1.0) * 0.7,
+        ]
+    });
+    fb.fill(circle(9.0, 9.0, 4.8), |x, y| {
+        mix(
+            hex(0xfffbe0),
+            hex(0xff9a20),
+            ((x - 9.0).powi(2) + (y - 9.0).powi(2)).sqrt() / 4.8,
+        )
+    });
+    items.push(item("proj/fireball", fb, [9, 9]));
+
+    // Lava bomb: dark rock with glowing cracks.
+    let mut lb = Canvas::new(16, 16);
+    lb.shape(circle(8.0, 8.0, 6.0), INK, 0.8, |x, y| {
+        mix(hex(0x5a4a44), hex(0x2a201c), (x + y) / 26.0)
+    });
+    for (a, b) in [
+        ((3.5, 7.0), (8.0, 9.0)),
+        ((8.0, 9.0), (12.0, 5.5)),
+        ((8.0, 9.0), (9.5, 13.0)),
+    ] {
+        lb.fill(capsule(a.0, a.1, b.0, b.1, 0.7), |_, _| hex(0xff7a18));
+    }
+    items.push(item("proj/lavabomb", lb, [8, 8]));
+
+    // Arrow (faces +x): shaft, head and fletching.
+    let mut ar = Canvas::new(24, 8);
+    ar.fill(capsule(3.0, 4.0, 18.0, 4.0, 0.8), |_, _| hex(0x8a5a2a));
+    ar.shape(
+        poly(&[(17.0, 1.2), (23.0, 4.0), (17.0, 6.8)]),
+        INK,
+        0.6,
+        |_, _| hex(0xc8ccd0),
+    );
+    for d in [-1.0f32, 1.0] {
+        ar.fill(
+            capsule(1.0, 4.0 + d * 2.6, 6.0, 4.0 + d * 0.6, 0.9),
+            |_, _| hex(0xe8e0d0),
+        );
+    }
+    items.push(item("proj/arrow", ar, [12, 4]));
+
+    // Mail strike: an envelope with a red stamp.
+    let mut le = Canvas::new(16, 12);
+    le.shape(rbox(8.0, 6.0, 6.5, 4.5, 0.6), INK, 0.8, |_, _| {
+        hex(0xf6f2e6)
+    });
+    for d in [-1.0f32, 1.0] {
+        le.fill(capsule(8.0 + d * 6.0, 2.0, 8.0, 6.5, 0.45), |_, _| {
+            hex(0x8a8070)
+        });
+    }
+    le.fill(rbox(12.2, 8.2, 1.5, 1.3, 0.2), |_, _| hex(0xd23a2a));
+    items.push(item("proj/letter", le, [8, 6]));
+
+    // Mortar shell (faces +x): brass body, dark nose.
+    let mut sh = Canvas::new(20, 10);
+    sh.shape(
+        |x, y| rbox(8.0, 5.0, 6.0, 3.2, 0.8)(x, y).min(circle(13.5, 5.0, 3.2)(x, y).max(x - 17.5)),
+        INK,
+        0.8,
+        lit(hex(0xf0d080), hex(0xa07830), 0.0, 10.0),
+    );
+    sh.fill(rbox(3.0, 5.0, 1.2, 3.6, 0.3), |_, _| hex(0x5a4a3a));
+    items.push(item("proj/shell", sh, [10, 5]));
+
+    // Air-strike bomb (faces +x, nose first): olive teardrop, tail fins.
+    let airbomb = |body: Rgba, stripe: Rgba| {
+        let mut c = Canvas::new(22, 14);
+        // Tail fins stick out above and below the body.
+        c.shape(rbox(3.4, 7.0, 2.6, 6.2, 0.8), INK, 0.6, |_, _| {
+            hex(0x9aa090)
+        });
+        c.shape(
+            capsule(6.0, 7.0, 15.5, 7.0, 4.0),
+            INK,
+            0.9,
+            lit(mix(body, hex(0xffffff), 0.25), body, 0.0, 12.0),
+        );
+        c.fill(rbox(10.0, 7.0, 0.9, 4.0, 0.2), move |_, _| stripe);
+        c
+    };
+    items.push(item(
+        "proj/airbomb",
+        airbomb(hex(0x5a6a3a), hex(0xd8c040)),
+        [11, 7],
+    ));
+    items.push(item(
+        "proj/napalm",
+        airbomb(hex(0xc83a20), hex(0xf0e040)),
+        [11, 7],
+    ));
+
+    // Drill missile (faces +x): a rocket with a ridged drill bit.
+    let mut dr = rocket(hex(0x8a6a3a), hex(0x8a6a3a));
+    dr.shape(
+        poly(&[(17.0, 2.0), (23.5, 6.0), (17.0, 10.0)]),
+        INK,
+        0.6,
+        |x, _| {
+            if (x * 1.6) as i32 % 2 == 0 {
+                hex(0xe0e4e8)
+            } else {
+                hex(0x8a9098)
+            }
+        },
+    );
+    items.push(item("proj/drill", dr, [12, 6]));
+
+    // Heli bomb: a round black bomb with fins.
+    let mut bo = Canvas::new(14, 18);
+    bo.fill(rbox(7.0, 3.0, 4.0, 2.2, 0.6), |_, _| hex(0x50585e));
+    bo.shape(circle(7.0, 11.0, 5.5), INK, 0.8, |x, y| {
+        mix(hex(0x6a7078), hex(0x1a1c20), ((x - 2.0) + (y - 6.0)) / 18.0)
+    });
+    bo.fill(circle(5.2, 9.0, 1.4), |_, _| [1.0, 1.0, 1.0, 0.45]);
+    items.push(item("proj/bomb", bo, [7, 11]));
+
+    // Landmine cluster canister.
+    let mut ca = Canvas::new(14, 16);
+    ca.shape(
+        rbox(7.0, 8.0, 5.0, 6.5, 1.6),
+        INK,
+        0.8,
+        lit(hex(0x9aa0a8), hex(0x4a5058), 2.0, 12.0),
+    );
+    ca.fill(circle(7.0, 8.0, 2.4), |_, _| hex(0xd23a2a));
+    ca.fill(rbox(7.0, 2.0, 5.0, 0.8, 0.2), |_, _| hex(0xf0c020));
+    items.push(item("proj/canister", ca, [7, 8]));
+
+    // Meteor (faces +x, flying right): a big rock with a burning edge and a fiery tail.
+    let mut me = Canvas::new(40, 32);
+    me.fill(capsule(2.0, 16.0, 22.0, 16.0, 9.0), |x, _| {
+        let t = (x / 22.0).clamp(0.0, 1.0);
+        [1.0, 0.45 + 0.4 * t, 0.08, 0.15 + 0.55 * t]
+    });
+    let rock = |x: f32, y: f32| {
+        let a = (y - 16.0).atan2(x - 26.0);
+        let r = 10.5 + 1.6 * (a * 3.0).sin() + 1.0 * (a * 7.0 + 1.3).sin();
+        ((x - 26.0).powi(2) + (y - 16.0).powi(2)).sqrt() - r
+    };
+    me.fill(|x, y| rock(x, y) - 1.6, |_, _| hex(0xff8a20));
+    me.fill(rock, |x, y| {
+        let n = hash((x * 0.6) as i32, (y * 0.6) as i32, 77);
+        mix(
+            hex(0x6a5a50),
+            hex(0x2a221e),
+            ((x - 18.0) + (y - 8.0)) / 34.0 + n * 0.15,
+        )
+    });
+    for (cx, cy, r) in [(24.0, 12.0, 2.2), (29.0, 19.0, 1.6), (22.0, 20.0, 1.3)] {
+        me.fill(circle(cx, cy, r), |_, _| hex(0x1e1814));
+    }
+    items.push(item("proj/meteor", me, [26, 16]));
+
+    // Concrete donkey: a big grey statue.
+    let mut dk = Canvas::new(44, 36);
+    let donkey = |x: f32, y: f32| {
+        rbox(20.0, 16.0, 13.0, 6.5, 3.0)(x, y)
+            .min(rbox(35.0, 9.0, 4.5, 7.0, 2.0)(x, y)) // neck + head
+            .min(rbox(38.5, 6.0, 4.5, 3.2, 1.5)(x, y)) // muzzle
+            .min(capsule(33.5, 2.5, 32.0, -3.0, 1.3)(x, y)) // ears
+            .min(capsule(36.5, 2.0, 37.0, -3.0, 1.3)(x, y))
+            .min(capsule(11.0, 20.0, 11.0, 32.0, 2.4)(x, y)) // legs
+            .min(capsule(16.0, 20.0, 16.0, 32.0, 2.4)(x, y))
+            .min(capsule(25.0, 20.0, 25.0, 32.0, 2.4)(x, y))
+            .min(capsule(30.0, 20.0, 30.0, 32.0, 2.4)(x, y))
+            .min(capsule(7.5, 13.0, 3.0, 20.0, 1.2)(x, y)) // tail
+            .min(rbox(20.0, 34.0, 15.0, 1.6, 0.5)(x, y)) // plinth
+    };
+    dk.shape(donkey, INK, 1.0, |x, y| {
+        let n = hash(x as i32, y as i32, 91);
+        mix(hex(0xc8c8c0), hex(0x7a7a74), (y / 36.0) + n * 0.12)
+    });
+    dk.fill(circle(37.0, 6.5, 0.9), |_, _| INK);
+    items.push(item("proj/donkey", dk, [22, 18]));
+}
+
 // ------------------------------------------------------------------------------ objects
 
 fn crate_box(face: Rgba, edge: Rgba, mark: impl Fn(&mut Canvas)) -> Canvas {
@@ -449,6 +722,7 @@ pub fn sprites() -> (Vec<Item>, BTreeMap<String, Animation>) {
     let mut anims = BTreeMap::new();
     worm_frames(&mut items, &mut anims);
     projectiles(&mut items);
+    more_projectiles(&mut items);
     objects(&mut items);
     glyphs(&mut items);
     hud_and_particles(&mut items);
@@ -700,6 +974,38 @@ mod tests {
                 it.name
             );
         }
+    }
+
+    #[test]
+    fn every_sprite_the_content_names_is_drawn() {
+        // #200 (and the missing `proj/bomb` of #166): a weapon naming a sprite the atlas
+        // lacks draws as a white box.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let (content, _) = tt_content::load::load_dir(&root).expect("content");
+        let (items, anims) = sprites();
+        let drawn: std::collections::BTreeSet<&str> = items
+            .iter()
+            .map(|i| i.name.as_str())
+            .chain(anims.keys().map(String::as_str))
+            .collect();
+        let mut names = std::collections::BTreeSet::new();
+        for (_, w) in content.weapons.iter() {
+            if let Some(spec) = w.launch.projectile_spec() {
+                assert!(
+                    drawn.contains(spec.sprite.as_str()),
+                    "{}: sprite {:?} isn't in the atlas",
+                    w.id,
+                    spec.sprite
+                );
+                names.insert(spec.sprite.clone());
+            }
+        }
+        // Variety: the roster's projectiles use many distinct shapes, not a few balls.
+        assert!(
+            names.len() >= 20,
+            "only {} distinct projectile sprites",
+            names.len()
+        );
     }
 
     #[test]

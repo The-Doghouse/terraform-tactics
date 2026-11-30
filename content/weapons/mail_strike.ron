@@ -12,7 +12,7 @@ Weapon(
     aim: FreeCursor,
     launch: AirStrike(AirStrikeSpec(
         projectile: ProjectileSpec(
-            sprite: "proj/pellet",
+            sprite: "proj/letter",
             mass: 0.3,
             drag: 0.02,
             wind_factor: 2.5,
