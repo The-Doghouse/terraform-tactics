@@ -1145,6 +1145,22 @@ Rules:
   crisp, themeable, and legible. Not egui.
 - **Menus, lobby, scheme editor, map editor, debug** — `egui`, with a custom visual style.
 
+Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, styled by
+`menu::apply_style`.
+- **Screens:** main, Play, Host online, Join online, Settings (volumes and the controls
+  list) and Lobby. `Menu::show(root_ui)` returns a `MenuAction`, and the app performs it.
+  A plain `MatchSetup` becomes `MatchConfig` in `tt-app`.
+- **App modes:** Menu, then Starting, then Playing. `Game::new_with` runs on a worker
+  thread (map generation, waiting for players). The Lobby screen shows the lobby code from
+  `on_code` until the match arrives.
+- **Shortcuts:** command-line match flags skip the menu (`Args::direct`). Esc in a match
+  saves the replay and returns to the menu.
+- **Rendering:** egui goes through `egui-winit` and `egui-wgpu` into the surface. Texture
+  deltas must be applied and then cleared, because egui asserts on unhandled ones.
+- **Tests:** keyboard-only navigation is tested headlessly in `tt-ui`.
+  `tt-app`'s `every_menu_screen_renders_offscreen` draws every screen through egui-wgpu
+  into `target/screenshots/menu-*.png` for review.
+
 ### 11.2 In-match overlays
 
 | Overlay | Content | Behaviour |

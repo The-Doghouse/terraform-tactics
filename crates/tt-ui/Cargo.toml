@@ -12,6 +12,7 @@ tt-proto = { workspace = true, features = ["std"] }
 tt-content = { workspace = true, features = ["std"] }
 tt-sim = { workspace = true, features = ["std"] }
 tt-render = { workspace = true }
+egui = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 ron = { workspace = true }

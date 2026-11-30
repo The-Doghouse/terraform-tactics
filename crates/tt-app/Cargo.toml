@@ -21,6 +21,9 @@ tt-ai = { workspace = true }
 tt-render = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+egui-winit = { workspace = true }
 glam = { workspace = true }
 anyhow = { workspace = true }
 tt-net = { workspace = true }
@@ -28,3 +31,6 @@ tt-server = { workspace = true }
 tt-replay = { workspace = true }
 tt-ui = { workspace = true }
 tt-audio = { workspace = true }
+
+[dev-dependencies]
+png = { workspace = true }
