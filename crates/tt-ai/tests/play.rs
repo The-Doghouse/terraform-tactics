@@ -414,3 +414,33 @@ fn retreat_doesnt_run_off_a_ledge() {
         "it would walk off the cliff"
     );
 }
+
+#[test]
+fn an_expired_deadline_cuts_the_whole_search_short_but_still_picks_a_shot() {
+    // #189: the deadline was only polled between forward sims; the filter (~1,600
+    // candidates at tier 5) and better_spot ran uncapped.
+    let c = content();
+    let mut w = world(&c, 2);
+    while w.active.is_none() || w.turn.phase != TurnPhase::Aim {
+        let t = TickInput::empty(w.tick, 2);
+        w.step(&t, &c);
+    }
+    let player = w.active.expect("a").player;
+    let me = w.active.expect("a").worm;
+    let mut full = AiPlayer::new(Profile::for_difficulty(5), 9);
+    let t0 = Instant::now();
+    let d_full = full.decide(&w, &c, player, 2).expect("a shot");
+    let full_time = t0.elapsed();
+    let mut rushed = AiPlayer::new(Profile::for_difficulty(5), 9).with_deadline(|| true);
+    let t1 = Instant::now();
+    let d = rushed.decide(&w, &c, player, 2).expect("still a shot");
+    let rushed_time = t1.elapsed();
+    assert_eq!(d.simulated, 0, "no forward sims after the deadline");
+    assert!(d_full.simulated > 0);
+    assert!(rushed_time < full_time, "{rushed_time:?} vs {full_time:?}");
+    assert_eq!(
+        rushed.better_spot(&w, &c, me),
+        None,
+        "no walking search either"
+    );
+}

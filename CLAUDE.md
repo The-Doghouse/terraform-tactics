@@ -937,7 +937,10 @@ not done yet.
   - **Retreat:** walk away from a live charge within 160 px. The forward model plays
     through Retreat until charges resolve.
   - **Off-thread planning:** `AiPlayer::needs_plan` and `prepare` let hosts plan on a
-    worker thread. `tt-app` does, with a 400 ms wall-clock deadline (`with_deadline`).
+    worker thread. `tt-app` does, with the scheme's `ai.think_ms` (default 400 ms) as a wall-clock
+    deadline (`with_deadline`). The filter pass and `better_spot` poll it too, and an AI
+    whose turn comes while another is planning waits rather than plan on the game thread
+    (#189).
 - **Skipping:** if none of the simulated shots fires (the worm can't act), the AI sends
   `SkipTurn`.
 - **No waste (#187):**
