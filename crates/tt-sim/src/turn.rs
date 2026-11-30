@@ -254,7 +254,12 @@ impl World {
         while k < total {
             for (i, t) in teams.iter().enumerate() {
                 if placed[i] < t.worms {
-                    let id = self.spawn_worm(TeamId(i as u8), points[k], health);
+                    // `teamHealthPool`: the team's pool split evenly across its worms.
+                    let hp = self
+                        .rules
+                        .team_health_pool
+                        .map_or(health, |pool| (pool / t.worms as i32).floor().max(Fx::ONE));
+                    let id = self.spawn_worm(TeamId(i as u8), points[k], hp);
                     self.teams[i].worms.push(id);
                     placed[i] += 1;
                     k += 1;
@@ -959,6 +964,33 @@ mod tests {
         assert_eq!(picks(5), picks(5));
         let all: Vec<_> = (0..4).map(picks).collect();
         assert!(all.windows(2).any(|p| p[0] != p[1]), "varies with the seed");
+    }
+
+    #[test]
+    fn a_team_health_pool_is_split_across_the_team() {
+        let (mut w, spawns) = flat_world();
+        w.rules.team_health_pool = Some(Fx::from_int(250));
+        let teams = [
+            TeamSetup {
+                player: PlayerId(0),
+                worms: 2,
+            },
+            TeamSetup {
+                player: PlayerId(1),
+                worms: 3,
+            },
+        ];
+        w.setup_match(&teams, &spawns, Fx::from_int(100))
+            .expect("setup");
+        let hp = |t: usize| -> Vec<Fx> {
+            w.teams[t]
+                .worms
+                .iter()
+                .map(|&id| w.worms.get(id).expect("w").health)
+                .collect()
+        };
+        assert_eq!(hp(0), [Fx::from_int(125); 2]);
+        assert_eq!(hp(1), [Fx::from_int(83); 3], "rounded down");
     }
 
     #[test]
