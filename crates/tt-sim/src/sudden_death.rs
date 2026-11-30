@@ -142,7 +142,7 @@ mod tests {
                 break;
             }
             let mut input = TickInput::empty(w.tick, 2);
-            if w.turn.phase == TurnPhase::Aim {
+            if matches!(w.turn.phase, TurnPhase::Aim | TurnPhase::Ready { .. }) {
                 for p in &mut input.players {
                     p.command = Some(tt_proto::Command::SkipTurn);
                 }

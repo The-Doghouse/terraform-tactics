@@ -232,7 +232,7 @@ peers with different content files desync immediately and loudly rather than sub
 ### 4.3 Turn state machine
 
 ```
-Idle → Deploy(team) → Aim → Charge → Fire → Flight → Settle → Retreat → EndTurn
+Idle → Deploy(team) → Ready → Aim → Charge → Fire → Flight → Settle → Retreat → EndTurn
                                    ↑_________________|   (multi-shot weapons)
                       ↓ any state can fall through to Settle on timeout
 EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next team)
@@ -242,6 +242,11 @@ EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next
   (`scheme.settle_timeout_ticks`) — never an unbounded wait, or an oscillating body hangs
   the match.
 - `Retreat` (configurable seconds) lets the active worm move after firing.
+- `Ready { ticks_left }` (#263) is the hand-over: the turn clock waits until the active
+  player's first pressed button or command, which then applies as ordinary input, or until
+  the scheme's `match.readyTimeS` runs out (default 5 s; scheme-less matches skip it).
+  The worm can't move meanwhile. The AI taps FINE to skip it, and the HUD shows "GET READY
+  - PRESS A KEY". It's ordinary input, so lockstep is unchanged.
 - Hot-seat, AI, and remote players all feed the same `TickInput`. The turn machine does not
   know who is controlling.
 - Implemented in `tt_sim::turn`: `World::turn` (state) and `Rules::turn` (timers).
@@ -1737,7 +1742,7 @@ Three layers, merged at startup:
 
 ```
 match:    teams(2..8), worms_per_team(1..8), worm_health, team_health_pool,
-          turn_time_s, retreat_time_s, round_time_limit_min, hot_seat
+          turn_time_s, retreat_time_s, ready_time_s, round_time_limit_min, hot_seat
 sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Armageddon|None), water_rise_px_per_turn
 physics:  gravity, wind_range, wind_drift, fall_damage_scale, max_step_px, friction_scale
 crates:   rate, health_amount, weapon_weighting, trap_chance, vehicle_crate_chance

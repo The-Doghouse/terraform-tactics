@@ -111,6 +111,10 @@ pub struct MatchRules {
     /// Movement time after firing, seconds.
     #[serde(alias = "retreat_time_s")]
     pub retreat_time_s: f64,
+    /// Hand-over before each turn, seconds (#263): the clock waits for the player's first
+    /// key, or this long. 0 = none.
+    #[serde(alias = "ready_time_s")]
+    pub ready_time_s: f64,
     /// Round length before sudden death, minutes (0 = turn-count trigger only).
     #[serde(alias = "round_time_limit_min")]
     pub round_time_limit_min: f64,
@@ -128,6 +132,7 @@ impl Default for MatchRules {
             team_health_pool: None,
             turn_time_s: 45.0,
             retreat_time_s: 3.0,
+            ready_time_s: 5.0,
             round_time_limit_min: 15.0,
             hot_seat: true,
         }
@@ -782,6 +787,8 @@ pub struct SchemeRules {
     pub turn_ticks: u32,
     /// Retreat time, ticks.
     pub retreat_ticks: u32,
+    /// Ready hand-over, ticks (#263).
+    pub ready_ticks: u32,
     /// Gravity multiplier.
     pub gravity: Fx,
     /// Wind range, `0..=1`.
@@ -843,6 +850,11 @@ impl Scheme {
             retreat_ticks: ticks(
                 &format!("{id}.match.retreatTimeS"),
                 self.rules.retreat_time_s,
+                &mut r,
+            ),
+            ready_ticks: ticks(
+                &format!("{id}.match.readyTimeS"),
+                self.rules.ready_time_s,
                 &mut r,
             ),
             gravity: fx(
@@ -955,6 +967,7 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
     }
     e.range("match.turnTimeS", m.turn_time_s, 1.0, 600.0);
     e.range("match.retreatTimeS", m.retreat_time_s, 0.0, 60.0);
+    e.range("match.readyTimeS", m.ready_time_s, 0.0, 30.0);
     e.range(
         "match.roundTimeLimitMin",
         m.round_time_limit_min,

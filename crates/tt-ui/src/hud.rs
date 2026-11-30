@@ -1008,6 +1008,21 @@ impl HudState {
             );
         }
 
+        // --- Ready (#263): the turn waits for the player's first key ---
+        if let Some(left) = cur.turn.ready {
+            let label = format!("GET READY - PRESS A KEY  {}", left.ceil() as i32);
+            let size = 22.0 * u;
+            let y = vp.y * 0.26 + 60.0 * u;
+            let w = HudBatch::text_width(&label, size);
+            batch.rect(
+                Vec2::new(vp.x / 2.0 - w / 2.0 - 12.0 * u, y - 8.0 * u),
+                Vec2::new(w + 24.0 * u, size + 16.0 * u),
+                PLATE,
+            );
+            let c = cur.turn.team.map_or(WHITE, |p| plate_text(p, 1.0));
+            batch.text_centered(&label, vp.x / 2.0, y, size, c);
+        }
+
         // --- Match over ---
         if let Some(winner) = cur.turn.match_over {
             let (label, col) = match winner {

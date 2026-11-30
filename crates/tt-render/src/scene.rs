@@ -292,6 +292,8 @@ pub struct TurnSnap {
     pub shots_left: Option<u32>,
     /// How the selected weapon is aimed and fired, for the control hint (#255).
     pub hint: AimHint,
+    /// Seconds left of the Ready hand-over, while it waits for a key (#263).
+    pub ready: Option<f32>,
 }
 
 impl SceneSnapshot {
@@ -434,6 +436,10 @@ impl SceneSnapshot {
             shots_left: weapon
                 .filter(|w| w.uses_per_turn > 1)
                 .map(|w| w.uses_per_turn.saturating_sub(world.turn.shots)),
+            ready: match world.turn.phase {
+                TurnPhase::Ready { ticks_left } => Some(ticks_left as f32 / tps),
+                _ => None,
+            },
             hint: match weapon {
                 None => AimHint::None,
                 Some(w) => match w.aim {
