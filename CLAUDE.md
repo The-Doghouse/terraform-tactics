@@ -1045,7 +1045,11 @@ not done yet.
   - **Vehicles (#270):** `search::Arms` limits candidates to what the worm holds. That's a
     riding kind's listed weapons, or on-foot weapons only. `AiPlayer::vehicle_move` calls in
     a kind or gets out (§9.2).
-  - **Rope:** not used yet (#273).
+  - **Rope (#273):** where there's no jetpack or it can't make the trip,
+    `moves::rope_plan` tries open-loop swings on clones and takes the first that lands
+    unhurt within 24 px. Each swing is select, face, aim up 60° or 75°, fire, climb 40–120
+    ticks so the swing rises, swing 20–70 ticks toward the spot, then release with Jump. It
+    gets twice the tool budget, and `ToolMove::Rope` lands, then plans a shot.
 - In a match, AI input goes through the lockstep client like a human's, so it reaches the
   sim `delay` ticks (2–8) after the AI computed it from the world. Open-loop steps (hold for
   N ticks, `SetAim`) are unaffected. Closed-loop steps, which press until the world shows a
