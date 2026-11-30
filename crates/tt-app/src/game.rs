@@ -1303,6 +1303,9 @@ impl Game {
                 .get(w)
                 .map_or_else(|| String::from("weapon"), |w| w.name.clone())
         };
+        self.hud.0.set_keys(tt_ui::hud::KeyHints::from_bindings(
+            &self.input.settings.bindings,
+        ));
         self.hud.0.on_events(
             &self.frame_events,
             &self.snapshots.1,

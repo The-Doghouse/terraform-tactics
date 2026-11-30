@@ -91,6 +91,67 @@ pub struct HudState {
     hurt_at: Vec<(tt_proto::WormId, f32)>,
     /// Kill feed lines: `(text, palette, when)` (#252).
     kills: Vec<(String, u8, f32)>,
+    /// Key names for the weapon panel's hints, from the player's bindings (#255).
+    keys: KeyHints,
+}
+
+/// Key names the HUD's control hints quote.
+#[derive(Clone, Debug)]
+pub struct KeyHints {
+    /// Fire ("Space").
+    pub fire: String,
+    /// The cursor modifier ("Ctrl").
+    pub cursor: String,
+    /// The fuse keys ("1-5").
+    pub fuse: String,
+}
+
+impl Default for KeyHints {
+    fn default() -> Self {
+        KeyHints {
+            fire: "Space".into(),
+            cursor: "Ctrl".into(),
+            fuse: "1-5".into(),
+        }
+    }
+}
+
+/// A key's short display name: `KeyT` → `T`, `Digit1` → `1`, `ControlLeft` → `Ctrl`.
+pub fn key_label(key: &str) -> String {
+    let k = key
+        .strip_prefix("Key")
+        .or_else(|| key.strip_prefix("Digit"))
+        .unwrap_or(key);
+    let k = k
+        .strip_suffix("Left")
+        .or_else(|| k.strip_suffix("Right"))
+        .unwrap_or(k);
+    match k {
+        "Control" => "Ctrl".into(),
+        "Arrow" => key.trim_start_matches("Arrow").into(),
+        other => other.into(),
+    }
+}
+
+impl KeyHints {
+    /// The hints for these bindings (the first key of each action).
+    pub fn from_bindings(b: &crate::input::Bindings) -> KeyHints {
+        use crate::input::Action;
+        let first = |a: Action, d: &str| {
+            b.0.get(&a)
+                .and_then(|k| k.first())
+                .map_or_else(|| d.to_owned(), |k| key_label(&k.0))
+        };
+        KeyHints {
+            fire: first(Action::Fire, "Space"),
+            cursor: first(Action::Cursor, "Ctrl"),
+            fuse: format!(
+                "{}-{}",
+                first(Action::Fuse(1), "1"),
+                first(Action::Fuse(5), "5")
+            ),
+        }
+    }
 }
 
 /// How long a kill feed line shows, seconds.
@@ -223,6 +284,55 @@ impl HudState {
             .filter(|f| worm.is_some() && f.worm == worm && time - f.born < 0.4)
             .count();
         n.min(4) as u8
+    }
+
+    /// Quote these keys in the control hints.
+    pub fn set_keys(&mut self, keys: KeyHints) {
+        self.keys = keys;
+    }
+
+    /// The weapon panel's lines for `turn`: name and ammo, then fuse, shots and a control
+    /// hint (#255).
+    pub fn weapon_lines(
+        &self,
+        turn: &tt_render::scene::TurnSnap,
+        aim: Option<f32>,
+        can_act: bool,
+    ) -> Vec<String> {
+        use tt_render::scene::AimHint;
+        let Some(name) = &turn.weapon else {
+            return Vec::new();
+        };
+        let mut lines = vec![match turn.ammo {
+            Some(n) => format!("{name} x{n}"),
+            None => name.clone(),
+        }];
+        if let Some(a) = aim {
+            lines.push(format!("AIM {a:+.0}"));
+        }
+        if let Some(f) = turn.fuse {
+            lines.push(format!("FUSE {f}s [{}]", self.keys.fuse));
+        }
+        if let Some(n) = turn.shots_left {
+            lines.push(format!("SHOTS LEFT {n}"));
+        }
+        let k = &self.keys;
+        let hint = match turn.hint {
+            _ if !can_act => None,
+            AimHint::None => None,
+            AimHint::Charge => Some(format!("Hold {} to charge, release to fire", k.fire)),
+            AimHint::Tap => Some(format!("{} to fire", k.fire)),
+            AimHint::Cursor => Some(format!(
+                "{}+Arrows move target, {} confirms",
+                k.cursor, k.fire
+            )),
+            AimHint::Homing => Some(format!(
+                "{}+Arrows pick a target, then {} fires",
+                k.cursor, k.fire
+            )),
+        };
+        lines.extend(hint);
+        lines
     }
 
     /// React to this frame's sim events: damage numbers, hurt worms' plates (#249), event
@@ -617,7 +727,7 @@ impl HudState {
             );
             batch.text(label, Vec2::new(x, y), small, [1.0, 0.85, 0.3, 1.0]);
         }
-        if let Some(name) = &cur.turn.weapon {
+        if cur.turn.weapon.is_some() {
             let x = 20.0 * u;
             let y = vp.y - 96.0 * u;
             // Angle and power only mean something for angle-aimed and charged weapons; cursor
@@ -631,13 +741,8 @@ impl HudState {
                         .find(|w| w.id == active.worm)
                         .map(|w| w.aim_deg)
                 });
-            let mut lines = vec![name.clone()];
-            if let Some(a) = aim {
-                lines.push(format!("AIM {:+.0}", a));
-            }
-            if let Some(f) = cur.turn.fuse {
-                lines.push(format!("FUSE {f}s"));
-            }
+            let can_act = cur.active.is_some_and(|a| a.can_act);
+            let lines = self.weapon_lines(&cur.turn, aim, can_act);
             let w = lines
                 .iter()
                 .map(|l| HudBatch::text_width(l, small))
@@ -1390,5 +1495,56 @@ mod tests {
         });
         let at = at.expect("feed drawn");
         assert!(at.x < 480.0 && at.y > 810.0, "{at:?}");
+    }
+
+    #[test]
+    fn weapon_panel_shows_ammo_fuse_keys_shots_and_a_hint_from_bindings() {
+        // #255.
+        use tt_render::scene::AimHint;
+        assert_eq!(key_label("KeyT"), "T");
+        assert_eq!(key_label("Digit3"), "3");
+        assert_eq!(key_label("ControlLeft"), "Ctrl");
+        assert_eq!(key_label("Space"), "Space");
+        let mut h = HudState::default();
+        let mut b = crate::input::Bindings::default();
+        b.0.insert(crate::input::Action::Fire, vec!["KeyF".into()]);
+        h.set_keys(KeyHints::from_bindings(&b));
+        let turn = TurnSnap {
+            weapon: Some("Grenade".into()),
+            ammo: Some(3),
+            fuse: Some(3),
+            hint: AimHint::Charge,
+            ..TurnSnap::default()
+        };
+        assert_eq!(
+            h.weapon_lines(&turn, Some(12.0), true),
+            [
+                "Grenade x3",
+                "AIM +12",
+                "FUSE 3s [1-5]",
+                "Hold F to charge, release to fire"
+            ]
+        );
+        // No hint once the worm can't act (Retreat).
+        assert_eq!(h.weapon_lines(&turn, None, false).len(), 2);
+        let strike = TurnSnap {
+            weapon: Some("Air Strike".into()),
+            hint: AimHint::Cursor,
+            ..TurnSnap::default()
+        };
+        assert_eq!(
+            h.weapon_lines(&strike, None, true),
+            ["Air Strike", "Ctrl+Arrows move target, F confirms"]
+        );
+        let uzi = TurnSnap {
+            weapon: Some("Shotgun".into()),
+            shots_left: Some(2),
+            hint: AimHint::Tap,
+            ..TurnSnap::default()
+        };
+        assert_eq!(
+            h.weapon_lines(&uzi, None, true),
+            ["Shotgun", "SHOTS LEFT 2", "F to fire"]
+        );
     }
 }
