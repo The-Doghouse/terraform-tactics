@@ -96,6 +96,8 @@ pub struct ProjSnap {
     pub sprite: String,
     /// Leaves a smoke trail.
     pub trail: bool,
+    /// Not in flight: a placed charge, or one resting or stuck with its fuse burning.
+    pub waiting: bool,
 }
 
 /// A mine or barrel as the renderer sees it.
@@ -256,6 +258,7 @@ impl SceneSnapshot {
                     vel: v2(p.vel),
                     sprite,
                     trail,
+                    waiting: p.placed || p.resting || p.stuck,
                 }
             })
             .collect();
@@ -269,7 +272,12 @@ impl SceneSnapshot {
             };
             ActiveSnap {
                 worm: a.worm,
-                aiming: weapon.is_some(),
+                // Only while it can still aim: not during Retreat with the weapon still set.
+                aiming: weapon.is_some()
+                    && matches!(
+                        world.turn.phase,
+                        tt_sim::turn::TurnPhase::Aim | tt_sim::turn::TurnPhase::Charge
+                    ),
                 aim_range,
             }
         });

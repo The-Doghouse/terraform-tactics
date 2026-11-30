@@ -981,7 +981,8 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
 
 ### 10.4 Camera
 
-Smooth follow with lookahead on the active entity; auto-frames projectiles in flight; free
+Smooth follow with lookahead on the active entity; auto-frames projectiles in flight (a
+charge resting with its fuse burning doesn't count, so Retreat follows the worm); free
 pan/zoom with middle-drag and wheel; cinematic auto-zoom on explosions (toggleable).
 `CameraController::on_explosion` takes the explosion event's `shake` as trauma. When
 `auto_zoom` is on and the blast is on screen, it also adds a short zoom punch about the

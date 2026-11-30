@@ -481,7 +481,8 @@ impl Game {
             .world
             .projectiles
             .iter()
-            .next()
+            // Follow what flies, not a charge left burning on the ground (the worm retreats).
+            .find(|(_, p)| !(p.placed || p.resting || p.stuck))
             .map(|(_, p)| (p.pos, p.vel))
             .or_else(|| {
                 let id = self.world.turn.worm?;
@@ -977,6 +978,51 @@ mod tests {
         assert!(fired, "the bazooka fired ({:?})", g.world.turn.phase);
         assert_eq!(g.world.turn.team, second, "same turn");
         assert!(!g.camera.manual, "firing releases the camera");
+    }
+
+    #[test]
+    fn retreat_follows_the_worm_not_the_charge_it_left() {
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        let dynamite = g.content.weapons.id_of("dynamite").expect("dynamite");
+        g.input
+            .push_command(Command::SelectWeapon { weapon: dynamite });
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        key(&mut g, "Space", 1);
+        for _ in 0..120 {
+            if matches!(g.world.turn.phase, TurnPhase::Retreat { .. }) {
+                break;
+            }
+            g.update(STEP_S);
+        }
+        assert!(
+            matches!(g.world.turn.phase, TurnPhase::Retreat { .. }),
+            "{:?}",
+            g.world.turn.phase
+        );
+        assert!(
+            g.world.projectiles.iter().next().is_some(),
+            "the fuse burns"
+        );
+        // Walk away for a second: the camera chases the worm, not the dynamite (#155).
+        key(&mut g, "ArrowLeft", 60);
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let worm = g
+            .world
+            .active
+            .and_then(|a| g.world.worms.get(a.worm))
+            .map(|w| Vec2::new(f(w.pos.x), f(w.pos.y)))
+            .unwrap();
+        let target = g.camera.target.expect("following");
+        assert!((target - worm).length() < 1.0, "{target} vs {worm}");
+        // The resting charge doesn't hide nameplates, and nobody is aiming any more.
+        let snap = SceneSnapshot::capture(&g.world, &g.content);
+        assert!(snap.projectiles.iter().all(|p| p.waiting));
+        assert!(snap.active.is_some_and(|a| !a.aiming));
     }
 
     #[test]

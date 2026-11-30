@@ -179,7 +179,8 @@ impl HudState {
         }
 
         // --- Nameplates ---
-        let flying = !cur.projectiles.is_empty();
+        // Hidden while something flies; a charge sitting on the ground doesn't count.
+        let flying = cur.projectiles.iter().any(|p| !p.waiting);
         let fade = ((camera.zoom - 0.35) / 0.25).clamp(0.0, 1.0);
         if !flying && fade > 0.0 {
             for (i, w) in cur.worms.iter().enumerate() {
