@@ -1440,6 +1440,11 @@ impl Game {
         }
         .or_else(|| self.falling_crate())
         .or_else(|| {
+            // Between turns, stay on the outcome rather than cut back to the last shooter;
+            // the next turn's worm takes the camera when it deploys (#347).
+            if matches!(self.world.turn.phase, TurnPhase::Interlude { .. }) {
+                return None;
+            }
             let id = self.world.turn.worm?;
             self.world.worms.get(id).map(|w| (v2(w.pos), v2(w.vel)))
         });
@@ -2876,6 +2881,37 @@ mod tests {
         g.overlay_key("Escape");
         g.update(STEP_S);
         assert_eq!(g.tutorial_text(), None);
+    }
+
+    #[test]
+    fn between_turns_the_camera_stays_on_the_outcome() {
+        // #347: the turn ends at once (a skip), the outcome is held through the pause, and
+        // the camera doesn't cut back to the last shooter; the next-up plate shows.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.time < 3.0 || g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        g.input.push_command(Command::SkipTurn);
+        while !matches!(g.world.turn.phase, TurnPhase::Interlude { .. }) {
+            g.update(STEP_S);
+        }
+        assert!(g.snapshots.1.turn.next_up.is_some(), "who plays next");
+        let blast = Vec2::new(77.0, 66.0);
+        g.frame_events = vec![tt_proto::SimEvent::Explosion {
+            pos: tt_proto::Vec2Fx::new(tt_proto::Fx::from_int(77), tt_proto::Fx::from_int(66)),
+            radius: tt_proto::Fx::from_int(20),
+            shake: tt_proto::Fx::ZERO,
+        }];
+        g.follow();
+        assert_eq!(g.camera.target, Some(blast));
+        let start = g.time;
+        while matches!(g.world.turn.phase, TurnPhase::Interlude { .. }) {
+            g.update(STEP_S);
+            if matches!(g.world.turn.phase, TurnPhase::Interlude { .. }) {
+                assert_eq!(g.camera.target, Some(blast), "at {:.2} s", g.time - start);
+            }
+        }
+        assert!(g.time - start > 1.0);
     }
 
     #[test]

@@ -257,7 +257,7 @@ const MERGE_SECONDS: f32 = 0.3;
 const HURT_PLATE_SECONDS: f32 = 2.0;
 
 /// How long the turn banner shows, seconds.
-pub const TURN_BANNER_SECONDS: f32 = 1.5;
+pub const TURN_BANNER_SECONDS: f32 = 2.5;
 
 /// The wind bar's label: "WIND", then the strength (±1 = full) with an arrow for its
 /// direction, e.g. `WIND < 0.6` (#267; the HUD font has no ◀).
@@ -1171,6 +1171,32 @@ impl HudState {
         for name in &cur.env_active {
             batch.text_centered(name, vp.x / 2.0, by, small, [1.0, 0.85, 0.5, 1.0]);
             by += small + 6.0 * u;
+        }
+
+        // --- Next up (#347): between turns, who plays next ---
+        if let Some(palette) = cur.turn.next_up {
+            let label = format!("NEXT: {}", team_label(cur, palette).to_uppercase());
+            let size = (24.0 * u).max(MIN_TEXT);
+            let w = HudBatch::text_width(&label, size) + size * 1.6;
+            let y = vp.y * 0.26;
+            batch.panel(
+                Vec2::new(vp.x / 2.0 - w / 2.0 - 12.0 * u, y - 8.0 * u),
+                Vec2::new(w + 24.0 * u, size + 16.0 * u),
+                PLATE,
+            );
+            batch.icon(
+                &format!("glyph/{}", palette % 8),
+                Vec2::new(vp.x / 2.0 - w / 2.0 + size * 0.5, y + size * 0.5),
+                Vec2::splat(size),
+                false,
+                team_color(palette, 1.0, style.graphics),
+            );
+            batch.text(
+                &label,
+                Vec2::new(vp.x / 2.0 - w / 2.0 + size * 1.4, y),
+                size,
+                plate_text(palette, 1.0, style.graphics),
+            );
         }
 
         // --- Turn banner (#250) ---
