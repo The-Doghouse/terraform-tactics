@@ -550,6 +550,8 @@ the press. Hitscan rays use the `WEAPON_SPREAD` stream. Ammo is per team, and
 - **Ammo at 0** deselects the weapon.
 - **Hitscan rays start at the worm's centre (#177),** lengthened by the muzzle offset, so a
   worm overlapping the shooter is hit. Melee already reached it.
+- **A beam doesn't hit the worm it comes out of (#171):** the owner is skipped when the beam
+  starts inside its disk, as Utility beams (lightning rod, blowtorch) do.
 - **A tool that can't engage** (a rope that hits nothing, a parachute on the ground, low
   gravity already on) emits no `Fired` and costs nothing. Fixtures:
 `new-replay --match --weapon <id>` (`tests/replays/weapon-*.ttrp`).

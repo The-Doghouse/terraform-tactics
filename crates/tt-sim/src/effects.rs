@@ -417,11 +417,20 @@ fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
     }
     let reach = world.rules.movement.radius + Fx::from_int(3);
     let total = b.damage_per_tick * b.duration_ticks as i32;
+    // The worm the beam comes out of (a utility fired from the owner's centre) isn't hit by
+    // it (#171). A beam starting elsewhere (a projectile's impact) still can hit its owner.
+    let source = ctx.owner.filter(|o| {
+        world
+            .worms
+            .get(*o)
+            .is_some_and(|w| (w.pos - at).length() <= world.rules.movement.radius)
+    });
     let ids: Vec<WormId> = world
         .worms
         .iter()
         .filter(|(id, w)| {
             Some(*id) != ctx.immune
+                && Some(*id) != source
                 && w.is_alive()
                 && crate::projectile::segment_disk(at, end - at, w.pos, reach).is_some()
         })
@@ -1309,6 +1318,30 @@ mod tests {
         d.select("low_gravity");
         presses(&mut d, 2, 2);
         assert_eq!(fired(&d, "low_gravity"), 1);
+    }
+
+    #[test]
+    fn a_beam_spares_the_worm_it_comes_out_of() {
+        // #171: lightning rod took its user to 70 HP, blowtorch to 85.
+        for id in ["lightning_rod", "blowtorch"] {
+            let mut d = Duel::new(content(&[]));
+            d.w.turn.turn_number = 20; // past the lightning rod's delay_turns
+            let (me, other) = (d.me(), d.other());
+            // The target 60 px in front (in reach of both), facing it.
+            let my = d.w.worms.get(me).expect("me").pos;
+            d.w.worms.get_mut(other).expect("o").pos = my + Vec2Fx::from_ints(60, 0);
+            d.select(id);
+            d.tick(Buttons::RIGHT, None);
+            d.tick(Buttons::empty(), None);
+            let hp = |d: &Duel, w| d.w.worms.get(w).expect("w").health;
+            let (mine, theirs) = (hp(&d, me), hp(&d, other));
+            d.tick(Buttons::FIRE, None);
+            d.tick(Buttons::empty(), None);
+            let fired = d.events.iter().any(|e| matches!(e, SimEvent::Fired { .. }));
+            assert!(fired, "{id} fired");
+            assert_eq!(hp(&d, me), mine, "{id}: the user is unhurt");
+            assert!(hp(&d, other) < theirs, "{id}: the target is hit");
+        }
     }
 
     #[test]
