@@ -1087,7 +1087,10 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
   - A test fails if a weapon names a sprite the atlas lacks.
 - Lighting and post: `tt_render::lighting::LightState` turns `SimEvent`s into point lights
   (at most 64, faded on the frame clock) and draws them in one instanced draw that blends
-  `scene × (1 + light)`. `tt_render::post` is dual-filter bloom on a ½-to-1/32-resolution
+  `scene × (1 + light × coverage)`. Coverage is the HDR alpha, read from a scene copy.
+  The sky and parallax layers write alpha 0, and terrain, sprites and water write their
+  coverage, so blasts light the foreground but never the sky behind it (#162). The wash is 3
+  blast radii. `tt_render::post` is dual-filter bloom on a ½-to-1/32-resolution
   pyramid with a soft threshold at HDR 1.0, so authored colours stay crisp. Tonemap adds
   the bloom and applies the radial chromatic-aberration pulse. `FrameParams::post`
   (`PostParams`) holds the knobs, and `PostParams::OFF` turns everything off.
