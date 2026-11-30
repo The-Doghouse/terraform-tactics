@@ -12,6 +12,7 @@
 //! and writes a PNG (for machines without a display, and for CI smoke tests).
 #![forbid(unsafe_code)]
 
+mod files;
 mod game;
 mod gamepad;
 mod playback;
@@ -31,7 +32,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 // Pre-wired dependency edges (CLAUDE.md §2). Remove a line once the crate is used for real.
-use tt_audio::{AudioEngine, SpeechBank, Volumes};
+use tt_audio::{AudioEngine, Volumes};
 use tt_content as _;
 use tt_fixed as _;
 use tt_replay as _;
@@ -203,7 +204,7 @@ fn headless(args: &Args) -> Result<()> {
     };
     renderer.set_background(&game.background());
     renderer.set_palette(&gpu, &game.palette());
-    load_sprites(&mut renderer, &gpu);
+    files::load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("headless"),
@@ -414,23 +415,19 @@ fn start_replay(path: std::path::PathBuf, viewport: Vec2) -> std::sync::mpsc::Re
 /// Saved replays, newest first, labelled for the Replays screen (#362).
 fn replay_list() -> Vec<(String, std::path::PathBuf)> {
     let dir = game::data_dir().join("replays");
-    let mut v: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(&dir)
+    let mut v: Vec<(u64, std::path::PathBuf)> = tt_ui::storage::list(&dir)
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "ttrp"))
-        .map(|p| {
-            let t = std::fs::metadata(&p)
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
-            (t, p)
-        })
+        .filter(|e| e.path.extension().is_some_and(|x| x == "ttrp"))
+        .map(|e| (e.modified, e.path))
         .collect();
     v.sort_by_key(|e| std::cmp::Reverse(e.0));
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     v.into_iter()
         .map(|(t, p)| {
-            let ago = t.elapsed().map_or(0, |d| d.as_secs());
+            let ago = now.saturating_sub(t);
             let when = match ago {
                 0..=119 => "just now".to_string(),
                 120..=7199 => format!("{} min ago", ago / 60),
@@ -484,7 +481,7 @@ impl App {
                 .graphics
                 .style(),
         );
-        load_sprites(&mut renderer, &gpu);
+        files::load_sprites(&mut renderer, &gpu);
         let ctx = egui::Context::default();
         tt_ui::menu::apply_style(&ctx);
         let ui = MenuUi {
@@ -668,11 +665,10 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
         },
         Some(MenuAction::SaveSettings(s)) => {
             let path = game::data_dir().join("settings.ron");
-            let saved = s.to_ron().map_err(|e| e.to_string()).and_then(|text| {
-                std::fs::create_dir_all(game::data_dir())
-                    .and_then(|_| std::fs::write(&path, text))
-                    .map_err(|e| e.to_string())
-            });
+            let saved = s
+                .to_ron()
+                .map_err(|e| e.to_string())
+                .and_then(|text| tt_ui::storage::write(&path, text).map_err(|e| e.to_string()));
             match saved {
                 Ok(()) => st.audio.set_volumes(game_settings_audio()),
                 Err(e) => st.ui.menu.set_error(format!("{}: {e}", path.display())),
@@ -680,15 +676,18 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
         }
         Some(MenuAction::SaveScheme(scheme)) => {
             // Into the content directory, so it is a preset from now on (§11.5).
-            let saved = game::content_dir()
+            let saved = files::save_dir()
                 .ok_or_else(|| "no content directory".to_owned())
                 .and_then(|dir| {
                     let text =
                         ron::ser::to_string_pretty(&*scheme, ron::ser::PrettyConfig::default())
                             .map_err(|e| e.to_string())?;
                     let path = dir.join("schemes").join(format!("{}.ron", scheme.id));
-                    std::fs::write(&path, format!("// Saved from the scheme editor.\n{text}\n"))
-                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    tt_ui::storage::write(
+                        &path,
+                        format!("// Saved from the scheme editor.\n{text}\n"),
+                    )
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                     Ok(path)
                 });
             match saved {
@@ -705,30 +704,30 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
         }
         Some(MenuAction::SaveMap { def, mask }) => {
             // An imported map (§6.1): the definition and its PNG mask, side by side.
-            let saved = game::content_dir()
+            let saved = files::save_dir()
                 .ok_or_else(|| "no content directory".to_owned())
                 .and_then(|dir| {
                     let maps = dir.join("maps");
-                    std::fs::create_dir_all(&maps).map_err(|e| e.to_string())?;
                     let text = ron::ser::to_string_pretty(&def, ron::ser::PrettyConfig::default())
                         .map_err(|e| e.to_string())?;
                     let ron_path = maps.join(format!("{}.ron", def.id));
-                    std::fs::write(
-                        &ron_path,
-                        format!("// Saved from the map editor.\n{text}\n"),
-                    )
-                    .map_err(|e| format!("{}: {e}", ron_path.display()))?;
                     let png_path = maps.join(format!("{}.png", def.id));
-                    let file = std::fs::File::create(&png_path)
-                        .map_err(|e| format!("{}: {e}", png_path.display()))?;
-                    let mut enc =
-                        png::Encoder::new(std::io::BufWriter::new(file), mask.width, mask.height);
+                    let mut png_bytes = Vec::new();
+                    let mut enc = png::Encoder::new(&mut png_bytes, mask.width, mask.height);
                     enc.set_color(png::ColorType::Rgba);
                     enc.set_depth(png::BitDepth::Eight);
                     let px: Vec<u8> = mask.pixels.iter().flatten().copied().collect();
                     enc.write_header()
                         .and_then(|mut w| w.write_image_data(&px))
                         .map_err(|e| e.to_string())?;
+                    // The mask first: the definition is what makes the loader look for it.
+                    tt_ui::storage::write(&png_path, png_bytes)
+                        .map_err(|e| format!("{}: {e}", png_path.display()))?;
+                    tt_ui::storage::write(
+                        &ron_path,
+                        format!("// Saved from the map editor.\n{text}\n"),
+                    )
+                    .map_err(|e| format!("{}: {e}", ron_path.display()))?;
                     Ok(ron_path)
                 });
             match saved {
@@ -852,7 +851,7 @@ impl ApplicationHandler for App {
                     let next = st.renderer.style().next(tint);
                     st.renderer.set_style(next);
                     game.graphics = next;
-                    load_sprites(&mut st.renderer, &st.gpu);
+                    files::load_sprites(&mut st.renderer, &st.gpu);
                     game.toast =
                         Some((format!("Graphics style: {}", next.id()), game.time() as f64));
                     return;
@@ -1395,29 +1394,6 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     game.hud.1 = batch;
 }
 
-/// Load the sprite atlas from `assets/generated` (cwd or the workspace), reporting failure.
-fn load_sprites(renderer: &mut Renderer, gpu: &Gpu) {
-    // The renderer's style picks the atlas: its own directory, else classic (§10.5).
-    let style = renderer.style();
-    let candidates: Vec<std::path::PathBuf> = [
-        std::path::PathBuf::from("assets/generated"),
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/generated"),
-    ]
-    .iter()
-    .flat_map(|g| style.atlas_dirs(g))
-    .collect();
-    let mut last = None;
-    for dir in &candidates {
-        match renderer.load_sprites(gpu, dir) {
-            Ok(()) => return,
-            Err(e) => last = Some(e),
-        }
-    }
-    if let Some(e) = last {
-        eprintln!("sprites: {e} — drawing placeholder boxes (run `cargo xtask assets`)");
-    }
-}
-
 /// winit key code → binding name (`KeyCode` variant spelling, e.g. `"ArrowLeft"`).
 fn key_name(code: KeyCode) -> KeyName {
     KeyName(format!("{code:?}"))
@@ -1439,20 +1415,7 @@ fn game_settings_audio() -> Volumes {
 
 /// The audio engine with the shipped team speech banks.
 fn new_audio(volumes: &Volumes) -> AudioEngine {
-    let roots = [
-        std::path::PathBuf::from("content"),
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
-    ];
-    let speech = roots
-        .iter()
-        .find(|r| r.join("teams").is_dir())
-        .map(|r| {
-            SpeechBank::load_all(r).unwrap_or_else(|e| {
-                eprintln!("speech banks: {e}");
-                Vec::new()
-            })
-        })
-        .unwrap_or_default();
+    let speech = files::speech_banks();
     let engine = AudioEngine::new(speech, *volumes);
     if !engine.is_live() {
         eprintln!("audio: no output device, running silent");

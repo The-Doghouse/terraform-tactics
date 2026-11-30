@@ -382,9 +382,10 @@ impl Settings {
         )?)
     }
 
-    /// Load from `path`, or defaults if the file does not exist.
+    /// Load from `path` (through [`crate::storage`], so `localStorage` in the browser), or
+    /// defaults if the file does not exist.
     pub fn load_or_default(path: &std::path::Path) -> Result<Settings, SettingsError> {
-        match std::fs::read_to_string(path) {
+        match crate::storage::read_to_string(path) {
             Ok(s) => Settings::from_ron(&s),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
             Err(e) => Err(e.into()),

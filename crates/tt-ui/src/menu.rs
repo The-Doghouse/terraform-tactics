@@ -13,6 +13,9 @@
 use crate::input::{Action, AudioSettings, Bindings, KeyName, Settings};
 use egui::{Color32, FontId, RichText, TextStyle};
 
+/// Whether this build can host or join online matches (not in the browser yet, #378).
+pub const ONLINE: bool = !cfg!(target_arch = "wasm32");
+
 /// Map sizes offered.
 pub const SIZES: [&str; 4] = ["small", "medium", "large", "huge"];
 
@@ -412,10 +415,11 @@ impl Menu {
                 t("menu-settings"),
                 t("menu-quit"),
             );
-            if ui.add_sized(w, egui::Button::new(host)).clicked() {
+            // Browsers can't speak QUIC; online play from the web is #378.
+            if ONLINE && ui.add_sized(w, egui::Button::new(host)).clicked() {
                 self.screen = Screen::Host;
             }
-            if ui.add_sized(w, egui::Button::new(join)).clicked() {
+            if ONLINE && ui.add_sized(w, egui::Button::new(join)).clicked() {
                 self.screen = Screen::Join;
             }
             let editable = self.content.is_some();
@@ -437,7 +441,8 @@ impl Menu {
             if ui.add_sized(w, egui::Button::new(settings)).clicked() {
                 self.screen = Screen::Settings;
             }
-            if ui.add_sized(w, egui::Button::new(quit)).clicked() {
+            // A browser tab is closed, not quit.
+            if !cfg!(target_arch = "wasm32") && ui.add_sized(w, egui::Button::new(quit)).clicked() {
                 *action = Some(MenuAction::Quit);
             }
             if let Some(n) = &self.note {

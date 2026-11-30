@@ -1985,6 +1985,17 @@ Three layers, merged at startup:
 2. **User content** (`~/.terraform-tactics/content/`) — overrides and additions.
 3. **Lobby config** — the scheme + map params for one match.
 
+Browser builds (#370) have no file system. `tt_content::load::Source` abstracts where
+content files come from: `DirSource` (a directory) or `MemSource` (in memory), both through
+`load_from`, so the content hash is identical. `tt-app`'s `build.rs` embeds `content/` and
+the generated sprite and font atlases, which `tt-app::files` uses on wasm32 (a test pins
+the embedded hash to `content/`). The player's files go through `tt_ui::storage`: files
+under `~/.terraform-tactics/` natively, and `localStorage` keys in the browser (text as is,
+binary as base64, the oldest file in a directory evicted when full). That covers
+`settings.ron`, replays and bookmarks, and the editors' saved schemes and maps, which
+the browser loads as content next to the embedded set. The browser menu hides Host/Join
+(`menu::ONLINE`) and Quit.
+
 `Scheme` fields (non-exhaustive, all exposed in UI and API):
 
 ```

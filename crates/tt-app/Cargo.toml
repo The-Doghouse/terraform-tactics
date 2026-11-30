@@ -35,4 +35,5 @@ tt-replay = { workspace = true }
 tt-ui = { workspace = true }
 tt-audio = { workspace = true }
 gilrs = { workspace = true }
+web-time = { workspace = true }
 

@@ -41,6 +41,108 @@ pub enum LoadError {
     Build(BuildError),
 }
 
+/// Where content files come from: a directory on disk ([`DirSource`]) or an in-memory
+/// table ([`MemSource`], the browser build's embedded copy, #370). Paths are relative and
+/// `/`-separated (`weapons/bazooka.ron`). Both load through the same parsing and validation,
+/// so the content hash is the same.
+pub trait Source {
+    /// Names of the files and directories directly in `dir` (any order). A missing
+    /// directory is an error of kind `NotFound`.
+    fn list(&self, dir: &str) -> std::io::Result<Vec<String>>;
+    /// A file's bytes.
+    fn read(&self, path: &str) -> std::io::Result<Vec<u8>>;
+    /// The path to show in errors.
+    fn show(&self, path: &str) -> PathBuf;
+}
+
+/// Content files in a directory.
+#[derive(Clone, Copy, Debug)]
+pub struct DirSource<'a>(pub &'a Path);
+
+impl Source for DirSource<'_> {
+    fn list(&self, dir: &str) -> std::io::Result<Vec<String>> {
+        std::fs::read_dir(self.0.join(dir))?
+            .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect()
+    }
+    fn read(&self, path: &str) -> std::io::Result<Vec<u8>> {
+        std::fs::read(self.0.join(path))
+    }
+    fn show(&self, path: &str) -> PathBuf {
+        self.0.join(path)
+    }
+}
+
+/// Content files held in memory, keyed by relative path.
+#[derive(Clone, Debug, Default)]
+pub struct MemSource<'a> {
+    files: std::collections::BTreeMap<String, std::borrow::Cow<'a, [u8]>>,
+}
+
+impl<'a> MemSource<'a> {
+    /// An empty set.
+    pub fn new() -> MemSource<'a> {
+        MemSource::default()
+    }
+
+    /// Add or replace a file (`/`-separated relative path).
+    pub fn insert(&mut self, path: &str, bytes: impl Into<std::borrow::Cow<'a, [u8]>>) {
+        self.files.insert(path.to_string(), bytes.into());
+    }
+
+    /// Every file path, sorted.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str)
+    }
+}
+
+impl<'a> FromIterator<(&'a str, &'a [u8])> for MemSource<'a> {
+    fn from_iter<I: IntoIterator<Item = (&'a str, &'a [u8])>>(iter: I) -> Self {
+        let mut m = MemSource::new();
+        for (p, b) in iter {
+            m.insert(p, b);
+        }
+        m
+    }
+}
+
+impl Source for MemSource<'_> {
+    fn list(&self, dir: &str) -> std::io::Result<Vec<String>> {
+        let prefix = format!("{}/", dir.trim_end_matches('/'));
+        let mut out: Vec<String> = self
+            .files
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .filter_map(|(k, _)| k[prefix.len()..].split('/').next().map(String::from))
+            .collect();
+        out.dedup();
+        if out.is_empty() {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        Ok(out)
+    }
+    fn read(&self, path: &str) -> std::io::Result<Vec<u8>> {
+        self.files
+            .get(path)
+            .map(|b| b.to_vec())
+            .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+    }
+    fn show(&self, path: &str) -> PathBuf {
+        PathBuf::from(format!("<embedded>/{path}"))
+    }
+}
+
+fn read_text(src: &dyn Source, path: &str) -> Result<String, LoadError> {
+    let bytes = src.read(path).map_err(|source| LoadError::Io {
+        path: src.show(path),
+        source,
+    })?;
+    String::from_utf8(bytes).map_err(|e| LoadError::Parse {
+        path: src.show(path),
+        message: e.to_string(),
+    })
+}
+
 /// Parse one weapon from RON text.
 pub fn parse_weapon(src: &str) -> Result<WeaponDef, String> {
     ron::from_str(src).map_err(|e| e.to_string())
@@ -59,7 +161,12 @@ pub fn parse_scheme(src: &str) -> Result<Scheme, String> {
 /// Read and parse `<root>/weapons/*.ron` in file-name order. A missing `weapons/` directory
 /// is an empty set.
 pub fn read_weapons(root: &Path) -> Result<Vec<WeaponDef>, LoadError> {
-    read_all(root, "weapons", parse_weapon, |w: &WeaponDef| w.id.clone())
+    read_all(
+        &DirSource(root),
+        "weapons",
+        parse_weapon,
+        |w: &WeaponDef| w.id.clone(),
+    )
 }
 
 /// Parse one environmental event from RON text.
@@ -70,7 +177,7 @@ pub fn parse_effect(src: &str) -> Result<crate::env::EnvEventDef, String> {
 /// Read and parse `<root>/effects/*.ron` in file-name order (missing directory = none).
 pub fn read_effects(root: &Path) -> Result<Vec<crate::env::EnvEventDef>, LoadError> {
     read_all(
-        root,
+        &DirSource(root),
         "effects",
         parse_effect,
         |e: &crate::env::EnvEventDef| e.id.clone(),
@@ -85,7 +192,7 @@ pub fn parse_vehicle(src: &str) -> Result<crate::vehicle::VehicleDef, String> {
 /// Read and parse `<root>/vehicles/*.ron` in file-name order (missing directory = none).
 pub fn read_vehicles(root: &Path) -> Result<Vec<crate::vehicle::VehicleDef>, LoadError> {
     read_all(
-        root,
+        &DirSource(root),
         "vehicles",
         parse_vehicle,
         |v: &crate::vehicle::VehicleDef| v.id.clone(),
@@ -102,9 +209,12 @@ pub fn parse_theme(src: &str) -> Result<crate::theme::Theme, String> {
 
 /// Read and parse `<root>/themes/*.ron` in file-name order (missing directory = none).
 pub fn read_themes(root: &Path) -> Result<Vec<crate::theme::Theme>, LoadError> {
-    read_all(root, "themes", parse_theme, |t: &crate::theme::Theme| {
-        t.id.clone()
-    })
+    read_all(
+        &DirSource(root),
+        "themes",
+        parse_theme,
+        |t: &crate::theme::Theme| t.id.clone(),
+    )
 }
 
 /// Parse one imported map definition.
@@ -159,17 +269,27 @@ pub fn decode_png(bytes: &[u8]) -> Result<crate::map::Rgba, String> {
 /// Read `<root>/maps/*.ron` in file-name order, each with its mask `<id>.png` beside it
 /// (missing directory = none).
 pub fn read_maps(root: &Path) -> Result<Vec<(crate::map::MapDef, crate::map::Rgba)>, LoadError> {
-    let defs = read_all(root, "maps", parse_map, |m: &crate::map::MapDef| {
+    read_maps_from(&DirSource(root))
+}
+
+/// [`read_maps`] from any [`Source`].
+pub fn read_maps_from(
+    src: &dyn Source,
+) -> Result<Vec<(crate::map::MapDef, crate::map::Rgba)>, LoadError> {
+    let defs = read_all(src, "maps", parse_map, |m: &crate::map::MapDef| {
         m.id.clone()
     })?;
     defs.into_iter()
         .map(|d| {
-            let path = root.join("maps").join(format!("{}.png", d.id));
-            let bytes = std::fs::read(&path).map_err(|source| LoadError::Io {
-                path: path.clone(),
+            let rel = format!("maps/{}.png", d.id);
+            let bytes = src.read(&rel).map_err(|source| LoadError::Io {
+                path: src.show(&rel),
                 source,
             })?;
-            let mask = decode_png(&bytes).map_err(|message| LoadError::Parse { path, message })?;
+            let mask = decode_png(&bytes).map_err(|message| LoadError::Parse {
+                path: src.show(&rel),
+                message,
+            })?;
             Ok((d, mask))
         })
         .collect()
@@ -183,29 +303,39 @@ pub fn parse_team(src: &str) -> Result<crate::team::TeamDef, String> {
 /// Read `<root>/teams/<id>/team.ron` for every team directory that has one, in directory
 /// order (missing directory = none). The directory name must equal the `id`.
 pub fn read_teams(root: &Path) -> Result<Vec<crate::team::TeamDef>, LoadError> {
-    let dir = root.join("teams");
-    let mut dirs: Vec<PathBuf> = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.join("team.ron").is_file())
-            .collect(),
+    read_teams_from(&DirSource(root))
+}
+
+/// [`read_teams`] from any [`Source`].
+pub fn read_teams_from(src: &dyn Source) -> Result<Vec<crate::team::TeamDef>, LoadError> {
+    let mut dirs = match src.list("teams") {
+        Ok(d) => d,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(source) => return Err(LoadError::Io { path: dir, source }),
+        Err(source) => {
+            return Err(LoadError::Io {
+                path: src.show("teams"),
+                source,
+            })
+        }
     };
     dirs.sort();
     let mut out = Vec::with_capacity(dirs.len());
     for d in dirs {
-        let path = d.join("team.ron");
-        let src = std::fs::read_to_string(&path).map_err(|source| LoadError::Io {
-            path: path.clone(),
-            source,
-        })?;
-        let t = parse_team(&src).map_err(|message| LoadError::Parse {
+        let rel = format!("teams/{d}/team.ron");
+        let text = match src.read(&rel) {
+            Ok(b) => String::from_utf8(b).map_err(|e| LoadError::Parse {
+                path: src.show(&rel),
+                message: e.to_string(),
+            })?,
+            // A file, or a team directory without a `team.ron` (speech only).
+            Err(_) => continue,
+        };
+        let path = src.show(&rel);
+        let t = parse_team(&text).map_err(|message| LoadError::Parse {
             path: path.clone(),
             message,
         })?;
-        if d.file_name().and_then(|n| n.to_str()) != Some(t.id.as_str()) {
+        if d != t.id {
             return Err(LoadError::Name { path, id: t.id });
         }
         out.push(t);
@@ -215,40 +345,43 @@ pub fn read_teams(root: &Path) -> Result<Vec<crate::team::TeamDef>, LoadError> {
 
 /// Read and parse `<root>/schemes/*.ron` in file-name order (missing directory = none).
 pub fn read_schemes(root: &Path) -> Result<Vec<Scheme>, LoadError> {
-    read_all(root, "schemes", parse_scheme, |s: &Scheme| s.id.clone())
+    read_all(&DirSource(root), "schemes", parse_scheme, |s: &Scheme| {
+        s.id.clone()
+    })
 }
 
 fn read_all<T>(
-    root: &Path,
+    src: &dyn Source,
     sub: &str,
     parse: fn(&str) -> Result<T, String>,
     id_of: fn(&T) -> String,
 ) -> Result<Vec<T>, LoadError> {
-    let dir = root.join(sub);
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| LoadError::Io { path, source }
-    };
-    let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd
-            .map(|e| e.map(|e| e.path()))
-            .collect::<Result<_, _>>()
-            .map_err(io(&dir))?,
+    let mut files = match src.list(sub) {
+        Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(io(&dir)(e)),
+        Err(source) => {
+            return Err(LoadError::Io {
+                path: src.show(sub),
+                source,
+            })
+        }
     };
-    files.retain(|p| p.extension().is_some_and(|x| x == "ron"));
+    files.retain(|f| f.ends_with(".ron"));
     files.sort();
     let mut out = Vec::with_capacity(files.len());
-    for path in files {
-        let src = std::fs::read_to_string(&path).map_err(io(&path))?;
-        let w = parse(&src).map_err(|message| LoadError::Parse {
-            path: path.clone(),
+    for name in files {
+        let rel = format!("{sub}/{name}");
+        let text = read_text(src, &rel)?;
+        let w = parse(&text).map_err(|message| LoadError::Parse {
+            path: src.show(&rel),
             message,
         })?;
         let id = id_of(&w);
-        if path.file_stem().and_then(|s| s.to_str()) != Some(id.as_str()) {
-            return Err(LoadError::Name { path, id });
+        if name.strip_suffix(".ron") != Some(id.as_str()) {
+            return Err(LoadError::Name {
+                path: src.show(&rel),
+                id,
+            });
         }
         out.push(w);
     }
@@ -257,12 +390,29 @@ fn read_all<T>(
 
 /// Load, validate, resolve and hash a content directory (e.g. the repo's `content/`).
 pub fn load_dir(root: &Path) -> Result<(Content, Report), LoadError> {
-    let weapons = read_weapons(root)?;
-    let schemes = read_schemes(root)?;
-    let effects = read_effects(root)?;
-    let themes = read_themes(root)?;
-    let vehicles = read_vehicles(root)?;
-    let maps = read_maps(root)?;
+    load_from(&DirSource(root))
+}
+
+/// [`load_dir`] from any [`Source`], such as the browser build's embedded copy.
+pub fn load_from(src: &dyn Source) -> Result<(Content, Report), LoadError> {
+    let weapons = read_all(src, "weapons", parse_weapon, |w: &WeaponDef| w.id.clone())?;
+    let schemes = read_all(src, "schemes", parse_scheme, |s: &Scheme| s.id.clone())?;
+    let effects = read_all(
+        src,
+        "effects",
+        parse_effect,
+        |e: &crate::env::EnvEventDef| e.id.clone(),
+    )?;
+    let themes = read_all(src, "themes", parse_theme, |t: &crate::theme::Theme| {
+        t.id.clone()
+    })?;
+    let vehicles = read_all(
+        src,
+        "vehicles",
+        parse_vehicle,
+        |v: &crate::vehicle::VehicleDef| v.id.clone(),
+    )?;
+    let maps = read_maps_from(src)?;
     let (mut content, mut report) =
         Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)?;
     report.merge(content.add_vehicles(&vehicles).map_err(LoadError::Build)?);
@@ -363,5 +513,38 @@ Weapon(
             assert!(content.weapons.id_of(id).is_some(), "{id} missing");
         }
         assert_ne!(content.hash, 0);
+    }
+
+    /// The browser build loads an in-memory copy (#370): same content, same hash.
+    #[test]
+    fn an_in_memory_copy_loads_with_the_same_hash() {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+            for e in std::fs::read_dir(dir).expect("dir").flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(root, &p, out);
+                } else {
+                    let rel = p.strip_prefix(root).expect("under root");
+                    let rel = rel.to_string_lossy().replace('\\', "/");
+                    out.push((rel, std::fs::read(&p).expect("read")));
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let mut files = Vec::new();
+        walk(&root, &root, &mut files);
+        let mem: MemSource = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        let (disk, _) = load_dir(&root).expect("disk");
+        let (copy, report) = load_from(&mem).expect("memory");
+        assert!(report.ok);
+        assert_eq!(copy.hash, disk.hash);
+        assert_eq!(
+            read_teams_from(&mem).expect("teams"),
+            read_teams(&root).expect("teams")
+        );
+        assert!(mem.list("nope").is_err());
     }
 }

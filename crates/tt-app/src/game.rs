@@ -11,6 +11,7 @@
 //! remote player would just be another peer. There is no singleplayer path that steps the
 //! world directly. Local input takes effect `delay` ticks later (2 here, about 33 ms).
 
+pub(crate) use crate::files::{data_dir, load_content, load_teams};
 use glam::Vec2;
 use std::path::PathBuf;
 use tt_net::session::{decode_setup, encode_setup};
@@ -156,7 +157,7 @@ impl Game {
     /// and content (the check `xtask verify-replay` makes). A throwaway local match
     /// supplies the rest of the game's state; it never steps.
     pub fn from_replay(path: &std::path::Path, viewport: Vec2) -> anyhow::Result<Game> {
-        let bytes = std::fs::read(path)?;
+        let bytes = tt_ui::storage::read(path)?;
         let replay = tt_replay::read(&bytes[..])?;
         let base = load_content()?;
         if replay.header.sim_version != tt_proto::SIM_VERSION {
@@ -1866,7 +1867,8 @@ impl Game {
         }
     }
 
-    /// Finish the replay and write it to `~/.terraform-tactics/replays/`. Idempotent.
+    /// Finish the replay and write it to `~/.terraform-tactics/replays/` (browser storage on
+    /// the web, #370). Idempotent.
     pub fn save_replay(&mut self) -> anyhow::Result<Option<PathBuf>> {
         let Some(rec) = self.recorder.take() else {
             return Ok(self.saved_replay.clone());
@@ -1876,16 +1878,15 @@ impl Game {
         }
         let bytes = rec.finish(self.world.tick, self.world.checksum())?;
         let dir = self.replay_dir.clone();
-        std::fs::create_dir_all(&dir)?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let stamp = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let path = dir.join(format!("match-{stamp}-seed{}.ttrp", self.header.seed));
-        std::fs::write(&path, bytes)?;
+        tt_ui::storage::write(&path, bytes)?;
         // F5 bookmarks (#257) go beside it, one tick per line.
         if !self.bookmarks.is_empty() {
             let ticks: Vec<String> = self.bookmarks.iter().map(u64::to_string).collect();
-            std::fs::write(path.with_extension("bookmarks"), ticks.join("\n") + "\n")?;
+            tt_ui::storage::write(&path.with_extension("bookmarks"), ticks.join("\n") + "\n")?;
         }
         self.saved_replay = Some(path.clone());
         Ok(Some(path))
@@ -2473,15 +2474,6 @@ impl Game {
     }
 }
 
-/// `~/.terraform-tactics` (or the current directory if there is no home).
-pub fn data_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map_or_else(|| PathBuf::from("."), PathBuf::from)
-        .join(".terraform-tactics")
-}
-
-/// Shipped content from `content/` (cwd or the workspace).
 /// Run a local client's session handshake against an inline host (§12.5): content
 /// handshake, then build the world from the host's setup (MapGenSync), countdown, start.
 /// Returns the setup, the match content, the world at tick 0 and the lockstep client.
@@ -2542,57 +2534,6 @@ fn join(
     }
 }
 
-/// The content directory the game loads (`./content`, else the repo's).
-pub(crate) fn content_dir() -> Option<PathBuf> {
-    [
-        PathBuf::from("content"),
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
-    ]
-    .into_iter()
-    .find(|d| d.join("weapons").is_dir())
-}
-
-pub(crate) fn load_content() -> anyhow::Result<Content> {
-    let candidates = [
-        PathBuf::from("content"),
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
-    ];
-    let mut last = None;
-    for dir in &candidates {
-        if dir.join("weapons").is_dir() {
-            match tt_content::load::load_dir(dir) {
-                Ok((c, _)) => return Ok(c),
-                Err(e) => last = Some(e.to_string()),
-            }
-        }
-    }
-    anyhow::bail!(
-        "could not load content/: {}",
-        last.unwrap_or_else(|| "not found".into())
-    )
-}
-
-/// Shipped team content (`content/teams/*/team.ron`, #259), teams with a speech bank first
-/// (audio deals banks round-robin in directory order, so names and voices line up).
-/// Empty if none load: the HUD falls back to "Team N".
-pub(crate) fn load_teams() -> Vec<tt_content::team::TeamDef> {
-    let candidates = [
-        PathBuf::from("content"),
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
-    ];
-    for dir in &candidates {
-        if let Ok(mut t) = tt_content::load::read_teams(dir) {
-            if t.is_empty() {
-                continue;
-            }
-            let voiced = |id: &str| dir.join("teams").join(id).join("speech.ron").is_file();
-            t.sort_by_key(|d| (!voiced(&d.id), d.id.clone()));
-            return t;
-        }
-    }
-    Vec::new()
-}
-
 /// Names for a match: team `i` takes team content `i` (wrapping, with a number so names
 /// stay unique), and each worm the next name of its team's list.
 pub(crate) fn team_names(
@@ -2641,10 +2582,10 @@ fn save_settings(s: &Settings) {
         return;
     }
     let path = data_dir().join("settings.ron");
-    let res = s.to_ron().map_err(|e| e.to_string()).and_then(|text| {
-        std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| e.to_string())
-    });
+    let res = s
+        .to_ron()
+        .map_err(|e| e.to_string())
+        .and_then(|text| tt_ui::storage::write(&path, text).map_err(|e| e.to_string()));
     if let Err(e) = res {
         eprintln!("settings: {}: {e}", path.display());
     }

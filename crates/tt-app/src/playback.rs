@@ -134,7 +134,7 @@ impl Playback {
 
 /// Bookmarks saved beside a replay (`<replay>.bookmarks`, one tick per line), if any.
 pub fn read_bookmarks(replay: &std::path::Path) -> Vec<u64> {
-    std::fs::read_to_string(replay.with_extension("bookmarks"))
+    tt_ui::storage::read_to_string(&replay.with_extension("bookmarks"))
         .map(|s| s.lines().filter_map(|l| l.trim().parse().ok()).collect())
         .unwrap_or_default()
 }
