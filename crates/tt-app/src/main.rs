@@ -14,6 +14,7 @@
 
 mod game;
 mod gamepad;
+mod playback;
 
 use anyhow::{Context, Result};
 use game::{Game, HostMode, MatchConfig, NetMode};
@@ -52,6 +53,8 @@ struct Args {
     net: NetMode,
     /// A match flag was given: skip the menu and start that match.
     direct: bool,
+    /// `--replay FILE`: watch a saved match instead (#362).
+    replay: Option<std::path::PathBuf>,
 }
 
 impl Args {
@@ -95,6 +98,7 @@ fn parse_args() -> Result<Args> {
         ai_level: 3,
         net: NetMode::Local,
         direct: false,
+        replay: None,
     };
     let mut host_bind: Option<std::net::SocketAddr> = None;
     let mut remote = 1u8;
@@ -103,6 +107,7 @@ fn parse_args() -> Result<Args> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--headless" => a.headless = true,
+            "--replay" => a.replay = Some(it.next().context("--replay FILE")?.into()),
             "--no-vsync" => a.vsync = false,
             "--frames" => a.frames = it.next().context("--frames N")?.parse()?,
             "--out" => a.out = it.next().context("--out FILE")?.into(),
@@ -148,6 +153,7 @@ fn parse_args() -> Result<Args> {
                 println!("                  [--host ADDR:PORT [--remote N (the last N teams join over QUIC)]]");
                 println!("                  [--host-via-relay RELAY_ADDR:PORT [--remote N]]");
                 println!("                  [--join LOBBY_CODE]");
+                println!("                  [--replay FILE (watch a saved match)]");
                 println!("                  [--no-vsync] [--debug-carve] [--headless [--frames N] [--out FILE]]");
                 std::process::exit(0);
             }
@@ -190,10 +196,11 @@ fn headless(args: &Args) -> Result<()> {
     let gpu = Gpu::new_headless()?;
     let size = (1920u32, 1080u32);
     let mut renderer = Renderer::new(&gpu, CAPTURE_FORMAT, size);
-    let mut game = Game::new(
-        &args.match_config(),
-        Vec2::new(size.0 as f32, size.1 as f32),
-    )?;
+    let vp = Vec2::new(size.0 as f32, size.1 as f32);
+    let mut game = match &args.replay {
+        Some(path) => Game::from_replay(path, vp)?,
+        None => Game::new(&args.match_config(), vp)?,
+    };
     renderer.set_background(&game.background());
     renderer.set_palette(&gpu, &game.palette());
     load_sprites(&mut renderer, &gpu);
@@ -216,8 +223,8 @@ fn headless(args: &Args) -> Result<()> {
     let (mut sim_ms, mut ticks, mut sync_ms, mut worst_sync) = (0.0, 0u32, 0.0, 0.0f64);
     let t0 = Instant::now();
     for f in 0..args.frames {
-        // Scripted clicks sweeping across the screen.
-        if f % 24 == 0 && f < args.frames * 3 / 4 {
+        // Scripted clicks sweeping across the screen (not over a replay).
+        if args.replay.is_none() && f % 24 == 0 && f < args.frames * 3 / 4 {
             let k = (f / 24) as f32;
             game.click(Vec2::new(
                 200.0 + (k * 233.0) % 1500.0,
@@ -392,6 +399,52 @@ fn start_match(cfg: MatchConfig, viewport: Vec2) -> std::sync::mpsc::Receiver<St
     rx
 }
 
+/// Load a saved replay on a worker thread (#362), like a match being set up.
+fn start_replay(path: std::path::PathBuf, viewport: Vec2) -> std::sync::mpsc::Receiver<Starting> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let made = Game::from_replay(&path, viewport)
+            .map(Box::new)
+            .map_err(|e| format!("{}: {e:#}", path.display()));
+        let _ = tx.send(Starting::Done(made));
+    });
+    rx
+}
+
+/// Saved replays, newest first, labelled for the Replays screen (#362).
+fn replay_list() -> Vec<(String, std::path::PathBuf)> {
+    let dir = game::data_dir().join("replays");
+    let mut v: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ttrp"))
+        .map(|p| {
+            let t = std::fs::metadata(&p)
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            (t, p)
+        })
+        .collect();
+    v.sort_by_key(|e| std::cmp::Reverse(e.0));
+    v.into_iter()
+        .map(|(t, p)| {
+            let ago = t.elapsed().map_or(0, |d| d.as_secs());
+            let when = match ago {
+                0..=119 => "just now".to_string(),
+                120..=7199 => format!("{} min ago", ago / 60),
+                7200..=172_799 => format!("{} h ago", ago / 3600),
+                _ => format!("{} days ago", ago / 86_400),
+            };
+            let name = p
+                .file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+            (format!("{name}   ({when})"), p)
+        })
+        .collect()
+}
+
 /// Hand a freshly set-up match to the renderer and play it.
 fn begin(st: &mut State, game: Game) {
     st.renderer.set_background(&game.background());
@@ -478,7 +531,12 @@ impl App {
         // Match flags on the command line skip the menu (scripts, tests, old habits).
         // It's set up off the window thread like a menu start, so hosting shows the lobby
         // screen (with the code to copy) instead of a frozen window (#265).
-        if self.args.direct {
+        st.ui.menu.set_replays(replay_list());
+        if let Some(path) = self.args.replay.clone() {
+            let vp = Vec2::new(st.config.width as f32, st.config.height as f32);
+            st.ui.menu.lobby("Loading the replay");
+            st.mode = Mode::Starting(start_replay(path, vp));
+        } else if self.args.direct {
             let vp = Vec2::new(st.config.width as f32, st.config.height as f32);
             let cfg = self.args.match_config();
             st.ui.menu.lobby(match cfg.net {
@@ -683,6 +741,12 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
             }
         }
         // Dropping the receiver abandons the setup; the thread ends on its own.
+        Some(MenuAction::WatchReplay(path)) => {
+            st.ui.menu.lobby("Loading the replay");
+            let vp = Vec2::new(st.config.width as f32, st.config.height as f32);
+            st.match_cfg = None;
+            st.mode = Mode::Starting(start_replay(path, vp));
+        }
         Some(MenuAction::CancelLobby) => st.mode = Mode::Menu,
         Some(MenuAction::Quit) => el.exit(),
         None => {}
@@ -793,6 +857,15 @@ impl ApplicationHandler for App {
                         Some((format!("Graphics style: {}", next.id()), game.time() as f64));
                     return;
                 }
+                // Watching a replay (#362): its keys first (repeats step frame by frame).
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if event.state == ElementState::Pressed
+                        && game.playback.is_some()
+                        && game.playback_key(&key_name(code).0)
+                    {
+                        return;
+                    }
+                }
                 // The pause overlay and the end screen take their keys first (#258).
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Pressed
@@ -870,8 +943,14 @@ impl ApplicationHandler for App {
                 }
                 let request = game.request.take();
                 if request == Some(game::Request::Quit) {
+                    let watched = game.playback.is_some();
                     quit(game);
                     st.mode = Mode::Menu;
+                    st.ui.menu.set_replays(replay_list());
+                    if watched {
+                        st.ui.menu.screen = tt_ui::menu::Screen::Replays;
+                        return;
+                    }
                     st.ui.menu.screen = tt_ui::menu::Screen::Main;
                     st.window.set_title("Terraform Tactics");
                     return;
@@ -904,6 +983,11 @@ impl ApplicationHandler for App {
                     .on_events(&game.frame_events, &game.listener(), game.audio_context());
                 for cue in game.ui_sounds.drain(..) {
                     st.audio.play_ui(cue);
+                }
+                // A replay seek replaced the world (#362): upload its terrain afresh.
+                if std::mem::take(&mut game.terrain_reset) {
+                    st.renderer
+                        .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
                 }
                 st.renderer.sync_terrain(&st.gpu, &game.world.terrain);
                 prepare_scene(&mut st.renderer, game);
@@ -1167,6 +1251,52 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     }
 }
 
+/// The replay readout (#362): top left, on a plate, with a red line if playback stopped
+/// matching the recording.
+fn replay_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    let Some((line, warn)) = game.playback_status() else {
+        return;
+    };
+    let u = ui_unit(game, viewport);
+    let size = (18.0 * u).max(14.0);
+    let small = (14.0 * u).max(14.0);
+    let hints = [
+        "Space pause  Up/Down speed  Left/Right step",
+        "PgUp/PgDn 30 s  Home/End  B bookmark  Esc back",
+    ];
+    let w = hints
+        .iter()
+        .map(|h| tt_render::hud::HudBatch::text_width(h, small))
+        .fold(tt_render::hud::HudBatch::text_width(&line, size), f32::max);
+    // Top left: the team bar is centred and the timer is top right.
+    let at = Vec2::new(16.0 * u, 16.0 * u);
+    let h = size + 2.0 * (small + 4.0 * u) + 18.0 * u;
+    batch.panel(
+        at - Vec2::splat(8.0 * u),
+        Vec2::new(w + 16.0 * u, h),
+        [0.04, 0.05, 0.07, 0.88],
+    );
+    batch.text(&line, at, size, [1.0, 0.9, 0.5, 1.0]);
+    for (i, hint) in hints.iter().enumerate() {
+        batch.text(
+            hint,
+            at + Vec2::new(0.0, size + 6.0 * u + i as f32 * (small + 4.0 * u)),
+            small,
+            [0.8, 0.82, 0.88, 1.0],
+        );
+    }
+    if let Some(w) = warn {
+        let y = at.y + h + 8.0 * u;
+        let ww = tt_render::hud::HudBatch::text_width(&w, small);
+        batch.panel(
+            Vec2::new(at.x - 8.0 * u, y - 6.0 * u),
+            Vec2::new(ww + 16.0 * u, small + 12.0 * u),
+            [0.45, 0.06, 0.04, 0.9],
+        );
+        batch.text(&w, Vec2::new(at.x, y), small, [1.0, 1.0, 1.0, 1.0]);
+    }
+}
+
 /// Why the last input did nothing (#253): centred above the wind bar, on a plate.
 fn toast_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     let Some(text) = game.toast() else {
@@ -1256,6 +1386,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     chat_overlay(game, &mut batch, vp);
     net_overlay(game, &mut batch, vp);
     pause_overlay(game, &mut batch, vp);
+    replay_overlay(game, &mut batch, vp);
     tutorial_overlay(game, &mut batch, vp);
     help_overlay(game, &mut batch, vp);
     toast_overlay(game, &mut batch, vp);

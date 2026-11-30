@@ -152,6 +152,206 @@ pub enum Request {
 }
 
 impl Game {
+    /// Watch a saved replay (§15, #362). The replay must come from this build's sim version
+    /// and content (the check `xtask verify-replay` makes). A throwaway local match
+    /// supplies the rest of the game's state; it never steps.
+    pub fn from_replay(path: &std::path::Path, viewport: Vec2) -> anyhow::Result<Game> {
+        let bytes = std::fs::read(path)?;
+        let replay = tt_replay::read(&bytes[..])?;
+        let base = load_content()?;
+        if replay.header.sim_version != tt_proto::SIM_VERSION {
+            anyhow::bail!(
+                "this replay was recorded by another version of the game (sim {}; this build is {})",
+                replay.header.sim_version,
+                tt_proto::SIM_VERSION
+            );
+        }
+        if replay.header.content_hash != base.hash {
+            anyhow::bail!(
+                "this replay was recorded with different game content (weapons, schemes or effects changed)"
+            );
+        }
+        let content = tt_replay::match_content(&replay.header, &base)?;
+        let world = tt_replay::try_initial_world(&replay.header, &content)?;
+        let map = replay
+            .header
+            .map_params
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("this replay has no map"))?;
+        let cfg = MatchConfig {
+            seed: 1,
+            size: MapSize::Small,
+            teams: 2,
+            debug_carve: false,
+            scheme: "intermediate".into(),
+            map_type: Some("classic_hills".into()),
+            theme: Some("grassland".into()),
+            ai_teams: 0,
+            ai_level: 1,
+            host: HostMode::Inline,
+            net: NetMode::Local,
+        };
+        let mut g = Game::new(&cfg, viewport)?;
+        let pb = crate::playback::Playback::new(
+            replay.inputs,
+            &replay.checksums,
+            replay.final_tick,
+            replay.final_checksum,
+            &world,
+            crate::playback::read_bookmarks(path),
+        );
+        let (w, h) = (world.terrain.width() as f32, world.terrain.height() as f32);
+        let zoom = map_zoom(viewport, Vec2::new(w, h));
+        let mut camera = CameraController::new(Camera::new(Vec2::new(w, h) * 0.5, zoom, viewport));
+        camera.bounds = Some((Vec2::new(-64.0, -400.0), Vec2::new(w + 64.0, h + 64.0)));
+        camera.zoom_limits = (zoom * 0.9, 6.0);
+        camera.target_zoom = zoom;
+        g.audio_ctx = audio_context_for(&content, &world);
+        g.names = team_names(&world, &load_teams());
+        g.world = world;
+        g.content = content;
+        g.header = replay.header;
+        g.map = map;
+        g.camera = camera;
+        g.recorder = None;
+        g.saved_replay = Some(path.to_path_buf());
+        g.ai.clear();
+        g.help_auto_shown = true;
+        // Watching isn't playing: no controls card or first-turn tips (not saved).
+        g.tutorial.finish();
+        g.playback = Some(pb);
+        let mut snap = SceneSnapshot::capture(&g.world, &g.content);
+        g.label(&mut snap);
+        g.snapshots = (snap.clone(), snap);
+        Ok(g)
+    }
+
+    /// Step a replay being watched (#362): as many ticks as `dt` is worth at its speed.
+    fn update_playback(&mut self, dt: f64) -> FrameStats {
+        let mut stats = FrameStats::default();
+        self.frame_events.clear();
+        self.wall += dt;
+        self.time += dt;
+        self.last_dt = dt as f32;
+        let Some(mut pb) = self.playback.take() else {
+            return stats;
+        };
+        let n = pb.due(dt, 8 * MAX_STEPS_PER_FRAME);
+        for _ in 0..n {
+            let t0 = std::time::Instant::now();
+            if !pb.step(&mut self.world, &self.content) {
+                break;
+            }
+            stats.sim_ms += t0.elapsed().as_secs_f64() * 1e3;
+            stats.ticks += 1;
+            self.after_tick();
+        }
+        self.playback = Some(pb);
+        self.tally();
+        self.follow();
+        self.camera.update(dt as f32);
+        stats
+    }
+
+    /// After a played-back tick: camera reactions, the frame's events and the next snapshot.
+    fn after_tick(&mut self) {
+        for e in self.world.events.drain() {
+            let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+            match e {
+                tt_proto::SimEvent::Fired { .. } => self.camera.release(),
+                tt_proto::SimEvent::Explosion { pos, shake, .. } => self
+                    .camera
+                    .on_explosion(Vec2::new(f(pos.x), f(pos.y)), f(shake)),
+                tt_proto::SimEvent::Quake { strength } => {
+                    self.camera.add_trauma((f(strength) * 0.12).min(0.5))
+                }
+                _ => {}
+            }
+            self.frame_events.push(e);
+        }
+        let mut next = SceneSnapshot::capture(&self.world, &self.content);
+        self.label(&mut next);
+        self.snapshots.0 = std::mem::replace(&mut self.snapshots.1, next);
+    }
+
+    /// Jump a watched replay to `tick` (#362). The terrain is replaced wholesale, so the
+    /// renderer re-uploads it ([`Game::terrain_reset`]).
+    fn seek_playback(&mut self, tick: u64) {
+        let Some(mut pb) = self.playback.take() else {
+            return;
+        };
+        pb.seek(&mut self.world, &self.content, tick);
+        self.playback = Some(pb);
+        let mut snap = SceneSnapshot::capture(&self.world, &self.content);
+        self.label(&mut snap);
+        self.snapshots = (snap.clone(), snap);
+        self.terrain_reset = true;
+    }
+
+    /// A key while watching a replay (#362). Returns whether it was taken.
+    pub fn playback_key(&mut self, key: &str) -> bool {
+        let Some(pb) = self.playback.as_mut() else {
+            return false;
+        };
+        let tick = self.world.tick;
+        let (paused, end) = (pb.paused, pb.final_tick);
+        match key {
+            "Space" => pb.paused = !pb.paused,
+            "ArrowUp" | "BracketRight" => pb.change_speed(1),
+            "ArrowDown" | "BracketLeft" => pb.change_speed(-1),
+            "ArrowRight" if paused => {
+                if let Some(mut pb) = self.playback.take() {
+                    if pb.step(&mut self.world, &self.content) {
+                        self.after_tick();
+                    }
+                    self.playback = Some(pb);
+                }
+            }
+            "ArrowLeft" if paused => self.seek_playback(tick.saturating_sub(1)),
+            "PageUp" => self.seek_playback(tick.saturating_sub(crate::playback::SNAPSHOT_TICKS)),
+            "PageDown" => self.seek_playback(tick + crate::playback::SNAPSHOT_TICKS),
+            "Home" => self.seek_playback(0),
+            "End" => self.seek_playback(end),
+            "KeyB" => {
+                if let Some(b) = pb.next_bookmark(tick) {
+                    self.seek_playback(b);
+                }
+            }
+            "Escape" => self.request = Some(Request::Quit),
+            // Camera keys (Z, V, zoom) still reach the input mapper.
+            "KeyZ" | "KeyV" | "Equal" | "Minus" | "NumpadAdd" | "NumpadSubtract" => return false,
+            _ => {}
+        }
+        true
+    }
+
+    /// The replay readout (#362): time and length, tick, speed or state, and a warning
+    /// line if playback stopped matching the recording.
+    pub fn playback_status(&self) -> Option<(String, Option<String>)> {
+        let pb = self.playback.as_ref()?;
+        let clock = |t: u64| {
+            let s = t / 60;
+            format!("{}:{:02}", s / 60, s % 60)
+        };
+        let state = if pb.at_end(&self.world) {
+            "END".to_string()
+        } else if pb.paused {
+            "PAUSED".to_string()
+        } else {
+            format!("x{}", pb.rate())
+        };
+        let line = format!(
+            "REPLAY  {} / {}   tick {}   {state}",
+            clock(self.world.tick),
+            clock(pb.final_tick),
+            self.world.tick
+        );
+        let warn = pb
+            .mismatch
+            .map(|t| format!("Checksum mismatch at tick {t}: playback differs from the recording"));
+        Some((line, warn))
+    }
+
     /// A key press while the pause overlay is up or the match is over (#258). Returns
     /// whether the key was taken (the worm doesn't see it).
     pub fn overlay_key(&mut self, key: &str) -> bool {
@@ -376,6 +576,11 @@ pub struct Game {
     pub bookmarks: Vec<u64>,
     /// The pause overlay is up (Esc, #258). A local match stops stepping meanwhile.
     pub paused: bool,
+    /// Watching a saved replay instead of playing (§15, #362): the world steps from its
+    /// input log, and nothing goes to the network.
+    pub playback: Option<crate::playback::Playback>,
+    /// The world was replaced (a replay seek): the renderer must re-upload the terrain.
+    pub terrain_reset: bool,
     /// A destructive pause key pressed once (Q, R or S) and when (wall time): it needs the
     /// same key again within [`CONFIRM_S`] (§11.4, #345).
     confirm: Option<(&'static str, f64)>,
@@ -673,6 +878,8 @@ impl Game {
             help_auto_shown: false,
             tutorial: tt_ui::tutorial::Tutorial::default(),
             audio_ctx,
+            playback: None,
+            terrain_reset: false,
             lava: (false, 0.0),
             turn_damage: (None, 0),
             sound_state: (None, None, false),
@@ -832,6 +1039,9 @@ impl Game {
 
     /// Advance wall-clock time by `dt` seconds: run whole sim ticks, update the camera.
     pub fn update(&mut self, dt: f64) -> FrameStats {
+        if self.playback.is_some() {
+            return self.update_playback(dt);
+        }
         self.drain_chat();
         self.wall += dt;
         // Paused locally: nothing steps and no input goes out, so no ticks close (#258).
@@ -3279,6 +3489,50 @@ mod tests {
         assert_eq!(calls.len(), 6, "every kind is allowed");
         let t = calls.iter().find(|e| e.weapon == tank).expect("tank");
         assert_eq!(t.ammo, Some(1));
+    }
+
+    #[test]
+    fn a_saved_replay_plays_back_pauses_steps_and_seeks() {
+        // #362.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/replays/hotseat-full-match.ttrp");
+        let mut g = Game::from_replay(&path, Vec2::new(1280.0, 720.0)).unwrap();
+        assert!(g.tutorial.done(), "no tips while watching");
+        for _ in 0..120 {
+            g.update(STEP_S);
+        }
+        assert!(g.world.tick >= 115, "plays at 1x: {}", g.world.tick);
+        let (line, warn) = g.playback_status().unwrap();
+        assert!(line.starts_with("REPLAY"), "{line}");
+        assert_eq!(warn, None);
+        assert!(g.playback_key("Space"));
+        let t = g.world.tick;
+        for _ in 0..30 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.tick, t, "paused");
+        g.playback_key("ArrowRight");
+        assert_eq!(g.world.tick, t + 1, "one step");
+        g.playback_key("ArrowLeft");
+        g.playback_key("ArrowLeft");
+        assert_eq!(g.world.tick, t - 1, "step back by seeking");
+        assert!(g.terrain_reset, "a seek re-uploads the terrain");
+        g.playback_key("Home");
+        assert_eq!(g.world.tick, 0);
+        g.playback_key("PageDown");
+        assert_eq!(
+            g.world.tick,
+            crate::playback::SNAPSHOT_TICKS.min(g.playback.as_ref().unwrap().final_tick)
+        );
+        g.playback_key("ArrowUp");
+        assert_eq!(g.playback.as_ref().unwrap().rate(), 2.0);
+        assert!(!g.playback_key("KeyZ"), "camera keys pass through");
+        g.playback_key("Escape");
+        assert_eq!(g.request, Some(Request::Quit));
+        assert!(
+            g.save_replay().unwrap().is_some_and(|p| p == path),
+            "nothing new is saved"
+        );
     }
 
     #[test]

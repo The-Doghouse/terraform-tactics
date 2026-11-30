@@ -2027,6 +2027,24 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
   scheme-hash mismatch, and format-2 files still read as scheme-less.
 - Playback supports seek (replay from tick 0 at speed, with periodic snapshots every 30 s for
   coarse seeking), speed control, free camera, and per-tick stepping.
+  Implemented in `tt-app` (#362):
+  - **Core:** `playback::Playback` steps the world from the replay's input log, as
+    `tt_replay::verify` does.
+    - It snapshots the world every `SNAPSHOT_TICKS` (30 s) the first time it passes, so
+      `seek` restores the nearest earlier snapshot and steps forward.
+    - Speeds run ¼× to 8×, with single steps while paused.
+    - It compares the recorded checksums as ticks go by and keeps the first mismatch.
+  - **Game:** `Game::from_replay` refuses another `SIM_VERSION` or content hash, saying why.
+    - It reuses a throwaway local match for the rest of the game's state, which never steps.
+      `Game::update` hands off to `update_playback` with no client, AI or recorder.
+    - `playback_key` takes Space, the arrows, `[`/`]`, PgUp/PgDn, Home/End, B (next
+      bookmark) and Esc. Camera keys pass through.
+    - A seek sets `Game::terrain_reset` so the window re-uploads the terrain.
+  - **App:** `terraform-tactics --replay FILE` (also with `--headless`), and the main menu's
+    Replays screen (`Screen::Replays`, `MenuAction::WatchReplay`), newest first.
+    - Esc returns to the list.
+    - A readout at the top left shows time, tick, speed and the keys, and turns red on a
+      checksum mismatch.
 - `tt-replay::verify` re-simulates (building the match with `try_initial_world`, so a header
   whose map or setup fails reports why) and compares `checksum_log` — this is the determinism test
   harness and the backbone of CI.

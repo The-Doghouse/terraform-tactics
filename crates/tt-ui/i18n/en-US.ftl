@@ -8,6 +8,9 @@ menu-join = Join online
 menu-scheme-editor = Scheme editor
 menu-map-editor = Map editor
 menu-settings = Settings
+menu-replays = Replays
+replays-empty = No saved replays yet. Every match is saved when it ends.
+replays-hint = While watching: Space pauses, Up/Down change speed, Left/Right step while paused, PgUp/PgDn jump 30 s, Home/End go to the start/end, B jumps to the next bookmark, Esc goes back.
 menu-quit = Quit
 
 ## Settings
