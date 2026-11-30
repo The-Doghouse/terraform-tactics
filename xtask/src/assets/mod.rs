@@ -1,8 +1,14 @@
-//! `cargo xtask assets [--out DIR] [--check]`: generate placeholder art and pack atlases.
+//! `cargo xtask assets [--out DIR] [--style ID] [--check]`: generate placeholder art and pack
+//! atlases.
 //!
 //! Writes `<DIR>/{sprites,terrain,font}.{png,ron}` (default `assets/generated/`). Output is a pure
 //! function of this code, so the directory is gitignored and regenerated on demand. `--check`
 //! regenerates in memory and fails if the files on disk are missing or stale.
+//!
+//! `--style flat` (#124) writes `<DIR>/flat/sprites.*`: the same sprites and layout, with each
+//! pixel's brightness posterized to three tones (hue and saturation kept), so shading
+//! gradients become flat, icon-like bands. Other styles use the classic atlas until theirs
+//! land.
 
 mod art;
 mod canvas;
@@ -31,6 +37,38 @@ fn encode_png(img: &canvas::Canvas) -> Result<Vec<u8>> {
         enc.write_header()?.write_image_data(&img.to_rgba8())?;
     }
     Ok(out)
+}
+
+/// Three flat tones per hue (#124): HSV value snapped to the nearest of these.
+const FLAT_TONES: [f32; 3] = [0.38, 0.68, 0.96];
+
+/// One pixel of the flat style: brightness posterized, hue and saturation kept.
+fn flatten(c: canvas::Rgba) -> canvas::Rgba {
+    let v = c[0].max(c[1]).max(c[2]);
+    if c[3] <= 0.0 || v <= 0.0 {
+        return c;
+    }
+    let q = FLAT_TONES
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+        .unwrap_or(v);
+    let k = q / v;
+    [c[0] * k, c[1] * k, c[2] * k, c[3]]
+}
+
+/// The flat style's sprite atlas: classic's, flattened (same regions).
+fn build_flat() -> Result<Vec<Output>> {
+    let (sprites, anims) = art::sprites();
+    let (mut img, atlas) = pack::pack("sprites.png", &sprites, anims)?;
+    img.map_px(flatten);
+    let ron = ron::ser::to_string_pretty(&atlas, ron::ser::PrettyConfig::default())?;
+    Ok(vec![Output {
+        stem: "sprites",
+        png: encode_png(&img)?,
+        ron: ron + "\n",
+        atlas,
+    }])
 }
 
 fn build() -> Result<Vec<Output>> {
@@ -64,21 +102,32 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     crate::strict_args("assets", args, &["--out", "--style"], &["--check"])?;
     // Graphics styles (§10.5): each may have its own atlas in assets/generated/<style>/, and
-    // falls back to the classic one. Only classic has art so far (#122–#125 add theirs).
-    if let Some(style) = flag(args, "--style").filter(|s| *s != "classic") {
+    // falls back to the classic one. Flat has its own (#124); the rest follow in #122/#123.
+    let style = flag(args, "--style").filter(|s| *s != "classic");
+    if let Some(style) = style {
         if !tt_render::style::IDS.contains(&style) {
             bail!(
                 "assets: unknown style {style} (known: {})",
                 tt_render::style::IDS.join(", ")
             );
         }
-        println!("assets: no {style} art yet; the game uses the classic atlas for it");
-        return Ok(());
+        if style != "flat" {
+            println!("assets: no {style} art yet; the game uses the classic atlas for it");
+            return Ok(());
+        }
     }
-    let out: PathBuf =
+    let generated =
         flag(args, "--out").map_or_else(|| root.join("assets/generated"), PathBuf::from);
+    let out: PathBuf = match style {
+        Some(s) => generated.join(s),
+        None => generated,
+    };
     let check = args.iter().any(|a| a == "--check");
-    let outs = build()?;
+    let outs = if style == Some("flat") {
+        build_flat()?
+    } else {
+        build()?
+    };
     for o in &outs {
         let files = [
             (out.join(format!("{}.png", o.stem)), o.png.as_slice()),
@@ -127,6 +176,33 @@ mod tests {
             let back: Atlas = ron::from_str(&x.ron).unwrap();
             assert_eq!(back, x.atlas);
         }
+    }
+
+    #[test]
+    fn flat_sprites_keep_the_layout_and_use_three_tones_per_hue() {
+        let classic = build().unwrap();
+        let flat = build_flat().unwrap();
+        let (c, f) = (&classic[0], &flat[0]);
+        assert_eq!((c.stem, f.stem), ("sprites", "sprites"));
+        assert_eq!(
+            c.atlas.regions, f.atlas.regions,
+            "same regions: a drop-in atlas"
+        );
+        // Every opaque pixel's brightness is one of the tones.
+        for p in [
+            [0.9, 0.5, 0.1, 1.0],
+            [0.2, 0.2, 0.25, 1.0],
+            [0.6, 0.7, 0.65, 0.5],
+        ] {
+            let q = flatten(p);
+            let v = q[0].max(q[1]).max(q[2]);
+            assert!(FLAT_TONES.iter().any(|t| (t - v).abs() < 1e-5), "{q:?}");
+            assert_eq!(q[3], p[3], "alpha kept");
+            // Hue kept: channel ratios unchanged.
+            assert!((q[0] * p[1] - q[1] * p[0]).abs() < 1e-5);
+        }
+        assert_eq!(flatten([0.0, 0.0, 0.0, 0.0]), [0.0, 0.0, 0.0, 0.0]);
+        assert!(build_flat().unwrap()[0].png == f.png, "deterministic");
     }
 
     #[test]

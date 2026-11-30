@@ -246,6 +246,21 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     let gl = length(grad);
     let n = select(vec2<f32>(0.0, -1.0), -grad / gl, gl > 1e-4);
 
+    // Flat (#124): the material's solid fill and one crust tone, nothing else. Grass colour
+    // on surfaces facing up, the dark tone on the rest of the edge. No patterns, seams,
+    // bevel or depth shading. The soft drop shadow stays.
+    if (is_flat()) {
+        let fl = pal.looks[min(m_near, 15u)];
+        var fc = fl.base.rgb;
+        let crust = fl.params.z;
+        if (crust > 0.0 && max(d, 0.0) < crust) {
+            let grassy = fl.params.w > 0.0 && -n.y > 0.55;
+            fc = select(fl.dark.rgb, fl.accent.rgb, grassy);
+        }
+        let fa = coverage + shadow * (1.0 - coverage);
+        return vec4<f32>(fc * coverage, fa);
+    }
+
     let bl = blended_pattern(w, m_near, g.time);
     let look = pal.looks[min(bl.dominant, 15u)];
     var c = bl.color;

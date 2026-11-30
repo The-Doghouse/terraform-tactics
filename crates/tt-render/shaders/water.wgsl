@@ -25,6 +25,12 @@ fn fs_water(in: FullscreenOut) -> @location(0) vec4<f32> {
         discard;
     }
     let depth = w.y - s;
+    // Flat (#124): two solid tones (a shallow band, then deep) under a plain surface line.
+    if (is_flat()) {
+        var fc = select(vec3<f32>(0.03, 0.16, 0.32), vec3<f32>(0.10, 0.38, 0.58), depth < 24.0);
+        fc = select(fc, vec3<f32>(0.85, 0.92, 0.96), depth < 2.0);
+        return vec4<f32>(fc, 1.0);
+    }
     // Refraction: a slow, world-anchored wobble, in screen pixels.
     let wob = vec2<f32>(
         sin(w.y * 0.08 + g.time * 2.0) + 0.5 * sin(w.x * 0.05 + g.time * 1.3),

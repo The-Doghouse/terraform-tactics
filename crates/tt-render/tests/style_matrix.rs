@@ -26,6 +26,16 @@ fn every_style_and_theme_renders_cleanly_with_contrast() {
                 "{id} × {}: flat image (sd {sd:.3}, range {range:.3})",
                 t.id
             );
+            let solid = solid_share(&px);
+            std::println!("{id} × {}: solid-colour share {solid:.3}", t.id);
+            if style == GraphicsStyle::Flat {
+                // #124: a few solid colours, no patterns, lighting or bloom.
+                assert!(
+                    solid >= 0.95,
+                    "flat × {}: only {solid:.3} of the image is solid colours",
+                    t.id
+                );
+            }
             if let GraphicsStyle::Mono { tint } = style {
                 // #125: one hue. Every pixel with any colour in it has the tint's hue.
                 let want = hue(tint).expect("a tinted tint");
@@ -77,4 +87,20 @@ fn hue(c: [f32; 3]) -> Option<f32> {
 fn angle(a: f32, b: f32) -> f32 {
     let d = (a - b).abs() % 360.0;
     d.min(360.0 - d)
+}
+
+/// Share of the image covered by colours that each fill at least 0.2% of it (6 bits per
+/// channel, so the output dither doesn't split a solid colour in two).
+fn solid_share(px: &[u8]) -> f32 {
+    let mut counts = std::collections::BTreeMap::<[u8; 3], u32>::new();
+    let pixels = px.as_chunks::<4>().0;
+    for p in pixels {
+        *counts.entry([p[0] >> 2, p[1] >> 2, p[2] >> 2]).or_default() += 1;
+    }
+    let n = pixels.len().max(1) as f32;
+    counts
+        .values()
+        .filter(|&&c| c as f32 / n >= 0.002)
+        .sum::<u32>() as f32
+        / n
 }

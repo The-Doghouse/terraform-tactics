@@ -1185,6 +1185,19 @@ Rules:
   CI as a smoke test (renders, no validation errors, a luminance and contrast check). It
   also produces images for review. Per-style frame time must stay within the §10.3 budgets.
 
+**Flat** (#124) branches on `is_flat()`.
+- **Terrain:** the material's solid fill plus one crust tone (grass colour on surfaces facing
+  up, dark elsewhere along the edge), keeping the soft drop shadow.
+- **Sky and background:** four solid sky bands, solid parallax layers, hard-edged clouds and
+  no sun glow.
+- **Water:** two tones under a plain surface line.
+- **Lighting, bloom and aberration:** off.
+- **Sprites:** `cargo xtask assets --style flat` writes `assets/generated/flat/sprites.*`,
+  the classic sprites with each pixel's brightness posterized to three tones (same layout).
+- **HUD:** its panels were already flat rects.
+- **Test:** the matrix requires 95% of a flat image to be solid colours (classic is about
+  70%).
+
 **Mono** (#125) is `mono_map` in `common.wgsl`, run by tonemap on the scene and by the HUD.
 - **Mapping:** a colour becomes the tint at exactly its luminance. Past the tint's brightest
   pure form, the rest is white, so highlights stay bright and the hue never shifts.

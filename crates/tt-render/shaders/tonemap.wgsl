@@ -35,13 +35,13 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
     var hdr_c = textureLoad(hdr, vec2<i32>(in.pos.xy), 0).rgb;
     // Chromatic aberration (explosion pulse): red and blue split radially, growing towards
     // the edges; the centre of the screen stays sharp.
-    if (g.post.w > 0.0) {
+    if (g.post.w > 0.0 && !is_flat()) {
         let d = in.uv - 0.5;
         let off = d * (g.post.w * 2.0 / g.viewport);
         hdr_c.r = textureSampleLevel(hdr, lin, in.uv + off, 0.0).r;
         hdr_c.b = textureSampleLevel(hdr, lin, in.uv - off, 0.0).b;
     }
-    if (g.post.x > 0.0) {
+    if (g.post.x > 0.0 && !is_flat()) {
         hdr_c = hdr_c + textureSampleLevel(bloom, lin, in.uv, 0.0).rgb * g.post.x;
     }
     var c = tonemap(hdr_c * g.exposure);

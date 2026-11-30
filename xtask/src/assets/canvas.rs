@@ -90,6 +90,13 @@ impl Canvas {
     }
 
     /// Straight-alpha RGBA8 bytes.
+    /// Apply `f` to every pixel (straight-alpha sRGB).
+    pub fn map_px(&mut self, f: impl Fn(Rgba) -> Rgba) {
+        for p in &mut self.px {
+            *p = f(*p);
+        }
+    }
+
     pub fn to_rgba8(&self) -> Vec<u8> {
         self.px
             .iter()
