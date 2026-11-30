@@ -488,6 +488,8 @@ mod tests {
         let mut w = two_islands(&c, true);
         w.rules = crate::world::Rules::for_content(&c);
         w.rules.crates.rate = Fx::ONE;
+        // Only vehicle crates matter here; the scheme's traps would depend on the seed.
+        w.rules.crates.trap_chance = Fx::ZERO;
         let calls: Vec<String> = w
             .rules
             .crates

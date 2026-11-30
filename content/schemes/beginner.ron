@@ -6,6 +6,7 @@ Scheme(
     physics: (wind_range: 0.3, fall_damage_scale: 0.5),
     crates: (rate: 0.5, health_amount: 50.0, trap_chance: 0.0),
     sudden_death: (trigger_turn: 60),
+    misc: (trajectory_hint: true),
     weapons: {
         "holy_hand_grenade": (ammo: Limited(2), delay_turns: 0),
         "banana_bomb": (ammo: Limited(2), delay_turns: 0),

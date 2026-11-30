@@ -87,10 +87,9 @@ Every binding can be changed in `settings.ron` (see [Settings](#settings)). Key 
 | Vehicle controls when riding | `KeyW`, `KeyA`, `KeyS`, `KeyD` |
 | Centre the camera on your worm | `KeyZ` |
 | Pick another worm (schemes with manual worm select) | `KeyX` |
-| Toggle the trajectory hint | `KeyC` |
+| Toggle the trajectory hint (schemes with `misc.trajectoryHint`, e.g. beginner) | `KeyC` |
 | Leave the match (back to the menu) | `Escape` |
-| Dev console (debug builds) | `Backquote` |
-| Replay bookmark | `F5` |
+| Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
 
 **Vehicles** are called in from the Super row of the weapon grid (schemes with vehicles
