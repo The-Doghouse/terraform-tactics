@@ -1641,9 +1641,19 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
   - `POST /replays/verify` takes a raw `.ttrp` body and runs `tt_replay::verify` against
     the served content on a blocking thread. It returns 200 with `ok`, `error` and
     `mismatches` (hex).
-- **Not yet:**
-  - `/{kind}/schema` and teams (#278);
-  - lobbies and match SSE (#281).
+- **Schemas and teams (#278):**
+  - **Schema endpoint:** `GET /{kind}/schema` returns a standalone JSON Schema 2020-12 for
+    each authoring type (`api::schemas::schema_of`).
+  - **Where it comes from:** `utoipa::ToSchema`, derived in `tt-content` and `tt-proto`
+    behind their optional `openapi` feature. That feature is never on in the sim builds.
+  - **Gotchas:** utoipa ignores serde's `rename_all_fields`, so struct variants also carry
+    a per-variant `rename_all = "camelCase"`. A generic `Option<N>` needs
+    `schema(value_type = Option<f64>)`.
+  - **Test:** a checker validates every shipped item against its schema.
+  - **Teams:** `tt_content::team::TeamDef` in `content/teams/<id>/team.ron`, beside the
+    speech bank. It holds the name and at least 8 unique worm names. Teams are
+    presentation, so they're not in the content hash. `/teams` CRUD persists to that path.
+- **Not yet:** lobbies and match SSE (#281).
 
 ### 13.4 Validation is shared
 

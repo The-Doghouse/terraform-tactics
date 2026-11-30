@@ -46,6 +46,7 @@ pub const SHIPPED: [&str; 8] = [
 
 /// An sRGB colour, written `"#rrggbb"`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(transparent)]
 pub struct Color(pub String);
 
@@ -62,6 +63,7 @@ impl Color {
 
 /// A theme definition.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Theme {
     /// Stable id, `snake_case` (`MapParams::theme`).
@@ -92,6 +94,7 @@ pub struct Theme {
 
 /// Sky gradient and sun.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Sky {
     /// Colour at the top of the screen.
@@ -105,6 +108,7 @@ pub struct Sky {
 
 /// A glowing disc fixed to the screen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Sun {
     /// Centre, screen UV x (`0..=1`, left to right).
@@ -129,6 +133,7 @@ fn one() -> f64 {
 
 /// Silhouette generator of a parallax layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum LayerShape {
     /// Rolling hills.
     Hills,
@@ -144,6 +149,7 @@ pub enum LayerShape {
 
 /// One parallax layer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Layer {
     /// Silhouette.
@@ -176,6 +182,7 @@ pub struct Layer {
 
 /// How one terrain material is drawn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MaterialLook {
     /// Main fill colour.

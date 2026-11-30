@@ -18,6 +18,7 @@ pub struct ThemeId(pub String);
 /// Map dimensions. Presets are multiples of the 128-px terrain chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum MapSize {
     /// 2048 × 768.
     Small,

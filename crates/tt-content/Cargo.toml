@@ -16,10 +16,12 @@ postcard = { workspace = true }
 ron = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
 
 [features]
 default = ["std"]
+openapi = ["std", "dep:utoipa", "tt-proto/openapi"]
 std = ["tt-fixed/std", "tt-proto/std", "tt-terrain/std", "dep:ron", "dep:thiserror", "dep:png"]

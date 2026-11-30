@@ -7,6 +7,7 @@
 //! - [`scheme`] — schemes (§14): rules, weapon override layers, presets.
 //! - [`env`] — environmental event definitions (§8.2, `content/effects/`).
 //! - [`map`] — imported maps (§6.1, `content/maps/`).
+//! - [`team`] — teams and their worm names (`content/teams/<id>/team.ron`; presentation).
 //! - [`load`] (feature `std`) — RON parsing and `content/` directory loading.
 //!
 //! [`Content`] is immutable for a match. Its [`Content::hash`] covers every loaded table
@@ -28,6 +29,7 @@ pub mod fixed;
 pub mod load;
 pub mod map;
 pub mod scheme;
+pub mod team;
 pub mod theme;
 pub mod validate;
 pub mod vehicle;

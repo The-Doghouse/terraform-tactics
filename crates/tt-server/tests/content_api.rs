@@ -251,3 +251,43 @@ async fn persisted_content_loads_back_identically() {
     assert!(loaded.weapons.id_of("saved_launcher").is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn schemas_and_teams() {
+    let dir = scratch_content("teams");
+    let api = Api::new(&dir);
+    for kind in [
+        "weapons", "vehicles", "effects", "themes", "schemes", "teams",
+    ] {
+        let (s, v, _) = api.send("GET", &format!("/{kind}/schema"), None).await;
+        assert_eq!(s, StatusCode::OK, "{kind}");
+        assert_eq!(
+            v["$schema"], "https://json-schema.org/draft/2020-12/schema",
+            "{kind}"
+        );
+        assert!(v["properties"]["id"].is_object(), "{kind}: {v}");
+    }
+    let (_, v, _) = api.send("GET", "/teams/pirate", None).await;
+    assert_eq!(v["def"]["wormNames"].as_array().expect("names").len(), 8);
+    // Too few names: refused with the validator's report.
+    let short = json!({ "id": "ninjas", "name": "Ninjas", "wormNames": ["Kage", "Ryu"] });
+    let (s, v, _) = api.send("POST", "/teams", Some(short)).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    // A full team persists beside its (future) speech bank and loads back.
+    let names: Vec<String> = (1..=8).map(|i| format!("Ninja {i}")).collect();
+    let team = json!({ "id": "ninjas", "name": "Ninjas", "wormNames": names });
+    let h0 = api.hash();
+    let (s, v, _) = api.send("POST", "/teams?persist=true", Some(team)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert!(dir.join("teams/ninjas/team.ron").is_file());
+    let loaded = tt_content::load::read_teams(&dir).expect("teams");
+    assert!(loaded
+        .iter()
+        .any(|t| t.id == "ninjas" && t.worm_names.len() == 8));
+    assert_eq!(
+        api.hash(),
+        h0,
+        "teams are presentation: the content hash doesn't move"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

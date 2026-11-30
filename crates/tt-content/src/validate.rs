@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// One finding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Issue {
     /// Field path, e.g. `bazooka.launch.impact.restitution`.
@@ -26,6 +27,7 @@ pub struct Issue {
 
 /// Validation result; the API returns it as `{ ok, errors, warnings, balanceHints }`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     /// `errors.is_empty()`.

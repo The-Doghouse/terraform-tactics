@@ -18,6 +18,7 @@ use tt_fixed::Fx;
 
 /// An environmental event definition.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EnvEvent<N> {
     /// Stable id, `snake_case` (the scheme weight key).
@@ -35,10 +36,12 @@ pub type ResolvedEnvEvent = EnvEvent<Fx>;
 
 /// The mechanisms (§8.2). More land with #43/#44 (acid rain, snow, eruption, …).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all_fields = "camelCase")]
 pub enum EnvKind<N> {
     /// Shaking: grounded worms are jolted, and unsupported terrain is re-checked and
     /// falls (chunk by chunk).
+    #[serde(rename_all = "camelCase")]
     Earthquake {
         /// Jolt strength (1 = standard).
         magnitude: N,
@@ -47,6 +50,7 @@ pub enum EnvKind<N> {
         duration_ticks: u32,
     },
     /// Rain: puts fires out and, with `raisesWater`, raises the sea by `intensity` px/s.
+    #[serde(rename_all = "camelCase")]
     Rain {
         /// Water rise, px per second.
         intensity: N,
@@ -57,6 +61,7 @@ pub enum EnvKind<N> {
         raises_water: bool,
     },
     /// The sea rises and falls around its level.
+    #[serde(rename_all = "camelCase")]
     Tide {
         /// Swing above and below the base level, px.
         #[serde(alias = "amplitude_px")]
@@ -68,6 +73,7 @@ pub enum EnvKind<N> {
         turns: u32,
     },
     /// The sea rises `px` over `ticks` (tsunami, nuclear test, sudden death).
+    #[serde(rename_all = "camelCase")]
     WaterRise {
         /// Total rise, px.
         px: N,
@@ -75,6 +81,7 @@ pub enum EnvKind<N> {
         ticks: u32,
     },
     /// Bodies of weapon `weapon` fall from the sky at random x every `intervalTicks`.
+    #[serde(rename_all = "camelCase")]
     MeteorShower {
         /// Weapon id of the falling body (must launch a body).
         weapon: String,
@@ -86,6 +93,7 @@ pub enum EnvKind<N> {
     },
     /// Acid rain: every `intervalTicks`, worms open to the sky take `damage`, and soft
     /// surface pixels (soil, snow) dissolve.
+    #[serde(rename_all = "camelCase")]
     AcidRain {
         /// HP per hit.
         damage: N,
@@ -96,6 +104,7 @@ pub enum EnvKind<N> {
         turns: u32,
     },
     /// Snow: every `intervalTicks`, a snow crust settles on surfaces.
+    #[serde(rename_all = "camelCase")]
     Snow {
         /// Ticks between snowfalls.
         #[serde(alias = "interval_ticks")]
@@ -104,6 +113,7 @@ pub enum EnvKind<N> {
         turns: u32,
     },
     /// Thaw: every `intervalTicks`, surface ice melts away.
+    #[serde(rename_all = "camelCase")]
     Thaw {
         /// Ticks between melts.
         #[serde(alias = "interval_ticks")]
@@ -112,6 +122,7 @@ pub enum EnvKind<N> {
         turns: u32,
     },
     /// Sandstorm: the wind is pushed one way and visibility drops.
+    #[serde(rename_all = "camelCase")]
     Sandstorm {
         /// Added to the wind strength (−1..=1).
         #[serde(alias = "wind_bias")]
@@ -122,6 +133,7 @@ pub enum EnvKind<N> {
         turns: u32,
     },
     /// Fog: visibility drops (presentation only).
+    #[serde(rename_all = "camelCase")]
     Fog {
         /// How much of the scene stays visible, `0..=1`.
         visibility: N,
@@ -130,6 +142,7 @@ pub enum EnvKind<N> {
     },
     /// Lava wells up from `vents` points on the surface, `rate` pixels per vent per CA step
     /// (every 6 ticks), and flows (`tt_sim::liquid`).
+    #[serde(rename_all = "camelCase")]
     Eruption {
         /// Vent count.
         vents: u32,
@@ -139,6 +152,7 @@ pub enum EnvKind<N> {
         turns: u32,
     },
     /// Everything falls slower.
+    #[serde(rename_all = "camelCase")]
     LowGravity {
         /// Gravity multiplier.
         scale: N,
