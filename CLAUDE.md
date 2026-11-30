@@ -1181,6 +1181,8 @@ Implemented in `tt-net` (#46). Neither half reads a clock or owns a socket: call
     consumed tick is dropped and counted (`rejected()`, added to the authority's
     `bad_messages`). Clients drop frames more than `FRAME_WINDOW` past their next step.
 - **Delay (`DelayTuner`):** `ceil((srtt + 2·rttvar) / tick) + 1`, clamped to 2–8. It rises
+  When the delay drops, a step assigns no tick, so the next assigned tick carries every
+  button held since the last one. A tap given in between isn't lost.
   at once and falls one tick after 16 agreeing samples.
 - **Checksums (`ChecksumBook`):** the first disagreement per tick becomes a `Desync`.
 
