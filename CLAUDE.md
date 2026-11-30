@@ -1524,6 +1524,12 @@ presentation-only prediction.
     ("Nothing to attach to", "Only while falling", …).
 - **Every `SimEvent` variant has a presentation:** a visual, a sound, or an explicit,
   commented opt-out. A new variant without one is a review failure (#252).
+  `every_sim_event_has_a_presentation` (tt-app, #348) enforces it: each variant must be
+  named in the app, audio, HUD or render sources, or listed in its `OPT_OUT` with a reason.
+- **Human-shaped input is tested (#348):** `every_listed_weapon_answers_a_human_tap`
+  selects every weapon the grid lists under `intermediate` and `vehicles_only`, taps Space
+  once, and requires that weapon's `Fired` or a specific refusal toast (never a catch-all).
+  A lit jetpack must stay lit, and a call-in must board.
 - **Documented keys must work.** A default binding whose `UiAction` has no handler is a
   bug, and `crates/tt-app/tests/readme.rs` should catch it (#257).
 - **World-anchored text sits on a backing plate.** Contrast is never left to the theme (#259).
