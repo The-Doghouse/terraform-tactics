@@ -100,6 +100,33 @@ pub fn net_status_text(
     ))
 }
 
+/// What audio needs from a match: fire and impact cues by `WeaponId`, and worm → team.
+fn audio_context_for(content: &Content, world: &World) -> tt_audio::Context {
+    tt_audio::Context {
+        fire_cues: content
+            .weapons
+            .iter()
+            .map(|(_, w)| w.sounds.fire.clone())
+            .collect(),
+        impact_cues: content
+            .weapons
+            .iter()
+            .map(|(_, w)| w.sounds.impact.clone())
+            .collect(),
+        team_of: world.worms.iter().map(|(id, w)| (id, w.team.0)).collect(),
+    }
+}
+
+/// Any lava on the map, sampled on an 8 px grid (presentation only).
+fn map_has_lava(t: &tt_terrain::Terrain) -> bool {
+    let lava = tt_terrain::materials::LAVA;
+    (0..t.height() as i32).step_by(8).any(|y| {
+        (0..t.width() as i32)
+            .step_by(8)
+            .any(|x| t.material_at(x, y) == lava)
+    })
+}
+
 /// One team's match stats (#264).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TeamStats {
@@ -315,6 +342,10 @@ pub struct Game {
     pub over_at: Option<f64>,
     /// What the player asked the window loop to do (pause overlay, end screen).
     pub request: Option<Request>,
+    /// What audio needs from this match, built once (#166: it was rebuilt every frame).
+    audio_ctx: tt_audio::Context,
+    /// `(the map has lava, next check at)` (#166).
+    lava: (bool, f64),
     /// The controls card is up (H, or automatically on the first local turn, #266).
     pub help: bool,
     /// The card was shown automatically this match.
@@ -539,6 +570,7 @@ impl Game {
         camera.bounds = Some((Vec2::new(-64.0, -400.0), Vec2::new(w + 64.0, h + 64.0)));
         camera.zoom_limits = (zoom * 0.9, 6.0);
         camera.target_zoom = zoom;
+        let audio_ctx = audio_context_for(&content, &world);
         Ok(Game {
             header,
             recorder: Some(recorder),
@@ -581,6 +613,8 @@ impl Game {
             stats: Vec::new(),
             help: false,
             help_auto_shown: false,
+            audio_ctx,
+            lava: (false, 0.0),
             turn_damage: (None, 0),
             sound_state: (None, None, false),
             map_view: None,
@@ -1794,27 +1828,21 @@ impl Game {
     }
 
     /// What audio needs from this match: weapon fire cues (by `WeaponId`) and worm → team.
-    pub fn audio_context(&self) -> tt_audio::Context {
-        tt_audio::Context {
-            fire_cues: self
-                .content
-                .weapons
-                .iter()
-                .map(|(_, w)| w.sounds.fire.clone())
-                .collect(),
-            impact_cues: self
-                .content
-                .weapons
-                .iter()
-                .map(|(_, w)| w.sounds.impact.clone())
-                .collect(),
-            team_of: self
-                .world
-                .worms
-                .iter()
-                .map(|(id, w)| (id, w.team.0))
-                .collect(),
+    pub fn audio_context(&self) -> &tt_audio::Context {
+        &self.audio_ctx
+    }
+
+    /// Whether the map has lava, so the lava glow scan is worth running (#166). A coarse
+    /// whole-map check at the start and, while there is none, once a second (eruptions and
+    /// lava bombs add it later).
+    pub fn has_lava(&mut self) -> bool {
+        if self.lava.0 {
+            return true;
         }
+        if self.time >= self.lava.1 {
+            self.lava = (map_has_lava(&self.world.terrain), self.time + 1.0);
+        }
+        self.lava.0
     }
 
     /// The camera as audio's listener.
@@ -3399,6 +3427,27 @@ mod tests {
                 w.id
             );
         }
+    }
+
+    #[test]
+    fn lava_glow_only_scans_maps_with_lava() {
+        // #166: the lava light scan is skipped on maps without lava.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        assert!(!g.has_lava(), "classic hills");
+        let mut c = cfg(false);
+        c.map_type = Some("volcano".into());
+        let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
+        assert!(g.has_lava(), "a volcano");
+        // Lava that appears later (an eruption, a lava bomb) is noticed within a second.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        assert!(!g.has_lava());
+        for y in 100..110 {
+            for x in 100..110 {
+                g.world.terrain.set(x, y, tt_terrain::materials::LAVA);
+            }
+        }
+        g.time += 1.1;
+        assert!(g.has_lava());
     }
 
     #[test]
