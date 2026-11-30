@@ -168,6 +168,7 @@ fn main() -> Result<()> {
         Some("verify-replay") => verify_replay(&args[1..]),
         Some("bless-replays") => bless_replays(&args[1..]),
         Some("regen-fixtures") => fixtures::run(&args[1..]),
+        Some("bench-check") => bench_check(&args[1..]),
         Some("new-replay") => new_replay(&args[1..]),
         Some("replay-digest") => replay_digest(&args[1..]),
         Some("determinism-i686") => determinism_i686(&args[1..]),
@@ -191,6 +192,7 @@ fn main() -> Result<()> {
                 "  verify-replay <file>...       verify specific replays (e.g. a saved match)"
             );
             eprintln!("  bless-replays <names|--all> --reason <why>");
+            eprintln!("  bench-check                compare target/criterion results with benches/budgets.ron");
             eprintln!("  regen-fixtures [--reason <why>] [--init]");
             eprintln!(
                 "                             regenerate every fixture from tests/replays/fixtures.ron"
@@ -223,6 +225,85 @@ fn main() -> Result<()> {
             bail!("unknown or missing command")
         }
     }
+}
+
+/// `bench-check` (#70): after `cargo bench`, compare every criterion result's mean with its
+/// budget in `benches/budgets.ron`. Over budget fails; a budgeted bench with no result fails
+/// (it was renamed or not run); a result with no budget is listed so one gets added.
+fn bench_check(args: &[String]) -> Result<()> {
+    strict_args("bench-check", args, &[], &[])?;
+    let root = workspace_root();
+    let path = root.join("benches/budgets.ron");
+    let budgets: BTreeMap<String, f64> =
+        ron::from_str(&std::fs::read_to_string(&path).with_context(|| path.display().to_string())?)
+            .with_context(|| path.display().to_string())?;
+    let results = criterion_results(&root.join("target/criterion"))?;
+    let verdicts = judge(&budgets, &results);
+    for line in &verdicts.report {
+        println!("{line}");
+    }
+    if !verdicts.failures.is_empty() {
+        for f in &verdicts.failures {
+            eprintln!("bench-check: {f}");
+        }
+        bail!("{} bench budget failure(s)", verdicts.failures.len());
+    }
+    println!("bench-check: {} benches within budget", results.len());
+    Ok(())
+}
+
+/// Every criterion result under `dir`: full id → mean, ns.
+fn criterion_results(dir: &std::path::Path) -> Result<BTreeMap<String, f64>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.ends_with("new/benchmark.json") {
+                let b: Value = serde_json::from_str(&std::fs::read_to_string(&p)?)?;
+                let est = p.with_file_name("estimates.json");
+                let e: Value = serde_json::from_str(&std::fs::read_to_string(&est)?)?;
+                if let (Some(id), Some(mean)) =
+                    (b["full_id"].as_str(), e["mean"]["point_estimate"].as_f64())
+                {
+                    out.insert(id.to_owned(), mean);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+struct Verdicts {
+    report: Vec<String>,
+    failures: Vec<String>,
+}
+
+fn judge(budgets: &BTreeMap<String, f64>, results: &BTreeMap<String, f64>) -> Verdicts {
+    let (mut report, mut failures) = (Vec::new(), Vec::new());
+    for (id, mean) in results {
+        match budgets.get(id) {
+            Some(b) => {
+                let pct = mean / b * 100.0;
+                report.push(format!("{id:<50} {mean:>14.0} ns  {pct:>5.1}% of {b:.0}"));
+                if mean > b {
+                    failures.push(format!("{id}: {mean:.0} ns is over its {b:.0} ns budget"));
+                }
+            }
+            None => failures.push(format!("{id}: no budget in benches/budgets.ron; add one")),
+        }
+    }
+    for id in budgets.keys().filter(|id| !results.contains_key(*id)) {
+        failures.push(format!(
+            "{id}: budgeted but no result (renamed, or not run?)"
+        ));
+    }
+    Verdicts { report, failures }
 }
 
 /// `gen-openapi [--check]`: write the API spec to `docs/openapi.json`, or with `--check`
@@ -1060,5 +1141,30 @@ mod manifest_tests {
             stale.is_empty(),
             "manifest entries without a fixture: {stale:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod bench_tests {
+    use super::*;
+
+    #[test]
+    fn over_budget_missing_and_unbudgeted_benches_fail() {
+        // #70.
+        let b: BTreeMap<String, f64> = [
+            ("a".into(), 100.0),
+            ("b".into(), 100.0),
+            ("gone".into(), 5.0),
+        ]
+        .into();
+        let r: BTreeMap<String, f64> =
+            [("a".into(), 90.0), ("b".into(), 150.0), ("new".into(), 1.0)].into();
+        let v = judge(&b, &r);
+        let f = v.failures.join("\n");
+        assert!(f.contains("b: 150 ns is over"), "{f}");
+        assert!(f.contains("new: no budget"), "{f}");
+        assert!(f.contains("gone: budgeted but no result"), "{f}");
+        assert!(!f.contains("a:"), "{f}");
+        assert_eq!(v.failures.len(), 3);
     }
 }

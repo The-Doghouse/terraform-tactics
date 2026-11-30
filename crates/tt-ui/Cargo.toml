@@ -21,3 +21,10 @@ serde = { workspace = true, features = ["std"] }
 ron = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "hud"
+harness = false
