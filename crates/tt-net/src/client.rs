@@ -169,6 +169,10 @@ pub struct LockstepClient<T> {
     have: u64,
     /// Held buttons, per slot.
     held: Vec<Buttons>,
+    /// Every button held at any point since the last assigned tick, per slot: a tap pressed
+    /// and released while no tick was assigned (the delay just dropped) still reaches one
+    /// tick (#183).
+    since_assigned: Vec<Buttons>,
     /// Queued commands, per slot.
     commands: Vec<VecDeque<Command>>,
     /// In-flight pings: (nonce, sent at ms).
@@ -197,6 +201,7 @@ impl<T: Transport> LockstepClient<T> {
             frames: BTreeMap::new(),
             have: 0,
             held: vec![Buttons::empty(); n],
+            since_assigned: vec![Buttons::empty(); n],
             commands: vec![VecDeque::new(); n],
             pings: VecDeque::new(),
             next_nonce: 0,
@@ -221,6 +226,7 @@ impl<T: Transport> LockstepClient<T> {
             return false;
         };
         self.held[s] = buttons;
+        self.since_assigned[s] |= buttons;
         true
     }
 
@@ -417,7 +423,11 @@ impl<T: Transport> LockstepClient<T> {
         while self.next_seq < target {
             let tick = (0..self.cfg.slots.len())
                 .map(|s| PlayerInput {
-                    buttons: self.held[s],
+                    buttons: if first {
+                        self.held[s] | self.since_assigned[s]
+                    } else {
+                        self.held[s]
+                    },
                     command: if first {
                         self.commands[s].pop_front()
                     } else {
@@ -425,6 +435,9 @@ impl<T: Transport> LockstepClient<T> {
                     },
                 })
                 .collect();
+            if first {
+                self.since_assigned.copy_from_slice(&self.held);
+            }
             first = false;
             self.unacked.push_back(tick);
             self.next_seq += 1;
@@ -491,6 +504,43 @@ mod tests {
         std::iter::from_fn(|| host.recv())
             .map(|p| (p.channel, decode::<ClientMsg>(&p.bytes).unwrap()))
             .collect()
+    }
+
+    #[test]
+    fn a_tap_while_the_delay_drops_still_reaches_a_tick() {
+        // #183: when the delay falls, one step assigns no tick; a one-tick tap given then
+        // used to vanish.
+        let (mut c, mut host) = client_and_host();
+        let mut sim = Fold::default();
+        c.poll(0).unwrap(); // ticks 0..3 at delay 3
+        c.tuner = DelayTuner::new(2);
+        let frame = |host: &mut crate::memory::MemoryEndpoint, t: u64| {
+            let f = [TickInput::empty(t, 1)];
+            host.send(
+                PeerId(1),
+                Channel::Unreliable,
+                &encode_frames(t, &f, t + 1).0,
+            )
+            .unwrap();
+        };
+        frame(&mut host, 0);
+        c.poll(1).unwrap();
+        c.step(&mut sim).unwrap();
+        assert_eq!(c.next_seq, 3, "the delay dropped: nothing new assigned");
+        c.set_held(PlayerId(0), Buttons::FIRE);
+        c.set_held(PlayerId(0), Buttons::empty());
+        frame(&mut host, 1);
+        c.poll(2).unwrap();
+        c.step(&mut sim).unwrap();
+        let last = c.unacked.back().expect("tick 3 assigned");
+        assert!(last[0].buttons.contains(Buttons::FIRE), "the tap survived");
+        // And only once: the next tick is clean.
+        frame(&mut host, 2);
+        c.poll(3).unwrap();
+        c.step(&mut sim).unwrap();
+        assert!(!c.unacked.back().expect("t4")[0]
+            .buttons
+            .contains(Buttons::FIRE));
     }
 
     #[test]
