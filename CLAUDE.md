@@ -937,7 +937,11 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
 - **AI** (#270): it calls in a kind when that kind's weapons beat its on-foot shots by
   10 HP, fires from the hull, and gets out when on-foot shots are that much better. It
   never calls in a submarine. It doesn't drive yet (#275).
-- **Still to do:** sprite sizing and a fuel gauge (#271).
+- **Presentation (#271):**
+  - Vehicle sprites are drawn scaled uniformly so their height is the hull's diameter
+    (`scene::vehicle_draw_size`).
+  - While the active worm rides a vehicle that burns fuel (helicopter, drill rig), a fuel
+    gauge with a percentage shows under it (`VehSnap::fuel`/`fuel_max`/`rider`).
 
 ### 9.3 Mines & objects
 

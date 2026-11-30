@@ -77,6 +77,21 @@ pub struct VehSnap {
     pub facing: f32,
     /// Atlas region of its kind.
     pub sprite: String,
+    /// Fuel left and its kind's full tank, ticks (`fuel_max` 0 = needs no fuel; #271).
+    pub fuel: f32,
+    /// Full tank, ticks.
+    pub fuel_max: f32,
+    /// Who rides it.
+    pub rider: Option<WormId>,
+}
+
+/// The size a vehicle sprite is drawn at (#271): scaled uniformly so its height is the
+/// hull's diameter, so it looks the size it collides at.
+pub fn vehicle_draw_size(sprite: Vec2, radius: f32) -> Vec2 {
+    if sprite.y <= 0.0 {
+        return sprite;
+    }
+    sprite * (2.0 * radius / sprite.y)
 }
 
 /// One worm as the renderer sees it.
@@ -491,6 +506,12 @@ impl SceneSnapshot {
                         .vehicles
                         .get(v.kind.0 as usize)
                         .map_or_else(|| "veh/tank".into(), |k| k.sprite.clone()),
+                    fuel: fx(v.fuel),
+                    fuel_max: content
+                        .vehicles
+                        .get(v.kind.0 as usize)
+                        .map_or(0.0, |k| k.fuel_ticks as f32),
+                    rider: v.rider,
                 })
                 .collect(),
             crates: world
@@ -1059,13 +1080,10 @@ impl SceneState {
             } else {
                 [0.45, 0.5, 0.3, 1.0]
             };
-            self.instances[Layer::Main as usize].push(SpriteInstance::new(
-                atlas.region(&v.sprite),
-                base,
-                0.0,
-                v.facing,
-                tint,
-            ));
+            let region = atlas.region(&v.sprite);
+            let size = vehicle_draw_size(Vec2::from(region.size), v.radius);
+            self.instances[Layer::Main as usize]
+                .push(SpriteInstance::new(region, base, 0.0, v.facing, tint).sized(size));
         }
 
         // Mines and barrels (sprites pivot at their base).
