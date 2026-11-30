@@ -333,6 +333,13 @@ pub fn fired(world: &mut World, more_shots: bool) {
     }
 }
 
+/// The turn ends without a shot to watch (a weapon that does nothing, e.g. skip go): like
+/// `Command::SkipTurn`, no Flight and no retreat.
+pub(crate) fn pass(world: &mut World) {
+    world.turn.worm_committed = true;
+    world.settle(AfterSettle::EndTurn);
+}
+
 /// Before physics: apply the active player's turn commands and run instant transitions.
 pub(crate) fn pre_step(world: &mut World, input: &TickInput) {
     if let (Some(team), TurnPhase::Aim | TurnPhase::Charge) = (world.turn.team, world.turn.phase) {

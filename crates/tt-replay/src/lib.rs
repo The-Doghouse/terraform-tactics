@@ -448,6 +448,9 @@ pub struct VerifyReport {
 /// Why a replay can't be verified at all (distinct from a checksum mismatch).
 #[derive(Debug, thiserror::Error)]
 pub enum VerifyError {
+    /// The match in the header could not be built (#178).
+    #[error("{0}")]
+    Init(#[from] InitError),
     /// Recorded by a different `SIM_VERSION`.
     #[error("replay is SIM_VERSION {replay}, this build is {build}: re-bless it")]
     SimVersion {
@@ -510,12 +513,37 @@ pub fn match_content(header: &ReplayHeader, base: &Content) -> Result<Content, V
 /// `content` is the **match** content ([`match_content`]): its scheme sets worms per team
 /// and their health (built-in: 4 worms of 100 HP).
 pub fn initial_world(header: &ReplayHeader, content: &Content) -> World {
+    build_world(header, content).0
+}
+
+/// [`initial_world`], but an error when the map can't be generated or the match can't be
+/// set up, instead of an idle world whose replay then fails with checksum mismatches.
+pub fn try_initial_world(header: &ReplayHeader, content: &Content) -> Result<World, InitError> {
+    match build_world(header, content) {
+        (w, None) => Ok(w),
+        (_, Some(e)) => Err(e),
+    }
+}
+
+/// Why [`try_initial_world`] couldn't build the match.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InitError {
+    /// Map generation failed.
+    #[error("map generation failed: {0}")]
+    Map(String),
+    /// Placing the teams failed.
+    #[error("match setup failed: {0}")]
+    Setup(String),
+}
+
+fn build_world(header: &ReplayHeader, content: &Content) -> (World, Option<InitError>) {
     let (per_team, health) = content
         .scheme
         .as_ref()
         .map_or((WORMS_PER_TEAM, tt_proto::Fx::from_int(100)), |s| {
             (s.rules.worms_per_team as u32, s.rules.worm_health)
         });
+    let mut failed = None;
     let mut world = match &header.map_params {
         Some(map) => {
             let teams = header.players.len().max(1) as u32;
@@ -532,17 +560,22 @@ pub fn initial_world(header: &ReplayHeader, content: &Content) -> World {
                         .collect();
                     if setup.len() >= 2 {
                         // Failure leaves an idle world; verification then reports mismatches.
-                        let _ = w.setup_match(&setup, &spawns, health);
+                        if let Err(e) = w.setup_match(&setup, &spawns, health) {
+                            failed = Some(InitError::Setup(format!("{e:?}")));
+                        }
                     }
                     w
                 }
-                Err(_) => World::new(header.seed, content),
+                Err(e) => {
+                    failed = Some(InitError::Map(format!("{e:?}")));
+                    World::new(header.seed, content)
+                }
             }
         }
         None => World::new(header.seed, content),
     };
     world.rules.debug_input = header.debug_input;
-    world
+    (world, failed)
 }
 
 /// Worms per team in replay-built matches without a scheme.
@@ -564,7 +597,7 @@ pub fn verify(replay: &Replay, content: &Content) -> Result<VerifyReport, Verify
         });
     }
     let content = &match_content(&replay.header, content)?;
-    let mut world = initial_world(&replay.header, content);
+    let mut world = try_initial_world(&replay.header, content)?;
     let expected: Vec<(u64, u128)> = replay
         .checksums
         .iter()

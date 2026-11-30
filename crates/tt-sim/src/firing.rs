@@ -492,6 +492,11 @@ fn fire(
     // keeps control). `step` still refuses a shot past `uses_per_turn` or with no ammo, so
     // `endsTurn: false` doesn't mean unlimited shots (#170).
     let more = !weapon.ends_turn || (world.turn.shots < weapon.uses_per_turn && ammo_left);
+    if !more && weapon.effects.is_empty() && matches!(weapon.launch, LaunchKind::Utility) {
+        // Nothing to watch and nothing to retreat from (skip go): the turn ends now (#178).
+        turn::pass(world);
+        return;
+    }
     turn::fired(world, more);
 }
 

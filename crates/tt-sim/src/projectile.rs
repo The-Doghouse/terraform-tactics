@@ -47,6 +47,8 @@ pub const KNOCKBACK_SPEED: Fx = Fx::from_int(5);
 
 /// Below this speed after a bounce, a projectile comes to rest, px/tick.
 const REST_SPEED: Fx = Fx::from_raw(1 << 29); // 0.125
+/// Impact speed into a surface below which a contact is rolling, not a bounce, px/tick.
+const ROLL_SPEED: Fx = Fx::HALF;
 
 /// Default `Dig` tunnel width, px.
 pub const DIG_WIDTH: Fx = Fx::from_int(12);
@@ -294,8 +296,12 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
                             // Rolling friction along the surface.
                             p.vel *= Fx::ONE - (Fx::ONE - restitution) / 4;
                         }
-                        p.bounces += 1;
-                        world.events.push(SimEvent::Bounced { id, pos: at, speed });
+                        // A real bounce, not rolling contact along the ground: rolling must
+                        // neither spam `Bounced` nor use up `max_bounces` (#178).
+                        if -vn > ROLL_SPEED {
+                            p.bounces += 1;
+                            world.events.push(SimEvent::Bounced { id, pos: at, speed });
+                        }
                         if max_bounces > 0 && p.bounces >= max_bounces {
                             detonate(world, content, id, &p, at);
                             return;
