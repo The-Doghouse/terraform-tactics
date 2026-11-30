@@ -1187,7 +1187,7 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
 | Wind indicator (bottom-centre) | direction arrow + magnitude bar | colour-shifts at extremes |
 | Turn timer (top-right) | seconds, plus retreat timer | pulses red < 5s |
 | Weapon wheel / grid (`Tab`) | categorized grid, ammo counts, delay locks | keyboard navigable, radial option |
-| Aim HUD | weapon name with ammo (`Grenade x3`), angle readout, `FUSE 3s [1-5]`, shots left, power charge bar, a control hint per aim mode quoting the player's bindings (#255), trajectory hint (optional per scheme) | arc hint off in "pro" schemes |
+| Aim HUD | weapon name with ammo (`Grenade x3`), angle readout, `FUSE 3s [1-5]`, shots left, power charge bar, a control hint per aim mode quoting the player's bindings (#255), a dotted aim line to a crosshair 90 px out with a tapered power wedge filling it while charging, and the angle to 0.1° while fine aim is held (#256), trajectory hint (optional per scheme) | arc hint off in "pro" schemes |
 | Crate ping | off-screen arrow + icon | |
 | Event banner | incoming environmental event, telegraphed | |
 | Chat / emotes | bottom-left, per-match | T opens a line, Enter sends, Esc cancels; lines fade after 12 s (#288) |

@@ -93,6 +93,8 @@ pub struct HudState {
     kills: Vec<(String, u8, f32)>,
     /// Key names for the weapon panel's hints, from the player's bindings (#255).
     keys: KeyHints,
+    /// Fine aim is held: the angle readout shows a decimal (#256).
+    pub fine_aim: bool,
 }
 
 /// Key names the HUD's control hints quote.
@@ -308,7 +310,11 @@ impl HudState {
             None => name.clone(),
         }];
         if let Some(a) = aim {
-            lines.push(format!("AIM {a:+.0}"));
+            lines.push(if self.fine_aim {
+                format!("AIM {a:+.1}")
+            } else {
+                format!("AIM {a:+.0}")
+            });
         }
         if let Some(f) = turn.fuse {
             lines.push(format!("FUSE {f}s [{}]", self.keys.fuse));
