@@ -485,6 +485,20 @@ fn ci() -> Result<()> {
             "wasm32-unknown-unknown",
         ],
     )?;
+    // The in-process host must build for the browser too (#368): no QUIC, tokio or HTTP.
+    run(
+        cargo,
+        &[
+            "check",
+            "-p",
+            "tt-net",
+            "-p",
+            "tt-server",
+            "--no-default-features",
+            "--target",
+            "wasm32-unknown-unknown",
+        ],
+    )?;
     verify_replays()?;
     gen_openapi(&["--check".into()])?;
     clients::run(&workspace_root(), &["--check".into()])?;

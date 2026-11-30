@@ -1614,6 +1614,12 @@ Implemented in `tt-net` (#46). Neither half reads a clock or owns a socket: call
 
 The tokio loop, deadlines and the app wiring are `tt-server` (#47), described in §12.2.
 
+Browser builds (#368): `tt-net`'s default `quic` feature gates `quic`, `relay` and their
+deps (quinn, rustls, tokio). `tt-server`'s default `net` feature gates `spawn`/`HostHandle`
+(tokio thread) and QUIC, and `api` gates `api` and `lobby`. With none of them, the
+authority, session and soak check clean for `wasm32-unknown-unknown` (`cargo xtask ci`
+checks it). The workspace entries turn defaults off, so a crate asks for what it uses.
+
 ### 12.2 Topology
 
 - **Host authority (relay model).** The host (`tt-server`) collects inputs, orders them,
