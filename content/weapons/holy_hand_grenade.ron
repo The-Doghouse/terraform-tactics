@@ -13,7 +13,7 @@ Weapon(
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
     fuse: Some(Fuse(seconds: 3.0, adjustable: false)),
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/grenade",
+        sprite: "proj/holy",
         mass: 2.0,
         drag: 0.002,
         wind_factor: 0.0,

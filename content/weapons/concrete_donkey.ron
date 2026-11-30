@@ -12,7 +12,7 @@ Weapon(
     aim: FreeCursor,
     launch: AirStrike(AirStrikeSpec(
         projectile: ProjectileSpec(
-            sprite: "obj/gravestone",
+            sprite: "proj/donkey",
             mass: 10.0,
             drag: 0.0,
             wind_factor: 0.0,

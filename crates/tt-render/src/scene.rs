@@ -55,6 +55,15 @@ pub fn team_color_linear(palette: u8) -> [f32; 3] {
     [lin(c[0]), lin(c[1]), lin(c[2])]
 }
 
+/// Sprites drawn along their flight path (long, pointed things); the rest spin as they
+/// tumble. Their art faces +x.
+pub fn faces_velocity(sprite: &str) -> bool {
+    const POINTED: &[&str] = &[
+        "rocket", "homing", "drill", "arrow", "shell", "airbomb", "napalm", "meteor",
+    ];
+    POINTED.iter().any(|k| sprite.contains(k))
+}
+
 /// One vehicle as the renderer sees it (§9.2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct VehSnap {
@@ -108,8 +117,10 @@ pub struct ProjSnap {
     pub vel: Vec2,
     /// Sprite region name.
     pub sprite: String,
-    /// Leaves a smoke trail.
+    /// Leaves a trail.
     pub trail: bool,
+    /// The trail burns (sparks rather than smoke): content `trail: Some("fire" | "spark")`.
+    pub fiery: bool,
     /// Not in flight: a placed charge, or one resting or stuck with its fuse burning.
     pub waiting: bool,
 }
@@ -261,13 +272,17 @@ impl SceneSnapshot {
             .projectiles
             .iter()
             .map(|(id, p)| {
-                let (sprite, trail) = match content
+                let (sprite, trail, fiery) = match content
                     .weapons
                     .get(p.weapon)
                     .and_then(|w| w.launch.projectile_spec())
                 {
-                    Some(s) => (s.sprite.clone(), s.trail.is_some()),
-                    None => (String::new(), false),
+                    Some(s) => (
+                        s.sprite.clone(),
+                        s.trail.is_some(),
+                        matches!(s.trail.as_deref(), Some("fire" | "spark")),
+                    ),
+                    None => (String::new(), false, false),
                 };
                 ProjSnap {
                     id,
@@ -275,6 +290,7 @@ impl SceneSnapshot {
                     vel: v2(p.vel),
                     sprite,
                     trail,
+                    fiery,
                     waiting: p.placed || p.resting || p.stuck,
                 }
             })
@@ -964,7 +980,7 @@ impl SceneState {
                 .find(|q| q.id == p.id)
                 .map(|q| q.pos);
             let pos = lerp(before, p.pos);
-            let rot = if p.sprite.contains("rocket") || p.sprite.contains("homing") {
+            let rot = if faces_velocity(&p.sprite) {
                 p.vel.y.atan2(p.vel.x)
             } else {
                 self.spin(p.id, p.vel, dt)
@@ -976,7 +992,30 @@ impl SceneState {
                 1.0,
                 [1.0; 4],
             ));
-            if p.trail && emit_trail {
+            if p.trail && emit_trail && p.fiery {
+                // Burning trail: hot sparks plus a little dark smoke.
+                let back = pos - p.vel.normalize_or_zero() * 8.0;
+                self.burst(
+                    ParticleKind::Spark,
+                    back,
+                    2,
+                    (0.0, 30.0),
+                    (0.25, 0.5),
+                    (2.0, 4.0),
+                    [2.4, 1.1, 0.25, 1.0],
+                    Vec2::ZERO,
+                );
+                self.burst(
+                    ParticleKind::Smoke,
+                    back,
+                    1,
+                    (0.0, 8.0),
+                    (0.6, 1.0),
+                    (6.0, 10.0),
+                    [0.35, 0.3, 0.28, 0.55],
+                    Vec2::ZERO,
+                );
+            } else if p.trail && emit_trail {
                 let back = pos - p.vel.normalize_or_zero() * 10.0;
                 self.burst(
                     ParticleKind::Smoke,
@@ -1480,6 +1519,28 @@ mod tests {
                 assert!((back - s[k]).abs() < 1e-4, "team {p}");
                 assert!(l[k] <= s[k] + 1e-6, "linear is darker or equal");
             }
+        }
+    }
+
+    #[test]
+    fn pointed_projectiles_fly_nose_first_and_round_ones_spin() {
+        for s in [
+            "proj/rocket",
+            "proj/arrow",
+            "proj/meteor",
+            "proj/airbomb",
+            "proj/shell",
+        ] {
+            assert!(faces_velocity(s), "{s}");
+        }
+        for s in [
+            "proj/grenade",
+            "proj/banana",
+            "proj/holy",
+            "proj/donkey",
+            "proj/letter",
+        ] {
+            assert!(!faces_velocity(s), "{s}");
         }
     }
 

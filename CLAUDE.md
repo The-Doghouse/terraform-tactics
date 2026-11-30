@@ -993,6 +993,13 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
   screen into steady point lights (`LightState::set_steady`). Particles are a 16k GPU pool: CPU spawns come from
   `SimEvent`s through the presentation RNG, and a compute pass integrates them. The sprite
   atlas is `assets/generated/sprites.*`, with a built-in fallback that draws tinted boxes.
+  Each projectile family has its own procedural sprite (`xtask/src/assets/art.rs`):
+  - banana, holy grenade, flask, sticky bomb, fireball, lava bomb, arrow, envelope, shell,
+    air and napalm bombs, drill, canister, a 40 × 32 meteor and a 44 × 36 concrete donkey.
+  - A sprite's pixel size is its size in the world.
+  - Pointed ones (`faces_velocity`) fly nose first; the rest spin.
+  - `trail: Some("fire" | "spark")` leaves burning sparks instead of smoke.
+  - A test fails if a weapon names a sprite the atlas lacks.
 - Lighting and post: `tt_render::lighting::LightState` turns `SimEvent`s into point lights
   (at most 64, faded on the frame clock) and draws them in one instanced draw that blends
   `scene × (1 + light)`. `tt_render::post` is dual-filter bloom on a ½-to-1/32-resolution

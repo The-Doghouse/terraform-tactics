@@ -10,7 +10,7 @@ Weapon(
     crate_probability: 0.4,
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/pellet",
+        sprite: "proj/arrow",
         mass: 0.5,
         drag: 0.0,
         wind_factor: 0.3,

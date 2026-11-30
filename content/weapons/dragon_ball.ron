@@ -10,7 +10,7 @@ Weapon(
     crate_probability: 0.4,
     aim: DirectionOnly,
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/cluster",
+        sprite: "proj/fireball",
         mass: 1.0,
         drag: 0.0,
         wind_factor: 0.0,

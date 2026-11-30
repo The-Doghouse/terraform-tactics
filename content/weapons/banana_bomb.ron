@@ -13,7 +13,7 @@ Weapon(
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
     fuse: Some(Fuse(seconds: 3.0, adjustable: true)),
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/cluster",
+        sprite: "proj/banana",
         mass: 1.0,
         drag: 0.002,
         wind_factor: 0.0,
