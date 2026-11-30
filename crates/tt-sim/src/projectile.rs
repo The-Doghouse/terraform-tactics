@@ -18,7 +18,8 @@
 //! - **Explosion** ([`explode`]): crater + island detachment, then for each living worm in
 //!   index order: falloff damage and knockback. It emits `Explosion`, `TerrainCarved`,
 //!   `Damaged` and `Died`.
-//! - Projectiles leaving the world or entering water are removed (`Splash`), and every
+//! - Projectiles leaving the world or entering water are removed (`Splash`; torpedoes,
+//!   `ProjectileSpec::underwater`, swim on), and every
 //!   projectile expires after [`MAX_AGE_TICKS`], so Flight always ends.
 
 use crate::effects::{self, EffectCtx};
@@ -366,8 +367,11 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
         Fx::from_int(t.width() as i32),
         Fx::from_int(t.height() as i32),
     );
-    if p.pos.y >= t.water_level || p.pos.y > h || p.pos.x < -w || p.pos.x > w * 2 {
-        if p.pos.y >= t.water_level {
+    // Torpedoes (`underwater`) keep going under the sea.
+    let swims = spec(content, p.weapon).is_some_and(|s| s.underwater);
+    let in_sea = p.pos.y >= t.water_level && !swims;
+    if in_sea || p.pos.y > h || p.pos.x < -w || p.pos.x > w * 2 {
+        if in_sea {
             world.events.push(SimEvent::Splash {
                 pos: p.pos,
                 strength: Fx::HALF,

@@ -549,7 +549,17 @@ fn call_in(
     ) else {
         return;
     };
-    let feet = w.pos + Vec2Fx::new(Fx::ZERO, world.rules.movement.radius);
+    let mut feet = w.pos + Vec2Fx::new(Fx::ZERO, world.rules.movement.radius);
+    // A submarine is launched into the nearest open sea, not at the worm's feet. With no
+    // sea deep enough, the call-in can't engage and costs nothing.
+    if let Some(k) = content.vehicles.get(kind as usize) {
+        if matches!(k.movement, tt_content::vehicle::Movement::Submarine { .. }) {
+            match crate::vehicles::sea_launch_point(&world.terrain, w.pos.x, k.radius_px) {
+                Some(centre) => feet = centre + Vec2Fx::new(Fx::ZERO, k.radius_px),
+                None => return,
+            }
+        }
+    }
     let Some(id) = world.spawn_vehicle(content, tt_proto::VehicleKindId(kind), feet) else {
         return;
     };

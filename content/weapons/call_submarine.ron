@@ -1,0 +1,17 @@
+// Launches a submarine into the nearest open sea and boards it; no sea deep enough, no launch (CLAUDE.md §9.2). Needs vehicles enabled.
+Weapon(
+    id: "call_submarine",
+    name: "Submarine",
+    category: Super,
+    icon: "weapons/submarine",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    delay_turns: 2,
+    crate_probability: 0.02,
+    aim: None,
+    launch: VehicleEntry(VehicleEntrySpec(vehicle: "submarine")),
+    effects: [],
+    sounds: (fire: "fire/fuse"),
+    tags: [Super],
+)

@@ -246,7 +246,8 @@ EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Deploy(next
 - Implemented in `tt_sim::turn`: `World::turn` (state) and `Rules::turn` (timers).
   `World::setup_match` places teams on spawn points shuffled with the `TURN_ORDER` stream,
   then spread out by `turn::spread_points` (#172). That is a min-distance pick from 150 px,
-  relaxing by ⅛ until every worm fits, with worms dealt to teams round-robin. Most map types
+  relaxing by ⅛ until every worm fits, with worms dealt to teams round-robin. Each
+  distance starts afresh, so wide early picks can't crowd the rest (#56). Most map types
   start worms 80–150 px apart.
   Weapons enter Flight via `turn::fired(world, more_shots)`. "Quiet" means every living worm
   is grounded, no projectiles are in flight, and no debris is falling. The turn ends early
@@ -880,6 +881,26 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
 - **Helicopter** (`Rotor`): climbs with Enter or W while it has fuel and a rider at the
   controls, strafes ←/→ (or A/D), and hovers otherwise. Unpowered, it falls. Fuel burns
   while powered and airborne (`vehicles.fuelScale`).
+- **Hovercraft** (`Hover`, #56): drives like the tank, but the sea surface is ground (a
+  rising sea lifts it). On ice or water it glides on, slowing, after the controls are let go.
+  It lays mines.
+- **Mech** (`Walker`): walks like the tank, with a taller step, and jumps (Enter or W) by
+  `jump` up and twice its speed forward. Stomp is a melee blast that starts beyond the hull,
+  so it spares the mech, and there's a grenade launcher.
+- **Submarine** (`Submarine`):
+  - `call_submarine` launches it into the nearest open sea (`sea_launch_point`), or fails
+    at no cost when no sea is deep enough.
+  - Under the sea it eases toward `speed` in any direction (←/→ or A/D, W/Enter up, S
+    down), never surfaces, and doesn't sink. On land it is stranded.
+  - Its crew can't leave while it is submerged (E is refused and there's no turn-end
+    ejection), since they would drown.
+  - Torpedoes are `ProjectileSpec::underwater`: they swim instead of splashing.
+- **Drill rig** (`Burrow`):
+  - It drives like the tank.
+  - Before it moves, a wall ahead or a held S makes it bore a disk of radius `r + 2` there.
+    Each bore burns one fuel tick and carves like a crater: detached islands and liquid
+    wake, but no blast.
+  - The ordinary drive and gravity then carry it into the tunnel.
 - **Damage:** only explosions hurt vehicles, scaled by `damageScale`, and blasts push
   them half as hard as worms. Hard landings hurt too.
 - **Collisions:** projectiles stop on vehicles, except the shooter's own.
@@ -887,8 +908,7 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
   or off the map, the vehicle sinks with no blast.
 - **Turn end:** riders get out unless `persistBetweenTurns`. Call-ins respect
   `vehicles.enabled` and `allowedKinds`.
-- **Still to do:** the other kinds are #56, and scheme overrides, vehicle crates and AI
-  riding are #148.
+- **Still to do:** scheme overrides, vehicle crates and AI riding are #148.
 
 ### 9.3 Mines & objects
 

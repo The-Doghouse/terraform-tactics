@@ -1,0 +1,17 @@
+// The hovercraft drops a mine where it is.
+Weapon(
+    id: "hover_mine",
+    name: "Hover Mine",
+    category: Placed,
+    icon: "weapons/mine",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Utility,
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Mine, count: 1, blast: "mine_blast")),
+    ],
+    sounds: (fire: "place/mine"),
+    tags: [VehicleOnly],
+)

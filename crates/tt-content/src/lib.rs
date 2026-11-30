@@ -668,6 +668,7 @@ mod tests {
                 launch_speed: None,
                 impact: ImpactBehaviour::Detonate,
                 trail: Some("smoke".into()),
+                underwater: false,
             }),
             effects: alloc::vec![EffectSpec::Explosion(ExplosionSpec {
                 damage: 45.0,

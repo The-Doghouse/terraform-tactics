@@ -221,6 +221,10 @@ pub struct ProjectileSpec<N> {
     /// Particle trail effect name.
     #[serde(default)]
     pub trail: Option<String>,
+    /// Keeps flying under the sea instead of splashing out (torpedoes). Gravity, drag and
+    /// wind still apply as given.
+    #[serde(default)]
+    pub underwater: bool,
 }
 
 /// An instant ray, e.g. shotgun or handgun.
@@ -725,6 +729,7 @@ impl<N: Copy> ProjectileSpec<N> {
                 ImpactBehaviour::Smash { count } => ImpactBehaviour::Smash { count: *count },
             },
             trail: self.trail.clone(),
+            underwater: self.underwater,
         }
     }
 }

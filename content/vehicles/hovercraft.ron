@@ -1,0 +1,14 @@
+// A hovercraft (CLAUDE.md §9.2): drives over land and rides the sea; glides on ice and
+// water. Lays mines.
+Vehicle(
+    id: "hovercraft",
+    name: "Hovercraft",
+    sprite: "veh/hovercraft",
+    movement: Hover(speed: 1.0, max_step_px: 3),
+    radius_px: 11,
+    health: 90,
+    damage_scale: 0.9,
+    fuel_ticks: 0,
+    weapons: ["hover_mine"],
+    wreck: "vehicle_blast",
+)

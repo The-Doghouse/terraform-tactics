@@ -1,0 +1,14 @@
+// A drill rig (CLAUDE.md §9.2): drives, and tunnels through any wall in its way, or
+// straight down while S is held. Drilling burns fuel. Drill missiles and charges.
+Vehicle(
+    id: "drill_rig",
+    name: "Drill Rig",
+    sprite: "veh/drill_rig",
+    movement: Burrow(speed: 0.4, max_step_px: 4),
+    radius_px: 11,
+    health: 130,
+    damage_scale: 0.7,
+    fuel_ticks: 900,
+    weapons: ["rig_drill", "rig_charge"],
+    wreck: "vehicle_blast",
+)
