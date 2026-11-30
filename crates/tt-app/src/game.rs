@@ -462,16 +462,26 @@ impl Game {
             let Some(ai) = self.ai[k].1.as_mut() else {
                 continue;
             };
-            if ai.needs_plan(&self.world, p) && self.thinking.is_none() {
+            if ai.needs_plan(&self.world, p) && self.thinking.is_some() {
+                // Another AI is planning on the worker: wait for it rather than planning
+                // here on the game thread, which would hitch the frame (#189).
+                continue;
+            }
+            if ai.needs_plan(&self.world, p) {
                 // Plan on a worker thread so the frame never hitches (§9.4: the AI must
                 // not stall the game). The turn timer keeps running meanwhile, and the
-                // wall-clock deadline (`ai_think_ms`, 400 ms) caps the search.
+                // wall-clock deadline (the scheme's `ai.think_ms`) caps the search.
+                let think_ms = self
+                    .content
+                    .scheme
+                    .as_ref()
+                    .map_or(400, |s| s.def.ai.think_ms.max(1) as u64);
                 if let Some(ai) = self.ai[k].1.take() {
                     let (world, content) = (self.world.clone(), self.content.clone());
                     let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
                         let start = std::time::Instant::now();
-                        let deadline = std::time::Duration::from_millis(400);
+                        let deadline = std::time::Duration::from_millis(think_ms);
                         let mut ai = ai.with_deadline(move || start.elapsed() > deadline);
                         ai.prepare(&world, &content, p, players);
                         let _ = tx.send(ai);

@@ -190,7 +190,7 @@ impl AiPlayer {
     /// [`ReachField`](tt_mapgen::ReachField) area), within ±160 px, whose best filtered shot
     /// beats the best from here by at least 10 HP. `None` = shoot from here.
     pub fn better_spot(
-        &self,
+        &mut self,
         world: &World,
         content: &Content,
         me: tt_proto::WormId,
@@ -215,6 +215,9 @@ impl AiPlayer {
         let here = best_from(worm.pos);
         let mut best: Option<(Fx, i32)> = None;
         for k in 1..=self.profile.walk_spots as i32 {
+            if self.expired() {
+                break;
+            }
             // 40, -40, 80, -80, …
             let dx = 40 * ((k + 1) / 2) * if k % 2 == 1 { 1 } else { -1 };
             let x = feet.x + dx;
@@ -239,6 +242,11 @@ impl AiPlayer {
         }
         best.filter(|(v, _)| *v >= here + Fx::from_int(10))
             .map(|(_, x)| x)
+    }
+
+    /// The wall-clock deadline (if any) has passed.
+    fn expired(&mut self) -> bool {
+        self.deadline.as_mut().is_some_and(|d| d())
     }
 
     /// The shot's steps with a reaction delay before each.
@@ -266,13 +274,18 @@ impl AiPlayer {
         let team = world.worms.get(me)?.team;
         let shots = search::candidates(world, content, team);
         let candidates = shots.len();
-        let mut scored: Vec<Scored> = shots
-            .into_iter()
-            .map(|shot| Scored {
+        // The filter pass is the bulk of the work at high tiers (~1,600 candidates): it
+        // honours the deadline too, keeping what it scored so far (#189).
+        let mut scored: Vec<Scored> = Vec::with_capacity(shots.len());
+        for (i, shot) in shots.into_iter().enumerate() {
+            if i % 64 == 63 && self.expired() {
+                break;
+            }
+            scored.push(Scored {
                 score: search::estimate(world, content, me, &shot, self.profile.wind_aware),
                 shot,
-            })
-            .collect();
+            });
+        }
         if scored.is_empty() {
             return None;
         }
@@ -290,7 +303,7 @@ impl AiPlayer {
         if self.profile.sim_budget > 0 && self.profile.keep > 0 {
             scored.truncate(self.profile.keep);
             for s in scored.iter_mut() {
-                if ticks >= self.profile.sim_budget || self.deadline.as_mut().is_some_and(|d| d()) {
+                if ticks >= self.profile.sim_budget || self.expired() {
                     break;
                 }
                 let (score, used, fired) =
