@@ -1077,7 +1077,10 @@ closes stays swallowed until released, so the confirming Enter/Space can't jump 
 weapons show their remaining rounds, ammo shows as `xN`, and `Fragment` weapons are hidden. Long names wrap
 to two lines, and the header names the highlighted weapon in full. Digits jump to rows while it
 is open, even with a timed weapon selected.
-Availability comes from `World::weapon_status`. Sizes scale with `HudStyle::scale` and never go below 14 px at 1080p.
+Availability comes from `World::weapon_status`. Sizes scale with `HudStyle::scale` and never go below 14 px at 1080p. With more than four teams the team
+bar uses two columns. The event banner always sits below it. Overlapping nameplates stack
+upwards, and a nameplate that would cover the team bar is hidden (the in-world team glyph
+stays).
 
 ### 11.3 Keyboard controls (defaults — fully rebindable)
 
