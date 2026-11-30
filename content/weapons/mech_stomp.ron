@@ -1,0 +1,21 @@
+// The mech stomps the ground just ahead of it: a short-range blast that carves terrain
+// and flings worms. It starts beyond the hull, so the mech is spared.
+Weapon(
+    id: "mech_stomp",
+    name: "Stomp",
+    category: Melee,
+    icon: "weapons/fire_punch",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: DirectionOnly,
+    launch: Melee(MeleeSpec(reach_px: 26.0)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 35, radius_px: 12, falloff: Linear, knockback: 1.3,
+            terrain_radius_px: 18, shake: 0.5,
+        )),
+    ],
+    sounds: (fire: "melee/fire_punch", impact: "explode/small"),
+    tags: [VehicleOnly],
+)

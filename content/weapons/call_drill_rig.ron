@@ -1,0 +1,17 @@
+// Calls in a drill rig and boards it (CLAUDE.md §9.2). Needs vehicles enabled.
+Weapon(
+    id: "call_drill_rig",
+    name: "Drill Rig",
+    category: Super,
+    icon: "weapons/drill_rig",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    delay_turns: 2,
+    crate_probability: 0.02,
+    aim: None,
+    launch: VehicleEntry(VehicleEntrySpec(vehicle: "drill_rig")),
+    effects: [],
+    sounds: (fire: "fire/fuse"),
+    tags: [Super],
+)

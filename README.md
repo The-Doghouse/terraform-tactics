@@ -84,6 +84,18 @@ Every binding can be changed in `settings.ron` (see [Settings](#settings)). Key 
 | Dev console (debug builds) | `Backquote` |
 | Replay bookmark | `F5` |
 
+**Vehicles** are called in from the Super row of the weapon grid (schemes with vehicles
+enabled). Each one has its own weapons, cycled with R:
+
+| Vehicle | How it moves |
+| --- | --- |
+| Tank | Drives over ground and climbs small steps. |
+| Helicopter | Flies on fuel: W or Enter to climb, arrows or A/D to strafe. |
+| Hovercraft | Drives over land and rides the sea, and glides on ice and water. |
+| Mech | Walks over rough ground and jumps high (W or Enter). |
+| Submarine | Launched into the nearest open sea. It moves freely under water (W up, S down) and fires torpedoes. You can't get out while submerged. |
+| Drill rig | Tunnels through any wall in its way, or straight down while S is held. Drilling uses fuel. |
+
 The mouse wheel zooms, and dragging with the middle or right button pans; Z re-centres. With
 `--debug-carve`, a left click blows a crater.
 

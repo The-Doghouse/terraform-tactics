@@ -1,0 +1,24 @@
+// The drill rig's drill missile: bores through rock before it goes off.
+Weapon(
+    id: "rig_drill",
+    name: "Rig Drill",
+    category: TerrainTool,
+    icon: "weapons/drill",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/drill", mass: 1.0, drag: 0.002, wind_factor: 0.0,
+        gravity_scale: 0.6, impact: Dig(depth: 120.0, width_px: Some(12.0)), trail: Some("smoke"),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 35, radius_px: 38, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 34, shake: 0.5,
+        )),
+    ],
+    sounds: (fire: "fire/rocket", impact: "explode/medium"),
+    tags: [VehicleOnly, Terrain],
+)

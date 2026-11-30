@@ -1,0 +1,14 @@
+// A submarine (CLAUDE.md §9.2): launched into the nearest open sea; moves freely under
+// water (arrows or A/D, W up, S down) and fires torpedoes. Stranded on land.
+Vehicle(
+    id: "submarine",
+    name: "Submarine",
+    sprite: "veh/submarine",
+    movement: Submarine(speed: 1.2),
+    radius_px: 10,
+    health: 100,
+    damage_scale: 0.8,
+    fuel_ticks: 0,
+    weapons: ["sub_torpedo"],
+    wreck: "vehicle_blast",
+)

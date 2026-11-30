@@ -17,7 +17,16 @@
 //!   shielded inside. Projectiles stop on vehicles (not on the shooter's own).
 //! - **Destruction:** at 0 health the vehicle is removed, the rider is thrown out, and its
 //!   `wreck` blast weapon goes off there. In the sea or off the map it sinks with no blast.
-//! - **Turn end:** riders are ejected unless `scheme.vehicles.persistBetweenTurns`.
+//! - **Turn end:** riders are ejected unless `scheme.vehicles.persistBetweenTurns`, or
+//!   they are in a submarine under the sea (getting out there would drown them, so E
+//!   doesn't work there either).
+//! - **Hover** (hovercraft): drives like the tank, but the sea surface is ground, and on
+//!   ice or water it glides on after the controls are let go.
+//! - **Walker** (mech): walks like the tank and jumps with Enter or W.
+//! - **Submarine:** under the sea it moves in any direction (←/→ or A/D, W/Enter up, S
+//!   down), easing to its speed, and never surfaces. On land it is stranded.
+//! - **Burrow** (drill rig): drives like the tank. A wall in its way, or S held, makes it
+//!   drill a tunnel its own size, burning fuel; gravity takes it down the shaft.
 
 use crate::effects::{self, EffectCtx};
 use crate::worm::MovementMode;
@@ -204,7 +213,11 @@ impl World {
 
 /// `E`: get out, or into the nearest empty vehicle within reach.
 pub(crate) fn toggle(world: &mut World, content: &Content, worm: WormId) {
-    if let Some((id, _)) = world.vehicle_of(worm) {
+    if let Some((id, v)) = world.vehicle_of(worm) {
+        // Out of a submarine under the sea would be drowning: not allowed.
+        if submerged(&world.terrain, v) {
+            return;
+        }
         world.unboard(id);
         // Back on foot: a vehicle weapon is no longer in hand.
         let vehicle_weapon = world.turn.weapon.is_some_and(|wid| {
@@ -245,10 +258,13 @@ impl World {
     }
 
     /// Whether `Command::ToggleVehicle` would do something for `worm` now: it rides a
-    /// vehicle, or can board one. The input mapper uses this to give E to the vehicle
+    /// vehicle it may leave (not a submarine under the sea), or can board one. The input mapper uses this to give E to the vehicle
     /// rather than to weapon cycling (#153).
     pub fn vehicle_toggle_available(&self, content: &Content, worm: WormId) -> bool {
-        self.vehicle_of(worm).is_some() || self.boardable_vehicle(content, worm).is_some()
+        match self.vehicle_of(worm) {
+            Some((_, v)) => !submerged(&self.terrain, v),
+            None => self.boardable_vehicle(content, worm).is_some(),
+        }
     }
 }
 
@@ -264,9 +280,17 @@ pub(crate) fn cycle_weapon(world: &mut World, content: &Content, worm: WormId) {
     world.select_vehicle_weapon(content, id);
 }
 
-/// Top of the ground in column `x` within `step` px of `y` (nearest first).
-fn ground_near(t: &tt_terrain::Terrain, x: i32, y: i32, step: i32) -> Option<i32> {
-    let top = |g: i32| t.is_solid(x, g) && !t.is_solid(x, g - 1);
+/// Top of the ground in column `x` within `step` px of `y` (nearest first). With `sea`,
+/// rows from `sea` down count as ground too (a hovercraft rides the surface).
+fn ground_near(
+    t: &tt_terrain::Terrain,
+    x: i32,
+    y: i32,
+    step: i32,
+    sea: Option<i32>,
+) -> Option<i32> {
+    let solid = |g: i32| t.is_solid(x, g) || sea.is_some_and(|s| g >= s);
+    let top = |g: i32| solid(g) && !solid(g - 1);
     (0..=step).find_map(|d| {
         if top(y + d) {
             Some(y + d)
@@ -276,6 +300,87 @@ fn ground_near(t: &tt_terrain::Terrain, x: i32, y: i32, step: i32) -> Option<i32
             None
         }
     })
+}
+
+/// Drive `dx` px along the ground, settling onto it within `step` px; off a ledge it
+/// rolls on and falls. Returns `false` when a wall blocks it.
+fn drive(
+    v: &mut Vehicle,
+    t: &tt_terrain::Terrain,
+    r: Fx,
+    dx: Fx,
+    step: u32,
+    sea: Option<i32>,
+) -> bool {
+    let nx = v.pos.x + dx;
+    let feet = (v.pos.y + r).floor_int() as i32;
+    let col = nx.floor_int() as i32;
+    match ground_near(t, col, feet, step as i32, sea) {
+        Some(gy) => {
+            let np = Vec2Fx::new(nx, Fx::from_int(gy) - r);
+            // The upper body must be clear (a wall blocks).
+            let body = np - Vec2Fx::new(Fx::ZERO, r / 3);
+            if t.circle_overlaps(body, r * 2 / 3) {
+                return false;
+            }
+            v.pos = np;
+            true
+        }
+        None if !t.is_solid(col, feet) => {
+            // Off a ledge: roll forward and fall.
+            v.pos.x = nx;
+            v.grounded = false;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Where a submarine of radius `r` called in near `x` enters the sea: the centre of the
+/// nearest column (nearest first, left before right) whose water is open at the surface
+/// and at least `2r + 4` px deep, `r + 2` px under the surface. `None` without such sea.
+pub(crate) fn sea_launch_point(t: &tt_terrain::Terrain, x: Fx, r: Fx) -> Option<Vec2Fx> {
+    let (w, h) = (t.width() as i32, t.height() as i32);
+    let sea = t.water_level.ceil_int() as i32;
+    let need = (r * 2).ceil_int() as i32 + 4;
+    if sea < 0 || sea + need >= h {
+        return None;
+    }
+    let pad = r.ceil_int() as i32 + 1;
+    let open = |c: i32| {
+        (c - pad..=c + pad)
+            .all(|cx| (0..w).contains(&cx) && (sea - 1..sea + need).all(|y| !t.is_solid(cx, y)))
+    };
+    let x0 = x.floor_int() as i32;
+    (0..w).find_map(|d| {
+        [x0 - d, x0 + d]
+            .into_iter()
+            .find(|&c| open(c))
+            .map(|c| Vec2Fx::new(Fx::from_int(c) + Fx::HALF, t.water_level + r + Fx::TWO))
+    })
+}
+
+/// A body whose centre is below the sea surface: only a submarine survives there.
+fn submerged(t: &tt_terrain::Terrain, v: &Vehicle) -> bool {
+    v.pos.y >= t.water_level
+}
+
+/// Carve a tunnel disk (drill rig), like an explosion's crater but without the blast.
+fn drill(world: &mut World, at: Vec2Fx, r: Fx) {
+    let c = tt_proto::IVec2::new(at.x.floor_int() as i32, at.y.floor_int() as i32);
+    let radius = r.round_int().clamp(1, 64) as u32;
+    let region = world.terrain.carve_circle(c, radius);
+    if region.is_empty() {
+        return;
+    }
+    world
+        .terrain
+        .detach_islands(region, &tt_terrain::DebrisConfig::default());
+    crate::liquid::wake_region(world, region);
+    world.events.push(SimEvent::TerrainCarved {
+        center: c,
+        radius: radius as u16,
+    });
 }
 
 /// Advance every vehicle one tick, in index order. `control` is the active rider's
@@ -299,60 +404,158 @@ fn step_one(
     let Some(k) = kind(content, &v).cloned() else {
         return;
     };
-    let t = &world.terrain;
-    let r = k.radius_px;
-    let g = world.rules.movement.gravity * world.env_gravity();
-    let buttons = control
+    let manned = v.rider.is_some() && control.is_some_and(|(w, _)| Some(w) == v.rider);
+    let fuelled = k.fuel_ticks == 0 || v.fuel > Fx::ZERO;
+    let pressed = control
         .filter(|(w, _)| Some(*w) == v.rider)
         .map(|(_, b)| b)
         .unwrap_or(Buttons::empty());
+    // Drill rig: carve ahead (a wall in the way) or below (S held) before moving, so the
+    // ordinary drive and gravity below carry it into the tunnel.
+    if let Movement::Burrow { speed, .. } = k.movement {
+        let r = k.radius_px;
+        let left = pressed.intersects(Buttons::LEFT | Buttons::V_LEFT);
+        let right = pressed.intersects(Buttons::RIGHT | Buttons::V_RIGHT);
+        let dir = i32::from(right) - i32::from(left);
+        if manned && fuelled && v.grounded {
+            let mut dug = false;
+            // The tunnel is a little wider than the hull (the drive test is a pixel
+            // stricter than the body), so the rig never sticks on its own tunnel's rim.
+            let bore = r + Fx::TWO;
+            if pressed.contains(Buttons::V_DOWN) {
+                drill(world, v.pos + Vec2Fx::new(Fx::ZERO, Fx::ONE), bore);
+                dug = true;
+            } else if dir != 0 {
+                let ahead = Vec2Fx::new(v.pos.x + speed * Fx::from_int(dir), v.pos.y);
+                let body = ahead - Vec2Fx::new(Fx::ZERO, r / 3);
+                if world.terrain.circle_overlaps(body, r * 2 / 3 + Fx::ONE) {
+                    drill(world, ahead - Vec2Fx::new(Fx::ZERO, Fx::ONE), bore);
+                    dug = true;
+                }
+            }
+            if dug && k.fuel_ticks > 0 {
+                v.fuel = (v.fuel - Fx::ONE).max(Fx::ZERO);
+            }
+        }
+    }
+    let t = &world.terrain;
+    let r = k.radius_px;
+    let g = world.rules.movement.gravity * world.env_gravity();
+    let buttons = pressed;
     let left = buttons.intersects(Buttons::LEFT | Buttons::V_LEFT);
     let right = buttons.intersects(Buttons::RIGHT | Buttons::V_RIGHT);
     let dir = i32::from(right) - i32::from(left);
     if dir != 0 {
         v.facing = dir as i8;
     }
+    let sea_row = t.water_level.floor_int() as i32;
     let mut landed_hard = Fx::ZERO;
+    // Moved under its own power this tick (no generic gravity step).
+    let mut swum = false;
     match k.movement {
-        Movement::Tracked { speed, max_step_px } => {
-            if v.grounded {
-                if dir != 0 {
-                    // Drive: move, then settle onto the ground within a step.
-                    let nx = v.pos.x + speed * Fx::from_int(dir);
-                    let feet = (v.pos.y + r).floor_int() as i32;
-                    let col = nx.floor_int() as i32;
-                    match ground_near(t, col, feet, max_step_px as i32) {
-                        Some(gy) => {
-                            let np = Vec2Fx::new(nx, Fx::from_int(gy) - r);
-                            // The upper body must be clear (a wall blocks).
-                            let body = np - Vec2Fx::new(Fx::ZERO, r / 3);
-                            if !t.circle_overlaps(body, r * 2 / 3) {
-                                v.pos = np;
-                            }
-                        }
-                        None => {
-                            // Off a ledge: roll forward and fall.
-                            if !t.is_solid(col, feet) {
-                                v.pos.x = nx;
-                                v.grounded = false;
-                            }
-                        }
-                    }
+        Movement::Tracked { speed, max_step_px }
+        | Movement::Burrow { speed, max_step_px }
+        | Movement::Walker {
+            speed, max_step_px, ..
+        } => {
+            if v.grounded && dir != 0 {
+                drive(&mut v, t, r, speed * Fx::from_int(dir), max_step_px, None);
+            }
+            if let Movement::Walker { speed, jump, .. } = k.movement {
+                if v.grounded && buttons.intersects(Buttons::JUMP | Buttons::V_UP) {
+                    v.vel = Vec2Fx::new(speed * 2 * Fx::from_int(v.facing as i32), -jump);
+                    v.grounded = false;
                 }
-                // Ground carved away underneath?
+            }
+            // Ground carved away underneath?
+            let feet = (v.pos.y + r).floor_int() as i32;
+            if v.grounded && ground_near(t, v.pos.x.floor_int() as i32, feet, 2, None).is_none() {
+                v.grounded = false;
+            }
+        }
+        Movement::Hover { speed, max_step_px } => {
+            let sea = Some(sea_row);
+            // A rising sea lifts it.
+            if v.pos.y + r > t.water_level {
+                v.pos.y = t.water_level - r;
+                v.vel.y = Fx::ZERO;
+                v.grounded = true;
+            }
+            if v.grounded {
                 let feet = (v.pos.y + r).floor_int() as i32;
-                if v.grounded && ground_near(t, v.pos.x.floor_int() as i32, feet, 2).is_none() {
+                let col = v.pos.x.floor_int() as i32;
+                let slick =
+                    feet >= sea_row || t.material_at(col, feet) == tt_terrain::materials::ICE;
+                if dir != 0 {
+                    v.vel.x = speed * Fx::from_int(dir);
+                } else if slick {
+                    // Glide on, slowing.
+                    v.vel.x -= v.vel.x / 16;
+                    if v.vel.x.abs() < Fx::from_ratio(1, 64) {
+                        v.vel.x = Fx::ZERO;
+                    }
+                } else {
+                    v.vel.x = Fx::ZERO;
+                }
+                v.vel.y = Fx::ZERO;
+                let dx = v.vel.x;
+                if dx != Fx::ZERO && !drive(&mut v, t, r, dx, max_step_px, sea) {
+                    v.vel.x = Fx::ZERO;
+                }
+                let feet = (v.pos.y + r).floor_int() as i32;
+                if v.grounded && ground_near(t, v.pos.x.floor_int() as i32, feet, 2, sea).is_none()
+                {
                     v.grounded = false;
                 }
             }
         }
+        Movement::Submarine { speed } if submerged(t, &v) => {
+            swum = true;
+            let up = buttons.intersects(Buttons::V_UP | Buttons::JUMP);
+            let down = buttons.contains(Buttons::V_DOWN);
+            let target = if manned {
+                Vec2Fx::new(
+                    speed * Fx::from_int(dir),
+                    speed * Fx::from_int(i32::from(down) - i32::from(up)),
+                )
+            } else {
+                Vec2Fx::ZERO
+            };
+            v.vel += (target - v.vel) / 8;
+            if v.vel.length() < Fx::from_ratio(1, 64) {
+                v.vel = Vec2Fx::ZERO;
+            }
+            let mut to = v.pos + v.vel;
+            // It stays under: the centre never rises above the surface.
+            let ceiling = t.water_level + Fx::ONE;
+            if to.y < ceiling {
+                to.y = ceiling;
+                v.vel.y = v.vel.y.max(Fx::ZERO);
+            }
+            match t.swept_circle(v.pos, to, r) {
+                Some(hit) => {
+                    v.pos = hit.pos;
+                    if let Some(n) = hit.normal.map(|n| n.vec) {
+                        let vn = v.vel.dot(n);
+                        if vn < Fx::ZERO {
+                            v.vel -= n * vn;
+                        }
+                    } else {
+                        v.vel = Vec2Fx::ZERO;
+                    }
+                }
+                None => v.pos = to,
+            }
+            // At rest it counts as settled.
+            v.grounded = v.vel == Vec2Fx::ZERO;
+        }
+        // Out of the water a submarine is stranded: it only falls.
+        Movement::Submarine { .. } => {}
         Movement::Rotor {
             thrust,
             strafe,
             max_speed,
         } => {
-            let manned = v.rider.is_some() && control.is_some_and(|(w, _)| Some(w) == v.rider);
-            let fuelled = k.fuel_ticks == 0 || v.fuel > Fx::ZERO;
             let climbing = buttons.intersects(Buttons::V_UP | Buttons::JUMP);
             if manned && fuelled && (climbing || !v.grounded || dir != 0) {
                 let up = if climbing { thrust } else { g }; // hover when not climbing
@@ -370,14 +573,18 @@ fn step_one(
         }
     }
     // Ballistics (falling, flying) with swept collision.
-    if !v.grounded {
+    if !v.grounded && !swum {
         if !matches!(k.movement, Movement::Rotor { .. })
             || !(v.rider.is_some() && control.is_some_and(|(w, _)| Some(w) == v.rider))
             || (k.fuel_ticks > 0 && v.fuel <= Fx::ZERO)
         {
             v.vel.y += g;
         }
-        let to = v.pos + v.vel;
+        let mut to = v.pos + v.vel;
+        // A hovercraft lands on the sea.
+        if matches!(k.movement, Movement::Hover { .. }) && to.y + r >= t.water_level {
+            to.y = t.water_level - r;
+        }
         match t.swept_circle(v.pos, to, r) {
             Some(hit) => {
                 let up = hit
@@ -397,14 +604,22 @@ fn step_one(
                     }
                 }
             }
-            None => v.pos = to,
+            None => {
+                v.pos = to;
+                if matches!(k.movement, Movement::Hover { .. }) && to.y + r >= t.water_level {
+                    v.vel.y = Fx::ZERO;
+                    v.grounded = true;
+                }
+            }
         }
     }
     let (w, h) = (
         Fx::from_int(t.width() as i32),
         Fx::from_int(t.height() as i32),
     );
-    let sunk = v.pos.y >= t.water_level.min(h) || v.pos.x < Fx::ZERO || v.pos.x >= w;
+    let swims = matches!(k.movement, Movement::Submarine { .. });
+    let sunk =
+        (!swims && v.pos.y >= t.water_level) || v.pos.y >= h || v.pos.x < Fx::ZERO || v.pos.x >= w;
     if landed_hard > Fx::ZERO {
         let dmg = landed_hard * Fx::from_int(8);
         v.health = (v.health - dmg * k.damage_scale).max(Fx::ZERO);
@@ -443,7 +658,8 @@ fn step_one(
     }
 }
 
-/// Turn end: riders get out unless the scheme keeps them in.
+/// Turn end: riders get out unless the scheme keeps them in, or they are in a submarine
+/// under the sea.
 pub(crate) fn end_turn(world: &mut World) {
     if world.rules.vehicles.persist {
         return;
@@ -451,7 +667,8 @@ pub(crate) fn end_turn(world: &mut World) {
     let ids: Vec<VehicleId> = world
         .vehicles
         .iter()
-        .filter(|(_, v)| v.rider.is_some())
+        // A submarine under the sea keeps its crew: getting out would drown them.
+        .filter(|(_, v)| v.rider.is_some() && !submerged(&world.terrain, v))
         .map(|(id, _)| id)
         .collect();
     for id in ids {
@@ -506,9 +723,28 @@ mod tests {
             }
         }
         t.water_level = Fx::from_int(250);
+        let spawns: Vec<IVec2> = (0..8).map(|i| IVec2::new(80 + i * 120, 199)).collect();
+        game_on(c, t, &spawns)
+    }
+
+    /// Land (soil from y = 200) for x < 400, then open sea from `sea` px down to a sea bed
+    /// at y = 480. Every worm starts on the land.
+    fn coast(c: &Content, sea: i32) -> World {
+        let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+        for x in 0..1024 {
+            let top = if x < 400 { 200 } else { 480 };
+            for y in top..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(sea);
+        let spawns: Vec<IVec2> = (0..8).map(|i| IVec2::new(40 + i * 40, 199)).collect();
+        game_on(c, t, &spawns)
+    }
+
+    fn game_on(c: &Content, mut t: Terrain, spawns: &[IVec2]) -> World {
         t.finish_tick();
         let mut w = World::with_terrain(4, c, t);
-        let spawns: Vec<IVec2> = (0..8).map(|i| IVec2::new(80 + i * 120, 199)).collect();
         let teams = [
             TeamSetup {
                 player: PlayerId(0),
@@ -519,7 +755,7 @@ mod tests {
                 worms: 2,
             },
         ];
-        w.setup_match(&teams, &spawns, Fx::from_int(100))
+        w.setup_match(&teams, spawns, Fx::from_int(100))
             .expect("setup");
         while !matches!(w.turn.phase, TurnPhase::Aim) {
             w.step(&TickInput::empty(w.tick, 2), c);
@@ -736,5 +972,162 @@ mod tests {
         press(&mut w, &c, PlayerInput::EMPTY, 5);
         assert!(w.vehicle_of(me).is_none());
         assert!(w.vehicles.get(id).is_some(), "the tank stays on the map");
+    }
+
+    fn ammo(w: &mut World, c: &Content, id: &str) -> Option<u32> {
+        let team = w.turn.team.expect("team");
+        let wid = c.weapons.id_of(id).expect("weapon");
+        w.weapon_status(c, team, wid).expect("status").ammo
+    }
+
+    #[test]
+    fn a_hovercraft_drives_off_the_coast_onto_the_sea_and_glides() {
+        let c = content();
+        let mut w = coast(&c, 206);
+        let (_, id) = call(&mut w, &c, "hovercraft");
+        press(&mut w, &c, buttons(Buttons::RIGHT), 500);
+        let v = w.vehicles.get(id).expect("afloat, not sunk");
+        assert!(v.pos.x > Fx::from_int(420), "out on the sea: {:?}", v.pos);
+        let r = v.radius;
+        assert_eq!(v.pos.y, w.terrain.water_level - r, "riding the surface");
+        assert!(v.grounded);
+        // Let go: it glides on, then stops.
+        let x0 = v.pos.x;
+        press(&mut w, &c, PlayerInput::EMPTY, 10);
+        let x1 = w.vehicles.get(id).expect("v").pos.x;
+        assert!(x1 > x0 + Fx::from_int(3), "glides: {x0} → {x1}");
+        press(&mut w, &c, PlayerInput::EMPTY, 200);
+        assert_eq!(
+            w.vehicles.get(id).expect("v").vel,
+            Vec2Fx::ZERO,
+            "comes to rest"
+        );
+        assert!(w.vehicles_quiet());
+    }
+
+    #[test]
+    fn a_mech_jumps() {
+        let c = content();
+        let mut w = game(&c);
+        let (_, id) = call(&mut w, &c, "mech");
+        let y0 = w.vehicles.get(id).expect("v").pos.y;
+        press(&mut w, &c, buttons(Buttons::JUMP), 1);
+        press(&mut w, &c, PlayerInput::EMPTY, 12);
+        let v = w.vehicles.get(id).expect("v");
+        assert!(
+            v.pos.y < y0 - Fx::from_int(20),
+            "airborne: {} vs {y0}",
+            v.pos.y
+        );
+        press(&mut w, &c, PlayerInput::EMPTY, 120);
+        let v = w.vehicles.get(id).expect("v");
+        assert!(
+            v.grounded && (v.pos.y - y0).abs() < Fx::ONE,
+            "landed again: {:?} vs {y0}",
+            v.pos
+        );
+        assert_eq!(
+            v.health,
+            c.vehicles[c.vehicle_id("mech").expect("mech") as usize].health,
+            "a jump doesn't hurt"
+        );
+    }
+
+    #[test]
+    fn a_submarine_launches_into_the_sea_swims_and_keeps_its_crew() {
+        let c = content();
+        let mut w = coast(&c, 220);
+        let (me, id) = call(&mut w, &c, "submarine");
+        let v = w.vehicles.get(id).expect("launched");
+        assert!(
+            v.pos.x >= Fx::from_int(400) && v.pos.y > w.terrain.water_level,
+            "{:?}",
+            v.pos
+        );
+        let p0 = v.pos;
+        press(&mut w, &c, buttons(Buttons::RIGHT | Buttons::V_DOWN), 120);
+        let p1 = w.vehicles.get(id).expect("still there").pos;
+        assert!(
+            p1.x > p0.x + Fx::from_int(50) && p1.y > p0.y + Fx::from_int(50),
+            "{p0:?} → {p1:?}"
+        );
+        // Up as far as it goes: it stays under.
+        press(&mut w, &c, buttons(Buttons::V_UP), 300);
+        let v = w.vehicles.get(id).expect("v");
+        assert!(v.pos.y > w.terrain.water_level);
+        // It can't be left under the sea, by E or by the turn ending.
+        press(&mut w, &c, cmd(Command::ToggleVehicle), 1);
+        assert!(w.vehicle_of(me).is_some(), "E refused under water");
+        assert!(!w.vehicle_toggle_available(&c, me));
+        // A torpedo runs under the sea.
+        press(&mut w, &c, PlayerInput::EMPTY, 30);
+        press(&mut w, &c, buttons(Buttons::FIRE), 1);
+        press(&mut w, &c, PlayerInput::EMPTY, 20);
+        assert!(
+            w.projectiles
+                .iter()
+                .any(|(_, p)| p.pos.y > w.terrain.water_level),
+            "the torpedo is swimming"
+        );
+        press(&mut w, &c, cmd(Command::SkipTurn), 1);
+        press(&mut w, &c, PlayerInput::EMPTY, 600);
+        assert_eq!(
+            w.vehicle_of(me).map(|(v, _)| v),
+            Some(id),
+            "the crew stays in"
+        );
+        assert!(w.worms.get(me).expect("w").is_alive());
+    }
+
+    #[test]
+    fn a_submarine_with_no_sea_to_launch_into_costs_nothing() {
+        let c = content();
+        let mut w = game(&c); // the sea is under solid ground
+        w.turn.turn_number = 20;
+        let before = ammo(&mut w, &c, "call_submarine");
+        let weapon = c.weapons.id_of("call_submarine").expect("w");
+        press(&mut w, &c, cmd(Command::SelectWeapon { weapon }), 1);
+        press(&mut w, &c, buttons(Buttons::FIRE), 1);
+        press(&mut w, &c, PlayerInput::EMPTY, 5);
+        assert!(w.vehicles.is_empty());
+        assert_eq!(ammo(&mut w, &c, "call_submarine"), before);
+    }
+
+    #[test]
+    fn a_drill_rig_tunnels_through_a_wall_and_down() {
+        let c = content();
+        let mut w = game(&c);
+        let me = w.active.expect("a").worm;
+        let x = w.worms.get(me).expect("w").pos.x.floor_int() as i32;
+        // A rock wall too tall to climb, just ahead.
+        for wx in x + 30..x + 70 {
+            for y in 120..200 {
+                w.terrain.set(wx, y, m::ROCK);
+            }
+        }
+        w.terrain.finish_tick();
+        let (_, id) = call(&mut w, &c, "drill_rig");
+        let fuel0 = w.vehicles.get(id).expect("v").fuel;
+        press(&mut w, &c, buttons(Buttons::RIGHT), 400);
+        let v = w.vehicles.get(id).expect("v");
+        assert!(
+            v.pos.x > Fx::from_int(x + 75),
+            "through the wall: {:?}",
+            v.pos
+        );
+        assert!(v.fuel < fuel0, "drilling burns fuel");
+        let y0 = v.pos.y;
+        press(&mut w, &c, buttons(Buttons::V_DOWN), 40);
+        let v = w.vehicles.get(id).expect("v");
+        assert!(
+            v.pos.y > y0 + Fx::from_int(10),
+            "down the shaft: {y0} → {}",
+            v.pos.y
+        );
+        // Let go: it stops in its shaft.
+        press(&mut w, &c, PlayerInput::EMPTY, 60);
+        let y1 = w.vehicles.get(id).expect("v").pos.y;
+        press(&mut w, &c, PlayerInput::EMPTY, 30);
+        assert_eq!(w.vehicles.get(id).expect("v").pos.y, y1);
     }
 }

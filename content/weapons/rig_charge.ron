@@ -1,0 +1,24 @@
+// The drill rig leaves a demolition charge behind it: drive clear before it goes off.
+Weapon(
+    id: "rig_charge",
+    name: "Demolition Charge",
+    category: Placed,
+    icon: "weapons/dynamite",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    fuse: Some(Fuse(seconds: 5.0, adjustable: false)),
+    launch: Placed(ProjectileSpec(
+        sprite: "proj/dynamite", mass: 1.0, drag: 0.002, wind_factor: 0.0,
+        gravity_scale: 1.0, impact: Bounce(restitution: 0.1),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 60, radius_px: 65, falloff: Linear, knockback: 1.4,
+            terrain_radius_px: 62, shake: 0.8,
+        )),
+    ],
+    sounds: (fire: "fire/fuse", impact: "explode/large"),
+    tags: [VehicleOnly],
+)

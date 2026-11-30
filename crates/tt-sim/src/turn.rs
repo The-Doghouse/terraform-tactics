@@ -176,32 +176,32 @@ pub const SPAWN_SPREAD_PX: i64 = 150;
 /// Choose `n` of `points` (already shuffled) spread as far apart as the map allows (#172).
 ///
 /// Min-distance rejection in the given order, starting at [`SPAWN_SPREAD_PX`]. If not enough
-/// points pass, the distance shrinks by an eighth and the remaining points get another pass,
-/// keeping everything already accepted, down to 0 (which accepts anything). Measured against
-/// pure farthest-point sampling it spaces worms about as well, and it keeps the layout
-/// random. The order of acceptance is the order worms are dealt to teams, round-robin, so
-/// the first-accepted, widest-spaced points are shared out evenly. Integer-only and
-/// RNG-free: the randomness is the caller's shuffle.
+/// points pass, the distance shrinks by an eighth and the pass starts over from nothing,
+/// down to 0 (which accepts anything). Starting over matters on sparse ground: picks made at
+/// a wide spacing that can't fit everyone would otherwise stay and crowd the rest (#56
+/// found enemies 39 px apart on `ice_shelf`). So the result is the widest spacing on that
+/// ladder at which every worm fits, and the layout stays random. The order of acceptance
+/// is the order worms are dealt to teams, round-robin, so the first-accepted points are
+/// shared out evenly. Integer-only and RNG-free: the randomness is the caller's shuffle.
 pub fn spread_points(points: &[IVec2], n: usize) -> Vec<IVec2> {
-    let mut taken = alloc::vec![false; points.len()];
-    let mut out: Vec<IVec2> = Vec::with_capacity(n.min(points.len()));
+    let want = n.min(points.len());
     let mut d = SPAWN_SPREAD_PX;
     loop {
         let d2 = d * d;
-        for (i, p) in points.iter().enumerate() {
-            if out.len() >= n {
+        let mut out: Vec<IVec2> = Vec::with_capacity(want);
+        for p in points {
+            if out.len() >= want {
                 break;
             }
             let far = |q: &IVec2| {
                 let (dx, dy) = ((p.x - q.x) as i64, (p.y - q.y) as i64);
                 dx * dx + dy * dy >= d2
             };
-            if !taken[i] && out.iter().all(far) {
-                taken[i] = true;
+            if out.iter().all(far) {
                 out.push(*p);
             }
         }
-        if out.len() >= n || d == 0 {
+        if out.len() >= want || d == 0 {
             return out;
         }
         d = d * 7 / 8;

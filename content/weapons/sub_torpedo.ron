@@ -1,0 +1,24 @@
+// The submarine's torpedo: runs straight under the sea (and above it), unaffected by wind.
+Weapon(
+    id: "sub_torpedo",
+    name: "Torpedo",
+    category: Projectile,
+    icon: "weapons/homing_missile",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: Angular(min_deg: -70.0, max_deg: 70.0),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/rocket", mass: 2.0, drag: 0.0, wind_factor: 0.0,
+        gravity_scale: 0.05, launch_speed: Some(7.0), impact: Detonate, trail: Some("smoke"),
+        underwater: true,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 50, radius_px: 48, falloff: Linear, knockback: 1.1,
+            terrain_radius_px: 44, shake: 0.7,
+        )),
+    ],
+    sounds: (fire: "fire/rocket", impact: "explode/medium"),
+    tags: [VehicleOnly],
+)

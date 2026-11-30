@@ -421,17 +421,22 @@ fn an_expired_deadline_cuts_the_whole_search_short_but_still_picks_a_shot() {
     // candidates at tier 5) and better_spot ran uncapped.
     let c = content();
     // A world where tier 5 has a shot worth taking (it passes when nothing scores, #187).
-    let mut w = world(&c, 5);
-    while w.active.is_none() || w.turn.phase != TurnPhase::Aim {
-        let t = TickInput::empty(w.tick, 2);
-        w.step(&t, &c);
-    }
-    let player = w.active.expect("a").player;
-    let me = w.active.expect("a").worm;
-    let mut full = AiPlayer::new(Profile::for_difficulty(5), 9);
-    let t0 = Instant::now();
-    let d_full = full.decide(&w, &c, player, 2).expect("a shot");
-    let full_time = t0.elapsed();
+    // Which seed that is depends on the content hash, so search rather than pin one.
+    let (w, player, me, d_full, full_time) = (1..40u64)
+        .find_map(|seed| {
+            let mut w = world(&c, seed);
+            while w.active.is_none() || w.turn.phase != TurnPhase::Aim {
+                let t = TickInput::empty(w.tick, 2);
+                w.step(&t, &c);
+            }
+            let player = w.active.expect("a").player;
+            let me = w.active.expect("a").worm;
+            let mut full = AiPlayer::new(Profile::for_difficulty(5), 9);
+            let t0 = Instant::now();
+            let d = full.decide(&w, &c, player, 2)?;
+            Some((w, player, me, d, t0.elapsed()))
+        })
+        .expect("some world has a shot");
     let mut rushed = AiPlayer::new(Profile::for_difficulty(5), 9).with_deadline(|| true);
     let t1 = Instant::now();
     let d = rushed.decide(&w, &c, player, 2).expect("still a shot");

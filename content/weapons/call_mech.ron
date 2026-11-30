@@ -1,0 +1,17 @@
+// Calls in a mech and boards it (CLAUDE.md §9.2). Needs vehicles enabled.
+Weapon(
+    id: "call_mech",
+    name: "Mech",
+    category: Super,
+    icon: "weapons/mech",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    delay_turns: 2,
+    crate_probability: 0.02,
+    aim: None,
+    launch: VehicleEntry(VehicleEntrySpec(vehicle: "mech")),
+    effects: [],
+    sounds: (fire: "fire/fuse"),
+    tags: [Super],
+)

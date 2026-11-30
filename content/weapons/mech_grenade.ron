@@ -1,0 +1,25 @@
+// The mech's grenade launcher: a fast, bouncing grenade on a 3 s fuse.
+Weapon(
+    id: "mech_grenade",
+    name: "Grenade Launcher",
+    category: Projectile,
+    icon: "weapons/grenade",
+    ammo: Infinite,
+    uses_per_turn: 1,
+    ends_turn: true,
+    charge: Some(Charge(min_power: 0.3, max_power: 1.0, charge_ticks: 50)),
+    aim: Angular(min_deg: -45.0, max_deg: 80.0),
+    fuse: Some(Fuse(seconds: 3.0, adjustable: true)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/grenade", mass: 1.0, drag: 0.002, wind_factor: 0.0,
+        gravity_scale: 1.0, launch_speed: Some(13.0), impact: Bounce(restitution: 0.45, max_bounces: 0),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 40, radius_px: 44, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 42, shake: 0.5,
+        )),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/medium"),
+    tags: [VehicleOnly],
+)

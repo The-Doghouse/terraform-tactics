@@ -79,6 +79,41 @@ pub enum Movement<N> {
         #[serde(alias = "max_speed")]
         max_speed: N,
     },
+    /// Hovers (hovercraft): drives like `Tracked`, but the sea surface is ground to it, and
+    /// on ice or water it glides on after the controls are let go.
+    Hover {
+        /// Driving speed, px per tick.
+        speed: N,
+        /// Highest step it climbs, px.
+        #[serde(alias = "max_step_px")]
+        max_step_px: u32,
+    },
+    /// Walks (mech): like `Tracked`, plus a jump (Enter or W) of `jump` px/tick upward and
+    /// twice `speed` forward.
+    Walker {
+        /// Walking speed, px per tick.
+        speed: N,
+        /// Highest step it climbs, px.
+        #[serde(alias = "max_step_px")]
+        max_step_px: u32,
+        /// Upward jump speed, px per tick.
+        jump: N,
+    },
+    /// Swims (submarine): moves freely in any direction under the sea at up to `speed`
+    /// px/tick (arrows or W/A/S/D). Out of the water it falls and is stranded.
+    Submarine {
+        /// Top speed under water, px per tick.
+        speed: N,
+    },
+    /// Burrows (drill rig): drives like `Tracked`, and where a wall blocks it, or while S
+    /// is held, it drills a tunnel its own size at `speed`. Drilling burns fuel.
+    Burrow {
+        /// Driving and drilling speed, px per tick.
+        speed: N,
+        /// Highest step it climbs without drilling, px.
+        #[serde(alias = "max_step_px")]
+        max_step_px: u32,
+    },
 }
 
 impl VehicleDef {
@@ -107,6 +142,26 @@ impl VehicleDef {
                 thrust: fx("movement.thrust", *thrust),
                 strafe: fx("movement.strafe", *strafe),
                 max_speed: fx("movement.maxSpeed", *max_speed),
+            },
+            Movement::Hover { speed, max_step_px } => Movement::Hover {
+                speed: fx("movement.speed", *speed),
+                max_step_px: *max_step_px,
+            },
+            Movement::Walker {
+                speed,
+                max_step_px,
+                jump,
+            } => Movement::Walker {
+                speed: fx("movement.speed", *speed),
+                max_step_px: *max_step_px,
+                jump: fx("movement.jump", *jump),
+            },
+            Movement::Submarine { speed } => Movement::Submarine {
+                speed: fx("movement.speed", *speed),
+            },
+            Movement::Burrow { speed, max_step_px } => Movement::Burrow {
+                speed: fx("movement.speed", *speed),
+                max_step_px: *max_step_px,
             },
         };
         let v = Vehicle {
@@ -159,10 +214,22 @@ pub fn validate_vehicle(v: &VehicleDef, weapons: &[WeaponDef]) -> Report {
     range("damageScale", v.damage_scale, 0.0, 10.0);
     range("fuelTicks", v.fuel_ticks as f64, 0.0, 36_000.0);
     match &v.movement {
-        Movement::Tracked { speed, max_step_px } => {
+        Movement::Tracked { speed, max_step_px }
+        | Movement::Hover { speed, max_step_px }
+        | Movement::Burrow { speed, max_step_px } => {
             range("movement.speed", *speed, 0.05, 8.0);
             range("movement.maxStepPx", *max_step_px as f64, 0.0, 32.0);
         }
+        Movement::Walker {
+            speed,
+            max_step_px,
+            jump,
+        } => {
+            range("movement.speed", *speed, 0.05, 8.0);
+            range("movement.maxStepPx", *max_step_px as f64, 0.0, 32.0);
+            range("movement.jump", *jump, 0.5, 12.0);
+        }
+        Movement::Submarine { speed } => range("movement.speed", *speed, 0.05, 8.0),
         Movement::Rotor {
             thrust,
             strafe,

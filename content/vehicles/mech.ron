@@ -1,0 +1,14 @@
+// A mech (CLAUDE.md §9.2): walks over rough ground and jumps high (Enter or W). Stomps
+// the ground in front of it, or lobs grenades.
+Vehicle(
+    id: "mech",
+    name: "Mech",
+    sprite: "veh/mech",
+    movement: Walker(speed: 0.5, max_step_px: 8, jump: 4.5),
+    radius_px: 13,
+    health: 180,
+    damage_scale: 0.5,
+    fuel_ticks: 0,
+    weapons: ["mech_stomp", "mech_grenade"],
+    wreck: "vehicle_blast",
+)

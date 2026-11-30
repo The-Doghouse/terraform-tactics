@@ -602,6 +602,93 @@ fn objects(items: &mut Vec<Item>) {
     heli.fill(rbox(13.0, 6.0, 0.8, 1.6, 0.3), |_, _| INK);
     heli.fill(rbox(13.0, 22.5, 8.0, 0.7, 0.3), |_, _| INK);
     items.push(item("veh/helicopter", heli, [13, 23]));
+    // Hovercraft: a rubber skirt under a deck, with a fan at the back.
+    let mut hover = Canvas::new(32, 20);
+    hover.shape(
+        rbox(16.0, 16.0, 14.0, 3.0, 3.0),
+        INK,
+        1.0,
+        lit(hex(0x3a3a40), hex(0x18181c), 13.0, 19.0),
+    );
+    hover.shape(
+        rbox(15.0, 10.5, 11.0, 3.5, 2.0),
+        INK,
+        1.0,
+        lit(hex(0xe8c040), hex(0x8a6a18), 7.0, 14.0),
+    );
+    hover.shape(
+        circle(6.0, 6.0, 4.5),
+        INK,
+        1.0,
+        lit(hex(0x8a8e96), hex(0x40444a), 2.0, 10.0),
+    );
+    hover.fill(rbox(6.0, 6.0, 0.7, 3.8, 0.3), |_, _| INK);
+    hover.fill(circle(20.0, 9.5, 2.2), |_, _| hex(0x9fd8ff));
+    items.push(item("veh/hovercraft", hover, [16, 19]));
+    // Mech: a boxy body with a visor on two legs.
+    let mut mech = Canvas::new(28, 32);
+    for x in [9.0, 19.0] {
+        mech.shape(
+            rbox(x, 24.0, 2.5, 6.5, 1.0),
+            INK,
+            1.0,
+            lit(hex(0x6a7078), hex(0x2a2e34), 18.0, 31.0),
+        );
+        mech.fill(rbox(x + 1.0, 30.0, 4.0, 1.2, 0.5), |_, _| hex(0x2a2e34));
+    }
+    mech.shape(
+        rbox(14.0, 12.0, 10.0, 7.5, 2.5),
+        INK,
+        1.0,
+        lit(hex(0x5a9a6a), hex(0x24442c), 4.0, 20.0),
+    );
+    mech.fill(rbox(18.0, 9.5, 4.5, 1.8, 0.8), |_, _| hex(0xffc040));
+    mech.fill(rbox(25.0, 14.0, 2.5, 1.5, 0.5), |_, _| hex(0x3a3e44));
+    items.push(item("veh/mech", mech, [14, 31]));
+    // Submarine: a long hull with a conning tower and a porthole.
+    let mut sub = Canvas::new(36, 18);
+    sub.shape(
+        |x, y| {
+            rbox(17.0, 12.0, 15.0, 4.5, 4.5)(x, y)
+                .min(rbox(15.0, 6.0, 4.0, 3.0, 1.0)(x, y))
+                .min(rbox(2.5, 12.0, 1.2, 4.0, 0.5)(x, y))
+        },
+        INK,
+        1.0,
+        lit(hex(0x2e5a7a), hex(0x102a3a), 3.0, 17.0),
+    );
+    sub.fill(circle(24.0, 11.5, 1.8), |_, _| hex(0x9fd8ff));
+    sub.fill(rbox(16.0, 2.5, 0.6, 1.5, 0.3), |_, _| INK);
+    items.push(item("veh/submarine", sub, [17, 17]));
+    // Drill rig: tracks, a cab, and a cone-shaped bit at the front.
+    let mut rig = Canvas::new(36, 24);
+    rig.shape(
+        rbox(15.0, 19.0, 12.0, 3.5, 3.0),
+        INK,
+        1.0,
+        lit(hex(0x4a4e44), hex(0x23251f), 15.0, 23.0),
+    );
+    rig.shape(
+        rbox(13.0, 12.5, 9.0, 4.0, 1.5),
+        INK,
+        1.0,
+        lit(hex(0xe07a28), hex(0x7a3a10), 8.0, 17.0),
+    );
+    rig.shape(
+        |x, y| {
+            // A cone pointing right: width shrinks from 6 at x = 22 to 0 at x = 34.
+            let half = (34.0 - x) * 0.5;
+            ((y - 13.0).abs() - half).max(22.0 - x).max(x - 34.0)
+        },
+        INK,
+        1.0,
+        lit(hex(0xc0c4c8), hex(0x5a5e62), 8.0, 18.0),
+    );
+    rig.fill(rbox(11.0, 11.0, 3.0, 1.8, 0.6), |_, _| hex(0x9fd8ff));
+    for x in [6.0, 11.0, 16.0, 21.0] {
+        rig.fill(circle(x, 19.0, 1.8), |_, _| hex(0x6a6e64));
+    }
+    items.push(item("veh/drill_rig", rig, [15, 23]));
     let mut gs = Canvas::new(20, 26);
     gs.shape(
         |x, y| rbox(10.0, 15.0, 7.5, 10.0, 1.0)(x, y).min(circle(10.0, 9.0, 7.5)(x, y)),
@@ -999,6 +1086,14 @@ mod tests {
                 );
                 names.insert(spec.sprite.clone());
             }
+        }
+        for v in &content.vehicles {
+            assert!(
+                drawn.contains(v.sprite.as_str()),
+                "{}: sprite {:?} isn't in the atlas",
+                v.id,
+                v.sprite
+            );
         }
         // Variety: the roster's projectiles use many distinct shapes, not a few balls.
         assert!(
