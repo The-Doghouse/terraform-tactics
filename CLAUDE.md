@@ -1165,7 +1165,8 @@ Implemented in `tt-net` (#46). Neither half reads a clock or owns a socket: call
 `now_ms`, and the authority loop decides when a late tick closes.
 - **`Transport`:** a reliable plus an unreliable channel, with datagrams capped at
   `MAX_DATAGRAM` = 1200 bytes. `memory_network` provides it for host-and-play, and `Lossy`
-  drops datagrams in tests.
+  drops datagrams in tests. `Delayed` holds incoming packets for a latency (plus jitter on datagrams)
+  by a `VirtualClock`.
 - **`LockstepClient`:** after stepping to tick `t`, it has assigned inputs to every tick
   below `t + delay`. It steps a `LockstepSim` (`WorldSim` for a `World`) only on host frames.
   It reports `World::checksum` every `checksum_interval` ticks and pings for RTT. A client
@@ -1509,6 +1510,10 @@ It is `tt-server --headless [--teams N] [--ai-level L] [--clients one|each] [--l
 - It exits non-zero if the clients disagree, after dumping every client's state (§3.4).
   `--inject-desync` nudges one client's RNG to exercise that path.
 - `--replay` saves the input log, and `cargo xtask verify-replay` re-checks it.
+- `--latency MS` (one way) and `--jitter MS` add delay, and with them clients step at
+  real-time pace. The Phase 5 exit criterion runs as the ignored test
+  `phase_5_exit_eight_players_200ms_1pct_loss_50_turns`, or as `tt-server --headless --teams 8
+  --latency 100 --jitter 20 --loss 10`. That run passed 52 turns, agreeing, in about 7 s.
 
 ---
 

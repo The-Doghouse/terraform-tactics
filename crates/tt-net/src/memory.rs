@@ -112,10 +112,127 @@ impl<T: Transport> Transport for Lossy<T> {
     }
 }
 
+/// A clock shared by a test's [`Delayed`] endpoints and its driver, in ms (virtual: the
+/// driver advances it).
+#[derive(Clone, Debug, Default)]
+pub struct VirtualClock(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl VirtualClock {
+    /// The current time, ms.
+    pub fn now(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Set the time, ms.
+    pub fn set(&self, ms: u64) {
+        self.0.store(ms, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Delivers what arrives `latency_ms` (one way) after it arrived, by a [`VirtualClock`]
+/// (#52). Unreliable datagrams also get up to `jitter_ms` of extra, deterministic delay, so
+/// they can arrive out of order; reliable messages keep their order. Wrap the receiving
+/// side: a packet waits here until it is due. With [`Lossy`] this is the latency/loss
+/// harness for §17.
+#[derive(Debug)]
+pub struct Delayed<T> {
+    inner: T,
+    clock: VirtualClock,
+    latency_ms: u64,
+    jitter_ms: u64,
+    state: u64,
+    /// `(due, arrival order, packet)`.
+    waiting: BTreeMap<(u64, u64), Packet>,
+    arrivals: u64,
+    last_reliable_due: u64,
+}
+
+impl<T: Transport> Delayed<T> {
+    /// Hold every incoming packet `latency_ms` (plus up to `jitter_ms` for unreliable ones,
+    /// from an LCG seeded with `seed`).
+    pub fn new(inner: T, clock: VirtualClock, latency_ms: u64, jitter_ms: u64, seed: u64) -> Self {
+        Delayed {
+            inner,
+            clock,
+            latency_ms,
+            jitter_ms,
+            state: seed ^ 0xD1B5_4A32_D192_ED03,
+            waiting: BTreeMap::new(),
+            arrivals: 0,
+            last_reliable_due: 0,
+        }
+    }
+
+    /// The wrapped transport.
+    pub fn inner_mut(&mut self) -> &mut T {
+        &mut self.inner
+    }
+}
+
+impl<T: Transport> Transport for Delayed<T> {
+    fn local_id(&self) -> PeerId {
+        self.inner.local_id()
+    }
+
+    fn send(&mut self, to: PeerId, channel: Channel, bytes: &[u8]) -> Result<(), TransportError> {
+        self.inner.send(to, channel, bytes)
+    }
+
+    fn recv(&mut self) -> Option<Packet> {
+        let now = self.clock.now();
+        while let Some(p) = self.inner.recv() {
+            let mut due = now + self.latency_ms;
+            if p.channel == Channel::Unreliable && self.jitter_ms > 0 {
+                self.state = self
+                    .state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                due += (self.state >> 33) % (self.jitter_ms + 1);
+            } else if p.channel == Channel::Reliable {
+                // In order, like a stream.
+                due = due.max(self.last_reliable_due);
+                self.last_reliable_due = due;
+            }
+            self.waiting.insert((due, self.arrivals), p);
+            self.arrivals += 1;
+        }
+        let (&key, _) = self.waiting.iter().next()?;
+        if key.0 > now {
+            return None;
+        }
+        self.waiting.remove(&key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::transport::MAX_DATAGRAM;
+
+    #[test]
+    fn delayed_holds_packets_for_the_latency_and_keeps_reliable_order() {
+        let mut net = memory_network(2);
+        let b = net.pop().unwrap();
+        let mut a = net.pop().unwrap();
+        let clock = VirtualClock::default();
+        let mut b = Delayed::new(b, clock.clone(), 100, 30, 7);
+        for k in 0..5u8 {
+            a.send(PeerId(1), Channel::Reliable, &[k]).unwrap();
+            a.send(PeerId(1), Channel::Unreliable, &[100 + k]).unwrap();
+        }
+        assert!(b.recv().is_none(), "nothing before it's due");
+        clock.set(99);
+        assert!(b.recv().is_none());
+        clock.set(130);
+        let got: Vec<Packet> = std::iter::from_fn(|| b.recv()).collect();
+        assert_eq!(got.len(), 10);
+        let reliable: Vec<u8> = got
+            .iter()
+            .filter(|p| p.channel == Channel::Reliable)
+            .map(|p| p.bytes[0])
+            .collect();
+        assert_eq!(reliable, [0, 1, 2, 3, 4]);
+    }
 
     #[test]
     fn delivers_between_every_pair_in_order() {

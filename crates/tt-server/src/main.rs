@@ -3,7 +3,8 @@
 //! ```text
 //! tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]
 //!           [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]
-//!           [--clients one|each] [--loss PER_MILLE] [--replay FILE] [--content DIR]
+//!           [--clients one|each] [--loss PER_MILLE] [--latency MS] [--jitter MS]
+//!           [--replay FILE] [--content DIR]
 //!           [--desync-dir DIR] [--inject-desync CLIENT@TICK]
 //! ```
 //!
@@ -31,6 +32,8 @@ struct Args {
     ticks: u64,
     clients: Clients,
     loss: u32,
+    latency: u64,
+    jitter: u64,
     replay: Option<PathBuf>,
     content: Option<PathBuf>,
     desync_dir: Option<PathBuf>,
@@ -49,6 +52,8 @@ fn parse() -> Result<Args> {
         ticks: 60 * 60 * 10,
         clients: Clients::PerPlayer,
         loss: 0,
+        latency: 0,
+        jitter: 0,
         replay: None,
         content: None,
         desync_dir: None,
@@ -66,6 +71,8 @@ fn parse() -> Result<Args> {
             "--ai-level" => a.ai_level = val("1-5")?.parse()?,
             "--ticks" => a.ticks = val("N")?.parse()?,
             "--loss" => a.loss = val("PER_MILLE")?.parse()?,
+            "--latency" => a.latency = val("MS")?.parse()?,
+            "--jitter" => a.jitter = val("MS")?.parse()?,
             "--replay" => a.replay = Some(val("FILE")?.into()),
             "--content" => a.content = Some(val("DIR")?.into()),
             "--desync-dir" => a.desync_dir = Some(val("DIR")?.into()),
@@ -93,7 +100,8 @@ fn parse() -> Result<Args> {
             "-h" | "--help" => {
                 println!("tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]");
                 println!("          [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]");
-                println!("          [--clients one|each] [--loss PER_MILLE] [--replay FILE] [--content DIR]");
+                println!("          [--clients one|each] [--loss PER_MILLE] [--latency MS] [--jitter MS]");
+                println!("          [--replay FILE] [--content DIR]");
                 println!("          [--desync-dir DIR] [--inject-desync CLIENT@TICK]");
                 std::process::exit(0);
             }
@@ -157,6 +165,8 @@ fn main() -> Result<()> {
         clients: a.clients,
         max_ticks: a.ticks,
         loss_per_mille: a.loss,
+        latency_ms: a.latency,
+        jitter_ms: a.jitter,
         inject_desync: a.inject_desync,
         desync_dir: Some(
             a.desync_dir

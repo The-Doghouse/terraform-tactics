@@ -36,6 +36,6 @@ pub use client::{ClientConfig, LockstepClient, LockstepSim, NetError, WorldSim};
 pub use delay::DelayTuner;
 pub use host::LockstepHost;
 pub use manifest::{Manifest, ManifestDiff};
-pub use memory::{memory_network, Lossy, MemoryEndpoint};
+pub use memory::{memory_network, Delayed, Lossy, MemoryEndpoint, VirtualClock};
 pub use session::{Assigned, Phase, Reject, SessionClient, SessionEvent};
 pub use transport::{Channel, Packet, PeerId, Transport, TransportError, MAX_DATAGRAM};

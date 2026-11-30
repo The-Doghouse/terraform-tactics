@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tt_net::session::{decode_setup, encode_setup};
 use tt_net::{
-    memory_network, Desync, LockstepClient, Lossy, Manifest, MemoryEndpoint, NetError, PeerId,
-    Phase, SessionClient, SessionEvent, WorldSim,
+    memory_network, Delayed, Desync, LockstepClient, Lossy, Manifest, MemoryEndpoint, NetError,
+    PeerId, Phase, SessionClient, SessionEvent, VirtualClock, WorldSim,
 };
 use tt_proto::{PlayerId, TickInput};
 use tt_replay::{ReplayError, ReplayHeader, ReplayWriter};
@@ -44,6 +44,11 @@ pub struct SoakConfig {
     pub max_ticks: u64,
     /// Drop this share (per mille) of every unreliable datagram, both ways.
     pub loss_per_mille: u32,
+    /// One-way latency on every link, ms (RTT is twice this). When non-zero, clients step
+    /// at most one tick per 16 ms, real-time pace, so the delay is felt in ticks (#52).
+    pub latency_ms: u64,
+    /// Extra random delay on unreliable datagrams, up to this many ms (reorders them).
+    pub jitter_ms: u64,
     /// Report a checksum every this many ticks (`tt_sim::CHECKSUM_INTERVAL` by default).
     pub checksum_interval: u64,
     /// Test the desync path: after client `.0` steps to tick `.1`, nudge its RNG.
@@ -62,6 +67,8 @@ impl SoakConfig {
             clients: Clients::PerPlayer,
             max_ticks: 60 * 60 * 10,
             loss_per_mille: 0,
+            latency_ms: 0,
+            jitter_ms: 0,
             checksum_interval: tt_sim::CHECKSUM_INTERVAL,
             inject_desync: None,
             desync_dir: None,
@@ -121,7 +128,7 @@ impl SoakReport {
 }
 
 struct Peer {
-    client: LockstepClient<Lossy<MemoryEndpoint>>,
+    client: LockstepClient<Lossy<Delayed<MemoryEndpoint>>>,
     world: World,
     ai: Vec<(PlayerId, tt_ai::AiPlayer)>,
     checksums: BTreeMap<u64, u128>,
@@ -178,8 +185,19 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         .map(|(i, g)| (PeerId(i as u16 + 1), g.clone()))
         .collect();
     let manifest = Manifest::of(content);
+    let clock = VirtualClock::default();
+    let link = |ep: MemoryEndpoint, k: u64| {
+        let ep = Delayed::new(
+            ep,
+            clock.clone(),
+            cfg.latency_ms,
+            cfg.jitter_ms,
+            cfg.header.seed ^ k,
+        );
+        Lossy::new(ep, cfg.loss_per_mille, cfg.header.seed ^ k)
+    };
     let mut session = Session::new(
-        Lossy::new(host_ep, cfg.loss_per_mille, cfg.header.seed),
+        link(host_ep, 0),
         SessionConfig {
             authority: AuthorityConfig::new(players, peers_map),
             manifest: manifest.clone(),
@@ -192,7 +210,7 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
     let mut joining: Vec<Option<SessionClient<_>>> = eps
         .enumerate()
         .map(|(i, ep)| {
-            let ep = Lossy::new(ep, cfg.loss_per_mille, cfg.header.seed ^ (i as u64 + 1));
+            let ep = link(ep, i as u64 + 1);
             Some(SessionClient::new(
                 ep,
                 PeerId(0),
@@ -206,9 +224,11 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
     let mut worlds: Vec<Option<World>> = vec![None; joining.len()];
     let mut peers: Vec<Option<Peer>> = (0..joining.len()).map(|_| None).collect();
     let mut now = 0u64;
+    let handshake_ms = 16 * 64 + 40 * cfg.latency_ms.max(cfg.jitter_ms);
     while peers.iter().any(Option::is_none) {
         now += 16;
-        if now > 16 * 64 {
+        clock.set(now);
+        if now > handshake_ms {
             return Err(SoakError::Stalled(session.phase()));
         }
         session.poll(now);
@@ -264,13 +284,16 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         p.world.tick >= cfg.max_ticks || matches!(p.world.turn.phase, TurnPhase::MatchOver { .. })
     };
     let mut idle = 0u32;
+    // Fast-forward (8 ticks per 16 ms) unless latency is simulated: then real-time pace.
+    let steps_per_poll = if cfg.latency_ms > 0 { 1 } else { 8 };
     while !peers.iter().all(done) && idle < HANG_ITERATIONS {
         now += 16;
+        clock.set(now);
         session.poll(now);
         let mut stepped = false;
         for (i, p) in peers.iter_mut().enumerate() {
             p.client.poll(now)?;
-            for _ in 0..8 {
+            for _ in 0..steps_per_poll {
                 if done(p) || !p.client.ready() || p.client.desync().is_some() {
                     break;
                 }
@@ -303,9 +326,11 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         }
         idle = if stepped { 0 } else { idle + 1 };
     }
-    // Let the host see the last reports.
-    for _ in 0..4 {
+    // Let the host see the last reports (they take the link latency to arrive).
+    let drain = 4 + 4 * (cfg.latency_ms + cfg.jitter_ms).div_ceil(16);
+    for _ in 0..drain {
         now += 16;
+        clock.set(now);
         session.poll(now);
         for p in &mut peers {
             p.client.poll(now)?;
