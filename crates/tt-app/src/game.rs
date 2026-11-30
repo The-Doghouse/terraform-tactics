@@ -1139,6 +1139,27 @@ mod tests {
     }
 
     #[test]
+    fn weapon_grid_fits_on_screen_with_every_weapon() {
+        let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let entries = g.grid_entries();
+        let mut grid = tt_ui::weapon_grid::WeaponGrid::default();
+        grid.handle(tt_ui::input::UiAction::WeaponGrid, &entries, None);
+        for vp in [Vec2::new(1600.0, 900.0), Vec2::new(1920.0, 1080.0)] {
+            let mut b = tt_render::hud::HudBatch::default();
+            grid.draw(&mut b, &entries, None, vp, 1.0);
+            for i in &b.items {
+                if let tt_render::hud::HudItem::Rect { min, size, .. } = i {
+                    let max = *min + *size;
+                    assert!(
+                        min.x >= 0.0 && min.y >= 0.0 && max.x <= vp.x && max.y <= vp.y,
+                        "{vp}: {min} {max}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn weapon_grid_and_hotbar_select_through_the_sim() {
         let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
         while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
