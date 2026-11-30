@@ -828,6 +828,33 @@ impl HudState {
             }
         }
 
+        // --- Fuse countdowns (#261): whole seconds above timed projectiles ---
+        for p in &cur.projectiles {
+            let Some(left) = p.fuse_left else {
+                continue;
+            };
+            let before = prev
+                .projectiles
+                .iter()
+                .find(|q| q.id == p.id)
+                .map_or(p.pos, |q| q.pos);
+            let at =
+                camera.world_to_screen(before.lerp(p.pos, alpha)) - Vec2::new(0.0, small * 2.2);
+            let label = format!("{}", left.ceil().max(1.0) as i32);
+            let w = HudBatch::text_width(&label, small);
+            batch.rect(
+                at - Vec2::new(w / 2.0 + 4.0 * u, 2.0 * u),
+                Vec2::new(w + 8.0 * u, small + 4.0 * u),
+                PLATE,
+            );
+            let col = if left <= 1.0 {
+                [1.0, 0.4, 0.3, 1.0]
+            } else {
+                WHITE
+            };
+            batch.text_centered(&label, at.x, at.y, small, col);
+        }
+
         // --- Floating text (#249): rises and fades, on a dark outline for contrast ---
         for f in &self.floaters {
             let age = time - f.born;
@@ -1391,6 +1418,7 @@ mod tests {
                 trail: false,
                 fiery: false,
                 waiting: false,
+                fuse_left: None,
             }],
             ..snap()
         };

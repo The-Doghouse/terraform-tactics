@@ -125,6 +125,8 @@ pub struct ProjSnap {
     pub fiery: bool,
     /// Not in flight: a placed charge, or one resting or stuck with its fuse burning.
     pub waiting: bool,
+    /// Seconds left on its fuse, if it has one (#261: shown above it).
+    pub fuse_left: Option<f32>,
 }
 
 /// A mine or barrel as the renderer sees it.
@@ -346,6 +348,9 @@ impl SceneSnapshot {
                     trail,
                     fiery,
                     waiting: p.placed || p.resting || p.stuck,
+                    fuse_left: p
+                        .fuse_ticks
+                        .map(|t| t as f32 / tt_sim::TICKS_PER_SECOND as f32),
                 }
             })
             .collect();

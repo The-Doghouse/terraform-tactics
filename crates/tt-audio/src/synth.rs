@@ -115,6 +115,41 @@ pub fn beep(freq: f32) -> Vec<f32> {
     sweep(0.09, freq, freq, 12.0, 0.35)
 }
 
+/// Clock tick (each of the turn's last seconds): a short, bright click.
+pub fn tick() -> Vec<f32> {
+    sweep(0.035, 1900.0, 1700.0, 60.0, 0.3)
+}
+
+/// Turn chime: two soft bell notes, a fourth apart.
+pub fn turn_chime() -> Vec<f32> {
+    let mut a = sweep(0.16, 660.0, 660.0, 9.0, 0.22);
+    a.extend(sweep(0.3, 880.0, 880.0, 7.0, 0.22));
+    a
+}
+
+/// Weapon select: a quick low click.
+pub fn select() -> Vec<f32> {
+    sweep(0.05, 900.0, 700.0, 40.0, 0.25)
+}
+
+/// Charging whine: rising pitch over a full charge (1 s), sustained (stopped on release).
+pub fn charge() -> Vec<f32> {
+    mix(
+        sweep(1.2, 180.0, 900.0, 0.0, 0.12),
+        sweep(1.2, 360.0, 1800.0, 0.0, 0.04),
+    )
+}
+
+/// Victory sting: a rising major arpeggio.
+pub fn win() -> Vec<f32> {
+    let mut a = Vec::new();
+    for f in [523.25, 659.25, 783.99] {
+        a.extend(sweep(0.13, f, f, 6.0, 0.25));
+    }
+    a.extend(sweep(0.7, 1046.5, 1046.5, 3.5, 0.28));
+    a
+}
+
 /// Refusal buzz (an input the game can't act on): two short falling low notes.
 pub fn deny() -> Vec<f32> {
     let mut a = sweep(0.07, 330.0, 300.0, 14.0, 0.3);

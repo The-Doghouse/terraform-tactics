@@ -89,6 +89,11 @@ fn bank() -> BTreeMap<&'static str, Vec<StaticSoundData>> {
     add("pickup", vec![synth::chime()]);
     add("mine/beep", vec![synth::beep(1200.0)]);
     add("ui/deny", vec![synth::deny()]);
+    add("ui/tick", vec![synth::tick()]);
+    add("ui/turn", vec![synth::turn_chime()]);
+    add("ui/select", vec![synth::select()]);
+    add("ui/win", vec![synth::win()]);
+    add("fire/charge", vec![synth::charge()]);
     add("mine/fizzle", vec![synth::fizzle(10)]);
     add("teleport", vec![synth::zap()]);
     add("fire/zap", vec![synth::zap()]);
@@ -116,6 +121,11 @@ const KEYS: &[&str] = &[
     "pickup",
     "mine/beep",
     "ui/deny",
+    "ui/tick",
+    "ui/turn",
+    "ui/select",
+    "ui/win",
+    "fire/charge",
     "mine/fizzle",
     "teleport",
     "fire/zap",
@@ -165,6 +175,8 @@ pub struct AudioEngine {
     /// Voice and rumble rate limits, on the engine's own (wall) clock.
     throttle: Throttle,
     started: std::time::Instant,
+    /// The charging whine while it plays (#261).
+    charge: Option<kira::sound::static_sound::StaticSoundHandle>,
 }
 
 fn bus_index(b: Bus) -> usize {
@@ -208,6 +220,7 @@ impl AudioEngine {
             volumes,
             throttle: Throttle::default(),
             started: std::time::Instant::now(),
+            charge: None,
         };
         e.set_volumes(volumes);
         if let Some(l) = &mut e.live {
@@ -276,8 +289,39 @@ impl AudioEngine {
         reqs
     }
 
-    /// Play an interface cue (e.g. `ui/deny`), centred, on the SFX bus.
+    /// Start the charging whine (a no-op if it is already playing).
+    pub fn start_charge(&mut self) {
+        if self.charge.is_some() {
+            return;
+        }
+        let sound = self
+            .bank
+            .get("fire/charge")
+            .and_then(|v| v.first())
+            .cloned();
+        if let (Some(sound), Some(l)) = (sound, &mut self.live) {
+            self.charge = l.buses[bus_index(Bus::Sfx)].play(sound).ok();
+        }
+    }
+
+    /// Stop the charging whine (released or fired).
+    pub fn stop_charge(&mut self) {
+        if let Some(mut h) = self.charge.take() {
+            h.stop(Tween {
+                duration: std::time::Duration::from_millis(40),
+                ..Tween::default()
+            });
+        }
+    }
+
+    /// Play an interface cue (e.g. `ui/deny`), centred, on the SFX bus. `charge:start` and
+    /// `charge:stop` drive the charging whine.
     pub fn play_ui(&mut self, cue: &str) {
+        match cue {
+            "charge:start" => return self.start_charge(),
+            "charge:stop" => return self.stop_charge(),
+            _ => {}
+        }
         let key = resolve_cue(cue);
         let sound = self.bank.get(key).and_then(|v| v.first()).cloned();
         if let (Some(sound), Some(l)) = (sound, &mut self.live) {

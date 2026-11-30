@@ -1811,6 +1811,14 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
   `tt-proto`. Speech banks are `content/teams/{classic,pirate,robot}/speech.ron`,
   assigned to teams round-robin and spoken as babble until recorded clips exist.
   Audition with `cargo run -p tt-audio --example sound_check`.
+  Interface cues are synthesized too (#261). `Game::ui_audio` queues them and
+  `AudioEngine::play_ui` plays them:
+  - `ui/turn` at each turn start, and `ui/tick` as each of the last 5 seconds begins.
+  - `ui/select` when the local player's weapon changes, and `ui/win` when the match ends.
+  - A rising `fire/charge` whine while charging. It starts and stops with
+    `charge:start`/`charge:stop` and stops on pause.
+  - Timed projectiles show their fuse seconds on a plate (`ProjSnap::fuse_left`), red in
+    the last second.
 
 ---
 
