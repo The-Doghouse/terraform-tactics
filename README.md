@@ -259,7 +259,8 @@ cargo run --release -p tt-app -- --join '203.0.113.7:7777#9f86d0…'
 cargo run --release -p tt-server -- --listen 0.0.0.0:7777 --teams 4 --scheme pro
 ```
 
-The host chooses the map, the scheme and the seed. A joining player can let the AI play
+Anyone who `--join`s after the match has started watches as a spectator: the game catches
+up from the start and then follows live. The host chooses the map, the scheme and the seed. A joining player can let the AI play
 their team with `--ai 1`. The host's UDP port must be reachable: forward it if you're behind
 a router (NAT traversal is still to come). There's no lobby screen yet; the match starts
 once everyone has joined.

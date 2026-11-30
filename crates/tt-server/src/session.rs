@@ -287,6 +287,11 @@ impl<T: Transport> Session<T> {
             return 0;
         };
         let mut a = Box::new(Authority::new(transport, self.cfg.authority.clone()));
+        a.allow_spectators(crate::authority::LateJoin {
+            manifest: self.cfg.manifest.clone(),
+            setup: self.cfg.setup.clone(),
+            checksum_interval: self.cfg.checksum_interval,
+        });
         let closed = a.poll(now_ms);
         self.stage = Stage::Match(a);
         closed

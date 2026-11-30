@@ -51,6 +51,9 @@ pub struct SoakConfig {
     pub jitter_ms: u64,
     /// Test a drop (§12.5): client `.0` goes silent once it reaches tick `.1`.
     pub drop_client: Option<(usize, u64)>,
+    /// Test late join (§12.5): a spectator connects once client 0 reaches this tick, and
+    /// fast-forwards from tick 0. It is the last entry of the report's peers.
+    pub spectate_at: Option<u64>,
     /// A silent peer pauses the match after this long, ms.
     pub peer_timeout_ms: u64,
     /// A paused match drops the silent peer after this long, ms.
@@ -76,6 +79,7 @@ impl SoakConfig {
             latency_ms: 0,
             jitter_ms: 0,
             drop_client: None,
+            spectate_at: None,
             peer_timeout_ms: 3_000,
             pause_grace_ms: 30_000,
             checksum_interval: tt_sim::CHECKSUM_INTERVAL,
@@ -90,6 +94,10 @@ impl SoakConfig {
 pub struct SoakReport {
     /// Ticks client 0 simulated.
     pub ticks: u64,
+    /// Clients at the end, a late spectator included.
+    pub peers: usize,
+    /// Ticks the late spectator simulated (0 without one).
+    pub spectator_ticks: u64,
     /// Turns started.
     pub turns: u32,
     /// The match ended (rather than hitting `max_ticks`).
@@ -143,6 +151,8 @@ struct Peer {
     checksums: BTreeMap<u64, u128>,
     /// Went silent (a dropped client): no longer polled or stepped.
     gone: bool,
+    /// Watching only: steps much faster, to catch up from tick 0.
+    spectator: bool,
 }
 
 /// Iterations without any client stepping before the run is declared hung.
@@ -188,8 +198,10 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         Clients::One => vec![(0..players).map(|p| PlayerId(p as u8)).collect()],
         Clients::PerPlayer => (0..players).map(|p| vec![PlayerId(p as u8)]).collect(),
     };
-    let mut eps = memory_network(groups.len() as u16 + 1).into_iter();
+    // One endpoint per client, plus one for a late spectator (unused unless asked for).
+    let mut eps = memory_network(groups.len() as u16 + 2).into_iter();
     let host_ep = eps.next().ok_or(SoakError::Stalled(Phase::Lobby))?;
+    let spectator_ep = eps.next_back();
     let peers_map: BTreeMap<PeerId, Vec<PlayerId>> = groups
         .iter()
         .enumerate()
@@ -286,6 +298,7 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
                             ai,
                             checksums,
                             gone: false,
+                            spectator: false,
                         });
                         break;
                     }
@@ -295,6 +308,10 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         }
     }
     let mut peers: Vec<Peer> = peers.into_iter().flatten().collect();
+    let mut spectator = spectator_ep.map(|ep| (link(ep, 0x5bec), None::<World>));
+    let mut watching: Option<SessionClient<_>> = None;
+    let mut watch_world: Option<World> = None;
+    let mut watch_started = false;
 
     let done = |p: &Peer| {
         p.gone
@@ -309,6 +326,54 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         clock.set(now);
         session.poll(now);
         let mut stepped = false;
+        // A late spectator: say hello once client 0 is far enough in, then join the peers.
+        if cfg.spectate_at.is_some_and(|t| peers[0].world.tick >= t) {
+            if let Some((ep, _)) = spectator.take() {
+                watching = Some(SessionClient::new(
+                    ep,
+                    PeerId(0),
+                    "spectator".to_string(),
+                    manifest.clone(),
+                ));
+                spectator = None;
+            }
+        }
+        if let Some(c) = watching.as_mut() {
+            while let Some(e) = c.poll()? {
+                match e {
+                    SessionEvent::Setup(a) => {
+                        let header: ReplayHeader =
+                            decode_setup(&a.setup).map_err(NetError::Decode)?;
+                        let w = tt_replay::initial_world(&header, content);
+                        c.map_ready(w.checksum())?;
+                        watch_world = Some(w);
+                    }
+                    SessionEvent::Start => {
+                        watch_started = true;
+                        break;
+                    }
+                    SessionEvent::Countdown { .. } => {}
+                    SessionEvent::Rejected(r) => return Err(SoakError::Rejected(r)),
+                }
+            }
+        }
+        if watch_started && watch_world.is_some() {
+            if let (Some(c), Some(world)) = (watching.take(), watch_world.take()) {
+                let client = c
+                    .into_lockstep(|_| {})
+                    .map_err(|_| SoakError::Stalled(Phase::InMatch))?;
+                let mut checksums = BTreeMap::new();
+                checksums.insert(0, world.checksum());
+                peers.push(Peer {
+                    client,
+                    world,
+                    ai: Vec::new(),
+                    checksums,
+                    gone: false,
+                    spectator: true,
+                });
+            }
+        }
         for (i, p) in peers.iter_mut().enumerate() {
             if cfg
                 .drop_client
@@ -326,7 +391,8 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
                 let seed = cfg.header.seed ^ (0xA1 + slot.0 as u64);
                 p.ai.push((slot, tt_ai::AiPlayer::new(profile, seed)));
             }
-            for _ in 0..steps_per_poll {
+            let steps = if p.spectator { 64 } else { steps_per_poll };
+            for _ in 0..steps {
                 if done(p) || !p.client.ready() || p.client.desync().is_some() {
                     break;
                 }
@@ -386,6 +452,13 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
     let log = authority.host().log();
     let mut report = SoakReport {
         ticks,
+        peers: peers.len(),
+        spectator_ticks: peers
+            .iter()
+            .filter(|p| p.spectator)
+            .map(|p| p.world.tick)
+            .max()
+            .unwrap_or(0),
         turns: first.world.turn.turn_number,
         over: matches!(first.world.turn.phase, TurnPhase::MatchOver { .. }),
         phase: session.phase(),
