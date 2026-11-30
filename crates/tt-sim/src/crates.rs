@@ -2,7 +2,8 @@
 //!
 //! - **Drop:** in the turn machine's `CrateDrop` phase, a roll of [`CrateRules::rate`] on the
 //!   `CRATES` stream decides whether a crate drops.
-//!   - **Contents:** a trap (`trap_chance`, needs the `crate_trap` blast weapon), health
+//!   - **Contents:** a trap (`trap_chance`, needs the `crate_trap` blast weapon), a vehicle
+//!     call-in (`vehicle_chance`, evenly among the kinds the match allows), health
 //!     (3 in 10 when `health > 0`), or one use of a weapon picked by `crate_probability`.
 //!     `Fragment` weapons and the scheme's `crates.exclusions` are never picked. The weights
 //!     are resolved from the match content into [`CrateRules::weights`] once, at match start.
@@ -25,7 +26,7 @@ use crate::effects::{self, EffectCtx};
 use crate::World;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
-use tt_content::weapon::{Ammo, Tag};
+use tt_content::weapon::{Ammo, LaunchKind, Tag};
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_mapgen::{ReachField, ReachRules};
@@ -59,6 +60,11 @@ pub struct CrateRules {
     pub weights: Vec<(WeaponId, Fx)>,
     /// What a trap crate does (the `crate_trap` weapon), if loaded.
     pub trap_blast: Option<WeaponId>,
+    /// Chance a crate holds a vehicle call-in (`crates.vehicleCrateChance`).
+    pub vehicle_chance: Fx,
+    /// The call-ins a vehicle crate may hold, in id order: those whose vehicle the match
+    /// allows (empty when vehicles are off).
+    pub vehicle_calls: Vec<WeaponId>,
 }
 
 impl CrateRules {
@@ -69,16 +75,43 @@ impl CrateRules {
         content: &Content,
         exclusions: &[alloc::string::String],
     ) -> Vec<(WeaponId, Fx)> {
+        let calls = Self::vehicle_calls(content);
         content
             .weapons
             .iter()
-            .filter(|(_, w)| {
+            .filter(|(id, w)| {
                 w.crate_probability > Fx::ZERO
                     && w.ammo != Ammo::Infinite
                     && !w.tags.contains(&Tag::Fragment)
                     && !exclusions.contains(&w.id)
+                    // A call-in the match can't use would be an empty crate.
+                    && (!matches!(w.launch, LaunchKind::VehicleEntry(_)) || calls.contains(id))
             })
             .map(|(id, w)| (id, w.crate_probability))
+            .collect()
+    }
+
+    /// The call-in weapons the match can use: vehicles are enabled and the kind is in the
+    /// scheme's `allowedKinds` (empty = all). None without a scheme.
+    pub fn vehicle_calls(content: &Content) -> Vec<WeaponId> {
+        let Some(m) = &content.scheme else {
+            return Vec::new();
+        };
+        let v = &m.def.vehicles;
+        if !v.enabled {
+            return Vec::new();
+        }
+        content
+            .weapons
+            .iter()
+            .filter(|(_, w)| match &w.launch {
+                LaunchKind::VehicleEntry(e) => {
+                    content.vehicle_id(&e.vehicle).is_some()
+                        && (v.allowed_kinds.is_empty() || v.allowed_kinds.contains(&e.vehicle))
+                }
+                _ => false,
+            })
+            .map(|(id, _)| id)
             .collect()
     }
 }
@@ -109,8 +142,12 @@ pub(crate) fn drop_phase(world: &mut World) {
         return;
     }
     let health_ok = rules.health > Fx::ZERO;
+    let vehicles = rules.vehicle_chance > Fx::ZERO && !rules.vehicle_calls.is_empty();
     let contents = if rules.trap_blast.is_some() && rng.unit() < rules.trap_chance {
         CrateContents::Trap
+    } else if vehicles && rng.unit() < rules.vehicle_chance {
+        let n = rules.vehicle_calls.len() as u64;
+        CrateContents::Weapon(rules.vehicle_calls[rng.below(n) as usize])
     } else if health_ok && rng.below(10) < 3 {
         CrateContents::Health(rules.health.ceil_int().clamp(0, u16::MAX as i64) as u16)
     } else {
@@ -441,6 +478,72 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn vehicle_crates_hold_call_ins_for_allowed_kinds_only() {
+        // #148: crates.vehicleCrateChance.
+        let name = |c: &Content, id: WeaponId| c.weapons.get(id).expect("w").id.clone();
+        let c = base().for_preset("vehicles_only").expect("scheme");
+        let mut w = two_islands(&c, true);
+        w.rules = crate::world::Rules::for_content(&c);
+        w.rules.crates.rate = Fx::ONE;
+        let calls: Vec<String> = w
+            .rules
+            .crates
+            .vehicle_calls
+            .iter()
+            .map(|&id| name(&c, id))
+            .collect();
+        assert_eq!(calls.len(), 6, "{calls:?}");
+        assert!(calls.iter().all(|id| id.starts_with("call_")));
+        assert_eq!(w.rules.crates.vehicle_chance, Fx::ONE);
+        let before = w.crates.len();
+        drops(&mut w, 20);
+        let got: Vec<String> = w
+            .crates
+            .iter()
+            .skip(before)
+            .map(|(_, cr)| match cr.contents {
+                CrateContents::Weapon(id) => name(&c, id),
+                ref other => alloc::format!("{other:?}"),
+            })
+            .collect();
+        assert!(
+            !got.is_empty() && got.iter().all(|id| id.starts_with("call_")),
+            "{got:?}"
+        );
+        assert!(
+            got.iter()
+                .collect::<alloc::collections::BTreeSet<_>>()
+                .len()
+                > 1,
+            "varied: {got:?}"
+        );
+        // Only allowed kinds, and none at all with vehicles off.
+        let mut s = c.schemes["vehicles_only"].clone();
+        s.vehicles.allowed_kinds = alloc::vec!["tank".into()];
+        let c2 = base().for_match(&s, None).expect("scheme");
+        let r = crate::world::Rules::for_content(&c2);
+        let only: Vec<String> = r
+            .crates
+            .vehicle_calls
+            .iter()
+            .map(|&id| name(&c2, id))
+            .collect();
+        assert_eq!(only, ["call_tank"]);
+        assert!(r.crates.weights.iter().all(|&(id, _)| {
+            let n = name(&c2, id);
+            !n.starts_with("call_") || n == "call_tank"
+        }));
+        let off = base().for_preset("intermediate").expect("scheme");
+        let r = crate::world::Rules::for_content(&off);
+        assert!(r.crates.vehicle_calls.is_empty());
+        assert!(r
+            .crates
+            .weights
+            .iter()
+            .all(|&(id, _)| !name(&off, id).starts_with("call_")));
     }
 
     #[test]

@@ -366,6 +366,9 @@ pub struct Vehicles {
     /// Riders keep their vehicle between turns.
     #[serde(alias = "persist_between_turns")]
     pub persist_between_turns: bool,
+    /// Per-kind stat overrides, by vehicle id (§7.4 for vehicles; see
+    /// `Content::for_match`).
+    pub overrides: BTreeMap<String, VehicleOverride>,
 }
 
 impl Default for Vehicles {
@@ -375,8 +378,29 @@ impl Default for Vehicles {
             allowed_kinds: Vec::new(),
             fuel_scale: 1.0,
             persist_between_turns: false,
+            overrides: BTreeMap::new(),
         }
     }
+}
+
+/// One vehicle kind's overrides in a scheme. Every field is optional; a field that doesn't
+/// apply to the kind (e.g. `jump` on a tank) is an error.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VehicleOverride {
+    /// Hit points.
+    pub health: Option<f64>,
+    /// Multiplier on explosive damage it takes.
+    #[serde(alias = "damage_scale")]
+    pub damage_scale: Option<f64>,
+    /// Fuel, ticks (0 = needs none).
+    #[serde(alias = "fuel_ticks")]
+    pub fuel_ticks: Option<u32>,
+    /// Movement speed, px/tick: driving, walking, swimming or drilling speed, or a
+    /// helicopter's top speed.
+    pub speed: Option<f64>,
+    /// Jump speed, px/tick (walkers only).
+    pub jump: Option<f64>,
 }
 
 /// How the next worm is chosen.
@@ -962,6 +986,24 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
     }
     e.range("ai.difficulty", s.ai.difficulty as f64, 1.0, 5.0);
     e.range("vehicles.fuelScale", s.vehicles.fuel_scale, 0.0, 10.0);
+    for (vid, o) in &s.vehicles.overrides {
+        let at = |f: &str| format!("vehicles.overrides.{vid}.{f}");
+        if let Some(v) = o.health {
+            e.range(&at("health"), v, 1.0, 2000.0);
+        }
+        if let Some(v) = o.damage_scale {
+            e.range(&at("damageScale"), v, 0.0, 10.0);
+        }
+        if let Some(v) = o.fuel_ticks {
+            e.range(&at("fuelTicks"), v as f64, 0.0, 36_000.0);
+        }
+        if let Some(v) = o.speed {
+            e.range(&at("speed"), v, 0.05, 16.0);
+        }
+        if let Some(v) = o.jump {
+            e.range(&at("jump"), v, 0.5, 12.0);
+        }
+    }
     for (wid, o) in &s.weapons {
         if let Some(v) = o.damage_scale {
             e.range(&format!("weapons.{wid}.damageScale"), v, 0.0, 100.0);

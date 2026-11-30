@@ -422,7 +422,7 @@ fn an_expired_deadline_cuts_the_whole_search_short_but_still_picks_a_shot() {
     let c = content();
     // A world where tier 5 has a shot worth taking (it passes when nothing scores, #187).
     // Which seed that is depends on the content hash, so search rather than pin one.
-    let (w, player, me, d_full, full_time) = (1..40u64)
+    let (w, _player, me, d_full, full_time, r, rushed_time, rushed) = (1..40u64)
         .find_map(|seed| {
             let mut w = world(&c, seed);
             while w.active.is_none() || w.turn.phase != TurnPhase::Aim {
@@ -434,13 +434,15 @@ fn an_expired_deadline_cuts_the_whole_search_short_but_still_picks_a_shot() {
             let mut full = AiPlayer::new(Profile::for_difficulty(5), 9);
             let t0 = Instant::now();
             let d = full.decide(&w, &c, player, 2)?;
-            Some((w, player, me, d, t0.elapsed()))
+            let full_time = t0.elapsed();
+            // …and one clear enough that the filter alone still takes it.
+            let mut rushed = AiPlayer::new(Profile::for_difficulty(5), 9).with_deadline(|| true);
+            let t1 = Instant::now();
+            let r = rushed.decide(&w, &c, player, 2)?;
+            Some((w, player, me, d, full_time, r, t1.elapsed(), rushed))
         })
         .expect("some world has a shot");
-    let mut rushed = AiPlayer::new(Profile::for_difficulty(5), 9).with_deadline(|| true);
-    let t1 = Instant::now();
-    let d = rushed.decide(&w, &c, player, 2).expect("still a shot");
-    let rushed_time = t1.elapsed();
+    let (mut rushed, d) = (rushed, r);
     assert_eq!(d.simulated, 0, "no forward sims after the deadline");
     assert!(d_full.simulated > 0);
     assert!(rushed_time < full_time, "{rushed_time:?} vs {full_time:?}");

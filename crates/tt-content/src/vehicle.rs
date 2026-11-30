@@ -274,3 +274,69 @@ pub fn validate_vehicle(v: &VehicleDef, weapons: &[WeaponDef]) -> Report {
     r.ok = r.errors.is_empty();
     r
 }
+
+/// Apply a scheme's per-kind overrides to the resolved table (§7.4 for vehicles). Unknown
+/// kinds and fields that don't apply to a kind are reported, as `vehicles.overrides.<id>`
+/// paths under `scheme_id`.
+pub fn apply_overrides(
+    vehicles: &[ResolvedVehicle],
+    overrides: &alloc::collections::BTreeMap<String, crate::scheme::VehicleOverride>,
+    scheme_id: &str,
+) -> Result<Vec<ResolvedVehicle>, Report> {
+    let mut out = vehicles.to_vec();
+    let mut r = Report::default();
+    for (id, o) in overrides {
+        let path = |f: &str| format!("{scheme_id}.vehicles.overrides.{id}{f}");
+        let Some(v) = out.iter_mut().find(|v| &v.id == id) else {
+            r.errors.push(Issue {
+                path: path(""),
+                message: format!("unknown vehicle {id:?}"),
+            });
+            continue;
+        };
+        let fx = |f: &str, x: f64, r: &mut Report| match decimal_to_fx(x) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                r.errors.push(Issue {
+                    path: path(f),
+                    message: format!("{e:?}"),
+                });
+                None
+            }
+        };
+        if let Some(x) = o.health.and_then(|x| fx(".health", x, &mut r)) {
+            v.health = x;
+        }
+        if let Some(x) = o.damage_scale.and_then(|x| fx(".damageScale", x, &mut r)) {
+            v.damage_scale = x;
+        }
+        if let Some(t) = o.fuel_ticks {
+            v.fuel_ticks = t;
+        }
+        if let Some(x) = o.speed.and_then(|x| fx(".speed", x, &mut r)) {
+            match &mut v.movement {
+                Movement::Tracked { speed, .. }
+                | Movement::Hover { speed, .. }
+                | Movement::Walker { speed, .. }
+                | Movement::Submarine { speed }
+                | Movement::Burrow { speed, .. } => *speed = x,
+                Movement::Rotor { max_speed, .. } => *max_speed = x,
+            }
+        }
+        if let Some(x) = o.jump.and_then(|x| fx(".jump", x, &mut r)) {
+            match &mut v.movement {
+                Movement::Walker { jump, .. } => *jump = x,
+                _ => r.errors.push(Issue {
+                    path: path(".jump"),
+                    message: String::from("does not apply to this vehicle"),
+                }),
+            }
+        }
+    }
+    r.ok = r.errors.is_empty();
+    if r.ok {
+        Ok(out)
+    } else {
+        Err(r)
+    }
+}
