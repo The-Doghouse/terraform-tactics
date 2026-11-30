@@ -1201,7 +1201,8 @@ Implemented in `tt_server::authority` (#47).
 - **`Authority::poll(now_ms)`** is the whole loop body: receive, close ticks, send frames.
   - A tick closes as soon as every player's input is in.
   - If some inputs are in but others aren't, it closes `grace_ms` (250) after the first one
-    arrived, and the late player's input is merged later.
+    arrived, and the late player's input is merged later. That player is then *late*: later ticks close
+    as soon as everyone else is in, without another grace period, until its input catches up.
   - If nobody has sent anything, nothing closes, so a paused game never becomes a burst of
     empty ticks.
   - Frames go out after every close and every `resend_ms` (16).
