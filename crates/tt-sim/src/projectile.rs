@@ -106,6 +106,7 @@ impl World {
             last_hit: None,
             target: None,
             placed: false,
+            weather: false,
         });
         self.events.push(SimEvent::ProjectileSpawned { id, weapon });
         id

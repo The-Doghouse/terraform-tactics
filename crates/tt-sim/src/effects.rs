@@ -1420,6 +1420,32 @@ mod tests {
             )
             .count();
         assert!(spawned >= 15, "{spawned} meteors in 4 s");
+        // The meteors never hold the turn: it passes to the next team and the shower ends
+        // (#167; it used to stay in Flight forever).
+        let turn = d.w.turn.turn_number;
+        d.idle(60 * 60);
+        assert!(d.w.turn.turn_number > turn, "{:?}", d.w.turn.phase);
+        assert!(d
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::EnvEnded { .. })));
+    }
+
+    #[test]
+    fn flight_is_capped_even_if_something_keeps_it_busy() {
+        let mut d = use_super("armageddon");
+        d.select("bazooka");
+        d.tick(Buttons::FIRE, None);
+        d.idle(2);
+        assert_eq!(d.w.turn.phase, crate::turn::TurnPhase::Flight);
+        // A projectile that would never resolve (no fuse, stuck mid-air) can't hold Flight.
+        let bazooka = d.c.weapons.id_of("bazooka").expect("b");
+        let mut p =
+            crate::entities::Projectile::new(bazooka, Vec2Fx::from_ints(10, 10), Vec2Fx::ZERO);
+        p.stuck = true;
+        d.w.projectiles.insert(p);
+        d.idle(crate::turn::FLIGHT_CAP_TICKS + 5);
+        assert_ne!(d.w.turn.phase, crate::turn::TurnPhase::Flight);
     }
 
     #[test]
