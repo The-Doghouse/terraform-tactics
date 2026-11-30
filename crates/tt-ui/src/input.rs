@@ -186,38 +186,40 @@ impl Default for Bindings {
         let mut bind = |a: Action, keys: &[&str]| {
             m.insert(a, keys.iter().map(|k| KeyName::from(*k)).collect());
         };
-        bind(WalkLeft, &["ArrowLeft"]);
-        bind(WalkRight, &["ArrowRight"]);
-        bind(AimUp, &["ArrowUp"]);
-        bind(AimDown, &["ArrowDown"]);
-        bind(Fine, &["ShiftLeft", "ShiftRight"]);
-        bind(Jump, &["Enter", "NumpadEnter"]);
-        bind(BackJump, &["Backspace"]);
-        bind(WeaponGrid, &["Tab"]);
+        // A gamepad mirrors the keyboard (#67): `Pad*` names from tt-app's gilrs bridge go
+        // through the same mapper, so pads rebind like keys.
+        bind(WalkLeft, &["ArrowLeft", "PadDPadLeft", "PadStickLeft"]);
+        bind(WalkRight, &["ArrowRight", "PadDPadRight", "PadStickRight"]);
+        bind(AimUp, &["ArrowUp", "PadDPadUp", "PadStickUp"]);
+        bind(AimDown, &["ArrowDown", "PadDPadDown", "PadStickDown"]);
+        bind(Fine, &["ShiftLeft", "ShiftRight", "PadLeftTrigger2"]);
+        bind(Jump, &["Enter", "NumpadEnter", "PadSouth"]);
+        bind(BackJump, &["Backspace", "PadEast"]);
+        bind(WeaponGrid, &["Tab", "PadNorth"]);
         for d in 1..=9u8 {
             bind(Category(d), &[&format!("Digit{d}")]);
         }
         for f in 0..12u8 {
             bind(QuickSlot(f), &[&format!("F{}", f + 1)]);
         }
-        bind(PrevWeapon, &["KeyQ"]);
-        bind(NextWeapon, &["KeyE"]);
+        bind(PrevWeapon, &["KeyQ", "PadLeftTrigger"]);
+        bind(NextWeapon, &["KeyE", "PadRightTrigger"]);
         bind(CycleVariant, &["KeyR"]);
-        bind(Fire, &["Space"]);
+        bind(Fire, &["Space", "PadRightTrigger2"]);
         for s in 1..=5u8 {
             bind(Fuse(s), &[&format!("Digit{s}")]);
         }
-        bind(Cursor, &["ControlLeft", "ControlRight"]);
+        bind(Cursor, &["ControlLeft", "ControlRight", "PadWest"]);
         bind(ConfirmTarget, &[]); // left click (mouse), or Space while targeting
-        bind(ToggleVehicle, &["KeyE"]);
+        bind(ToggleVehicle, &["KeyE", "PadRightTrigger"]);
         bind(VehicleUp, &["KeyW"]);
         bind(VehicleDown, &["KeyS"]);
         bind(VehicleLeft, &["KeyA"]);
         bind(VehicleRight, &["KeyD"]);
-        bind(CenterCamera, &["KeyZ"]);
+        bind(CenterCamera, &["KeyZ", "PadSelect"]);
         bind(CycleOwnWorms, &["KeyX"]);
         bind(ToggleTrajectory, &["KeyC"]);
-        bind(Pause, &["Escape"]);
+        bind(Pause, &["Escape", "PadStart"]);
         // Reserved for a dev console; unbound until one exists (#257).
         bind(Console, &[]);
         bind(Bookmark, &["F5"]);

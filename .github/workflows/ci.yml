@@ -23,6 +23,8 @@ jobs:
           toolchain: "1.100.0"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: libudev (gilrs, the gamepad bridge, #67)
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo xtask check-deps
@@ -43,6 +45,9 @@ jobs:
         with:
           toolchain: "1.100.0"
       - uses: Swatinem/rust-cache@v2
+      - name: libudev (gilrs, the gamepad bridge, #67)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
       - run: cargo test --workspace
 
   sim-purity:

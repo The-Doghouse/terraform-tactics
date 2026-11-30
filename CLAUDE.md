@@ -1281,7 +1281,17 @@ Utility         Z             centre camera on active worm
                 F5            quick-save replay bookmark
 ```
 
-Rebinding lives in `settings.ron`, with a conflict-detecting UI.
+Rebinding lives in `settings.ron`, with a conflict-detecting UI (#67):
+- In the Settings screen, click a key to replace it, + to add one, or x to remove it.
+- While it waits, the window loop sends raw key names (`Menu::capture_key`), so modifiers
+  and pad buttons bind too. Esc cancels.
+- Conflicts within an action group are listed and block Save. Reset restores the defaults.
+- **Gamepad:** `tt-app`'s `gamepad` module turns gilrs events into `Pad*` key names for the
+  same mapper.
+  - The left stick is a four-way pad, `PadStick*`, with hysteresis.
+  - The defaults mirror the keyboard, and they're in the README.
+  - Start and South act as Esc and Enter on the overlays.
+  - Linux builds need libudev.
 
 The utility keys (#257):
 - **C:** toggles a dotted arc, about 1 s of the shot without wind. It uses

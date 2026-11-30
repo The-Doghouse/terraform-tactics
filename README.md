@@ -66,8 +66,25 @@ When a match ends you see each team's damage, kills, turns and best shot. Enter 
 
 ## Controls
 
-Every binding can be changed in `settings.ron` (see [Settings](#settings)). Key names are
+Every binding can be changed in the Settings screen (click a key, then press the new one;
+clashes are shown and must be fixed before saving) or in `settings.ron` (see
+[Settings](#settings)). Key names are
 [winit `KeyCode`](https://docs.rs/winit/latest/winit/keyboard/enum.KeyCode.html) names.
+
+A gamepad works too and mirrors the keyboard. Its buttons are bound like keys, as `Pad…`
+names:
+
+| Action | Default pad button |
+| --- | --- |
+| Walk / aim | `PadDPadLeft`, `PadDPadRight`, `PadDPadUp`, `PadDPadDown`, or the left stick (`PadStickLeft`, `PadStickRight`, `PadStickUp`, `PadStickDown`) |
+| Jump / back-jump | `PadSouth` / `PadEast` |
+| Fine aim (hold) | `PadLeftTrigger2` |
+| Fire (hold to charge) | `PadRightTrigger2` |
+| Weapon grid | `PadNorth` |
+| Previous / next weapon (next also enters a vehicle) | `PadLeftTrigger` / `PadRightTrigger` |
+| Target cursor (hold, with the stick) | `PadWest` |
+| Centre on your worm | `PadSelect` |
+| Pause (Start is Esc and South is Enter on the overlays) | `PadStart` |
 
 | Action | Default keys |
 | --- | --- |

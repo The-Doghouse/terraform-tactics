@@ -123,6 +123,10 @@ impl Default for KeyHints {
 
 /// A key's short display name: `KeyT` → `T`, `Digit1` → `1`, `ControlLeft` → `Ctrl`.
 pub fn key_label(key: &str) -> String {
+    // Gamepad names (#67): "PadSouth" → "Pad South".
+    if let Some(p) = key.strip_prefix("Pad") {
+        return format!("Pad {p}");
+    }
     let k = key
         .strip_prefix("Key")
         .or_else(|| key.strip_prefix("Digit"))

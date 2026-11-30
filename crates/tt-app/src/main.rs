@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod game;
+mod gamepad;
 
 use anyhow::{Context, Result};
 use game::{Game, HostMode, MatchConfig, NetMode};
@@ -280,6 +281,8 @@ struct State {
     stat_sim: f64,
     /// Sound (silent without an output device).
     audio: AudioEngine,
+    /// Gamepads (#67).
+    pads: gamepad::Pads,
 }
 
 /// What the window shows.
@@ -463,6 +466,7 @@ impl App {
             stat_time: 0.0,
             stat_sim: 0.0,
             audio: new_audio(&game_settings_audio()),
+            pads: gamepad::Pads::new(),
         };
         // Match flags on the command line skip the menu (scripts, tests, old habits).
         // It's set up off the window thread like a menu start, so hosting shows the lobby
@@ -485,6 +489,13 @@ impl App {
 /// One frame of the menus (or the lobby screen): poll a match being set up, draw egui,
 /// and act on what the player chose.
 fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
+    // A pad press while the settings screen waits for a key binds it (#67).
+    let menu = &mut st.ui.menu;
+    st.pads.poll(|key, down| {
+        if down && menu.capturing() {
+            menu.capture_key(key);
+        }
+    });
     let mut msgs = Vec::new();
     if let Mode::Starting(rx) = &st.mode {
         while let Ok(m) = rx.try_recv() {
@@ -709,6 +720,19 @@ impl ApplicationHandler for App {
             _ => {}
         }
         let Mode::Playing(game) = &mut st.mode else {
+            // Rebinding (#67): the next key press binds, as a raw winit name (so Shift and
+            // Ctrl bind too), instead of reaching egui.
+            if st.ui.menu.capturing() {
+                if let WindowEvent::KeyboardInput { event: k, .. } = &event {
+                    if let (ElementState::Pressed, false, PhysicalKey::Code(code)) =
+                        (k.state, k.repeat, k.physical_key)
+                    {
+                        st.ui.menu.capture_key(key_name(code));
+                        st.window.request_redraw();
+                        return;
+                    }
+                }
+            }
             if let WindowEvent::RedrawRequested = event {
                 menu_frame(st, el, &self.args);
             } else {
@@ -794,6 +818,23 @@ impl ApplicationHandler for App {
                 let now = Instant::now();
                 let dt = (now - st.last).as_secs_f64();
                 st.last = now;
+                // Gamepad presses go where key presses go (#67): the overlays first (Start is
+                // Esc there, South is Enter), else the input mapper.
+                st.pads.poll(|key, down| {
+                    if down {
+                        let as_key = match key.0.as_str() {
+                            "PadStart" => "Escape",
+                            "PadSouth" => "Enter",
+                            k => k,
+                        };
+                        if game.overlay_key(as_key) {
+                            return;
+                        }
+                        game.input.key_down(key);
+                    } else {
+                        game.input.key_up(&key);
+                    }
+                });
                 // (Esc pauses inside `ui_actions`; quitting takes a second key, #258.)
                 for a in game.ui_actions() {
                     if a == tt_ui::input::UiAction::Chat {
