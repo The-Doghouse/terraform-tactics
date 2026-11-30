@@ -1027,7 +1027,8 @@ icons, SDF text). It is drawn in the UI pass after tonemap. Text comes from the 
 font (`assets/generated/font.*`). Team identity is the Okabe–Ito colour plus the `glyph/<n>`
 shape. The weapon grid is `tt_ui::weapon_grid`. Its rows are the §7.3 categories, so
 digit *d* is row *d* and Super has no digit. While it's open, the arrows move it, Enter or
-Space selects, and Esc closes. The input mapper keeps those keys from the worm. Locked
+Space selects, and Esc closes. The input mapper keeps those keys from the worm, and any key still held when the grid
+closes stays swallowed until released, so the confirming Enter/Space can't jump or fire. Locked
 weapons show their remaining rounds, ammo shows as `xN`, and `Fragment` weapons are hidden.
 Availability comes from `World::weapon_status`. Sizes scale with `HudStyle::scale` and never go below 14 px at 1080p.
 
