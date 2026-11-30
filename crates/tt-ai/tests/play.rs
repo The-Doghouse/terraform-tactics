@@ -257,7 +257,7 @@ fn with_nothing_worth_hitting_it_spends_no_limited_ammo() {
             .map(|(_, x)| x.pos)
             .collect();
         for at in enemies {
-            entomb(&mut w, at, 40);
+            entomb(&mut w, at, 56);
         }
         while w.active.is_none() || w.turn.phase != TurnPhase::Aim {
             let t = TickInput::empty(w.tick, 2);

@@ -339,7 +339,7 @@ fn drive(
 /// Where a submarine of radius `r` called in near `x` enters the sea: the centre of the
 /// nearest column (nearest first, left before right) whose water is open at the surface
 /// and at least `2r + 4` px deep, `r + 2` px under the surface. `None` without such sea.
-pub(crate) fn sea_launch_point(t: &tt_terrain::Terrain, x: Fx, r: Fx) -> Option<Vec2Fx> {
+pub fn sea_launch_point(t: &tt_terrain::Terrain, x: Fx, r: Fx) -> Option<Vec2Fx> {
     let (w, h) = (t.width() as i32, t.height() as i32);
     let sea = t.water_level.ceil_int() as i32;
     let need = (r * 2).ceil_int() as i32 + 4;

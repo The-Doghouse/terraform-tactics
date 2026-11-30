@@ -48,6 +48,11 @@ fn duel(c: &Content, them: i32) -> (World, WormId) {
         w.step(&t, c);
     }
     w.turn.turn_number = 20; // past the call-ins' delay
+                             // Calm air, so the scheme hash (which seeds the wind) can't change the outcome.
+    w.rules.wind.range = Fx::ZERO;
+    w.rules.wind.drift = Fx::ZERO;
+    w.wind.current = Fx::ZERO;
+    w.wind.target = Fx::ZERO;
     let me = w.active.expect("a").worm;
     let r = w.rules.movement.radius;
     let ids: Vec<WormId> = w.worms.iter().map(|(id, _)| id).collect();

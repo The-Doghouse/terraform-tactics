@@ -114,8 +114,10 @@ names:
 | Whole-map view (press again to go back) | `KeyV` |
 | Controls card (shown on your first turn; any key closes it) | `KeyH` |
 
-**Vehicles** are called in from the Super row of the weapon grid (schemes with vehicles
-enabled). Each one has its own weapons, cycled with R:
+**Vehicles** are called in from the Super row of the weapon grid. Under the default
+`intermediate` scheme every team gets one tank from round 4, and crates sometimes hold
+another vehicle; `vehicles_only` gives one of each. Schemes with vehicles off don't list them.
+Each one has its own weapons, cycled with R:
 
 | Vehicle | How it moves |
 | --- | --- |
@@ -222,7 +224,7 @@ sudden death, worm selection, vehicles, and per-weapon ammo and damage. The pres
 | Scheme | In short |
 | --- | --- |
 | `beginner` | Long turns, gentle wind, tough worms and plenty of health crates. |
-| `intermediate` | Standard rules: 45 s turns, full wind, 100 HP worms. (Default.) |
+| `intermediate` | Standard rules: 45 s turns, full wind, 100 HP worms, one tank call-in from round 4. (Default.) |
 | `pro` | 30 s turns, drifting wind, scarce power weapons, few crates; you pick your worm (X). |
 | `shopper` | Start with the basics; every other weapon comes from a crate every turn. |
 | `crazy_crates` | A crate every turn, lots of traps, and the big weapons are common. |
