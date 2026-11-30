@@ -1,0 +1,164 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Terraform Tactics",
+    "description": "Content, maps, schemes, lobbies and replays (CLAUDE.md §13). Errors are RFC 9457 problem+json. Mutating requests accept an Idempotency-Key.",
+    "license": {
+      "name": "MIT OR Apache-2.0",
+      "identifier": "MIT OR Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Health check (public).",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/version": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Build, protocol, sim and content versions.",
+        "operationId": "version",
+        "responses": {
+          "200": {
+            "description": "Versions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "description": "`GET /health`.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Always `\"ok\"`."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An RFC 9457 problem detail.",
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong in this case."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "HTTP status code.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "Short summary of the class."
+          },
+          "type": {
+            "type": "string",
+            "description": "Stable URI naming the error class."
+          }
+        }
+      },
+      "Version": {
+        "type": "object",
+        "description": "`GET /version`.",
+        "required": [
+          "game",
+          "protocol",
+          "simVersion",
+          "contentHash"
+        ],
+        "properties": {
+          "contentHash": {
+            "type": "string",
+            "description": "Hash of the loaded content, 32 hex digits (a `u128` doesn't fit a JSON number)."
+          },
+          "game": {
+            "type": "string",
+            "description": "Game build version."
+          },
+          "protocol": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Wire protocol version (`tt_net`).",
+            "minimum": 0
+          },
+          "simVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Simulation version (`tt_proto::SIM_VERSION`).",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "meta",
+      "description": "Service health and versions"
+    }
+  ]
+}

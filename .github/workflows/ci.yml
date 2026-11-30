@@ -26,6 +26,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo xtask check-deps
+      - name: OpenAPI spec matches docs/openapi.json (§13.1)
+        run: cargo xtask gen-openapi --check
 
   test:
     strategy:

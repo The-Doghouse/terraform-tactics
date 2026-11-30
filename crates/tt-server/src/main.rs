@@ -25,6 +25,8 @@ struct Args {
     headless: bool,
     listen: Option<std::net::SocketAddr>,
     relay: Option<std::net::SocketAddr>,
+    api: Option<std::net::SocketAddr>,
+    insecure_local: bool,
     via_relay: Option<std::net::SocketAddr>,
     seed: u64,
     teams: u8,
@@ -49,6 +51,8 @@ fn parse() -> Result<Args> {
         headless: false,
         listen: None,
         relay: None,
+        api: None,
+        insecure_local: false,
         via_relay: None,
         seed: 1,
         teams: 2,
@@ -74,6 +78,8 @@ fn parse() -> Result<Args> {
             "--headless" => a.headless = true,
             "--listen" => a.listen = Some(val("ADDR:PORT")?.parse()?),
             "--relay" => a.relay = Some(val("ADDR:PORT")?.parse()?),
+            "--api" => a.api = Some(val("ADDR:PORT")?.parse()?),
+            "--insecure-local" => a.insecure_local = true,
             "--via-relay" => a.via_relay = Some(val("ADDR:PORT")?.parse()?),
             "--seed" => a.seed = val("S")?.parse()?,
             "--teams" => a.teams = val("N")?.parse()?,
@@ -113,6 +119,7 @@ fn parse() -> Result<Args> {
                 println!("tt-server --listen ADDR:PORT [--seed S] [--teams 2-8] [--size …] [--scheme ID] [--map TYPE]");
                 println!("tt-server --via-relay ADDR:PORT [same options as --listen]");
                 println!("tt-server --relay ADDR:PORT");
+                println!("tt-server --api ADDR:PORT [--insecure-local] [--content DIR]   (alone, or with --listen/--via-relay)");
                 println!("tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]");
                 println!(
                     "          [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N] [--turns N]"
@@ -159,8 +166,39 @@ fn main() -> Result<()> {
         relay.wait();
         return Ok(());
     }
+    if let Some(addr) = a.api {
+        // The HTTP service (§13): alone it blocks; beside a host it runs in the background.
+        let base = load_content(a.content.as_deref())?;
+        let token = tt_server::api::generate_token()?;
+        let cfg = tt_server::api::ApiConfig {
+            token: token.clone(),
+            insecure_local: a.insecure_local,
+            content_hash: base.hash,
+        };
+        println!("api on http://{addr}  (docs: /docs)  token: {token}");
+        if a.insecure_local {
+            println!("api: --insecure-local: loopback clients need no token");
+        }
+        let run = move || -> Result<()> {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(tt_server::api::serve(addr, cfg))?;
+            Ok(())
+        };
+        if !a.headless && a.listen.is_none() && a.via_relay.is_none() {
+            return run();
+        }
+        std::thread::Builder::new()
+            .name("tt-api".into())
+            .spawn(move || {
+                if let Err(e) = run() {
+                    eprintln!("api: {e}");
+                }
+            })?;
+    }
     if !a.headless && a.listen.is_none() && a.via_relay.is_none() {
-        bail!("pick --listen ADDR:PORT or --via-relay ADDR:PORT (a dedicated host), --relay ADDR:PORT, or --headless (an AI soak)");
+        bail!("pick --listen ADDR:PORT or --via-relay ADDR:PORT (a dedicated host), --relay ADDR:PORT, --api ADDR:PORT, or --headless (an AI soak)");
     }
     let base = load_content(a.content.as_deref())?;
     let content = base

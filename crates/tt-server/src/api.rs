@@ -1,0 +1,603 @@
+//! The HTTP content and lobby service (CLAUDE.md §13), embedded in the host or run alone
+//! (`tt-server --api ADDR`). This is the skeleton (#58): the conventions every endpoint
+//! shares, plus `GET /health` and `GET /version`. Content, maps, schemes, lobbies and
+//! replays come in #59–#62.
+//!
+//! - **Spec:** utoipa generates OpenAPI 3.1, served at `/openapi.json` with Swagger UI at
+//!   `/docs`. `cargo xtask gen-openapi` writes `docs/openapi.json`, and `--check` (run by
+//!   CI) fails if the committed copy differs ([`openapi_json`]).
+//! - **Errors:** every failure is an RFC 9457 `application/problem+json` [`Problem`] whose
+//!   `type` is a stable URI per error class ([`problem_type`]). That includes unknown routes
+//!   and bad auth.
+//! - **Auth:** `Authorization: Bearer <token>`. The host generates a token at startup
+//!   ([`generate_token`]) and prints it. With `--insecure-local` (off by default), requests
+//!   from a loopback address need no token. `/health`, `/openapi.json` and `/docs` are
+//!   public.
+//! - **Idempotency:** a mutating request (POST, PUT, PATCH, DELETE) with an `Idempotency-Key`
+//!   header is answered once and then replayed from a cache. Reusing a key with a different
+//!   body is a 422.
+//! - **Pagination:** `?page=&per_page=` ([`Pagination`]), with the total in `X-Total-Count`
+//!   ([`paginate`]).
+//! - **Wire format:** JSON with `camelCase` fields (§13.3).
+
+use axum::body::{to_bytes, Body, Bytes};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{IntoParams, OpenApi, ToSchema};
+use utoipa_swagger_ui::SwaggerUi;
+
+/// Base of every problem `type` URI.
+pub const PROBLEM_BASE: &str = "https://terraform-tactics.dev/problems/";
+/// Most cached idempotent responses (oldest are evicted first).
+pub const IDEMPOTENCY_CAPACITY: usize = 1024;
+/// Largest request body read, bytes.
+pub const MAX_BODY: usize = 4 << 20;
+/// Default and largest page size.
+pub const PER_PAGE: (u32, u32) = (50, 200);
+
+/// The stable `type` URI of a problem class, e.g. `unauthorized`.
+pub fn problem_type(class: &str) -> String {
+    format!("{PROBLEM_BASE}{class}")
+}
+
+/// An RFC 9457 problem detail.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Problem {
+    /// Stable URI naming the error class.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Short summary of the class.
+    pub title: String,
+    /// HTTP status code.
+    pub status: u16,
+    /// What went wrong in this case.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl Problem {
+    /// A problem of class `class` with `status`, `title` and optional `detail`.
+    pub fn new(status: StatusCode, class: &str, title: &str, detail: Option<String>) -> Problem {
+        Problem {
+            kind: problem_type(class),
+            title: title.into(),
+            status: status.as_u16(),
+            detail,
+        }
+    }
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let body = serde_json::to_vec(&self).unwrap_or_default();
+        (
+            status,
+            [(header::CONTENT_TYPE, "application/problem+json")],
+            body,
+        )
+            .into_response()
+    }
+}
+
+/// `GET /health`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Health {
+    /// Always `"ok"`.
+    pub status: String,
+}
+
+/// `GET /version`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Version {
+    /// Game build version.
+    pub game: String,
+    /// Wire protocol version (`tt_net`).
+    pub protocol: u8,
+    /// Simulation version (`tt_proto::SIM_VERSION`).
+    pub sim_version: u32,
+    /// Hash of the loaded content, 32 hex digits (a `u128` doesn't fit a JSON number).
+    pub content_hash: String,
+}
+
+/// `?page=&per_page=` (1-based pages).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Pagination {
+    /// Page number, from 1. Default 1.
+    pub page: Option<u32>,
+    /// Items per page, 1 to 200. Default 50.
+    pub per_page: Option<u32>,
+}
+
+/// One page of `items`, and headers carrying the total (`X-Total-Count`).
+pub fn paginate<T>(items: Vec<T>, p: Pagination) -> (HeaderMap, Vec<T>) {
+    let total = items.len();
+    let per = p.per_page.unwrap_or(PER_PAGE.0).clamp(1, PER_PAGE.1) as usize;
+    let page = p.page.unwrap_or(1).max(1) as usize;
+    let mut headers = HeaderMap::new();
+    headers.insert("x-total-count", HeaderValue::from(total as u64));
+    let start = (page - 1).saturating_mul(per).min(total);
+    let out = items.into_iter().skip(start).take(per).collect();
+    (headers, out)
+}
+
+/// Service configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiConfig {
+    /// Bearer token every protected request must carry.
+    pub token: String,
+    /// Let loopback clients in without a token (`--insecure-local`).
+    pub insecure_local: bool,
+    /// `Content::hash` of the content the host serves.
+    pub content_hash: u128,
+}
+
+/// A fresh 128-bit random token, as 32 hex digits.
+pub fn generate_token() -> std::io::Result<String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// A response cached under an idempotency key, with a digest of the request body.
+#[derive(Clone)]
+struct Cached {
+    body_digest: u64,
+    status: StatusCode,
+    content_type: Option<HeaderValue>,
+    body: Bytes,
+}
+
+#[derive(Default)]
+struct IdempotencyCache {
+    map: BTreeMap<(String, String, String), Cached>,
+    order: VecDeque<(String, String, String)>,
+}
+
+#[derive(Clone)]
+struct AppState {
+    cfg: Arc<ApiConfig>,
+    idem: Arc<Mutex<IdempotencyCache>>,
+}
+
+/// Health check (public).
+#[utoipa::path(get, path = "/health", tag = "meta",
+    responses((status = 200, description = "Up", body = Health)))]
+async fn health() -> Json<Health> {
+    Json(Health {
+        status: "ok".into(),
+    })
+}
+
+/// Build, protocol, sim and content versions.
+#[utoipa::path(get, path = "/version", tag = "meta",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Versions", body = Version),
+        (status = 401, description = "Missing or wrong token", body = Problem,
+            content_type = "application/problem+json"),
+    ))]
+async fn version(State(s): State<AppState>) -> Json<Version> {
+    Json(Version {
+        game: env!("CARGO_PKG_VERSION").into(),
+        protocol: tt_net::wire::PROTOCOL_VERSION,
+        sim_version: tt_proto::SIM_VERSION,
+        content_hash: format!("{:032x}", s.cfg.content_hash),
+    })
+}
+
+struct BearerAuth;
+
+impl utoipa::Modify for BearerAuth {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Terraform Tactics",
+        description = "Content, maps, schemes, lobbies and replays (CLAUDE.md §13). Errors are \
+                       RFC 9457 problem+json. Mutating requests accept an Idempotency-Key."
+    ),
+    paths(health, version),
+    components(schemas(Health, Version, Problem)),
+    modifiers(&BearerAuth),
+    tags((name = "meta", description = "Service health and versions"))
+)]
+struct ApiDoc;
+
+/// The OpenAPI document.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    ApiDoc::openapi()
+}
+
+/// The OpenAPI document as pretty JSON with a trailing newline (`docs/openapi.json`).
+pub fn openapi_json() -> String {
+    let mut s = openapi()
+        .to_pretty_json()
+        .unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"));
+    s.push('\n');
+    s
+}
+
+fn unauthorized(detail: &str) -> Response {
+    let mut r = Problem::new(
+        StatusCode::UNAUTHORIZED,
+        "unauthorized",
+        "Unauthorized",
+        Some(detail.into()),
+    )
+    .into_response();
+    r.headers_mut()
+        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    r
+}
+
+/// Constant-time byte comparison (the token must not leak through timing).
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+async fn auth(State(s): State<AppState>, req: Request, next: Next) -> Response {
+    let local = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|c| c.0.ip().is_loopback());
+    if s.cfg.insecure_local && local {
+        return next.run(req).await;
+    }
+    let given = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    match given {
+        Some(t) if same(t.as_bytes(), s.cfg.token.as_bytes()) => next.run(req).await,
+        Some(_) => unauthorized("wrong bearer token"),
+        None => unauthorized("send Authorization: Bearer <token> (printed by the host)"),
+    }
+}
+
+/// FNV-1a 64 of a request body (to notice a key reused for a different request).
+fn digest(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| {
+        (h ^ x as u64).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+async fn idempotency(State(s): State<AppState>, req: Request, next: Next) -> Response {
+    let mutating = matches!(
+        *req.method(),
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    );
+    let key = req
+        .headers()
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let (true, Some(key)) = (mutating, key) else {
+        return next.run(req).await;
+    };
+    let (parts, body) = req.into_parts();
+    let Ok(bytes) = to_bytes(body, MAX_BODY).await else {
+        return Problem::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload-too-large",
+            "Payload too large",
+            Some(format!("bodies are limited to {MAX_BODY} bytes")),
+        )
+        .into_response();
+    };
+    let id = (parts.method.to_string(), parts.uri.path().to_owned(), key);
+    let d = digest(&bytes);
+    let hit = s.idem.lock().ok().and_then(|c| c.map.get(&id).cloned());
+    if let Some(c) = hit {
+        if c.body_digest != d {
+            return Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "idempotency-key-reused",
+                "Idempotency key reused",
+                Some("this key was already used with a different request body".into()),
+            )
+            .into_response();
+        }
+        let mut r = (c.status, c.body).into_response();
+        if let Some(ct) = c.content_type {
+            r.headers_mut().insert(header::CONTENT_TYPE, ct);
+        }
+        r.headers_mut()
+            .insert("idempotent-replayed", HeaderValue::from_static("true"));
+        return r;
+    }
+    let resp = next
+        .run(Request::from_parts(parts, Body::from(bytes)))
+        .await;
+    let (rparts, rbody) = resp.into_parts();
+    let Ok(rbytes) = to_bytes(rbody, MAX_BODY).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    // Only settled outcomes are replayed; a server error may succeed on retry.
+    if !rparts.status.is_server_error() {
+        if let Ok(mut c) = s.idem.lock() {
+            if c.order.len() >= IDEMPOTENCY_CAPACITY {
+                if let Some(old) = c.order.pop_front() {
+                    c.map.remove(&old);
+                }
+            }
+            c.order.push_back(id.clone());
+            c.map.insert(
+                id,
+                Cached {
+                    body_digest: d,
+                    status: rparts.status,
+                    content_type: rparts.headers.get(header::CONTENT_TYPE).cloned(),
+                    body: rbytes.clone(),
+                },
+            );
+        }
+    }
+    Response::from_parts(rparts, Body::from(rbytes))
+}
+
+async fn not_found(req: Request) -> Problem {
+    Problem::new(
+        StatusCode::NOT_FOUND,
+        "not-found",
+        "Not found",
+        Some(format!(
+            "no route for {} {}",
+            req.method(),
+            req.uri().path()
+        )),
+    )
+}
+
+/// The service with `protected` routes added behind auth and idempotency (endpoint issues
+/// add theirs here). Public: `/health`, `/openapi.json`, `/docs`.
+pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
+    let state = AppState {
+        cfg: Arc::new(cfg),
+        idem: Arc::new(Mutex::new(IdempotencyCache::default())),
+    };
+    let api = Router::new()
+        .route("/version", get(version))
+        .with_state(state.clone())
+        .merge(protected)
+        .layer(middleware::from_fn_with_state(state.clone(), idempotency))
+        .layer(middleware::from_fn_with_state(state, auth));
+    Router::new()
+        .route("/health", get(health))
+        .merge(SwaggerUi::new("/docs").url("/openapi.json", openapi()))
+        .merge(api)
+        .fallback(not_found)
+}
+
+/// The service (§13.2 so far: `/health`, `/version`).
+pub fn router(cfg: ApiConfig) -> Router {
+    router_with(cfg, Router::new())
+}
+
+/// Serve on `addr` until the process ends.
+pub async fn serve(addr: SocketAddr, cfg: ApiConfig) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(
+        listener,
+        router(cfg).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::routing::post;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    fn cfg(insecure_local: bool) -> ApiConfig {
+        ApiConfig {
+            token: "secret".into(),
+            insecure_local,
+            content_hash: 0xabc,
+        }
+    }
+
+    async fn call(
+        app: &Router,
+        req: axum::http::Request<Body>,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let r = app.clone().oneshot(req).await.expect("infallible");
+        let (p, b) = r.into_parts();
+        (
+            p.status,
+            p.headers,
+            b.collect().await.expect("body").to_bytes().to_vec(),
+        )
+    }
+
+    fn get_req(path: &str, token: Option<&str>) -> axum::http::Request<Body> {
+        let mut b = axum::http::Request::get(path);
+        if let Some(t) = token {
+            b = b.header("authorization", format!("Bearer {t}"));
+        }
+        b.body(Body::empty()).expect("req")
+    }
+
+    #[tokio::test]
+    async fn health_is_public_and_version_needs_the_token() {
+        let app = router(cfg(false));
+        let (s, _, b) = call(&app, get_req("/health", None)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(b, br#"{"status":"ok"}"#);
+        for token in [None, Some("nope")] {
+            let (s, h, b) = call(&app, get_req("/version", token)).await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED);
+            assert_eq!(h[header::CONTENT_TYPE], "application/problem+json");
+            assert_eq!(h[header::WWW_AUTHENTICATE], "Bearer");
+            let p: Problem = serde_json::from_slice(&b).expect("problem");
+            assert_eq!(
+                (p.kind.as_str(), p.status),
+                (problem_type("unauthorized").as_str(), 401)
+            );
+        }
+        let (s, _, b) = call(&app, get_req("/version", Some("secret"))).await;
+        assert_eq!(s, StatusCode::OK);
+        let v: Version = serde_json::from_slice(&b).expect("version");
+        assert_eq!(v.content_hash, format!("{:032x}", 0xabc));
+        assert_eq!(v.sim_version, tt_proto::SIM_VERSION);
+        assert!(
+            String::from_utf8_lossy(&b).contains("\"simVersion\""),
+            "camelCase"
+        );
+    }
+
+    #[tokio::test]
+    async fn insecure_local_lets_loopback_in_only_when_enabled() {
+        let local = |mut r: axum::http::Request<Body>, ip: &str| {
+            r.extensions_mut()
+                .insert(ConnectInfo::<SocketAddr>(ip.parse().expect("addr")));
+            r
+        };
+        let open = router(cfg(true));
+        let (s, _, _) = call(&open, local(get_req("/version", None), "127.0.0.1:5000")).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _, _) = call(&open, local(get_req("/version", None), "203.0.113.9:5000")).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "not loopback");
+        let shut = router(cfg(false));
+        let (s, _, _) = call(&shut, local(get_req("/version", None), "127.0.0.1:5000")).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "off by default");
+    }
+
+    #[tokio::test]
+    async fn unknown_routes_are_problems() {
+        let (s, h, b) = call(&router(cfg(false)), get_req("/nope", None)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(h[header::CONTENT_TYPE], "application/problem+json");
+        let p: Problem = serde_json::from_slice(&b).expect("problem");
+        assert_eq!(p.kind, problem_type("not-found"));
+    }
+
+    #[tokio::test]
+    async fn idempotency_keys_replay_and_reject_a_changed_body() {
+        let hits = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let h2 = hits.clone();
+        let echo = Router::new().route(
+            "/things",
+            post(move |body: Bytes| {
+                let n = h2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                async move {
+                    (
+                        StatusCode::CREATED,
+                        format!("{n}:{}", String::from_utf8_lossy(&body)),
+                    )
+                }
+            }),
+        );
+        let app = router_with(cfg(false), echo);
+        let post_req = |key: Option<&str>, body: &'static str| {
+            let mut b =
+                axum::http::Request::post("/things").header("authorization", "Bearer secret");
+            if let Some(k) = key {
+                b = b.header("idempotency-key", k);
+            }
+            b.body(Body::from(body)).expect("req")
+        };
+        let (s, h, b) = call(&app, post_req(Some("k1"), "a")).await;
+        assert_eq!((s, b.as_slice()), (StatusCode::CREATED, b"1:a".as_slice()));
+        assert!(h.get("idempotent-replayed").is_none());
+        let (s, h, b) = call(&app, post_req(Some("k1"), "a")).await;
+        assert_eq!(
+            (s, b.as_slice()),
+            (StatusCode::CREATED, b"1:a".as_slice()),
+            "replayed"
+        );
+        assert_eq!(h["idempotent-replayed"], "true");
+        let (s, _, _) = call(&app, post_req(Some("k1"), "b")).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+        let (_, _, b) = call(&app, post_req(None, "a")).await;
+        assert_eq!(b, b"2:a", "no key: not cached");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn pagination_pages_and_counts() {
+        let items: Vec<u32> = (0..120).collect();
+        let (h, page) = paginate(
+            items.clone(),
+            Pagination {
+                page: Some(2),
+                per_page: Some(50),
+            },
+        );
+        assert_eq!(h["x-total-count"], "120");
+        assert_eq!(page, (50..100).collect::<Vec<_>>());
+        let (_, last) = paginate(
+            items.clone(),
+            Pagination {
+                page: Some(3),
+                per_page: None,
+            },
+        );
+        assert_eq!(last.len(), 20);
+        let (_, none) = paginate(
+            items.clone(),
+            Pagination {
+                page: Some(9),
+                per_page: Some(500),
+            },
+        );
+        assert!(
+            none.is_empty(),
+            "per_page is capped at 200, page 9 is past the end"
+        );
+        let (_, first) = paginate(
+            items,
+            Pagination {
+                page: Some(0),
+                per_page: Some(0),
+            },
+        );
+        assert_eq!(first, [0], "page 0 means 1, per_page at least 1");
+    }
+
+    #[test]
+    fn the_spec_documents_auth_and_problems() {
+        let json = openapi_json();
+        for want in [
+            "\"/health\"",
+            "\"/version\"",
+            "\"Problem\"",
+            "\"bearer\"",
+            "\"openapi\": \"3.1",
+        ] {
+            assert!(json.contains(want), "{want} missing");
+        }
+    }
+
+    #[test]
+    fn tokens_are_random_hex() {
+        let (a, b) = (generate_token().expect("a"), generate_token().expect("b"));
+        assert_eq!(a.len(), 32);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+}
