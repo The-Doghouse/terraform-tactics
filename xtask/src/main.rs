@@ -110,9 +110,34 @@ const PURE: &[&str] = &[
     "tt-proto",
     "tt-terrain",
     "tt-mapgen",
+    "tt-content",
     "tt-sim",
     "tt-ai",
 ];
+/// Crates the full (feature-unified) graph shows under a pure crate but the sim build never
+/// compiles, with the reason. Their subtrees are skipped. `cargo metadata` unifies features
+/// across the workspace, so optional, feature-gated edges appear here; the `no_std` wasm build
+/// in CI is the backstop.
+/// Entries are `(parent, crate, why)`: the edge is skipped only directly under that parent,
+/// so e.g. a `tt-sim -> ron` edge still fails.
+const NOT_IN_SIM: &[(&str, &str, &str)] = &[
+    (
+        "tt-content",
+        "ron",
+        "tt-content reads RON on the std side only (load.rs); the sim gets resolved tables",
+    ),
+    (
+        "tt-proto",
+        "utoipa",
+        "the `openapi` feature, enabled only by the API server",
+    ),
+    (
+        "tt-content",
+        "utoipa",
+        "the `openapi` feature, enabled only by the API server",
+    ),
+];
+
 const PURE_FORBIDDEN: &[&str] = &[
     "wgpu",
     "winit",
@@ -129,7 +154,6 @@ const PURE_FORBIDDEN: &[&str] = &[
     "rayon",
     "ron",
     "zstd",
-    "std-time",
     "chrono",
     "hashbrown",
 ];
@@ -198,6 +222,7 @@ fn main() -> Result<()> {
 /// `gen-openapi [--check]`: write the API spec to `docs/openapi.json`, or with `--check`
 /// fail if the committed copy differs (§13.1).
 fn gen_openapi(args: &[String]) -> Result<()> {
+    strict_args("gen-openapi", args, &[], &["--check"])?;
     let path = workspace_root().join("docs/openapi.json");
     let spec = tt_server::api::openapi_json();
     if args.iter().any(|a| a == "--check") {
@@ -218,7 +243,8 @@ fn gen_openapi(args: &[String]) -> Result<()> {
 
 fn check_deps() -> Result<()> {
     let out = Command::new(env!("CARGO"))
-        .args(["metadata", "--format-version", "1", "--no-deps"])
+        // The full resolved graph: purity is checked transitively (#191).
+        .args(["metadata", "--format-version", "1"])
         .output()
         .context("running cargo metadata")?;
     if !out.status.success() {
@@ -254,13 +280,9 @@ fn check_deps() -> Result<()> {
                     "{name} -> {dep_name}: edge not allowed by CLAUDE.md §2"
                 ));
             }
-            if PURE.contains(&name) && kind.is_none() && PURE_FORBIDDEN.contains(&dep_name) {
-                errors.push(format!(
-                    "{name} -> {dep_name}: impure dependency in a deterministic crate (§3)"
-                ));
-            }
         }
     }
+    errors.extend(impure_paths(&meta)?);
     if errors.is_empty() {
         println!("check-deps: OK ({} crates)", allowed.len());
         Ok(())
@@ -270,6 +292,71 @@ fn check_deps() -> Result<()> {
         }
         bail!("{} dependency violation(s)", errors.len())
     }
+}
+
+/// Every forbidden crate a `PURE` crate reaches through normal (non-dev, non-build)
+/// dependencies, at any depth, with the path to it (#191: only direct ones were checked).
+fn impure_paths(meta: &Value) -> Result<Vec<String>> {
+    let packages = meta["packages"].as_array().context("packages")?;
+    let name_of: BTreeMap<&str, &str> = packages
+        .iter()
+        .filter_map(|p| Some((p["id"].as_str()?, p["name"].as_str()?)))
+        .collect();
+    let nodes = meta["resolve"]["nodes"]
+        .as_array()
+        .context("resolve.nodes")?;
+    // id -> its normal dependencies' ids.
+    let deps: BTreeMap<&str, Vec<&str>> = nodes
+        .iter()
+        .filter_map(|n| {
+            let id = n["id"].as_str()?;
+            let ds = n["deps"]
+                .as_array()?
+                .iter()
+                .filter(|d| {
+                    d["dep_kinds"]
+                        .as_array()
+                        .is_some_and(|k| k.iter().any(|k| k["kind"].is_null()))
+                })
+                .filter_map(|d| d["pkg"].as_str())
+                .collect();
+            Some((id, ds))
+        })
+        .collect();
+    let mut errors = Vec::new();
+    for root in deps.keys().filter(|id| PURE.contains(&name_of[*id])) {
+        let crate_name = name_of[root];
+        let mut seen = BTreeSet::new();
+        let mut stack: Vec<Vec<&str>> = vec![vec![root]];
+        while let Some(path) = stack.pop() {
+            let Some(&id) = path.last() else { continue };
+            if !seen.insert(id) {
+                continue;
+            }
+            let name = name_of[id];
+            let parent = path.len().checked_sub(2).map(|i| name_of[path[i]]);
+            if NOT_IN_SIM
+                .iter()
+                .any(|(p, n, _)| *n == name && parent == Some(*p))
+            {
+                continue; // not compiled into the sim (see the table)
+            }
+            if path.len() > 1 && PURE_FORBIDDEN.contains(&name) {
+                let names: Vec<&str> = path.iter().map(|i| name_of[i]).collect();
+                errors.push(format!(
+                    "{crate_name}: impure dependency {name} in a deterministic crate (§3): {}",
+                    names.join(" -> ")
+                ));
+                continue;
+            }
+            for d in deps.get(id).into_iter().flatten() {
+                let mut p = path.clone();
+                p.push(d);
+                stack.push(p);
+            }
+        }
+    }
+    Ok(errors)
 }
 
 fn run(cmd: &str, args: &[&str]) -> Result<()> {
@@ -407,6 +494,33 @@ fn verify_files(files: &[std::path::PathBuf]) -> Result<()> {
     Ok(())
 }
 
+/// Refuse flags a command doesn't know, and value flags with no value, so a typo fails
+/// instead of quietly doing nothing (#191). `values` take an argument; `switches` don't.
+pub(crate) fn strict_args(
+    cmd: &str,
+    args: &[String],
+    values: &[&str],
+    switches: &[&str],
+) -> Result<()> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with("--") {
+            continue;
+        }
+        if values.contains(&a.as_str()) {
+            match it.next() {
+                Some(v) if !v.starts_with("--") => {}
+                _ => bail!("{cmd}: {a} needs a value"),
+            }
+        } else if !switches.contains(&a.as_str()) {
+            let mut known: Vec<&str> = values.iter().chain(switches).copied().collect();
+            known.sort_unstable();
+            bail!("{cmd}: unknown flag {a} (known: {})", known.join(" "));
+        }
+    }
+    Ok(())
+}
+
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter()
         .position(|a| a == name)
@@ -415,6 +529,7 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn bless_replays(args: &[String]) -> Result<()> {
+    strict_args("bless-replays", args, &["--reason"], &["--all"])?;
     let Some(reason) = flag(args, "--reason") else {
         bail!("bless-replays requires --reason \"<why the sim changed>\" (it goes in the PR body)");
     };
@@ -424,8 +539,29 @@ fn bless_replays(args: &[String]) -> Result<()> {
         .map(String::as_str)
         .filter(|a| !a.starts_with("--") && *a != reason)
         .collect();
+    if !all && names.is_empty() {
+        bail!("bless-replays: name the replays to bless, or pass --all");
+    }
+    let files = replay_files()?;
+    let stems: Vec<String> = files
+        .iter()
+        .map(|p| {
+            p.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string()
+        })
+        .collect();
+    // A name that matches no fixture is a typo, not a no-op (#191).
+    let unknown: Vec<&&str> = names
+        .iter()
+        .filter(|n| !stems.iter().any(|s| s == **n))
+        .collect();
+    if !unknown.is_empty() {
+        bail!("bless-replays: no fixture named {unknown:?} in tests/replays/");
+    }
     let content = fixture_content()?;
-    for path in replay_files()? {
+    for path in files {
         let stem = path
             .file_stem()
             .unwrap_or_default()
@@ -443,6 +579,22 @@ fn bless_replays(args: &[String]) -> Result<()> {
 }
 
 fn new_replay(args: &[String]) -> Result<()> {
+    strict_args(
+        "new-replay",
+        args,
+        &[
+            "--ticks",
+            "--seed",
+            "--players",
+            "--scheme",
+            "--objects",
+            "--weapon",
+        ],
+        &["--demo", "--match", "--bot"],
+    )?;
+    if flag(args, "--weapon").is_some() && !args.iter().any(|a| a == "--match") {
+        bail!("new-replay: --weapon only applies with --match");
+    }
     let Some(name) = args.first().filter(|a| !a.starts_with("--")) else {
         bail!(
             "usage: cargo xtask new-replay <name> [--ticks N] [--seed S] [--players P] [--scheme ID] [--objects PCT] [--demo | --match [--weapon ID] | --bot]"
@@ -712,6 +864,7 @@ fn bot_match(
 }
 
 fn replay_digest(args: &[String]) -> Result<()> {
+    strict_args("replay-digest", args, &["--out"], &[])?;
     use std::fmt::Write as _;
     let content = fixture_content()?;
     let mut out = String::new();
@@ -744,11 +897,12 @@ fn replay_digest(args: &[String]) -> Result<()> {
 /// tests and the replay gate natively on 32-bit x86 (docker `linux/386`, no emulation needed
 /// on x86-64 hosts), then compares the replay digest with this host's.
 fn determinism_i686(args: &[String]) -> Result<()> {
+    strict_args("determinism-i686", args, &["--out"], &[])?;
     let root = workspace_root();
     let out_dir = root.join("target").join("determinism");
     std::fs::create_dir_all(&out_dir)?;
     let script = "set -e; uname -m; \
-        cargo test -q -p tt-fixed -p tt-rng -p tt-proto -p tt-terrain -p tt-sim -p tt-replay; \
+        cargo test -q -p tt-fixed -p tt-rng -p tt-proto -p tt-terrain -p tt-mapgen -p tt-content -p tt-sim -p tt-replay; \
         cargo run -q -p xtask -- verify-replays; \
         cargo run -q -p xtask -- replay-digest --out /out/digest-i686.txt";
     let status = Command::new("docker")
@@ -789,4 +943,76 @@ fn determinism_i686(args: &[String]) -> Result<()> {
         theirs.lines().count()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod strict_tests {
+    use super::*;
+
+    fn a(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn typos_and_missing_values_fail() {
+        // #191.
+        let v = &["--seed", "--ticks"];
+        let sw = &["--match"];
+        assert!(strict_args("x", &a("name --seed 3 --match"), v, sw).is_ok());
+        assert!(
+            strict_args("x", &a("name --sede 3"), v, sw).is_err(),
+            "unknown flag"
+        );
+        assert!(
+            strict_args("x", &a("name --seed"), v, sw).is_err(),
+            "no value"
+        );
+        assert!(
+            strict_args("x", &a("name --seed --match"), v, sw).is_err(),
+            "flag as value"
+        );
+    }
+
+    #[test]
+    fn purity_is_checked_through_the_whole_graph() {
+        // #191: tt-sim -> foo -> libm is caught; ron under tt-content is not the sim's,
+        // but ron straight under tt-sim is.
+        let meta = serde_json::json!({
+            "packages": [
+                {"id": "sim", "name": "tt-sim"},
+                {"id": "content", "name": "tt-content"},
+                {"id": "foo", "name": "foo"},
+                {"id": "libm", "name": "libm"},
+                {"id": "ron", "name": "ron"},
+            ],
+            "resolve": {"nodes": [
+                {"id": "sim", "deps": [
+                    {"pkg": "foo", "dep_kinds": [{"kind": null}]},
+                    {"pkg": "content", "dep_kinds": [{"kind": null}]},
+                ]},
+                {"id": "foo", "deps": [{"pkg": "libm", "dep_kinds": [{"kind": null}]}]},
+                {"id": "content", "deps": [{"pkg": "ron", "dep_kinds": [{"kind": null}]}]},
+                {"id": "libm", "deps": []},
+                {"id": "ron", "deps": []},
+            ]},
+        });
+        let errs = impure_paths(&meta).unwrap();
+        assert!(
+            errs.iter().any(|e| e.contains("tt-sim -> foo -> libm")),
+            "{errs:?}"
+        );
+        assert!(!errs.iter().any(|e| e.contains("ron")), "{errs:?}");
+        let mut direct = meta.clone();
+        direct["resolve"]["nodes"][0]["deps"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"pkg": "ron", "dep_kinds": [{"kind": null}]}));
+        let errs = impure_paths(&direct).unwrap();
+        assert!(errs.iter().any(|e| e.contains("tt-sim -> ron")), "{errs:?}");
+        // Dev dependencies don't count.
+        let mut dev = meta;
+        dev["resolve"]["nodes"][1]["deps"][0]["dep_kinds"][0]["kind"] = serde_json::json!("dev");
+        let errs = impure_paths(&dev).unwrap();
+        assert!(!errs.iter().any(|e| e.contains("libm")), "{errs:?}");
+    }
 }

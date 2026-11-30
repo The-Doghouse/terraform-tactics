@@ -81,7 +81,7 @@ jobs:
       - name: Golden tests + replay gate (native)
         if: ${{ !matrix.i686 }}
         run: |
-          cargo test -p tt-fixed -p tt-rng -p tt-proto -p tt-terrain -p tt-sim -p tt-replay
+          cargo test -p tt-fixed -p tt-rng -p tt-proto -p tt-terrain -p tt-mapgen -p tt-content -p tt-sim -p tt-replay
           cargo xtask verify-replays
           cargo xtask replay-digest --out digest-${{ matrix.name }}.txt
       - name: Golden tests + replay gate (32-bit x86 container)

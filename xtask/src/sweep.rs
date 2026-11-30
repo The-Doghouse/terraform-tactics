@@ -28,6 +28,12 @@ pub fn run(args: &[String]) -> Result<()> {
         MapSize::Large,
         MapSize::Huge,
     ];
+    crate::strict_args(
+        "mapgen-sweep",
+        args,
+        &["--seeds", "--sizes", "--types"],
+        &[],
+    )?;
     let mut only: Option<Vec<String>> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -62,6 +68,24 @@ pub fn run(args: &[String]) -> Result<()> {
         .filter(|&id| id != tt_mapgen::imported::ID)
         .filter(|id| only.as_ref().is_none_or(|o| o.iter().any(|t| t == id)))
         .collect();
+    // A typo'd type would sweep nothing and pass forever (#191).
+    if let Some(o) = &only {
+        let unknown: Vec<&String> = o.iter().filter(|t| !types.contains(&t.as_str())).collect();
+        if !unknown.is_empty() {
+            let known: Vec<&str> = reg.iter().map(|g| g.id()).collect();
+            bail!(
+                "mapgen-sweep: unknown map type(s) {unknown:?} (known: {})",
+                known.join(", ")
+            );
+        }
+    }
+    if types.is_empty() || sizes.is_empty() || seeds == 0 {
+        bail!(
+            "mapgen-sweep: nothing to sweep ({} types x {} sizes x {seeds} seeds)",
+            types.len(),
+            sizes.len()
+        );
+    }
     let jobs: Vec<(&str, MapSize, u64)> = types
         .iter()
         .flat_map(|&t| {
