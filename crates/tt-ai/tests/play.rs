@@ -328,3 +328,31 @@ fn under_input_delay_it_plans_once_per_shot() {
         "{plans} shot decisions for {fired} shots in {turns} turns"
     );
 }
+
+#[test]
+fn turning_around_under_input_delay_doesnt_walk_the_worm() {
+    // #185: Face held the arrow until the world showed the turn, which under a 3+ tick
+    // input delay meant several presses: the worm walked off the spot it had aimed from.
+    let c = content();
+    let mut w = world(&c, 4);
+    while w.active.is_none() || w.turn.phase != TurnPhase::Aim {
+        let t = TickInput::empty(w.tick, 2);
+        w.step(&t, &c);
+    }
+    let a = w.active.expect("active");
+    let start = w.worms.get(a.worm).expect("w");
+    let (x0, f0) = (start.pos.x, start.motion.facing.sign());
+    let mut exec = tt_ai::shot::Executor::new([tt_ai::Step::Face(-f0)]);
+    let mut queue: std::collections::VecDeque<tt_proto::PlayerInput> =
+        (0..4).map(|_| tt_proto::PlayerInput::EMPTY).collect();
+    for _ in 0..40 {
+        queue.push_back(exec.next(&w, a.worm));
+        let mut input = TickInput::empty(w.tick, 2);
+        input.players[a.player.0 as usize] = queue.pop_front().unwrap_or_default();
+        w.step(&input, &c);
+    }
+    let now = w.worms.get(a.worm).expect("w");
+    assert_eq!(now.motion.facing.sign(), -f0, "turned around");
+    assert_eq!(now.pos.x, x0, "without taking a step");
+    assert!(exec.is_done());
+}
