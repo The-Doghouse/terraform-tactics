@@ -78,6 +78,7 @@ impl Rules {
             let s = &s.rules;
             r.turn.turn_ticks = s.turn_ticks;
             r.turn.retreat_ticks = s.retreat_ticks;
+            r.turn.ready_ticks = s.ready_ticks;
             r.movement.gravity *= s.gravity;
             r.movement.fall_damage_scale *= s.fall_damage_scale;
             r.movement.max_step_px = s.max_step_px;
@@ -437,7 +438,8 @@ impl World {
 
         // Worms, in arena index order; only the active worm gets intent.
         // No walking or jumping while charging a shot.
-        let charging = self.turn.phase == TurnPhase::Charge;
+        // No walking or jumping while charging a shot, nor while the turn waits in Ready.
+        let charging = matches!(self.turn.phase, TurnPhase::Charge | TurnPhase::Ready { .. });
         let intent = self.active.map(|a| {
             let player = |t: &TickInput| t.get(a.player).buttons;
             let mut i = if charging {
@@ -815,5 +817,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x63decd5ba2b632d2ffff17b76101e554;
+    const GOLDEN: u128 = 0x1de2f9fa25ffc0a0245d8a4c772ae0f1;
 }

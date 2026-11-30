@@ -108,6 +108,13 @@ impl AiPlayer {
             return PlayerInput::EMPTY;
         };
         match world.turn.phase {
+            // The hand-over (#263): a harmless press starts the turn at once.
+            TurnPhase::Ready { .. } => {
+                return PlayerInput {
+                    buttons: tt_proto::Buttons::FINE,
+                    ..PlayerInput::EMPTY
+                };
+            }
             TurnPhase::Aim => {
                 if self.needs_plan(world, player) {
                     self.prepare(world, content, player, players);

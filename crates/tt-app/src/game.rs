@@ -266,6 +266,8 @@ pub struct Game {
     pub over_at: Option<f64>,
     /// What the player asked the window loop to do (pause overlay, end screen).
     pub request: Option<Request>,
+    /// The turn whose weapon was restored (#251), once per turn.
+    restored_for: Option<u32>,
     /// Ctrl+Tab's position in the enemy list (#262).
     target_cycle: usize,
     /// The establishing shot is over and play zoom was set (#260).
@@ -514,6 +516,7 @@ impl Game {
             names: (Vec::new(), Vec::new()),
             established: false,
             target_cycle: 0,
+            restored_for: None,
             sound_state: (None, None, false),
             map_view: None,
             host,
@@ -994,13 +997,17 @@ impl Game {
                 }
             }
         }
-        let started = self
-            .frame_events
-            .iter()
-            .any(|e| matches!(e, tt_proto::SimEvent::TurnStarted { team: t, .. } if *t == team));
-        if !started || self.world.turn.weapon.is_some() || !self.local_human_team(team) {
+        // Once per turn, when it reaches Aim: a selection during Ready would start the turn
+        // for the player (#263).
+        let turn = self.world.turn.turn_number;
+        if self.restored_for == Some(turn)
+            || self.world.turn.phase != TurnPhase::Aim
+            || self.world.turn.weapon.is_some()
+            || !self.local_human_team(team)
+        {
             return;
         }
+        self.restored_for = Some(turn);
         let remembered = self
             .last_weapon
             .iter()
@@ -2080,7 +2087,7 @@ mod tests {
         assert!(g.trajectory().is_empty(), "off until C");
         key(&mut g, "KeyC", 1);
         assert!(g.trajectory_on);
-        key(&mut g, "ArrowUp", 40); // clear of the slope
+        key(&mut g, "ArrowUp", 150); // near vertical: clear of any slope
         through_delay(&mut g);
         let arc = g.trajectory();
         assert!(arc.len() > 10, "{}", arc.len());
@@ -2649,7 +2656,10 @@ mod tests {
     fn x_switches_worms_under_manual_select() {
         let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
         g.world.rules.worm_select = tt_sim::WormSelect::Manual;
-        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+        while g.world.active.is_none()
+            || g.world.turn.phase != TurnPhase::Aim
+            || g.world.turn.weapon.is_none()
+        {
             g.update(STEP_S);
         }
         let first = g.world.turn.worm;

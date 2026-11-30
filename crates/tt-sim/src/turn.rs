@@ -39,6 +39,8 @@ pub struct TurnRules {
     pub retreat_ticks: u32,
     /// Hard cap on any single Settle, ticks (`scheme.settle_timeout_ticks`).
     pub settle_timeout_ticks: u32,
+    /// The Ready hand-over before each turn, ticks (`match.readyTimeS`; 0 = none).
+    pub ready_ticks: u32,
 }
 
 impl Default for TurnRules {
@@ -47,6 +49,7 @@ impl Default for TurnRules {
             turn_ticks: 45 * 60,
             retreat_ticks: 3 * 60,
             settle_timeout_ticks: 10 * 60,
+            ready_ticks: 0,
         }
     }
 }
@@ -73,6 +76,12 @@ pub enum TurnPhase {
     Deploy {
         /// Team about to play.
         team: TeamId,
+    },
+    /// Hand-over (#263): the turn clock waits until the active player presses something,
+    /// or `ticks_left` runs out. The worm doesn't move meanwhile.
+    Ready {
+        /// Ticks until the turn starts anyway.
+        ticks_left: u32,
     },
     /// Active worm moves and aims; turn timer runs.
     Aim,
@@ -342,6 +351,16 @@ pub(crate) fn pass(world: &mut World) {
 
 /// Before physics: apply the active player's turn commands and run instant transitions.
 pub(crate) fn pre_step(world: &mut World, input: &TickInput) {
+    // Ready: the active player's first press or command starts the turn, and then counts
+    // as this tick's input like any other (#263).
+    if let (Some(team), TurnPhase::Ready { .. }) = (world.turn.team, world.turn.phase) {
+        let player = world.teams[team.0 as usize].player;
+        let now = input.get(player);
+        let pressed = now.buttons & !world.prev_input.get(player).buttons;
+        if !pressed.is_empty() || now.command.is_some() {
+            world.turn.phase = TurnPhase::Aim;
+        }
+    }
     if let (Some(team), TurnPhase::Aim | TurnPhase::Charge) = (world.turn.team, world.turn.phase) {
         let player = world.teams[team.0 as usize].player;
         match &input.get(player).command {
@@ -360,6 +379,12 @@ pub(crate) fn pre_step(world: &mut World, input: &TickInput) {
 /// After physics: timers, settle detection, end-of-turn conditions.
 pub(crate) fn post_step(world: &mut World) {
     match world.turn.phase {
+        TurnPhase::Ready { ticks_left } => {
+            world.turn.phase = match ticks_left.saturating_sub(1) {
+                0 => TurnPhase::Aim,
+                t => TurnPhase::Ready { ticks_left: t },
+            };
+        }
         TurnPhase::Aim | TurnPhase::Charge => {
             world.turn.turn_ticks_left = world.turn.turn_ticks_left.saturating_sub(1);
             if world.turn.turn_ticks_left == 0 || world.active_worm_hurt() || world.decided() {
@@ -561,7 +586,10 @@ impl World {
         self.turn.worm_committed = false;
         self.turn.turn_ticks_left = self.rules.turn.turn_ticks;
         self.turn.start_health = self.worms.get(worm).map_or(Fx::ZERO, |w| w.health);
-        self.turn.phase = TurnPhase::Aim;
+        self.turn.phase = match self.rules.turn.ready_ticks {
+            0 => TurnPhase::Aim,
+            t => TurnPhase::Ready { ticks_left: t },
+        };
         self.turn.weapon = None;
         self.turn.charge_held = 0;
         self.turn.fuse_seconds = 0;
@@ -758,6 +786,7 @@ mod tests {
             turn_ticks: 120,
             retreat_ticks: 30,
             settle_timeout_ticks: 90,
+            ready_ticks: 0,
         };
         let spawns = (0..8).map(|i| IVec2::new(60 + i * 110, 199)).collect();
         (w, spawns)
@@ -1193,5 +1222,63 @@ mod tests {
         idle(&mut w, 10);
         assert_eq!(w.turn.phase, TurnPhase::Idle);
         assert_eq!(w.active, None);
+    }
+
+    #[test]
+    fn ready_waits_for_the_first_press_or_times_out() {
+        // #263: the turn clock doesn't run during the hand-over; any press or command
+        // starts it, and a silent player gets it anyway after `ready_ticks`.
+        let (mut w, spawns) = flat_world();
+        w.rules.turn.ready_ticks = 40;
+        let teams = [
+            TeamSetup {
+                player: PlayerId(0),
+                worms: 1,
+            },
+            TeamSetup {
+                player: PlayerId(1),
+                worms: 1,
+            },
+        ];
+        w.setup_match(&teams, &spawns, Fx::from_int(100))
+            .expect("setup");
+        let mut i = TickInput::empty(w.tick, 2);
+        w.step(&i, &content());
+        assert!(
+            matches!(w.turn.phase, TurnPhase::Ready { .. }),
+            "{:?}",
+            w.turn.phase
+        );
+        let clock = w.turn.turn_ticks_left;
+        // A held-over key (held before Ready) doesn't count; nor does nothing.
+        for _ in 0..10 {
+            i.tick = w.tick;
+            w.step(&i, &content());
+        }
+        assert!(matches!(w.turn.phase, TurnPhase::Ready { .. }));
+        assert_eq!(w.turn.turn_ticks_left, clock, "the clock waits");
+        let p = w.teams[w.turn.team.unwrap().0 as usize].player;
+        let mut press = TickInput::empty(w.tick, 2);
+        press.players[p.0 as usize].buttons = tt_proto::Buttons::FINE;
+        w.step(&press, &content());
+        assert_eq!(w.turn.phase, TurnPhase::Aim, "a press starts the turn");
+        // Next turn: nobody presses; it starts after 40 ticks.
+        let mut skip = TickInput::empty(w.tick, 2);
+        skip.players[p.0 as usize].command = Some(Command::SkipTurn);
+        w.step(&skip, &content());
+        let mut n = 0;
+        while !matches!(w.turn.phase, TurnPhase::Ready { .. }) && n < 2000 {
+            let e = TickInput::empty(w.tick, 2);
+            w.step(&e, &content());
+            n += 1;
+        }
+        let mut waited = 0;
+        while matches!(w.turn.phase, TurnPhase::Ready { .. }) {
+            let e = TickInput::empty(w.tick, 2);
+            w.step(&e, &content());
+            waited += 1;
+        }
+        assert_eq!(w.turn.phase, TurnPhase::Aim);
+        assert!((39..=40).contains(&waited), "{waited}");
     }
 }
