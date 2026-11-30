@@ -366,6 +366,9 @@ pub struct Terrain {
 ### 5.4 GPU upload
 
 - Dirty chunks upload as `R8Uint` texture tiles once per frame (`tt-render::terrain`).
+- Falling debris isn't in the material grid while it falls, so `sync` stamps each body into
+  the chunks it overlaps (material and SDF tiles, presentation only). It re-uploads those
+  chunks clean once the body moves on.
 - The renderer textures the terrain by material + theme: a triplanar-ish lookup using the
   material id, a depth-from-edge field (computed as an 8-bit distance transform on dirty
   chunks only), and a theme atlas. This gives the classic "crust + fill" look with carved

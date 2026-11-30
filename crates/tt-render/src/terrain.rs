@@ -1,7 +1,7 @@
 //! Terrain pass (§5.4, §10.2 step 3): material ids + edge SDF → procedural Worms-style look.
 
 use crate::gpu::Gpu;
-use crate::terrain_sdf::{chunk_sdf, SdfScratch, HALO};
+use crate::terrain_sdf::{chunk_sdf, DebrisView, SdfScratch, HALO};
 use bytemuck::{Pod, Zeroable};
 use tt_terrain::{materials as m, Terrain, CHUNK, CHUNK_PIXELS};
 
@@ -163,6 +163,9 @@ pub struct TerrainRenderer {
     palette: wgpu::Buffer,
     pub(crate) bind: wgpu::BindGroup,
     seen: Vec<Option<u32>>,
+    /// Chunks that had falling debris stamped in at the last sync (re-uploaded clean once
+    /// the debris has moved on).
+    stamped: Vec<usize>,
 }
 
 pub(crate) fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -297,6 +300,7 @@ impl TerrainRenderer {
             palette: palette_buf,
             bind,
             seen: vec![None; (cw * ch) as usize],
+            stamped: Vec::new(),
         }
     }
 
@@ -346,12 +350,60 @@ impl TerrainRenderer {
         let mut sdf_dirty = vec![false; metas.len()];
         let mut stats = SyncStats::default();
         let reach = (HALO as u32).div_ceil(CHUNK) as i32; // 1
+                                                          // Falling debris is not in the material grid while it falls (§5.2): stamp it into
+                                                          // the chunks it overlaps (presentation only), and re-upload the chunks it left.
+        let debris: Vec<DebrisView<'_>> = terrain
+            .debris()
+            .iter()
+            .map(|d| {
+                let p = d.top_left();
+                DebrisView {
+                    x: p.x,
+                    y: p.y,
+                    w: d.width(),
+                    h: d.height(),
+                    pixels: d.pixels(),
+                }
+            })
+            .collect();
+        let k = CHUNK as i32;
+        let now: Vec<usize> = (0..metas.len())
+            .filter(|&c| {
+                let (x0, y0) = ((c as u32 % cw) as i32 * k, (c as u32 / cw) as i32 * k);
+                debris.iter().any(|d| d.overlaps(x0, y0, x0 + k, y0 + k))
+            })
+            .collect();
+        for &c in self.stamped.iter().chain(&now) {
+            self.seen[c] = None;
+        }
+        self.stamped = now.clone();
         for (c, meta) in metas.iter().enumerate() {
             if self.seen[c] == Some(meta.revision) {
                 continue;
             }
             self.seen[c] = Some(meta.revision);
-            self.write_tile(gpu, &self.mat_tex, c, terrain.chunk_pixels(c));
+            if now.contains(&c) {
+                let (x0, y0) = ((c as u32 % cw) as i32 * k, (c as u32 / cw) as i32 * k);
+                let mut tile = terrain.chunk_pixels(c).to_vec();
+                for (i, px) in tile.iter_mut().enumerate() {
+                    if *px == 0 {
+                        let (x, y) = (
+                            x0 + (i as u32 % CHUNK) as i32,
+                            y0 + (i as u32 / CHUNK) as i32,
+                        );
+                        *px = debris
+                            .iter()
+                            .map(|d| d.at(x, y))
+                            .find(|&m| m != 0)
+                            .unwrap_or(0);
+                    }
+                }
+                self.write_tile(gpu, &self.mat_tex, c, &tile);
+                // Next sync uploads it again (clean, or at the debris' new position).
+                self.seen[c] = None;
+            } else {
+                self.write_tile(gpu, &self.mat_tex, c, terrain.chunk_pixels(c));
+            }
             stats.chunks += 1;
             let (cx, cy) = ((c as u32 % cw) as i32, (c as u32 / cw) as i32);
             for dy in -reach..=reach {
@@ -390,12 +442,18 @@ impl TerrainRenderer {
                         })
                     };
                     let mut out = vec![0u8; CHUNK_PIXELS];
-                    if neighbourhood(|m| m.is_empty(), true) {
+                    let (x0, y0) = (cx as i32 * k - HALO, cy as i32 * k - HALO);
+                    let near_debris = debris
+                        .iter()
+                        .any(|d| d.overlaps(x0, y0, x0 + k + 2 * HALO, y0 + k + 2 * HALO));
+                    if near_debris {
+                        chunk_sdf(terrain, &debris, cx, cy, scratch, &mut out);
+                    } else if neighbourhood(|m| m.is_empty(), true) {
                         // all far-outside: zeros
                     } else if neighbourhood(|m| m.is_full(), false) {
                         out.fill(255);
                     } else {
-                        chunk_sdf(terrain, cx, cy, scratch, &mut out);
+                        chunk_sdf(terrain, &[], cx, cy, scratch, &mut out);
                     }
                     (c, out)
                 })
