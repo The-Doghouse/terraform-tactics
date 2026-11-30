@@ -381,6 +381,8 @@ pub struct Game {
     confirm: Option<(&'static str, f64)>,
     /// Wall time, seconds: runs while paused too (for confirmations).
     wall: f64,
+    /// Interface strings in the player's language (weapon descriptions, #359).
+    strings: tt_ui::i18n::Strings,
     /// Every team plays on this machine: pausing stops the match.
     pub local_only: bool,
     /// Game time the match ended, for the end screen's Enter delay (#258).
@@ -622,6 +624,7 @@ impl Game {
         camera.target_zoom = zoom;
         let audio_ctx = audio_context_for(&content, &world);
         let settings = load_settings();
+        let strings = tt_ui::i18n::Strings::new(&settings.language);
         Ok(Game {
             header,
             recorder: Some(recorder),
@@ -657,6 +660,7 @@ impl Game {
             paused: false,
             confirm: None,
             wall: 0.0,
+            strings,
             local_only: cfg.net == NetMode::Local,
             over_at: None,
             request: None,
@@ -990,6 +994,7 @@ impl Game {
             category: tt_content::weapon::Category::Utility,
             ammo: st.ammo,
             locked_rounds: st.locked_rounds,
+            description: String::new(),
         })
     }
 
@@ -2068,6 +2073,7 @@ impl Game {
                     category: w.category,
                     ammo: st.ammo,
                     locked_rounds: st.locked_rounds,
+                    description: tt_ui::weapon_grid::description(&self.strings, &w.id),
                 })
             })
             .collect()
@@ -3196,6 +3202,40 @@ mod tests {
             missing.is_empty(),
             "SimEvent variants with no presentation: {missing:?}"
         );
+    }
+
+    #[test]
+    fn every_pickable_weapon_has_a_description() {
+        // #359: the weapon grid's header says what the highlighted weapon does.
+        let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let missing: Vec<&str> = g
+            .content
+            .weapons
+            .iter()
+            .filter(|(_, w)| {
+                !w.tags.contains(&tt_content::weapon::Tag::Fragment)
+                    && !w.tags.contains(&tt_content::weapon::Tag::VehicleOnly)
+                    && !w.id.starts_with('~')
+            })
+            .filter(|(_, w)| !tt_ui::i18n::Strings::has("en-US", &format!("weapon-desc-{}", w.id)))
+            .map(|(_, w)| w.id.as_str())
+            .collect();
+        assert!(missing.is_empty(), "no description: {missing:?}");
+        let mut g = g;
+        while g.world.active.is_none() {
+            g.update(STEP_S);
+        }
+        assert!(g.grid_entries().iter().all(|e| !e.description.is_empty()));
+        let mut grid = tt_ui::weapon_grid::WeaponGrid::default();
+        let entries = g.grid_entries();
+        let bazooka = g.content.weapons.id_of("bazooka");
+        grid.handle(UiAction::WeaponGrid, &entries, bazooka);
+        let mut b = tt_render::hud::HudBatch::default();
+        grid.draw(&mut b, &entries, None, Vec2::new(1920.0, 1080.0), 1.0);
+        let shown = b.items.iter().any(|i| {
+            matches!(i, tt_render::hud::HudItem::Text { text, .. } if text.starts_with("Rocket that explodes"))
+        });
+        assert!(shown, "the header shows the bazooka's description");
     }
 
     #[test]
