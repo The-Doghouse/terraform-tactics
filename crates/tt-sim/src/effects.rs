@@ -1419,6 +1419,44 @@ mod tests {
     }
 
     #[test]
+    fn skip_go_ends_the_turn_at_once_without_retreat() {
+        let mut d = Duel::new(content(&[]));
+        d.select("skip_go");
+        let turn = d.w.turn.turn_number;
+        d.tick(Buttons::FIRE, None);
+        assert!(
+            !matches!(d.w.turn.phase, crate::turn::TurnPhase::Retreat { .. }),
+            "{:?}",
+            d.w.turn.phase
+        );
+        d.idle(5);
+        assert!(d.w.turn.turn_number > turn, "passed in a few ticks (#178)");
+    }
+
+    #[test]
+    fn a_rolling_grenade_doesnt_spam_bounces() {
+        let mut d = Duel::new(content(&[]));
+        d.select("grenade");
+        // A low, flat throw: it lands and rolls.
+        d.w.worms.iter_mut().for_each(|(_, w)| w.aim = Fx::ZERO);
+        d.tick(Buttons::FIRE, None);
+        for _ in 0..12 {
+            d.tick(Buttons::FIRE, None);
+        }
+        d.idle(400);
+        let bounces = d
+            .events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Bounced { .. }))
+            .count();
+        assert!(bounces >= 1, "it did bounce");
+        assert!(
+            bounces <= 8,
+            "{bounces} Bounced events: rolling counted as bouncing"
+        );
+    }
+
+    #[test]
     fn armageddon_rains_meteors_until_the_turn_ends() {
         let mut d = use_super("armageddon");
         d.tick(Buttons::FIRE, None);

@@ -302,7 +302,8 @@ movement is a specific, tuned feel:
 - Implemented in `tt_sim::projectile`. Every projectile is a 2-px disk swept against the
   terrain (½-px sampling, so nothing tunnels) and tested segment-vs-disk against worms. The
   shooter is immune for 6 ticks. Fuses count down in ticks, and bouncers come to rest on the
-  ground. `explode()` carves the crater and detaches islands, then applies falloff damage
+  ground. Only impacts faster than 0.5 px/tick count as bounces (`Bounced`, `max_bounces`), so
+  rolling doesn't. `explode()` carves the crater and detaches islands, then applies falloff damage
   (measured from the worm's edge) and upward-biased knockback, in worm index order.
   Projectiles in water or out of bounds are removed, and all expire after 60 s.
   `World::spawn_projectile` is the weapon entry point.
@@ -394,6 +395,7 @@ pub trait MapGenerator: Send + Sync {
 object_density, bridges, custom: BTreeMap<String, ParamValue> }`. `custom` keys are
 `camelCase` (`"peakCount"`) and are validated against the generator's `ParamSchema`
 (unknown keys, wrong types and out-of-range values are errors; absent keys take defaults).
+Only `classic_hills` reads `cavern`, and only `canyon` reads `bridges`; other types ignore them.
 
 Entry point: `tt_mapgen::generate_map(&Registry, &MapParams, &MaterialTable, &Requirements)
 -> Result<GeneratedMap { terrain, spawn_points, stats }, MapGenError>`. Generators only
@@ -553,7 +555,8 @@ Firing is `tt_sim::firing`: `Worm::aim` (degrees, +up) moves with UP/DOWN (FINE 
 or `SetAim`. Charge weapons go Aim → Charge on the FIRE press and fire on release or full
 charge (power = min + (max − min) × held/charge_ticks, exact). Fixed-power weapons fire on
 the press. Hitscan rays use the `WEAPON_SPREAD` stream. Ammo is per team, and
-`uses_per_turn`/`ends_turn` decide between Aim and Retreat after Settle.
+`uses_per_turn`/`ends_turn` decide between Aim and Retreat after Settle. A Utility weapon with no
+effects (skip go) ends the turn at once, with no Flight or Retreat.
 - **Every use is checked (#170):** shots, tools and call-ins need ammo, and shots also need
   `turn.shots < uses_per_turn`, so `endsTurn: false` keeps the worm in control without
   giving unlimited shots.
@@ -1438,7 +1441,8 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
   scheme-hash mismatch, and format-2 files still read as scheme-less.
 - Playback supports seek (replay from tick 0 at speed, with periodic snapshots every 30 s for
   coarse seeking), speed control, free camera, and per-tick stepping.
-- `tt-replay::verify` re-simulates and compares `checksum_log` — this is the determinism test
+- `tt-replay::verify` re-simulates (building the match with `try_initial_world`, so a header
+  whose map or setup fails reports why) and compares `checksum_log` — this is the determinism test
   harness and the backbone of CI.
 
 ---

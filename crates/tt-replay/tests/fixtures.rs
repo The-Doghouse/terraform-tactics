@@ -364,3 +364,17 @@ fn blast_zone_has_telegraphed_environmental_events() {
     assert!(announced >= started, "never a surprise");
     assert_eq!(world.diagnostics.saturations, 0);
 }
+
+#[test]
+fn a_match_that_cant_be_built_is_reported_not_idled() {
+    // A fixture whose map type doesn't exist used to verify as checksum mismatches against an
+    // idle 128×128 world; now the cause is the error (#178).
+    let content = content();
+    let mut replay = fixture("hotseat-match-3p.ttrp");
+    let map = replay.header.map_params.as_mut().expect("a generated map");
+    map.map_type = tt_proto::MapTypeId("no_such_map".into());
+    let err = tt_replay::try_initial_world(&replay.header, &content).expect_err("no such map");
+    assert!(matches!(err, tt_replay::InitError::Map(_)), "{err}");
+    let v = tt_replay::verify(&replay, &content).expect_err("not verifiable");
+    assert!(v.to_string().contains("map generation failed"), "{v}");
+}
