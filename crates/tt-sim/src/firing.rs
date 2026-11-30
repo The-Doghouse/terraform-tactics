@@ -39,6 +39,9 @@ use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{Buttons, Command, SimEvent, TickInput, WeaponId, WormId};
 
+/// How far outside the map a `Command::Target` may point, px (#169).
+pub const TARGET_MARGIN: i32 = 256;
+
 /// Launch speed at full power when a weapon does not set `launch_speed`, px/tick.
 pub const STANDARD_LAUNCH_SPEED: Fx = Fx::from_int(12);
 
@@ -191,7 +194,15 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
             world.turn.fuse_seconds = 0;
             world.turn.target = None;
         }
-        Some(Command::Target { at }) => world.turn.target = Some(*at),
+        Some(Command::Target { at }) => {
+            // Any peer can send any coordinates: keep them near the map (#169), or bodies
+            // spawn at ±2³¹ and terrain queries overflow.
+            let (w, h) = (world.terrain.width() as i32, world.terrain.height() as i32);
+            world.turn.target = Some(tt_proto::IVec2::new(
+                at.x.clamp(-TARGET_MARGIN, w + TARGET_MARGIN),
+                at.y.clamp(-TARGET_MARGIN, h + TARGET_MARGIN),
+            ));
+        }
         Some(Command::ToggleVehicle) if world.turn.phase == TurnPhase::Aim => {
             crate::vehicles::toggle(world, content, active.worm);
         }

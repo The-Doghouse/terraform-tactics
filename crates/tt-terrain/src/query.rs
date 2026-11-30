@@ -133,15 +133,17 @@ impl Terrain {
             if dy2 > r2 {
                 continue;
             }
-            let mut x = x0;
-            while x <= x1 {
+            // i64 so a window touching `i32::MAX` can't overflow and wrap forever (#169).
+            let mut x = x0 as i64;
+            while x <= x1 as i64 {
+                let xi = x as i32;
                 // Skip whole empty coarse cells.
-                if self.in_bounds(x, y) && !self.cell_occupied_at(x as u32, y as u32) {
-                    x = (x / CELL as i32 + 1) * CELL as i32;
+                if self.in_bounds(xi, y) && !self.cell_occupied_at(xi as u32, y as u32) {
+                    x = (x / CELL as i64 + 1) * CELL as i64;
                     continue;
                 }
-                let dx = centre_raw(x) - cx;
-                if dx * dx + dy2 <= r2 && self.is_solid(x, y) {
+                let dx = centre_raw(xi) - cx;
+                if dx * dx + dy2 <= r2 && self.is_solid(xi, y) {
                     return true;
                 }
                 x += 1;
@@ -241,5 +243,21 @@ impl Terrain {
             Fx::from_int(-gx as i32),
             Fx::from_int(-gy as i32),
         ))
+    }
+}
+
+#[cfg(test)]
+mod overflow_tests {
+    use super::*;
+
+    #[test]
+    fn circles_at_the_edge_of_i32_dont_overflow() {
+        // #169: a window ending at i32::MAX used to overflow `x += 1` (debug panic, release
+        // infinite loop).
+        let t = Terrain::new(64, 64, &crate::MaterialTable::standard());
+        let c = Vec2Fx::new(Fx::from_int(i32::MAX - 1), Fx::from_int(10));
+        assert!(!t.circle_overlaps(c, Fx::from_int(5)));
+        let c = Vec2Fx::new(Fx::from_int(i32::MIN + 1), Fx::from_int(i32::MIN + 1));
+        assert!(!t.circle_overlaps(c, Fx::from_int(5)));
     }
 }
