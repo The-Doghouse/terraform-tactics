@@ -218,26 +218,37 @@ pub(crate) fn toggle(world: &mut World, content: &Content, worm: WormId) {
         }
         return;
     }
-    let Some(w) = world.worms.get(worm) else {
-        return;
-    };
-    if w.motion.mode != MovementMode::Walk {
-        return;
-    }
-    let (pos, r) = (w.pos, world.rules.movement.radius);
-    let near = world
-        .vehicles
-        .iter()
-        .filter(|(_, v)| v.rider.is_none())
-        .filter_map(|(id, v)| {
-            let reach = kind(content, v)?.radius_px + r + BOARD_REACH;
-            let d = (v.pos - pos).length();
-            (d <= reach).then_some((d, id))
-        })
-        .min_by_key(|(d, _)| *d)
-        .map(|(_, id)| id);
-    if let Some(id) = near {
+    if let Some(id) = world.boardable_vehicle(content, worm) {
         world.board(content, worm, id);
+    }
+}
+
+impl World {
+    /// The nearest empty vehicle `worm` could board with E: it is walking and within
+    /// [`BOARD_REACH`] of the hull.
+    pub fn boardable_vehicle(&self, content: &Content, worm: WormId) -> Option<VehicleId> {
+        let w = self.worms.get(worm)?;
+        if w.motion.mode != MovementMode::Walk {
+            return None;
+        }
+        let (pos, r) = (w.pos, self.rules.movement.radius);
+        self.vehicles
+            .iter()
+            .filter(|(_, v)| v.rider.is_none())
+            .filter_map(|(id, v)| {
+                let reach = kind(content, v)?.radius_px + r + BOARD_REACH;
+                let d = (v.pos - pos).length();
+                (d <= reach).then_some((d, id))
+            })
+            .min_by_key(|(d, _)| *d)
+            .map(|(_, id)| id)
+    }
+
+    /// Whether `Command::ToggleVehicle` would do something for `worm` now: it rides a
+    /// vehicle, or can board one. The input mapper uses this to give E to the vehicle
+    /// rather than to weapon cycling (#153).
+    pub fn vehicle_toggle_available(&self, content: &Content, worm: WormId) -> bool {
+        self.vehicle_of(worm).is_some() || self.boardable_vehicle(content, worm).is_some()
     }
 }
 

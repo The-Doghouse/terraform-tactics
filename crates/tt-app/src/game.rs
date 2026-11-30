@@ -746,6 +746,9 @@ impl Game {
                 .is_some_and(|f| f.adjustable),
             weapons: Some(&content.weapons),
             bounds: Some([world.terrain.width() as f32, world.terrain.height() as f32]),
+            vehicle_toggle: world
+                .active
+                .is_some_and(|a| world.vehicle_toggle_available(content, a.worm)),
             cursor: match weapon {
                 Some(w) if aiming => CursorMode::of(&w.aim),
                 _ => CursorMode::None,
@@ -1127,6 +1130,59 @@ mod tests {
         g.input.key_up(&KeyName::from(k));
         g.ui_actions();
         g.update(STEP_S);
+    }
+
+    #[test]
+    fn e_gets_out_of_and_back_into_a_vehicle() {
+        // #153: E reaches the sim as ToggleVehicle, through the mapper and the lockstep.
+        let mut c = cfg(false);
+        c.scheme = "vehicles_only".into();
+        let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
+        let tank = g.content.weapons.id_of("call_tank").expect("call_tank");
+        // Skip turns until the call-in's delay is over.
+        let ready = |g: &Game| {
+            g.world.turn.phase == TurnPhase::Aim
+                && g.world.turn.team.is_some_and(|t| {
+                    g.world
+                        .weapon_status(&g.content, t, tank)
+                        .is_some_and(|s| s.usable())
+                })
+        };
+        for _ in 0..20_000 {
+            if ready(&g) {
+                break;
+            }
+            if g.world.turn.phase == TurnPhase::Aim {
+                g.input.push_command(Command::SkipTurn);
+                through_delay(&mut g);
+            }
+            g.update(STEP_S);
+        }
+        assert!(ready(&g), "call_tank never unlocked");
+        g.input.push_command(Command::SelectWeapon { weapon: tank });
+        through_delay(&mut g);
+        key(&mut g, "Space", 1);
+        for _ in 0..40 {
+            g.update(STEP_S);
+        }
+        let me = g.world.active.expect("active").worm;
+        let (id, _) = g
+            .world
+            .vehicle_of(me)
+            .expect("the call-in boarded the tank");
+        key(&mut g, "KeyE", 1);
+        through_delay(&mut g);
+        assert!(g.world.vehicle_of(me).is_none(), "E got out");
+        for _ in 0..30 {
+            g.update(STEP_S);
+        }
+        key(&mut g, "KeyE", 1);
+        through_delay(&mut g);
+        assert_eq!(
+            g.world.vehicle_of(me).map(|(v, _)| v),
+            Some(id),
+            "E got back in"
+        );
     }
 
     #[test]
