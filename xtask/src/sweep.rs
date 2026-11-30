@@ -58,6 +58,8 @@ pub fn run(args: &[String]) -> Result<()> {
     let types: Vec<&str> = reg
         .iter()
         .map(|g| g.id())
+        // Imported maps are content, not seeded: their own tests cover them.
+        .filter(|&id| id != tt_mapgen::imported::ID)
         .filter(|id| only.as_ref().is_none_or(|o| o.iter().any(|t| t == id)))
         .collect();
     let jobs: Vec<(&str, MapSize, u64)> = types

@@ -6,6 +6,7 @@
 //! - [`validate`] — the single validator shared by loader, editors and API.
 //! - [`scheme`] — schemes (§14): rules, weapon override layers, presets.
 //! - [`env`] — environmental event definitions (§8.2, `content/effects/`).
+//! - [`map`] — imported maps (§6.1, `content/maps/`).
 //! - [`load`] (feature `std`) — RON parsing and `content/` directory loading.
 //!
 //! [`Content`] is immutable for a match. Its [`Content::hash`] covers every loaded table
@@ -25,6 +26,7 @@ pub mod env;
 pub mod fixed;
 #[cfg(feature = "std")]
 pub mod load;
+pub mod map;
 pub mod scheme;
 pub mod theme;
 pub mod validate;
@@ -122,6 +124,9 @@ pub struct Content {
     /// Vehicle kinds sorted by id (`content/vehicles/`, §9.2); the index is the kind id in
     /// the sim. Added by [`Content::add_vehicles`]; in the hash.
     pub vehicles: Vec<vehicle::ResolvedVehicle>,
+    /// Imported map masks by id (`content/maps/`, §6.1), added by [`Content::add_maps`];
+    /// in the hash. Read by the `imported` map type.
+    pub maps: tt_terrain::MapAssets,
 }
 
 /// The scheme a match runs under.
@@ -203,6 +208,7 @@ impl Content {
             themes: self.themes.clone(),
             theme_weather: self.theme_weather.clone(),
             vehicles: self.vehicles.clone(),
+            maps: self.maps.clone(),
             scheme: Some(MatchScheme {
                 id: scheme.id.clone(),
                 def: scheme.clone(),
@@ -366,6 +372,7 @@ impl Content {
                 themes: BTreeMap::new(),
                 theme_weather: BTreeMap::new(),
                 vehicles: Vec::new(),
+                maps: BTreeMap::new(),
             },
             report,
         ))
@@ -425,6 +432,58 @@ impl Content {
         }
         self.vehicles = resolved;
         Ok(report)
+    }
+
+    /// Validate and add imported maps (§6.1): each definition with its decoded mask. They
+    /// join [`Content::hash`] (only when there are any, so content without maps keeps its
+    /// hash).
+    pub fn add_maps(&mut self, maps: &[(map::MapDef, map::Rgba)]) -> Result<Report, BuildError> {
+        let mut report = Report::default();
+        let mut assets = tt_terrain::MapAssets::new();
+        for (def, mask) in maps {
+            match def.build(mask) {
+                Ok(a) => {
+                    if assets.insert(a.id.clone(), a).is_some() {
+                        report.errors.push(validate::Issue {
+                            path: alloc::format!("{}.id", def.id),
+                            message: String::from("duplicate map id"),
+                        });
+                    }
+                }
+                Err(r) => report.merge(r),
+            }
+        }
+        report.ok = report.errors.is_empty();
+        if !report.ok {
+            return Err(BuildError::Invalid(report));
+        }
+        if !assets.is_empty() {
+            let mut bytes = self.hash.to_le_bytes().to_vec();
+            bytes.extend(
+                postcard::to_allocvec(&assets).unwrap_or_else(|_| b"<unencodable maps>".to_vec()),
+            );
+            self.hash = fnv128(&bytes);
+        }
+        self.maps = assets;
+        Ok(report)
+    }
+
+    /// Let a map type name an imported map: if `params.map_type` is a key of
+    /// [`Content::maps`], it becomes type `imported` with custom `map` set to it, sized to
+    /// the mask so it plays pixel for pixel. Anything else is returned unchanged.
+    pub fn resolve_map(&self, mut params: tt_proto::MapParams) -> tt_proto::MapParams {
+        if let Some(a) = self.maps.get(&params.map_type.0) {
+            params.custom.insert(
+                String::from("map"),
+                tt_proto::ParamValue::Text(a.id.clone()),
+            );
+            params.map_type = tt_proto::MapTypeId(String::from("imported"));
+            params.size = tt_proto::MapSize::Custom {
+                width: a.mask.width(),
+                height: a.mask.height(),
+            };
+        }
+        params
     }
 
     /// Kind id of vehicle `id`.

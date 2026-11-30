@@ -107,6 +107,74 @@ pub fn read_themes(root: &Path) -> Result<Vec<crate::theme::Theme>, LoadError> {
     })
 }
 
+/// Parse one imported map definition.
+pub fn parse_map(src: &str) -> Result<crate::map::MapDef, String> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(src)
+        .map_err(|e| e.to_string())
+}
+
+/// Decode a PNG into RGBA pixels (any bit depth and colour type; palette transparency is
+/// kept).
+pub fn decode_png(bytes: &[u8]) -> Result<crate::map::Rgba, String> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = dec.read_info().map_err(|e| e.to_string())?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| String::from("image too large"))?;
+    let mut buf = vec![0; size];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let data = &buf[..info.buffer_size()];
+    let (w, h) = (info.width as usize, info.height as usize);
+    let stride = info.line_size;
+    let mut pixels = Vec::with_capacity(w * h);
+    for row in data.chunks(stride).take(h) {
+        match info.color_type {
+            png::ColorType::Rgba => pixels.extend(row.as_chunks::<4>().0.iter().copied()),
+            png::ColorType::Rgb => pixels.extend(
+                row.as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&[r, g, b]| [r, g, b, 255]),
+            ),
+            png::ColorType::GrayscaleAlpha => {
+                pixels.extend(row.as_chunks::<2>().0.iter().map(|&[g, a]| [g, g, g, a]))
+            }
+            png::ColorType::Grayscale => pixels.extend(row.iter().map(|&g| [g, g, g, 255])),
+            png::ColorType::Indexed => return Err(String::from("palette was not expanded")),
+        }
+    }
+    if pixels.len() != w * h {
+        return Err(String::from("truncated image"));
+    }
+    Ok(crate::map::Rgba {
+        width: info.width,
+        height: info.height,
+        pixels,
+    })
+}
+
+/// Read `<root>/maps/*.ron` in file-name order, each with its mask `<id>.png` beside it
+/// (missing directory = none).
+pub fn read_maps(root: &Path) -> Result<Vec<(crate::map::MapDef, crate::map::Rgba)>, LoadError> {
+    let defs = read_all(root, "maps", parse_map, |m: &crate::map::MapDef| {
+        m.id.clone()
+    })?;
+    defs.into_iter()
+        .map(|d| {
+            let path = root.join("maps").join(format!("{}.png", d.id));
+            let bytes = std::fs::read(&path).map_err(|source| LoadError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            let mask = decode_png(&bytes).map_err(|message| LoadError::Parse { path, message })?;
+            Ok((d, mask))
+        })
+        .collect()
+}
+
 /// Read and parse `<root>/schemes/*.ron` in file-name order (missing directory = none).
 pub fn read_schemes(root: &Path) -> Result<Vec<Scheme>, LoadError> {
     read_all(root, "schemes", parse_scheme, |s: &Scheme| s.id.clone())
@@ -156,10 +224,12 @@ pub fn load_dir(root: &Path) -> Result<(Content, Report), LoadError> {
     let effects = read_effects(root)?;
     let themes = read_themes(root)?;
     let vehicles = read_vehicles(root)?;
+    let maps = read_maps(root)?;
     let (mut content, mut report) =
         Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)?;
     report.merge(content.add_vehicles(&vehicles).map_err(LoadError::Build)?);
     report.merge(content.add_themes(&themes).map_err(LoadError::Build)?);
+    report.merge(content.add_maps(&maps).map_err(LoadError::Build)?);
     Ok((content, report))
 }
 

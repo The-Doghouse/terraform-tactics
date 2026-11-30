@@ -41,6 +41,8 @@ pub enum MapGenError {
     },
     /// A `custom` key the generator does not define.
     UnknownParam(String),
+    /// The `imported` type's `map` parameter names no loaded map asset.
+    UnknownMap(String),
     /// Every attempt (including the `classic_hills` fallback) failed validation.
     Unplayable {
         /// Attempts made.
@@ -73,6 +75,7 @@ impl fmt::Display for MapGenError {
             }
             MapGenError::InvalidParam { key, reason } => write!(f, "`{key}`: {reason}"),
             MapGenError::UnknownParam(k) => write!(f, "unknown parameter `{k}`"),
+            MapGenError::UnknownMap(m) => write!(f, "no imported map named `{m}`"),
             MapGenError::Unplayable { attempts, last } => {
                 write!(f, "no playable map after {attempts} attempts: {last}")
             }

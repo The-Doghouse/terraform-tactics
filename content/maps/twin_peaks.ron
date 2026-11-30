@@ -1,0 +1,14 @@
+// Imported map (CLAUDE.md §6.1 `imported`): the mask is twin_peaks.png beside this file.
+// Play it with `--map twin_peaks`, or map type `imported` and custom `map: "twin_peaks"`.
+MapDef(
+    id: "twin_peaks",
+    name: "Twin Peaks",
+    material_mapping: {
+        "#87ceeb": "air",
+        "#5a8f3c": "soil",
+        "#6b6b6b": "rock",
+        "#2b2b2b": "bedrock",
+    },
+    water_level: 0.08,
+    border: [],
+)

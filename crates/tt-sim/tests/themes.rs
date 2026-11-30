@@ -5,7 +5,7 @@ use std::path::Path;
 use tt_content::theme::SHIPPED;
 use tt_fixed::Fx;
 use tt_mapgen::{Registry, Requirements};
-use tt_proto::{MapParams, MapSize, MapTypeId, ThemeId};
+use tt_proto::{MapParams, MapSize, MapTypeId, ParamValue, ThemeId};
 use tt_sim::World;
 
 #[test]
@@ -29,7 +29,11 @@ fn every_theme_works_with_every_map_type() {
                 cavern: false,
                 object_density: Fx::ZERO,
                 bridges: 0,
-                custom: Default::default(),
+                custom: if gen.id() == tt_mapgen::imported::ID {
+                    [("map".into(), ParamValue::Text("twin_peaks".into()))].into()
+                } else {
+                    Default::default()
+                },
             };
             let (world, spawns) = World::generate(5, &content, &map, &req)
                 .unwrap_or_else(|e| panic!("{} × {theme}: {e:?}", gen.id()));

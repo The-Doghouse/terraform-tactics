@@ -136,6 +136,29 @@ The map type and the theme are independent, so any type works with any theme.
 | `maze` | A braided maze with thick walls. |
 | `ice_shelf` | A slippery ice shelf with crevasses and icebergs. |
 | `volcano` | A cone with a lava-filled crater and lava lowlands. |
+| `imported` | A hand-drawn map from `content/maps/` (below). |
+
+**Hand-drawn maps.** `--map twin_peaks` plays the shipped hand-drawn map. Pass any id from
+`content/maps/` the same way. The map plays at its
+own size, pixel for pixel. To add one, draw a PNG and put a RON file with the same name
+beside it:
+
+```ron
+// content/maps/my_map.ron, with the mask in content/maps/my_map.png
+MapDef(
+    id: "my_map",
+    name: "My Map",
+    material_mapping: { "#87ceeb": "air", "#5a8f3c": "soil", "#6b6b6b": "rock", "#2b2b2b": "bedrock" },
+    water_level: 0.08,   // sea level, as a fraction of the height (leave out for the default)
+    border: [],          // indestructible edges: Left, Right, Top, Bottom
+)
+```
+
+Every colour in the PNG must be in `material_mapping`. Fully transparent pixels are air.
+The materials are `air`, `soil`, `rock`, `bedrock`, `ice`, `snow`, `lava`, `water`, `girder`
+and `concrete`. Bedrock can't be destroyed, so use it to hold up anything that should stay put.
+The PNG must be between 256 × 128 and 8192 × 2400 pixels. Everyone in an online match needs
+the same map files, or the game refuses to start and names the map that differs.
 
 Themes: `grassland`, `desert`, `arctic`, `volcanic`, `urban`, `jungle`, `alien`,
 `underwater`. The theme sets the colours and the sky, and biases which weather turns up.

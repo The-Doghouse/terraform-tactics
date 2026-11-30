@@ -154,7 +154,7 @@ fn main() -> Result<()> {
             })
             .collect(),
     );
-    header.map_params = Some(MapParams {
+    header.map_params = Some(content.resolve_map(MapParams {
         map_type: MapTypeId(a.map.clone()),
         theme: ThemeId("grassland".into()),
         size: a.size,
@@ -164,7 +164,7 @@ fn main() -> Result<()> {
         object_density: tt_proto::Fx::ZERO,
         bridges: 0,
         custom: Default::default(),
-    });
+    }));
     if let Some(bind) = a.listen {
         return listen(bind, &base, &header);
     }

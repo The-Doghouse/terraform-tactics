@@ -38,6 +38,12 @@ pub enum ParamKind {
         /// Value when absent.
         default: bool,
     },
+    /// Text, e.g. the content id of an imported map. Any string is accepted here; the
+    /// generator's [`crate::MapGenerator::check`] says whether it names something.
+    Text {
+        /// Value when absent.
+        default: &'static str,
+    },
 }
 
 /// One documented parameter.
@@ -111,6 +117,9 @@ impl ParamSchema {
                 }
                 (ParamKind::Bool { default }, None) => ParamValue::Bool(default),
                 (ParamKind::Bool { .. }, Some(&ParamValue::Bool(b))) => ParamValue::Bool(b),
+                (ParamKind::Text { default }, None) => ParamValue::Text(default.to_string()),
+                (ParamKind::Text { .. }, Some(ParamValue::Text(t))) => ParamValue::Text(t.clone()),
+                (ParamKind::Text { .. }, Some(_)) => return Err(invalid(d.key, "expected text")),
                 (ParamKind::Int { .. }, Some(_)) => {
                     return Err(invalid(d.key, "expected an integer"))
                 }
@@ -143,6 +152,14 @@ impl ResolvedParams {
         match self.get(key) {
             Some(ParamValue::Fx(v)) => *v,
             _ => Fx::ZERO,
+        }
+    }
+
+    /// Text parameter (`""` if not in the schema).
+    pub fn text(&self, key: &str) -> &str {
+        match self.get(key) {
+            Some(ParamValue::Text(t)) => t,
+            _ => "",
         }
     }
 
@@ -181,6 +198,11 @@ mod tests {
                 description: "",
                 kind: ParamKind::Bool { default: true },
             },
+            ParamDef {
+                key: "name",
+                description: "",
+                kind: ParamKind::Text { default: "x" },
+            },
         ],
     };
 
@@ -195,9 +217,18 @@ mod tests {
     fn defaults_and_overrides() {
         let r = SCHEMA.resolve(&BTreeMap::new()).unwrap();
         assert_eq!(
-            (r.int("count"), r.fx("amount"), r.bool("flag")),
-            (3, Fx::HALF, true)
+            (
+                r.int("count"),
+                r.fx("amount"),
+                r.bool("flag"),
+                r.text("name")
+            ),
+            (3, Fx::HALF, true, "x")
         );
+        let r = SCHEMA
+            .resolve(&map(&[("name", ParamValue::Text("y".into()))]))
+            .unwrap();
+        assert_eq!(r.text("name"), "y");
         let r = SCHEMA
             .resolve(&map(&[
                 ("count", ParamValue::Int(10)),
@@ -220,6 +251,7 @@ mod tests {
             map(&[("amount", ParamValue::Fx(Fx::from_int(3)))]),
             map(&[("amount", ParamValue::Int(i64::MAX))]),
             map(&[("flag", ParamValue::Int(1))]),
+            map(&[("name", ParamValue::Int(1))]),
         ];
         for b in &bad {
             assert!(SCHEMA.resolve(b).is_err(), "{b:?}");
