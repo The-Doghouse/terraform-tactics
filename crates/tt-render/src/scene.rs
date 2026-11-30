@@ -347,6 +347,8 @@ pub struct TurnSnap {
     pub hint: AimHint,
     /// Seconds left of the Ready hand-over, while it waits for a key (#263).
     pub ready: Option<f32>,
+    /// Between turns (the Interlude): the palette index of the team that plays next (#347).
+    pub next_up: Option<u8>,
     /// The movement tool the active worm has lit or is hanging from (#341).
     pub tool_on: Option<ToolHint>,
     /// The active worm's jetpack fuel, `0..=1` of a full tank, while it has one lit (#341).
@@ -523,6 +525,10 @@ impl SceneSnapshot {
             ),
             ready: match world.turn.phase {
                 TurnPhase::Ready { ticks_left } => Some(ticks_left as f32 / tps),
+                _ => None,
+            },
+            next_up: match world.turn.phase {
+                TurnPhase::Interlude { .. } => world.next_living_team(world.turn.team).map(palette),
                 _ => None,
             },
             tool_on: active_tool.as_ref().and_then(|t| match t {

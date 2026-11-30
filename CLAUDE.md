@@ -1208,6 +1208,11 @@ Two rules apply as the camera work lands:
   - Nameplates fade by the worm sprite's on-screen height (gone under 9 px, full at
     16 px).
 
+- Between turns (the Interlude, #347) the camera stays on the outcome, then on a falling
+  crate, and never cuts back to the last shooter; the next turn's worm takes it at Deploy.
+  A "NEXT: TEAM" plate shows who plays next (`TurnSnap::next_up`), and the turn banner then
+  lasts 2.5 s.
+
 A pan or wheel zoom sets `CameraController::manual`, which stops the follow. The game hands
 the camera back on `Z`, on a new turn, or when a shot is fired (#154).
 
