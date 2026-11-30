@@ -1,4 +1,5 @@
-//! Content endpoints (§13.2, #59): weapons, vehicles, effects and themes, plus `/catalog`.
+//! Content endpoints (§13.2, #59, #61): weapons, vehicles, effects, themes and schemes, plus
+//! `/catalog`.
 //!
 //! The service holds a [`ContentStore`]: the authoring definitions it was started with
 //! (`source: "content"`), plus anything registered over HTTP (`source: "api"`), which lasts
@@ -60,7 +61,7 @@ pub struct ContentStore {
     vehicles: BTreeMap<String, Entry<VehicleDef>>,
     effects: BTreeMap<String, Entry<EnvEventDef>>,
     themes: BTreeMap<String, Entry<Theme>>,
-    schemes: Vec<Scheme>,
+    schemes: BTreeMap<String, Entry<Scheme>>,
     maps: Vec<(MapDef, Rgba)>,
     content: Content,
     live: AtomicBool,
@@ -115,7 +116,7 @@ impl ContentStore {
             vehicles: entries(l::read_vehicles(root)?),
             effects: entries(l::read_effects(root)?),
             themes: entries(l::read_themes(root)?),
-            schemes: l::read_schemes(root)?,
+            schemes: entries(l::read_schemes(root)?),
             maps: l::read_maps(root)?,
             content: Content::default(),
             live: AtomicBool::new(false),
@@ -172,7 +173,8 @@ impl ContentStore {
         let fx: Vec<EnvEventDef> = self.effects.values().map(|e| e.def.clone()).collect();
         let v: Vec<VehicleDef> = self.vehicles.values().map(|e| e.def.clone()).collect();
         let t: Vec<Theme> = self.themes.values().map(|e| e.def.clone()).collect();
-        let (mut c, mut report) = Content::build_all(&w, &self.schemes, &fx).map_err(report_of)?;
+        let sc: Vec<Scheme> = self.schemes.values().map(|e| e.def.clone()).collect();
+        let (mut c, mut report) = Content::build_all(&w, &sc, &fx).map_err(report_of)?;
         report.merge(c.add_vehicles(&v).map_err(report_of)?);
         report.merge(c.add_themes(&t).map_err(report_of)?);
         report.merge(c.add_maps(&self.maps).map_err(report_of)?);
@@ -304,6 +306,19 @@ impl Kind for EnvEventDef {
     }
     fn check(&self) -> Report {
         tt_content::env::validate_event(self)
+    }
+}
+
+impl Kind for Scheme {
+    const DIR: &'static str = "schemes";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn table(s: &ContentStore) -> &BTreeMap<String, Entry<Self>> {
+        &s.schemes
+    }
+    fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
+        &mut s.schemes
     }
 }
 

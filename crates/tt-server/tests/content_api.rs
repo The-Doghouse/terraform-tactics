@@ -46,6 +46,7 @@ impl Api {
             token: "t".into(),
             insecure_local: false,
             store: store.clone(),
+            replays: None,
         });
         Api { app, store }
     }

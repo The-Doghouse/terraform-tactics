@@ -752,6 +752,524 @@
         ]
       }
     },
+    "/replays": {
+      "get": {
+        "tags": [
+          "replays"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "player",
+            "in": "query",
+            "description": "Only replays with a player of this name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only replays modified at or after this Unix time, seconds.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Page number, from 1.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, 1 to 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first (X-Total-Count has the total)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReplayInfo"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/replays/verify": {
+      "post": {
+        "tags": [
+          "replays"
+        ],
+        "operationId": "verify",
+        "requestBody": {
+          "description": "A .ttrp file",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The determinism check (§3.4)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/replays/{id}": {
+      "get": {
+        "tags": [
+          "replays"
+        ],
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Replay id (file stem)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/replays/{id}/download": {
+      "get": {
+        "tags": [
+          "replays"
+        ],
+        "operationId": "download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Replay id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The .ttrp file",
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/schemes": {
+      "get": {
+        "tags": [
+          "schemes"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Weapons only: a category (`Projectile`, `Air`, …).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Weapons only: a tag (`Standard`, `WindAffected`, …).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Page number, from 1.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, 1 to 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Items (X-Total-Count has the total)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Item"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "schemes"
+        ],
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "persist",
+            "in": "query",
+            "description": "Also write the item to the content directory.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The definition (camelCase JSON)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Exists, or a match is live",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid; `report` has the errors",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/schemes/validate": {
+      "post": {
+        "tags": [
+          "schemes"
+        ],
+        "operationId": "validate",
+        "requestBody": {
+          "description": "The definition to check",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationReport"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/schemes/{id}": {
+      "get": {
+        "tags": [
+          "schemes"
+        ],
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "schemes"
+        ],
+        "operationId": "replace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "persist",
+            "in": "query",
+            "description": "Also write the item to the content directory.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The definition (camelCase JSON)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Replaced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A match is live",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "schemes"
+        ],
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "409": {
+            "description": "Shipped content, or a match is live",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/themes": {
       "get": {
         "tags": [
@@ -2045,6 +2563,101 @@
           }
         }
       },
+      "ReplayInfo": {
+        "type": "object",
+        "description": "A replay's metadata.",
+        "required": [
+          "id",
+          "bytes",
+          "modified",
+          "players",
+          "seed",
+          "simVersion",
+          "ticks"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "File size, bytes.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "description": "File stem."
+          },
+          "mapType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Map type, if the match had a generated map."
+          },
+          "modified": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last modified, Unix seconds.",
+            "minimum": 0
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Players' display names."
+          },
+          "scheme": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scheme id, if the match had one."
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Match seed.",
+            "minimum": 0
+          },
+          "simVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`SIM_VERSION` it was recorded with (verifiable only on the same).",
+            "minimum": 0
+          },
+          "ticks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ticks recorded.",
+            "minimum": 0
+          }
+        }
+      },
+      "ReplayMismatch": {
+        "type": "object",
+        "description": "One checksum that disagreed.",
+        "required": [
+          "tick",
+          "expected",
+          "actual"
+        ],
+        "properties": {
+          "actual": {
+            "type": "string",
+            "description": "Re-simulated checksum, 32 hex digits."
+          },
+          "expected": {
+            "type": "string",
+            "description": "Recorded checksum, 32 hex digits."
+          },
+          "tick": {
+            "type": "integer",
+            "format": "int64",
+            "description": "World tick.",
+            "minimum": 0
+          }
+        }
+      },
       "Source": {
         "type": "string",
         "description": "Where an item came from.",
@@ -2087,6 +2700,47 @@
               "type": "object"
             },
             "description": "Warnings."
+          }
+        }
+      },
+      "VerifyResult": {
+        "type": "object",
+        "description": "`POST /replays/verify`'s report.",
+        "required": [
+          "ok",
+          "ticks",
+          "compared",
+          "mismatches"
+        ],
+        "properties": {
+          "compared": {
+            "type": "integer",
+            "description": "Checksums compared.",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it couldn't be verified at all (another sim version or content, a bad file)."
+          },
+          "mismatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReplayMismatch"
+            },
+            "description": "Disagreements, earliest first (at most 16)."
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "Every checksum matched (deterministic under this build and content)."
+          },
+          "ticks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ticks re-simulated.",
+            "minimum": 0
           }
         }
       },
@@ -2156,8 +2810,16 @@
       "description": "Themes (§6.4)"
     },
     {
+      "name": "schemes",
+      "description": "Schemes (§14): presets and session-scoped ones"
+    },
+    {
       "name": "maps",
       "description": "Map generation, previews and imports (§6)"
+    },
+    {
+      "name": "replays",
+      "description": "Saved replays and determinism checks (§15)"
     }
   ]
 }

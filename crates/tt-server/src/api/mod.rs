@@ -142,6 +142,7 @@ pub fn paginate<T>(items: Vec<T>, p: Pagination) -> (HeaderMap, Vec<T>) {
 
 pub mod content;
 pub mod maps;
+pub mod replays;
 
 /// Service configuration.
 #[derive(Clone, Debug)]
@@ -152,6 +153,8 @@ pub struct ApiConfig {
     pub insecure_local: bool,
     /// The content it serves and edits (shared with the host, which flags live matches).
     pub store: content::Store,
+    /// Where `GET /replays` lists from (`None`: an empty list).
+    pub replays: Option<std::path::PathBuf>,
 }
 
 /// A fresh 128-bit random token, as 32 hex digits.
@@ -181,6 +184,12 @@ struct AppState {
     cfg: Arc<ApiConfig>,
     idem: Arc<Mutex<IdempotencyCache>>,
     maps: maps::Maps,
+}
+
+impl FromRef<AppState> for replays::ReplayDir {
+    fn from_ref(s: &AppState) -> replays::ReplayDir {
+        replays::ReplayDir(s.cfg.replays.clone())
+    }
 }
 
 impl FromRef<AppState> for maps::Maps {
@@ -344,6 +353,14 @@ kind_api!(
     "effects"
 );
 kind_api!(
+    schemes,
+    tt_content::scheme::Scheme,
+    "/schemes",
+    "/schemes/{id}",
+    "/schemes/validate",
+    "schemes"
+);
+kind_api!(
     themes,
     tt_content::theme::Theme,
     "/themes",
@@ -457,6 +474,43 @@ mod map_api {
     }
 }
 
+/// Replay endpoints, documented (the work is in [`replays`]).
+mod replay_api {
+    use super::content::Store;
+    use super::replays::{self, ReplayDir, ReplayInfo, ReplayQuery, VerifyResult};
+    use super::*;
+
+    #[utoipa::path(get, path = "/replays", tag = "replays", security(("bearer" = [])),
+        params(ReplayQuery),
+        responses((status = 200, description = "Newest first (X-Total-Count has the total)", body = Vec<ReplayInfo>)))]
+    pub async fn list(d: State<ReplayDir>, q: Query<ReplayQuery>) -> Response {
+        replays::list(d, q).await
+    }
+
+    #[utoipa::path(get, path = "/replays/{id}", tag = "replays", security(("bearer" = [])),
+        params(("id" = String, Path, description = "Replay id (file stem)")),
+        responses((status = 200, body = ReplayInfo),
+            (status = 404, body = Problem, content_type = "application/problem+json")))]
+    pub async fn get_one(d: State<ReplayDir>, id: Path<String>) -> Response {
+        replays::get_one(d, id).await
+    }
+
+    #[utoipa::path(get, path = "/replays/{id}/download", tag = "replays", security(("bearer" = [])),
+        params(("id" = String, Path, description = "Replay id")),
+        responses((status = 200, description = "The .ttrp file", content_type = "application/octet-stream")))]
+    pub async fn download(d: State<ReplayDir>, id: Path<String>) -> Response {
+        replays::download(d, id).await
+    }
+
+    #[utoipa::path(post, path = "/replays/verify", tag = "replays", security(("bearer" = [])),
+        request_body(content = String, content_type = "application/octet-stream",
+            description = "A .ttrp file"),
+        responses((status = 200, description = "The determinism check (§3.4)", body = VerifyResult)))]
+    pub async fn verify(s: State<Store>, body: axum::body::Bytes) -> Response {
+        replays::verify(s, body).await
+    }
+}
+
 struct BearerAuth;
 
 impl utoipa::Modify for BearerAuth {
@@ -482,6 +536,12 @@ impl utoipa::Modify for BearerAuth {
         vehicles::list, vehicles::get_one, vehicles::create, vehicles::replace, vehicles::delete, vehicles::validate,
         effects::list, effects::get_one, effects::create, effects::replace, effects::delete, effects::validate,
         themes::list, themes::get_one, themes::create, themes::replace, themes::delete, themes::validate,
+        schemes::list,
+        schemes::get_one,
+        schemes::create,
+        schemes::replace,
+        schemes::delete,
+        schemes::validate,
         map_api::types,
         map_api::themes,
         map_api::generate,
@@ -490,13 +550,20 @@ impl utoipa::Modify for BearerAuth {
         map_api::preview,
         map_api::mask,
         map_api::import,
+        replay_api::list,
+        replay_api::get_one,
+        replay_api::download,
+        replay_api::verify,
     ),
     components(schemas(Health, Version, Problem, content::Item, content::Source,
         content::ValidationReport, content::Catalog,
         maps::MapType,
         maps::MapTheme,
         maps::MapInfo,
-        maps::MapVerdict
+        maps::MapVerdict,
+        replays::ReplayInfo,
+        replays::ReplayMismatch,
+        replays::VerifyResult
     )),
     modifiers(&BearerAuth),
     tags(
@@ -506,7 +573,9 @@ impl utoipa::Modify for BearerAuth {
         (name = "vehicles", description = "Vehicle kinds (§9.2)"),
         (name = "effects", description = "Environmental events (§8.2)"),
         (name = "themes", description = "Themes (§6.4)"),
+        (name = "schemes", description = "Schemes (§14): presets and session-scoped ones"),
         (name = "maps", description = "Map generation, previews and imports (§6)"),
+        (name = "replays", description = "Saved replays and determinism checks (§15)"),
     )
 )]
 struct ApiDoc;
@@ -700,6 +769,18 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
                 .put(themes::replace)
                 .delete(themes::delete),
         )
+        .route("/schemes", get(schemes::list).post(schemes::create))
+        .route("/schemes/validate", post(schemes::validate))
+        .route(
+            "/schemes/{id}",
+            get(schemes::get_one)
+                .put(schemes::replace)
+                .delete(schemes::delete),
+        )
+        .route("/replays", get(replay_api::list))
+        .route("/replays/verify", post(replay_api::verify))
+        .route("/replays/{id}", get(replay_api::get_one))
+        .route("/replays/{id}/download", get(replay_api::download))
         .route("/maps/types", get(map_api::types))
         .route("/maps/themes", get(map_api::themes))
         .route("/maps/generate", post(map_api::generate))
@@ -753,6 +834,7 @@ mod tests {
             token: "secret".into(),
             insecure_local,
             store: store(),
+            replays: None,
         }
     }
 

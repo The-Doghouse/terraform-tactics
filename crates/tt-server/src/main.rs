@@ -184,6 +184,8 @@ fn main() -> Result<()> {
             token: token.clone(),
             insecure_local: a.insecure_local,
             store,
+            replays: std::env::var_os("HOME")
+                .map(|h| PathBuf::from(h).join(".terraform-tactics/replays")),
         };
         println!("api on http://{addr}  (docs: /docs)  token: {token}");
         if a.insecure_local {
