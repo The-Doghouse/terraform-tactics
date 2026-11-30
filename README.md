@@ -375,7 +375,17 @@ Maps work too. `POST /maps/generate` takes map parameters and returns an id. Fet
 would accept it. `POST /maps/import` takes a hand-drawn map as a multipart form (a `def`
 JSON part and a `mask` PNG). Schemes have the same endpoints as weapons. `/replays` lists saved matches (from
 `~/.terraform-tactics/replays/`) and serves their files. `POST /replays/verify` takes a
-`.ttrp` file and checks that it plays back exactly. Lobbies are on the way.
+`.ttrp` file and checks that it plays back exactly.
+
+**Lobbies** let the server run matches:
+- `POST /lobbies` creates one with team slots, each human or AI. It returns a join code at
+  once.
+- Players call `POST /lobbies/{id}/join`, then connect with `terraform-tactics --join
+  <code>`.
+- `POST /lobbies/{id}/start` begins the match once every human has connected. AI slots
+  are played on the server.
+- `GET /matches/{id}` shows the score. `GET /matches/{id}/events` streams every game event
+  as server-sent events.
 
 Ready-made clients are in `clients/`: TypeScript (`clients/ts`, plain `fetch`) and Python
 (`clients/python`, standard library only).

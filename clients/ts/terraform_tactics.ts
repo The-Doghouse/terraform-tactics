@@ -27,6 +27,68 @@ export interface Item {
   source: Source;
 }
 
+/** `POST /lobbies/{id}/join`. */
+export interface JoinBody {
+  /** Display name. */
+  playerName: string;
+}
+
+/** How a lobby's match is set up. */
+export interface LobbyConfig {
+  /** All-AI matches: step as fast as possible rather than in real time. */
+  fast?: boolean;
+  /** Map type (generators, or an imported map's id). */
+  mapType?: string;
+  /** Display name. */
+  name: string;
+  /** Scheme preset id. */
+  scheme?: string;
+  /** Match seed. */
+  seed?: number;
+  /** `small`, `medium`, `large` or `huge`. */
+  size?: string;
+  /** One per team, 2–8. */
+  slots: Array<Slot>;
+  /** Theme id. */
+  theme?: string;
+}
+
+/** A lobby as the API shows it. */
+export interface LobbyInfo {
+  /** The setup. */
+  config: LobbyConfig;
+  /** Human players connected so far. */
+  connected: number;
+  /** Human slots. */
+  humanSlots: number;
+  /** Players connect with `terraform-tactics --join <joinCode>`. */
+  joinCode: string;
+  /** Id (also the match id). */
+  lobbyId: string;
+  /** Names of players who asked to join. */
+  players: Array<string>;
+  /** The QUIC host's address. */
+  quicEndpoint: string;
+  /** Started. */
+  started: boolean;
+}
+
+/** `PATCH /lobbies/{id}`: any of these. */
+export interface LobbyPatch {
+  /** Map type. */
+  mapType?: string | null;
+  /** Display name. */
+  name?: string | null;
+  /** Scheme preset id. */
+  scheme?: string | null;
+  /** Seed. */
+  seed?: number | null;
+  /** Size. */
+  size?: string | null;
+  /** Theme. */
+  theme?: string | null;
+}
+
 /** What generation produced. */
 export interface MapInfo {
   /** Attempts made. */
@@ -80,6 +142,24 @@ export interface MapVerdict {
   ok: boolean;
 }
 
+/** A live summary (`GET /matches/{id}`). */
+export interface MatchStatus {
+  /** Whose turn it is. */
+  activeTeam?: number | null;
+  /** Why it failed, if it did. */
+  error?: string | null;
+  /** `waiting`, `starting`, `playing`, `over` or `failed`. */
+  state: string;
+  /** Every team. */
+  teams: Array<TeamStatus>;
+  /** Sim tick. */
+  tick: number;
+  /** Turn number. */
+  turn: number;
+  /** The winner, once over (`None` on a draw). */
+  winner?: number | null;
+}
+
 /** An RFC 9457 problem detail. */
 export interface Problem {
   /** What went wrong in this case. */
@@ -126,8 +206,41 @@ export interface ReplayMismatch {
   tick: number;
 }
 
+/** Who plays a slot (one team each). */
+export type Slot = {
+  kind: "human";
+} | {
+  kind: "ai";
+  /** Difficulty tier. */
+  level: number;
+};
+
+/** `POST /lobbies/{id}/slots`. */
+export interface SlotsBody {
+  /** One per team, replacing the current ones. */
+  slots: Array<Slot>;
+}
+
 /** Where an item came from. */
 export type Source = "content" | "api";
+
+/** One team's state in a running match. */
+export interface TeamStatus {
+  /** Living worms. */
+  alive: number;
+  /** Total health of living worms, HP. */
+  health: number;
+  /** Team index. */
+  team: number;
+}
+
+/** What a joining player needs. */
+export interface Ticket {
+  /** Connect with `terraform-tactics --join <joinCode>`. */
+  joinCode: string;
+  /** Players who asked to join so far, this one included. */
+  position: number;
+}
 
 /** A validation report (`POST /{kind}/validate`). */
 export interface ValidationReport {
@@ -236,6 +349,11 @@ export class Client {
     return this.request("POST", `/effects`, { query, json, idempotencyKey });
   }
 
+  /**  (`POST /lobbies`) */
+  async createLobby(json: unknown, idempotencyKey?: string): Promise<LobbyInfo> {
+    return this.request("POST", `/lobbies`, { json, idempotencyKey });
+  }
+
   /**  (`POST /schemes`) */
   async createSchemes(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
     return this.request("POST", `/schemes`, { query, json, idempotencyKey });
@@ -264,6 +382,11 @@ export class Client {
   /**  (`DELETE /effects/{id}`) */
   async deleteEffects(id: string, idempotencyKey?: string): Promise<void> {
     return this.request("DELETE", `/effects/${encodeURIComponent(id)}`, { idempotencyKey });
+  }
+
+  /**  (`DELETE /lobbies/{id}`) */
+  async deleteLobby(id: string, idempotencyKey?: string): Promise<void> {
+    return this.request("DELETE", `/lobbies/${encodeURIComponent(id)}`, { idempotencyKey });
   }
 
   /**  (`DELETE /schemes/{id}`) */
@@ -306,9 +429,19 @@ export class Client {
     return this.request("GET", `/effects/${encodeURIComponent(id)}`, {  });
   }
 
+  /**  (`GET /lobbies/{id}`) */
+  async getLobby(id: string): Promise<LobbyInfo> {
+    return this.request("GET", `/lobbies/${encodeURIComponent(id)}`, {  });
+  }
+
   /**  (`GET /maps/{id}`) */
   async getMap(id: string): Promise<MapInfo> {
     return this.request("GET", `/maps/${encodeURIComponent(id)}`, {  });
+  }
+
+  /**  (`GET /matches/{id}`) */
+  async getMatch(id: string): Promise<MatchStatus> {
+    return this.request("GET", `/matches/${encodeURIComponent(id)}`, {  });
   }
 
   /**  (`GET /replays/{id}`) */
@@ -351,9 +484,19 @@ export class Client {
     return this.request("POST", `/maps/import`, { form, idempotencyKey });
   }
 
+  /**  (`POST /lobbies/{id}/join`) */
+  async joinLobby(id: string, json: unknown, idempotencyKey?: string): Promise<Ticket> {
+    return this.request("POST", `/lobbies/${encodeURIComponent(id)}/join`, { json, idempotencyKey });
+  }
+
   /**  (`GET /effects`) */
   async listEffects(query: { category?: string; tag?: string; page?: number; per_page?: number } = {}): Promise<Array<Item>> {
     return this.request("GET", `/effects`, { query });
+  }
+
+  /**  (`GET /lobbies`) */
+  async listLobbies(query: { has_space?: boolean } = {}): Promise<Array<LobbyInfo>> {
+    return this.request("GET", `/lobbies`, { query });
   }
 
   /**  (`GET /replays`) */
@@ -404,6 +547,16 @@ export class Client {
   /**  (`GET /maps/types`) */
   async mapTypes(): Promise<Array<MapType>> {
     return this.request("GET", `/maps/types`, {  });
+  }
+
+  /**  (`GET /matches/{id}/events`) */
+  async matchEvents(id: string): Promise<Uint8Array> {
+    return this.request("GET", `/matches/${encodeURIComponent(id)}/events`, { binary: true });
+  }
+
+  /**  (`PATCH /lobbies/{id}`) */
+  async patchLobby(id: string, json: unknown, idempotencyKey?: string): Promise<LobbyInfo> {
+    return this.request("PATCH", `/lobbies/${encodeURIComponent(id)}`, { json, idempotencyKey });
   }
 
   /**  (`PUT /effects/{id}`) */
@@ -464,6 +617,16 @@ export class Client {
   /**  (`GET /weapons/schema`) */
   async schemaWeapons(): Promise<Record<string, unknown>> {
     return this.request("GET", `/weapons/schema`, {  });
+  }
+
+  /**  (`POST /lobbies/{id}/slots`) */
+  async setLobbySlots(id: string, json: unknown, idempotencyKey?: string): Promise<LobbyInfo> {
+    return this.request("POST", `/lobbies/${encodeURIComponent(id)}/slots`, { json, idempotencyKey });
+  }
+
+  /**  (`POST /lobbies/{id}/start`) */
+  async startLobby(id: string, idempotencyKey?: string): Promise<void> {
+    return this.request("POST", `/lobbies/${encodeURIComponent(id)}/start`, { idempotencyKey });
   }
 
   /**  (`POST /effects/validate`) */

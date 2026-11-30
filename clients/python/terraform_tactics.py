@@ -29,6 +29,45 @@ Item = TypedDict("Item", {
     "source": "Source",
 }, total=False)
 
+# `POST /lobbies/{id}/join`.
+JoinBody = TypedDict("JoinBody", {
+    "playerName": str,
+}, total=False)
+
+# How a lobby's match is set up.
+LobbyConfig = TypedDict("LobbyConfig", {
+    "fast": bool,
+    "mapType": str,
+    "name": str,
+    "scheme": str,
+    "seed": int,
+    "size": str,
+    "slots": List["Slot"],
+    "theme": str,
+}, total=False)
+
+# A lobby as the API shows it.
+LobbyInfo = TypedDict("LobbyInfo", {
+    "config": "LobbyConfig",
+    "connected": int,
+    "humanSlots": int,
+    "joinCode": str,
+    "lobbyId": str,
+    "players": List[str],
+    "quicEndpoint": str,
+    "started": bool,
+}, total=False)
+
+# `PATCH /lobbies/{id}`: any of these.
+LobbyPatch = TypedDict("LobbyPatch", {
+    "mapType": Union[str, None],
+    "name": Union[str, None],
+    "scheme": Union[str, None],
+    "seed": Union[int, None],
+    "size": Union[str, None],
+    "theme": Union[str, None],
+}, total=False)
+
 # What generation produced.
 MapInfo = TypedDict("MapInfo", {
     "attempts": int,
@@ -64,6 +103,17 @@ MapVerdict = TypedDict("MapVerdict", {
     "ok": bool,
 }, total=False)
 
+# A live summary (`GET /matches/{id}`).
+MatchStatus = TypedDict("MatchStatus", {
+    "activeTeam": Union[int, None],
+    "error": Union[str, None],
+    "state": str,
+    "teams": List["TeamStatus"],
+    "tick": int,
+    "turn": int,
+    "winner": Union[int, None],
+}, total=False)
+
 # An RFC 9457 problem detail.
 Problem = TypedDict("Problem", {
     "detail": Union[str, None],
@@ -93,7 +143,27 @@ ReplayMismatch = TypedDict("ReplayMismatch", {
     "tick": int,
 }, total=False)
 
+Slot = Union[Dict[str, Any], Dict[str, Any]]
+
+# `POST /lobbies/{id}/slots`.
+SlotsBody = TypedDict("SlotsBody", {
+    "slots": List["Slot"],
+}, total=False)
+
 Source = str
+
+# One team's state in a running match.
+TeamStatus = TypedDict("TeamStatus", {
+    "alive": int,
+    "health": int,
+    "team": int,
+}, total=False)
+
+# What a joining player needs.
+Ticket = TypedDict("Ticket", {
+    "joinCode": str,
+    "position": int,
+}, total=False)
 
 # A validation report (`POST /{kind}/validate`).
 ValidationReport = TypedDict("ValidationReport", {
@@ -195,6 +265,10 @@ class Client:
         """ (`POST /effects`)"""
         return self._request("POST", f"/effects", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
 
+    def create_lobby(self, body: Any, *, idempotency_key: Optional[str] = None) -> LobbyInfo:
+        """ (`POST /lobbies`)"""
+        return self._request("POST", f"/lobbies", json_body=body, idempotency_key=idempotency_key)
+
     def create_schemes(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`POST /schemes`)"""
         return self._request("POST", f"/schemes", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
@@ -218,6 +292,10 @@ class Client:
     def delete_effects(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /effects/{id}`)"""
         return self._request("DELETE", f"/effects/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
+
+    def delete_lobby(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
+        """ (`DELETE /lobbies/{id}`)"""
+        return self._request("DELETE", f"/lobbies/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
 
     def delete_schemes(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /schemes/{id}`)"""
@@ -251,9 +329,17 @@ class Client:
         """ (`GET /effects/{id}`)"""
         return self._request("GET", f"/effects/{urllib.parse.quote(id, safe='')}")
 
+    def get_lobby(self, id: str) -> LobbyInfo:
+        """ (`GET /lobbies/{id}`)"""
+        return self._request("GET", f"/lobbies/{urllib.parse.quote(id, safe='')}")
+
     def get_map(self, id: str) -> MapInfo:
         """ (`GET /maps/{id}`)"""
         return self._request("GET", f"/maps/{urllib.parse.quote(id, safe='')}")
+
+    def get_match(self, id: str) -> MatchStatus:
+        """ (`GET /matches/{id}`)"""
+        return self._request("GET", f"/matches/{urllib.parse.quote(id, safe='')}")
 
     def get_replay(self, id: str) -> ReplayInfo:
         """ (`GET /replays/{id}`)"""
@@ -287,9 +373,17 @@ class Client:
         """ (`POST /maps/import`)"""
         return self._request("POST", f"/maps/import", form=form, idempotency_key=idempotency_key)
 
+    def join_lobby(self, id: str, body: Any, *, idempotency_key: Optional[str] = None) -> Ticket:
+        """ (`POST /lobbies/{id}/join`)"""
+        return self._request("POST", f"/lobbies/{urllib.parse.quote(id, safe='')}/join", json_body=body, idempotency_key=idempotency_key)
+
     def list_effects(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
         """ (`GET /effects`)"""
         return self._request("GET", f"/effects", query={"category": category, "tag": tag, "page": page, "per_page": per_page})
+
+    def list_lobbies(self, *, has_space: Any = None) -> List["LobbyInfo"]:
+        """ (`GET /lobbies`)"""
+        return self._request("GET", f"/lobbies", query={"has_space": has_space})
 
     def list_replays(self, *, player: Any = None, since: Any = None, page: Any = None, per_page: Any = None) -> List["ReplayInfo"]:
         """ (`GET /replays`)"""
@@ -330,6 +424,14 @@ class Client:
     def map_types(self) -> List["MapType"]:
         """ (`GET /maps/types`)"""
         return self._request("GET", f"/maps/types")
+
+    def match_events(self, id: str) -> bytes:
+        """ (`GET /matches/{id}/events`)"""
+        return self._request("GET", f"/matches/{urllib.parse.quote(id, safe='')}/events", binary=True)
+
+    def patch_lobby(self, id: str, body: Any, *, idempotency_key: Optional[str] = None) -> LobbyInfo:
+        """ (`PATCH /lobbies/{id}`)"""
+        return self._request("PATCH", f"/lobbies/{urllib.parse.quote(id, safe='')}", json_body=body, idempotency_key=idempotency_key)
 
     def replace_effects(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`PUT /effects/{id}`)"""
@@ -378,6 +480,14 @@ class Client:
     def schema_weapons(self) -> Dict[str, Any]:
         """ (`GET /weapons/schema`)"""
         return self._request("GET", f"/weapons/schema")
+
+    def set_lobby_slots(self, id: str, body: Any, *, idempotency_key: Optional[str] = None) -> LobbyInfo:
+        """ (`POST /lobbies/{id}/slots`)"""
+        return self._request("POST", f"/lobbies/{urllib.parse.quote(id, safe='')}/slots", json_body=body, idempotency_key=idempotency_key)
+
+    def start_lobby(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
+        """ (`POST /lobbies/{id}/start`)"""
+        return self._request("POST", f"/lobbies/{urllib.parse.quote(id, safe='')}/start", idempotency_key=idempotency_key)
 
     def validate_effects(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
         """ (`POST /effects/validate`)"""

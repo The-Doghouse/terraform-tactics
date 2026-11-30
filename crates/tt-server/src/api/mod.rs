@@ -141,6 +141,7 @@ pub fn paginate<T>(items: Vec<T>, p: Pagination) -> (HeaderMap, Vec<T>) {
 }
 
 pub mod content;
+pub mod lobbies;
 pub mod maps;
 pub mod replays;
 pub mod schemas;
@@ -156,6 +157,8 @@ pub struct ApiConfig {
     pub store: content::Store,
     /// Where `GET /replays` lists from (`None`: an empty list).
     pub replays: Option<std::path::PathBuf>,
+    /// The address lobbies' QUIC hosts bind on (any port).
+    pub lobby_bind: std::net::IpAddr,
 }
 
 /// A fresh 128-bit random token, as 32 hex digits.
@@ -185,6 +188,13 @@ struct AppState {
     cfg: Arc<ApiConfig>,
     idem: Arc<Mutex<IdempotencyCache>>,
     maps: maps::Maps,
+    lobbies: lobbies::Lobbies,
+}
+
+impl FromRef<AppState> for lobbies::Lobbies {
+    fn from_ref(s: &AppState) -> lobbies::Lobbies {
+        s.lobbies.clone()
+    }
 }
 
 impl FromRef<AppState> for replays::ReplayDir {
@@ -533,6 +543,134 @@ mod replay_api {
     }
 }
 
+/// Lobby and match endpoints, documented (the work is in [`lobbies`]).
+mod lobby_api {
+    use super::content::Store;
+    use super::lobbies::{
+        self, JoinBody, Lobbies, LobbyInfo, LobbyPatch, LobbyQuery, SlotsBody, Ticket,
+    };
+    use super::*;
+    use crate::lobby::{LobbyConfig, MatchStatus};
+
+    fn bad_body(e: JsonRejection) -> Response {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "bad-body",
+            "Malformed body",
+            Some(e.body_text()),
+        )
+        .into_response()
+    }
+
+    #[utoipa::path(get, path = "/lobbies", tag = "lobbies", operation_id = "list_lobbies",
+        security(("bearer" = [])), params(LobbyQuery),
+        responses((status = 200, body = Vec<LobbyInfo>)))]
+    pub async fn list(l: State<Lobbies>, q: Query<LobbyQuery>) -> Response {
+        lobbies::list(l, q).await
+    }
+
+    #[utoipa::path(post, path = "/lobbies", tag = "lobbies", operation_id = "create_lobby",
+        security(("bearer" = [])), request_body = LobbyConfig,
+        responses((status = 201, body = LobbyInfo),
+            (status = 422, body = Problem, content_type = "application/problem+json")))]
+    pub async fn create(
+        l: State<Lobbies>,
+        s: State<Store>,
+        b: Result<Json<LobbyConfig>, JsonRejection>,
+    ) -> Response {
+        match b {
+            Ok(c) => lobbies::create(l, s, c).await,
+            Err(e) => bad_body(e),
+        }
+    }
+
+    #[utoipa::path(get, path = "/lobbies/{id}", tag = "lobbies", operation_id = "get_lobby",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Lobby id")),
+        responses((status = 200, body = LobbyInfo),
+            (status = 404, body = Problem, content_type = "application/problem+json")))]
+    pub async fn get_one(l: State<Lobbies>, id: Path<String>) -> Response {
+        lobbies::get_one(l, id).await
+    }
+
+    #[utoipa::path(patch, path = "/lobbies/{id}", tag = "lobbies", operation_id = "patch_lobby",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Lobby id")),
+        request_body = LobbyPatch,
+        responses((status = 200, body = LobbyInfo),
+            (status = 409, description = "Started", body = Problem, content_type = "application/problem+json")))]
+    pub async fn patch(
+        l: State<Lobbies>,
+        s: State<Store>,
+        id: Path<String>,
+        b: Result<Json<LobbyPatch>, JsonRejection>,
+    ) -> Response {
+        match b {
+            Ok(p) => lobbies::patch(l, s, id, p).await,
+            Err(e) => bad_body(e),
+        }
+    }
+
+    #[utoipa::path(delete, path = "/lobbies/{id}", tag = "lobbies", operation_id = "delete_lobby",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Lobby id")),
+        responses((status = 204, description = "Closed (its match stopped)")))]
+    pub async fn delete(l: State<Lobbies>, id: Path<String>) -> Response {
+        lobbies::delete(l, id).await
+    }
+
+    #[utoipa::path(post, path = "/lobbies/{id}/slots", tag = "lobbies", operation_id = "set_lobby_slots",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Lobby id")),
+        request_body = SlotsBody,
+        responses((status = 200, body = LobbyInfo)))]
+    pub async fn slots(
+        l: State<Lobbies>,
+        s: State<Store>,
+        id: Path<String>,
+        b: Result<Json<SlotsBody>, JsonRejection>,
+    ) -> Response {
+        match b {
+            Ok(x) => lobbies::slots(l, s, id, x).await,
+            Err(e) => bad_body(e),
+        }
+    }
+
+    #[utoipa::path(post, path = "/lobbies/{id}/join", tag = "lobbies", operation_id = "join_lobby",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Lobby id")),
+        request_body = JoinBody,
+        responses((status = 200, body = Ticket),
+            (status = 409, description = "Full", body = Problem, content_type = "application/problem+json")))]
+    pub async fn join(
+        l: State<Lobbies>,
+        id: Path<String>,
+        b: Result<Json<JoinBody>, JsonRejection>,
+    ) -> Response {
+        match b {
+            Ok(x) => lobbies::join(l, id, x).await,
+            Err(e) => bad_body(e),
+        }
+    }
+
+    #[utoipa::path(post, path = "/lobbies/{id}/start", tag = "lobbies", operation_id = "start_lobby",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Lobby id")),
+        responses((status = 202, description = "Started; `matchId` is the lobby id"),
+            (status = 409, description = "Players missing, or started", body = Problem, content_type = "application/problem+json")))]
+    pub async fn start(l: State<Lobbies>, s: State<Store>, id: Path<String>) -> Response {
+        lobbies::start(l, s, id).await
+    }
+
+    #[utoipa::path(get, path = "/matches/{id}", tag = "matches", operation_id = "get_match",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Match (lobby) id")),
+        responses((status = 200, body = MatchStatus)))]
+    pub async fn status(l: State<Lobbies>, id: Path<String>) -> Response {
+        lobbies::match_status(l, id).await
+    }
+
+    #[utoipa::path(get, path = "/matches/{id}/events", tag = "matches", operation_id = "match_events",
+        security(("bearer" = [])), params(("id" = String, Path, description = "Match (lobby) id")),
+        responses((status = 200, description = "Server-sent events: one `{tick, event}` JSON per SimEvent", content_type = "text/event-stream")))]
+    pub async fn events(l: State<Lobbies>, id: Path<String>) -> Response {
+        lobbies::events(l, id).await
+    }
+}
+
 struct BearerAuth;
 
 impl utoipa::Modify for BearerAuth {
@@ -577,6 +715,16 @@ impl utoipa::Modify for BearerAuth {
         replay_api::get_one,
         replay_api::download,
         replay_api::verify,
+        lobby_api::list,
+        lobby_api::create,
+        lobby_api::get_one,
+        lobby_api::patch,
+        lobby_api::delete,
+        lobby_api::slots,
+        lobby_api::join,
+        lobby_api::start,
+        lobby_api::status,
+        lobby_api::events,
     ),
     components(schemas(Health, Version, Problem, content::Item, content::Source,
         content::ValidationReport, content::Catalog,
@@ -586,7 +734,16 @@ impl utoipa::Modify for BearerAuth {
         maps::MapVerdict,
         replays::ReplayInfo,
         replays::ReplayMismatch,
-        replays::VerifyResult
+        replays::VerifyResult,
+        crate::lobby::LobbyConfig,
+        crate::lobby::Slot,
+        crate::lobby::MatchStatus,
+        crate::lobby::TeamStatus,
+        lobbies::LobbyInfo,
+        lobbies::LobbyPatch,
+        lobbies::SlotsBody,
+        lobbies::JoinBody,
+        lobbies::Ticket
     )),
     modifiers(&BearerAuth),
     tags(
@@ -600,6 +757,8 @@ impl utoipa::Modify for BearerAuth {
         (name = "teams", description = "Teams and their worm names (presentation)"),
         (name = "maps", description = "Map generation, previews and imports (§6)"),
         (name = "replays", description = "Saved replays and determinism checks (§15)"),
+        (name = "lobbies", description = "Lobbies: set up, join and start matches the server runs (§12.5)"),
+        (name = "matches", description = "Running matches: live summary and event stream"),
     )
 )]
 struct ApiDoc;
@@ -753,10 +912,12 @@ async fn not_found(req: Request) -> Problem {
 /// The service with `protected` routes added behind auth and idempotency (endpoint issues
 /// add theirs here). Public: `/health`, `/openapi.json`, `/docs`.
 pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
+    let bind = cfg.lobby_bind;
     let state = AppState {
         cfg: Arc::new(cfg),
         idem: Arc::new(Mutex::new(IdempotencyCache::default())),
         maps: Arc::new(Mutex::new(maps::MapCache::default())),
+        lobbies: lobbies::Lobbies::new(bind),
     };
     let api = Router::new()
         .route("/version", get(version))
@@ -815,6 +976,18 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
                 .put(teams::replace)
                 .delete(teams::delete),
         )
+        .route("/lobbies", get(lobby_api::list).post(lobby_api::create))
+        .route(
+            "/lobbies/{id}",
+            get(lobby_api::get_one)
+                .patch(lobby_api::patch)
+                .delete(lobby_api::delete),
+        )
+        .route("/lobbies/{id}/slots", post(lobby_api::slots))
+        .route("/lobbies/{id}/join", post(lobby_api::join))
+        .route("/lobbies/{id}/start", post(lobby_api::start))
+        .route("/matches/{id}", get(lobby_api::status))
+        .route("/matches/{id}/events", get(lobby_api::events))
         .route("/replays", get(replay_api::list))
         .route("/replays/verify", post(replay_api::verify))
         .route("/replays/{id}", get(replay_api::get_one))
@@ -880,6 +1053,7 @@ mod tests {
             insecure_local,
             store: store(),
             replays: None,
+            lobby_bind: std::net::Ipv4Addr::LOCALHOST.into(),
         }
     }
 

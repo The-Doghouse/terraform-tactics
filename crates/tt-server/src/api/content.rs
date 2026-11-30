@@ -12,7 +12,7 @@
 //! - `?persist=true` on POST and PUT also writes `content/<kind>/<id>.ron`, which
 //!   `tt_content::load` reads back identically. The item then counts as `content`.
 //! - Mid-match, every change (and so every persist) is a 409 `match-in-progress` (§13.3):
-//!   it would desync every peer. The host flags a live match with [`ContentStore::set_live`].
+//!   it would desync every peer. Hosts bracket each match with [`ContentStore::begin_match`] and `end_match`.
 //! - Only `api` items can be deleted. Shipped content is read-only here.
 
 use super::{paginate, Pagination, Problem};
@@ -24,7 +24,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use tt_content::env::EnvEventDef;
 use tt_content::map::{MapDef, Rgba};
@@ -67,7 +67,8 @@ pub struct ContentStore {
     schemes: BTreeMap<String, Entry<Scheme>>,
     maps: Vec<(MapDef, Rgba)>,
     content: Content,
-    live: AtomicBool,
+    /// Matches running on this content.
+    live: AtomicUsize,
 }
 
 impl std::fmt::Debug for ContentStore {
@@ -123,7 +124,7 @@ impl ContentStore {
             schemes: entries(l::read_schemes(root)?),
             maps: l::read_maps(root)?,
             content: Content::default(),
-            live: AtomicBool::new(false),
+            live: AtomicUsize::new(0),
         };
         s.content = s
             .build()
@@ -136,14 +137,22 @@ impl ContentStore {
         &self.content
     }
 
-    /// Mark a match as live (or over). While live, every change is refused (409).
-    pub fn set_live(&self, live: bool) {
-        self.live.store(live, Ordering::SeqCst);
+    /// A match on this content began. Until every begun match has ended, every change is
+    /// refused (409, §13.3). Several matches (lobbies) can run at once.
+    pub fn begin_match(&self) {
+        self.live.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Whether a match is live.
+    /// A match begun with [`ContentStore::begin_match`] ended.
+    pub fn end_match(&self) {
+        let _ = self
+            .live
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+    }
+
+    /// Whether any match is live.
     pub fn is_live(&self) -> bool {
-        self.live.load(Ordering::SeqCst)
+        self.live.load(Ordering::SeqCst) > 0
     }
 
     /// Register (or replace) an imported map for this session (`POST /maps/import`):
@@ -200,7 +209,7 @@ impl ContentStore {
             schemes: self.schemes.clone(),
             maps: self.maps.clone(),
             content: Content::default(),
-            live: AtomicBool::new(false),
+            live: AtomicUsize::new(0),
         };
         K::table_mut(&mut scratch).insert(
             id,

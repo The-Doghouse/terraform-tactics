@@ -1653,7 +1653,24 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
   - **Teams:** `tt_content::team::TeamDef` in `content/teams/<id>/team.ron`, beside the
     speech bank. It holds the name and at least 8 unique worm names. Teams are
     presentation, so they're not in the content hash. `/teams` CRUD persists to that path.
-- **Not yet:** lobbies and match SSE (#281).
+- **Lobbies and matches (#281):** the engine is `tt_server::lobby`, and the HTTP layer is
+  `api::lobbies`.
+  - **Lobby:** a `Lobby` is a `LobbyConfig` (scheme, map, size, seed, and `Slot`s of
+    `human` or `ai {level}`) plus a QUIC host endpoint opened at creation. The join code
+    exists at once, and early joiners wait.
+  - **Start:** `Lobby::start` refuses until every human slot has a connected peer. It then
+    runs a thread with a `Session` over `Mux{memory, QUIC}`. Humans get their slots in
+    connection order, and an in-process **house client** (PeerId 1) plays the AI slots.
+  - **Telemetry:** the house client publishes `MatchStatus` and broadcasts every tick's
+    `SimEvent`s as JSON for SSE.
+  - **Pacing:** all-AI matches run in real time unless `fast`.
+  - **Content freeze:** `ContentStore::begin_match`/`end_match` bracket each match (it's a
+    count, since several lobbies can run at once).
+  - **Endpoints:** `/lobbies` CRUD, `/slots`, `/join` (a ticket with the code; full means
+    409), `/start` (409 while players are missing), `/matches/{id}` and
+    `/matches/{id}/events` (SSE). `tt-server --api` binds lobbies' QUIC hosts on the API's
+    IP.
+- **Not yet:** match chat (#288).
 
 ### 13.4 Validation is shared
 
