@@ -107,6 +107,9 @@ pub struct Projectile {
     /// Put down by a `Placed` launch (dynamite, mines): while its fuse burns it does not
     /// hold the turn's Flight, so the placer can retreat (#141).
     pub placed: bool,
+    /// Dropped by an environmental event (meteors), not by anyone's shot: it never holds a
+    /// turn, or a shower that lasts until the turn ends would hold it forever (#167).
+    pub weather: bool,
 }
 
 impl Projectile {
@@ -127,6 +130,7 @@ impl Projectile {
             last_hit: None,
             target: None,
             placed: false,
+            weather: false,
         }
     }
 }

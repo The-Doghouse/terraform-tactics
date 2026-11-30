@@ -622,6 +622,8 @@ blast. Kamikaze shipped with #102 (`LaunchKind::Dash`: the worm dies, and its bo
 the projectile, fused to its range). The supers shipped with #110:
 - **Tsunami** and **nuclear test** use `WaterRise`. The nuke also poisons everyone.
 - **Armageddon** and **meteor shower** use `MeteorShower`, which drops `meteor` bodies.
+  Meteors are `Projectile::weather`: they never hold Flight or Settle. Flight is also capped
+  at 60 s (`FLIGHT_CAP_TICKS`), like Settle.
 - **Concrete donkey** is an air-dropped body with the `Smash { count }` impact, which goes
   off at each contact and keeps falling.
 - **Earthquake-in-a-can** starts an earthquake.

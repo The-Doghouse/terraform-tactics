@@ -140,7 +140,13 @@ pub struct TurnState {
     pub low_gravity: Option<Fx>,
     /// Sudden death has started (`crate::sudden_death`).
     pub sudden_death: bool,
+    /// Ticks spent in the current Flight (capped at [`FLIGHT_CAP_TICKS`]).
+    pub flight_ticks: u32,
 }
+
+/// Longest a Flight may last, ticks: 60 s, the lifetime of any projectile (§4.5). Only
+/// something that keeps spawning new bodies could reach it.
+pub const FLIGHT_CAP_TICKS: u32 = 60 * 60;
 
 /// One team in [`World::setup_match`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,7 +279,7 @@ impl World {
     /// falling terrain.
     pub fn is_quiet(&self) -> bool {
         self.vehicles_quiet()
-            && self.projectiles.is_empty()
+            && self.projectiles.iter().all(|(_, p)| p.weather)
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
             && self.fires.is_empty()
@@ -310,6 +316,7 @@ pub fn fired(world: &mut World, more_shots: bool) {
     ) {
         world.active = None;
         world.turn.phase = TurnPhase::Flight;
+        world.turn.flight_ticks = 0;
         world.turn.after_flight = if more_shots {
             AfterSettle::Aim
         } else {
@@ -346,7 +353,9 @@ pub(crate) fn post_step(world: &mut World) {
         TurnPhase::Flight => {
             // Placed charges and charges at rest with a burning fuse (dynamite, a grenade that
             // came to rest) don't hold the shooter: retreat runs while they tick down (#141).
-            if world.projectiles_waiting_only() {
+            // Flight is capped like Settle, so nothing can hold it forever (#167).
+            world.turn.flight_ticks += 1;
+            if world.projectiles_waiting_only() || world.turn.flight_ticks >= FLIGHT_CAP_TICKS {
                 let then = world.turn.after_flight;
                 world.settle(then);
             }
@@ -396,9 +405,9 @@ impl World {
     /// Every projectile is a charge waiting on its fuse: placed, or at rest (resting or
     /// stuck), with the fuse still burning.
     fn projectiles_waiting_only(&self) -> bool {
-        self.projectiles
-            .iter()
-            .all(|(_, p)| (p.placed || p.resting || p.stuck) && p.fuse_ticks.is_some())
+        self.projectiles.iter().all(|(_, p)| {
+            p.weather || ((p.placed || p.resting || p.stuck) && p.fuse_ticks.is_some())
+        })
     }
 
     /// [`World::is_quiet`], except that charges at rest with a burning fuse don't count.

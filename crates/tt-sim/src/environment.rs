@@ -374,7 +374,7 @@ pub(crate) fn step(world: &mut World, content: &Content) {
                         let w = world.terrain.width().max(1) as u64;
                         let x = Fx::from_int(rng.below(w) as i32) + Fx::HALF;
                         let drift = rng.triangular(Fx::ONE);
-                        world.spawn_projectile(
+                        let id = world.spawn_projectile(
                             content,
                             wid,
                             Vec2Fx::new(x, -Fx::from_int(32)),
@@ -382,6 +382,9 @@ pub(crate) fn step(world: &mut World, content: &Content) {
                             None,
                             None,
                         );
+                        if let Some(p) = world.projectiles.get_mut(id) {
+                            p.weather = true;
+                        }
                     }
                 }
             }

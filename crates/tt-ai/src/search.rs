@@ -412,7 +412,7 @@ pub fn simulate(
         }
         // Settled: out of the shot's phases, and any charge it left behind has gone off.
         let settled = fired
-            && sim.projectiles.iter().next().is_none()
+            && sim.projectiles.iter().all(|(_, p)| p.weather)
             && !matches!(
                 phase,
                 TurnPhase::Charge | TurnPhase::Fire | TurnPhase::Flight | TurnPhase::Settle { .. }
