@@ -1306,6 +1306,7 @@ impl Game {
         self.hud.0.set_keys(tt_ui::hud::KeyHints::from_bindings(
             &self.input.settings.bindings,
         ));
+        self.hud.0.fine_aim = self.input.held_buttons().contains(tt_proto::Buttons::FINE);
         self.hud.0.on_events(
             &self.frame_events,
             &self.snapshots.1,

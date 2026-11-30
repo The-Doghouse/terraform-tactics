@@ -168,6 +168,31 @@ pub struct ActiveSnap {
     pub aim_range: (f32, f32),
 }
 
+/// How far out the crosshair sits from the worm, world px (#256: far enough that a fine
+/// step of aim visibly moves it).
+pub const AIM_LINE_PX: f32 = 90.0;
+
+/// The aim line's dots from `pos` along `dir`: `(centre, size px, tint)` (#256). Plain
+/// white dots out to the crosshair; while charging (`charge` in `0..=1`), denser dots that
+/// grow and run yellow to red fill the line up to the charge, a tapered power wedge.
+pub fn aim_dots(pos: Vec2, dir: Vec2, charge: Option<f32>) -> Vec<(Vec2, f32, [f32; 4])> {
+    let charge = charge.map(|c| c.clamp(0.0, 1.0));
+    let step = if charge.is_some() { 3.0 } else { 7.0 };
+    let mut out = Vec::new();
+    let mut d = 12.0;
+    while d < AIM_LINE_PX - 8.0 {
+        let t = d / AIM_LINE_PX;
+        let dot = match charge {
+            // HDR: the wedge glows a little under bloom.
+            Some(c) if t <= c => (2.0 + 5.0 * t, [3.0, 1.6 - 1.3 * t, 0.2, 1.0]),
+            _ => (2.0, [1.0, 1.0, 1.0, 0.85]),
+        };
+        out.push((pos + dir * d, dot.0, dot.1));
+        d += step;
+    }
+    out
+}
+
 /// Everything drawn for one sim tick.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneSnapshot {
@@ -600,6 +625,17 @@ impl SpriteInstance {
             tint,
         }
     }
+
+    /// The same sprite drawn at `size` world px.
+    fn sized(mut self, size: Vec2) -> Self {
+        let k = [
+            size.x / self.size[0].max(1e-6),
+            size.y / self.size[1].max(1e-6),
+        ];
+        self.size = size.to_array();
+        self.pivot = [self.pivot[0] * k[0], self.pivot[1] * k[1]];
+        self
+    }
 }
 
 /// Sprite layers, drawn back to front, one draw call each (§10.3).
@@ -939,8 +975,28 @@ impl SceneState {
                     .unwrap_or(w.aim_deg)
                     .clamp(a.aim_range.0, a.aim_range.1);
                 let r = aim.to_radians();
-                let at = pos + Vec2::new(r.cos() * facing, -r.sin()) * 42.0;
+                let dir = Vec2::new(r.cos() * facing, -r.sin());
+                let at = pos + dir * AIM_LINE_PX;
                 let c = team_color_linear(w.palette);
+                // A dotted aim line out to the crosshair, and the power wedge filling along
+                // it while charging (#256). Dark under-dots keep it readable on any sky.
+                for (p, size, tint) in aim_dots(pos, dir, cur.turn.charge) {
+                    let ov = &mut self.instances[Layer::Overlay as usize];
+                    ov.push(
+                        SpriteInstance::new(
+                            atlas.region("hud/white"),
+                            p,
+                            0.0,
+                            1.0,
+                            [0.0, 0.0, 0.0, 0.5],
+                        )
+                        .sized(Vec2::splat(size + 1.5)),
+                    );
+                    ov.push(
+                        SpriteInstance::new(atlas.region("hud/white"), p, 0.0, 1.0, tint)
+                            .sized(Vec2::splat(size)),
+                    );
+                }
                 self.instances[Layer::Overlay as usize].push(SpriteInstance::new(
                     atlas.region("hud/crosshair"),
                     at,
@@ -1633,5 +1689,28 @@ mod tests {
         ]);
         assert!(s.pending_particles() > 40);
         assert!(s.anims[&worm].hurt_until > 0.0);
+    }
+
+    #[test]
+    fn aim_line_reaches_out_and_the_wedge_fills_with_charge() {
+        // #256.
+        let dir = Vec2::new(1.0, 0.0);
+        let idle = aim_dots(Vec2::ZERO, dir, None);
+        assert!(idle.iter().all(|(_, s, _)| *s == 2.0));
+        let far = idle.iter().map(|(p, _, _)| p.x).fold(0.0, f32::max);
+        assert!(far > 70.0 && far < AIM_LINE_PX, "{far}");
+        let wedge = |c| {
+            aim_dots(Vec2::ZERO, dir, Some(c))
+                .into_iter()
+                .filter(|(_, s, _)| *s > 2.0)
+                .collect::<Vec<_>>()
+        };
+        assert!(wedge(0.0).is_empty());
+        let half = wedge(0.5);
+        let full = wedge(1.0);
+        assert!(!half.is_empty() && full.len() > half.len());
+        // Tapered: dots grow along the line.
+        assert!(full.windows(2).all(|w| w[1].1 > w[0].1));
+        assert!(half.iter().all(|(p, _, _)| p.x <= 0.5 * AIM_LINE_PX));
     }
 }
