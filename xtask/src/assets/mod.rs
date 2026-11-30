@@ -247,6 +247,23 @@ mod tests {
     }
 
     #[test]
+    fn crates_have_a_canopy_and_explosions_a_flipbook() {
+        // #72.
+        let (items, anims) = art::sprites();
+        let canopy = items
+            .iter()
+            .find(|i| i.name == "crate/parachute")
+            .expect("canopy");
+        assert_eq!(canopy.pivot, [20, 35], "hangs from the bottom centre");
+        let blast = &anims["fx/blast"];
+        assert_eq!(blast.frames.len(), 6);
+        assert!(!blast.looping);
+        for f in &blast.frames {
+            assert!(items.iter().any(|i| &i.name == f), "{f}");
+        }
+    }
+
+    #[test]
     fn pixel8_sprites_are_two_by_two_blocks_with_hard_alpha() {
         let mut c = canvas::Canvas::new(4, 2);
         c.map_px(|_| [0.0, 0.0, 0.0, 0.0]);
