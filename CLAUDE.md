@@ -304,7 +304,11 @@ movement is a specific, tuned feel:
     with momentum. It does not wrap around corners.
   - **Bungee:** armed with `Motion::bungee`. It attaches as an elastic rope when the
     worm next leaves the ground, including by jumping.
-  - **Jetpack:** fuel ticks, ↑ and ←/→ to thrust.
+  - **Jetpack:** fuel ticks, ↑ and ←/→ to thrust. Lit on the ground, or touching down
+    mid-flight, it stays lit and **parked** (#340): the worm walks, ↑ takes off, and Jump,
+    back-jump, losing control or picking another weapon puts it out. A second FIRE while
+    it's lit costs nothing. Each axis has its own speed cap (2.5 sideways, 3 up, 4 down),
+    so climbing never starves steering.
   - **Parachute:** a capped fall speed, drift with ←/→.
   - **Low gravity:** `TurnState::low_gravity`, applied to the active worm until the turn
     ends.

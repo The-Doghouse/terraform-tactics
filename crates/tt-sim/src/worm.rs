@@ -219,10 +219,15 @@ pub const ROPE_MIN: Fx = Fx::from_int(8);
 const ROPE_SWING: Fx = Fx::from_raw(1 << 28); // 0.0625
 /// Bungee stiffness: acceleration per px of stretch, 1/tick².
 const BUNGEE_K: Fx = Fx::from_raw(1 << 27); // 0.03125
-/// Jetpack sideways thrust, px/tick².
-const JET_SIDE: Fx = Fx::from_raw(1 << 27); // 0.03125
-/// Jetpack top speed, px/tick.
-const JET_MAX: Fx = Fx::from_int(4);
+/// Jetpack sideways thrust, px/tick² (#340: enough to cross a gap while climbing).
+const JET_SIDE: Fx = Fx::from_raw(257_698_038); // ≈ 0.06
+/// Jetpack top sideways speed, px/tick. Each axis is capped on its own, so climbing never
+/// starves steering (#340).
+const JET_MAX_X: Fx = Fx::from_raw(5 << 31); // 2.5
+/// Jetpack top climb speed, px/tick.
+const JET_MAX_UP: Fx = Fx::from_int(3);
+/// Jetpack top fall speed, px/tick.
+const JET_MAX_DOWN: Fx = Fx::from_int(4);
 /// Parachute sideways drift, px/tick.
 const CHUTE_DRIFT: Fx = Fx::from_raw(5 << 29); // 0.625
 
@@ -278,9 +283,14 @@ pub fn enter_tool(worm: &mut crate::entities::Worm, tool: ToolUse) -> bool {
             m.bungee = Some(rest);
             true
         }
+        // Already lit: nothing to do, and nothing spent.
+        ToolUse::Jetpack { .. } if matches!(m.tool, Tool::Jetpack { .. }) => false,
+        // Lit on the ground it is parked: ↑ takes off (#340). In the air it flies at once.
         ToolUse::Jetpack { fuel, thrust } => {
             m.tool = Tool::Jetpack { fuel, thrust };
-            m.mode = MovementMode::Jetpack;
+            if m.mode != MovementMode::Walk {
+                m.mode = MovementMode::Jetpack;
+            }
             m.peak_y = worm.pos.y;
             true
         }
@@ -317,6 +327,10 @@ fn leave_ground(worm: &mut crate::entities::Worm) {
                 elastic: true,
             };
             worm.motion.mode = MovementMode::Rope;
+        }
+        // A parked jetpack flies on when the ground goes (#340).
+        None if matches!(worm.motion.tool, Tool::Jetpack { .. }) => {
+            worm.motion.mode = MovementMode::Jetpack;
         }
         None => worm.motion.mode = MovementMode::Air,
     }
@@ -435,10 +449,14 @@ fn land(
     }
     worm.pos = c;
     worm.vel = Vec2Fx::ZERO;
+    // A jetpack with fuel left stays lit, parked on the ground (#340).
+    let parked = worm.motion.mode == MovementMode::Jetpack;
     worm.motion.mode = MovementMode::Walk;
     worm.motion.walk_accum = Fx::ZERO;
     worm.motion.can_backflip = false;
-    worm.motion.tool = Tool::None;
+    if !parked {
+        worm.motion.tool = Tool::None;
+    }
     let drop = worm.pos.y - worm.motion.peak_y;
     if drop > p.fall_threshold_px {
         let dmg = ((drop - p.fall_threshold_px) * p.fall_damage_scale)
@@ -495,6 +513,16 @@ pub fn step(
             worm.motion.peak_y = worm.pos.y;
         }
         return;
+    }
+
+    // A parked jetpack (#340): ↑ takes off; Jump, back-jump or losing control ends it.
+    if worm.motion.mode == MovementMode::Walk && matches!(worm.motion.tool, Tool::Jetpack { .. }) {
+        if controlled.is_none() || intent.jump || intent.back_jump {
+            worm.motion.tool = Tool::None;
+        } else if intent.up {
+            worm.motion.mode = MovementMode::Jetpack;
+            worm.motion.peak_y = worm.pos.y;
+        }
     }
 
     match worm.motion.mode {
@@ -621,10 +649,8 @@ pub fn step(
                 }
                 v.x += JET_SIDE * intent.dir;
             }
-            let s = v.length();
-            if s > JET_MAX {
-                v *= JET_MAX / s;
-            }
+            v.x = v.x.clamp(-JET_MAX_X, JET_MAX_X);
+            v.y = v.y.clamp(-JET_MAX_UP, JET_MAX_DOWN);
             let fuel = fuel - burning as u32;
             worm.motion.tool = Tool::Jetpack { fuel, thrust };
             worm.motion.peak_y = worm.pos.y;
@@ -1146,6 +1172,85 @@ mod tests {
         assert!(matches!(w.motion.tool, Tool::Jetpack { fuel: 1, .. }));
         run(&mut w, &t, 2, |_| Buttons::UP);
         assert_eq!(w.motion.mode, MovementMode::Air, "out of fuel");
+    }
+
+    fn jetpack() -> ToolUse {
+        ToolUse::Jetpack {
+            fuel: 300,
+            thrust: Fx::from_ratio(1, 5),
+        }
+    }
+
+    /// Flat ground at y = 200 on a 512 × 256 map.
+    fn flat() -> Terrain {
+        let mut t = Terrain::new(512, 256, &MaterialTable::standard());
+        for x in 0..512 {
+            for y in 200..256 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.finish_tick();
+        t
+    }
+
+    #[test]
+    fn a_jetpack_lit_on_the_ground_waits_for_up() {
+        // #340: lit, then a pause, then ↑ still flies, and nothing was wasted.
+        let t = flat();
+        let mut w = worm_at(100, 199);
+        run(&mut w, &t, 5, |_| Buttons::empty());
+        let y0 = w.pos.y;
+        assert!(enter_tool(&mut w, jetpack()));
+        assert!(!enter_tool(&mut w, jetpack()), "already lit: no second use");
+        run(&mut w, &t, 30, |_| Buttons::empty());
+        assert!(matches!(w.motion.tool, Tool::Jetpack { fuel: 300, .. }));
+        run(&mut w, &t, 30, |_| Buttons::UP);
+        assert_eq!(w.motion.mode, MovementMode::Jetpack);
+        assert!(w.pos.y < y0 - Fx::from_int(20), "flew up: {:?}", w.pos.y);
+    }
+
+    #[test]
+    fn a_parked_jetpack_walks_and_jump_puts_it_out() {
+        let t = flat();
+        let mut w = worm_at(100, 199);
+        run(&mut w, &t, 5, |_| Buttons::empty());
+        enter_tool(&mut w, jetpack());
+        let x0 = w.pos.x;
+        run(&mut w, &t, 30, |_| Buttons::RIGHT);
+        assert!(w.pos.x > x0 + Fx::from_int(5), "→ alone moves it");
+        assert!(matches!(w.motion.tool, Tool::Jetpack { .. }));
+        run(&mut w, &t, 1, |_| Buttons::JUMP);
+        assert_eq!(w.motion.tool, Tool::None);
+    }
+
+    #[test]
+    fn a_jetpack_touching_down_stays_lit_and_crosses_ground_fast() {
+        let t = flat();
+        let mut w = worm_at(40, 199);
+        run(&mut w, &t, 5, |_| Buttons::empty());
+        enter_tool(&mut w, jetpack());
+        let x0 = w.pos.x;
+        // Up and right together: real sideways progress while climbing.
+        run(&mut w, &t, 60, |_| Buttons::UP | Buttons::RIGHT);
+        assert!(
+            w.pos.x > x0 + Fx::from_int(90),
+            "crossed {:?}",
+            w.pos.x - x0
+        );
+        // Let go: it drops back to the ground, unhurt, still lit.
+        run(&mut w, &t, 120, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Walk);
+        assert_eq!(w.health, Fx::from_int(100));
+        assert!(matches!(w.motion.tool, Tool::Jetpack { .. }));
+        run(&mut w, &t, 10, |_| Buttons::UP);
+        assert_eq!(w.motion.mode, MovementMode::Jetpack, "takes off again");
+        // Nobody controlling it (turn over): it goes out.
+        let p = MovementParams::default();
+        let mut ev = EventQueue::default();
+        for _ in 0..200 {
+            step(&mut w, wid(0), &t, None, &p, &mut ev);
+        }
+        assert_eq!(w.motion.tool, Tool::None);
     }
 
     #[test]
