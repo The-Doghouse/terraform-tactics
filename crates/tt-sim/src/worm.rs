@@ -464,6 +464,12 @@ pub fn step(
     let controlled = intent;
     let intent = intent.unwrap_or(&none);
 
+    // Water and the map edge kill in every mode, grounded or buried too (§4.4): the sea
+    // can rise over a standing worm, and a worm can walk down into it.
+    if drown_if_out(worm, id, t, r, events) {
+        return;
+    }
+
     if !disk_free(t, worm.pos, r) && !depenetrate(t, &mut worm.pos, r, 2 * r.ceil_int() as i32 + 2)
     {
         // Buried too deep to recover this tick; stay put (terrain may open up later).
@@ -643,7 +649,17 @@ pub fn step(
     worm.vel = stored.unwrap_or(v);
     worm.motion.peak_y = worm.motion.peak_y.min(worm.pos.y);
 
-    // Drowning / leaving the world.
+    drown_if_out(worm, id, t, r, events);
+}
+
+/// Kill `worm` if its centre is in the sea or it has left the world. Returns whether it died.
+fn drown_if_out(
+    worm: &mut crate::entities::Worm,
+    id: WormId,
+    t: &Terrain,
+    r: Fx,
+    events: &mut EventQueue,
+) -> bool {
     let out = worm.pos.y >= t.water_level
         || worm.pos.y > Fx::from_int(t.height() as i32) + r * 2
         || worm.pos.x < -(r * 8)
@@ -656,6 +672,7 @@ pub fn step(
         let hp = worm.health;
         damage(worm, id, hp, DamageSource::Drown, events);
     }
+    out
 }
 
 #[cfg(test)]
@@ -722,6 +739,46 @@ mod tests {
         assert_eq!(w.health, Fx::from_int(100));
         assert!(ev.is_empty());
         assert!(grounded(&t, w.pos, MovementParams::default().radius));
+    }
+
+    #[test]
+    fn standing_worm_drowns_when_the_sea_rises_over_it() {
+        let mut t = level();
+        let mut w = worm_at(30, 100);
+        run(&mut w, &t, 10, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Walk);
+        // Sea just below the worm's centre: safe.
+        t.water_level = w.pos.y + Fx::ONE;
+        run(&mut w, &t, 10, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Walk);
+        // Sea rises over it while it stands still.
+        t.water_level = Fx::from_int(90);
+        let mut ev = run(&mut w, &t, 1, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Dead);
+        assert!(ev.drain().any(|e| matches!(
+            e,
+            SimEvent::Died {
+                source: DamageSource::Drown,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn worm_walking_down_into_the_sea_drowns() {
+        let mut t = level();
+        // Floor at x >= 60 is 94, at x < 60 it is 100: water between their centre heights.
+        let mut w = worm_at(80, 94);
+        run(&mut w, &t, 10, |_| Buttons::empty());
+        t.water_level = Fx::from_int(93);
+        run(&mut w, &t, 5, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Walk, "{:?}", w.pos);
+        run(&mut w, &t, 200, |_| Buttons::LEFT);
+        assert_eq!(w.motion.mode, MovementMode::Dead, "{:?}", w.pos);
+        assert!(
+            w.pos.x > Fx::from_int(40),
+            "drowned at the shore, not the edge"
+        );
     }
 
     #[test]
