@@ -25,7 +25,7 @@ use crate::effects::{self, EffectCtx};
 use crate::World;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
-use tt_content::weapon::Tag;
+use tt_content::weapon::{Ammo, Tag};
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_mapgen::{ReachField, ReachRules};
@@ -63,7 +63,8 @@ pub struct CrateRules {
 
 impl CrateRules {
     /// Weights from the match content: non-`Fragment` weapons with a positive crate
-    /// probability, minus `exclusions`.
+    /// probability and limited ammo (a crate of an infinite weapon would be empty), minus
+    /// `exclusions`.
     pub fn from_content(
         content: &Content,
         exclusions: &[alloc::string::String],
@@ -73,6 +74,7 @@ impl CrateRules {
             .iter()
             .filter(|(_, w)| {
                 w.crate_probability > Fx::ZERO
+                    && w.ammo != Ammo::Infinite
                     && !w.tags.contains(&Tag::Fragment)
                     && !exclusions.contains(&w.id)
             })
@@ -346,6 +348,28 @@ mod tests {
             out.extend(w.events.drain());
         }
         out
+    }
+
+    #[test]
+    fn infinite_ammo_weapons_never_come_in_crates() {
+        let ids = |preset: &str| {
+            let c = base().for_preset(preset).expect("scheme");
+            let w = world(&c);
+            w.rules
+                .crates
+                .weights
+                .iter()
+                .map(|(id, _)| c.weapons.get(*id).expect("w").id.clone())
+                .collect::<Vec<_>>()
+        };
+        // Infinite under the default scheme: a crate of one would hold nothing (#175).
+        let normal = ids("intermediate");
+        for id in ["uzi", "mortar", "handgun", "fire_punch", "prod"] {
+            assert!(!normal.iter().any(|x| x == id), "{id}");
+        }
+        // Shopper makes them crate-only (Limited(0)), so there they come in crates.
+        let shop = ids("shopper");
+        assert!(shop.iter().any(|x| x == "uzi") && shop.iter().any(|x| x == "mortar"));
     }
 
     #[test]
