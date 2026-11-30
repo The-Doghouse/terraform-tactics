@@ -75,6 +75,17 @@ fn cells(p: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(best, id);
 }
 
+// Painterly brush strokes (#332): noise stretched along a direction that drifts slowly
+// across the map, so fills read as broad dabs of paint rather than uniform grain. Returns
+// a brightness factor around 1.
+fn brush(w: vec2<f32>) -> f32 {
+    let ang = fbm(w * 0.004) * 4.0;
+    let along = vec2<f32>(cos(ang), sin(ang));
+    let q = vec2<f32>(dot(w, along) * 0.025, dot(w, vec2<f32>(-along.y, along.x)) * 0.22);
+    let s = vnoise(q) * 0.65 + vnoise(q * 2.1 + 3.7) * 0.35;
+    return 0.94 + 0.12 * s;
+}
+
 // ---------------------------------------------------------------- field access
 
 fn sd_at(w: vec2<f32>) -> f32 {
@@ -122,6 +133,20 @@ fn pattern_color(look: MaterialLook, w: vec2<f32>, t: f32) -> vec3<f32> {
             if (pc.y < 0.35) {
                 let peb = 1.0 - smoothstep(0.18, 0.30, pc.x);
                 c = mix(c, mix(dark, base * 1.15, pc.y * 2.5), peb * 0.85);
+            }
+            // Embedded stones (#332): sparse, lit on top and shaded below, with a dark rim.
+            let st = cells(w * 0.055);
+            if (st.y < 0.14) {
+                let lumpy = st.x + (fbm(w * 0.25) - 0.5) * 0.08; // irregular, not round
+                let stone = 1.0 - smoothstep(0.22, 0.27, lumpy);
+                if (stone > 0.0) {
+                    let above = cells((w - vec2<f32>(0.0, 2.5)) * 0.055).x;
+                    let shade = clamp((above - st.x) * 9.0, -1.0, 1.0);
+                    let grey = mix(vec3<f32>(0.40, 0.39, 0.37), base * 0.8, 0.25 + 0.5 * st.y / 0.14);
+                    var sc = grey * (1.0 + 0.35 * shade) * (0.9 + 0.2 * fbm(w * 0.4));
+                    sc = mix(sc, dark * 0.5, smoothstep(0.17, 0.25, lumpy));
+                    c = mix(c, sc, stone);
+                }
             }
             return c;
         }
@@ -230,6 +255,42 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     let shadow = smoothstep(-6.0, 1.5, sd_shadow) * pal.light.z * (1.0 - coverage);
 
     if (coverage <= 0.001 && !is_vector()) {
+        // Grass tufts (#332): irregular clumps of blades standing up to ~7 px proud of
+        // grassy surfaces that face up. Not in flat, which keeps a clean silhouette.
+        if (d > -8.0 && !is_flat()) {
+            let te = 1.5;
+            let tg = vec2<f32>(sd_at(w + vec2<f32>(te, 0.0)) - sd_at(w - vec2<f32>(te, 0.0)),
+                               sd_at(w + vec2<f32>(0.0, te)) - sd_at(w - vec2<f32>(0.0, te)));
+            let tl = length(tg);
+            let tn = select(vec2<f32>(0.0, -1.0), -tg / tl, tl > 1e-4);
+            let tup = -tn.y;
+            if (tup > 0.6) {
+                let below = material_near(w - tn * (1.5 - d));
+                let tlook = pal.looks[min(below, 15u)];
+                if (below != 0u && tlook.params.w > 0.0) {
+                    let along = dot(w, vec2<f32>(-tn.y, tn.x));
+                    let k = along * 0.55;
+                    let cell = floor(k);
+                    let f = fract(k) - 0.5 + (hash2(vec2<f32>(cell, 1.0)) - 0.5) * 0.3;
+                    let clump = smoothstep(0.35, 0.65, vnoise(vec2<f32>(along * 0.05, 2.0)));
+                    let tall = (2.0 + 5.0 * hash2(vec2<f32>(cell, 7.0))) * clump
+                        * smoothstep(0.6, 0.85, tup);
+                    let lean = (hash2(vec2<f32>(cell, 3.0)) - 0.5) * 0.8;
+                    let h = -d;
+                    // A blade tapers to a point and leans as it rises.
+                    let half = 0.5 * (1.0 - h / max(tall, 0.01));
+                    let off = abs(f - lean * h / max(tall, 0.01) * 0.5);
+                    let inside = (half - off) / max(px * 0.55, 0.01);
+                    let blade = clamp(inside, 0.0, 1.0) * step(h, tall) * step(0.01, tall);
+                    if (blade > 0.001) {
+                        let gc = tlook.accent.rgb * mix(1.15, 0.85, h / max(tall, 0.01))
+                            * (0.85 + 0.3 * hash2(vec2<f32>(cell, 11.0)));
+                        let ba = max(blade, shadow);
+                        return vec4<f32>(gc * blade, ba);
+                    }
+                }
+            }
+        }
         if (shadow <= 0.001) { discard; }
         return vec4<f32>(0.0, 0.0, 0.0, shadow);
     }
@@ -294,6 +355,22 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     let look = pal.looks[min(bl.dominant, 15u)];
     var c = bl.color;
     let depth = max(d, 0.0);
+    // Hand-painted variation (#332) on natural materials: soil, rock, bedrock, ice, snow.
+    let kind = i32(look.params.x + 0.5);
+    if (kind >= 1 && kind <= 5) {
+        c = c * brush(w);
+    }
+    // Roots threading through the soil under grassy surfaces (#332).
+    if (kind == 1 && look.params.w > 0.0) {
+        let rd = depth - look.params.z;
+        if (rd > 0.0 && rd < 30.0) {
+            let line = abs(fbm(vec2<f32>(w.x * 0.035, w.y * 0.08)) - 0.5);
+            let root = 1.0 - smoothstep(0.012, 0.035, line);
+            let gate = smoothstep(0.5, 0.65, vnoise(w * 0.025));
+            let fade = 1.0 - smoothstep(10.0, 30.0, rd);
+            c = mix(c, look.dark.rgb * 0.55, root * gate * fade * 0.75);
+        }
+    }
 
     // Crust: grass on upward-facing surfaces, dark rim on carved/vertical faces.
     let up = clamp(-n.y, 0.0, 1.0);
