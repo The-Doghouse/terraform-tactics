@@ -71,3 +71,53 @@ impl Default for Profile {
         Profile::for_difficulty(3)
     }
 }
+
+/// How watchable an AI turn is (#343): pauses a human can follow, independent of
+/// difficulty. [`Pacing::FAST`] (the default) is for soak runs, duels, fixtures and fast
+/// lobbies; [`Pacing::WATCHABLE`] is for matches people watch. Waits are input timing
+/// only: the decisions don't change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pacing {
+    /// Ticks to sit in the Ready hand-over before starting the turn.
+    pub ready: u32,
+    /// Ticks to "think" before the first input of a turn.
+    pub think: u32,
+    /// Ticks after selecting a weapon, so the pick shows.
+    pub after_select: u32,
+    /// Extra ticks before firing (a range, picked with the AI's own RNG).
+    pub before_fire: (u32, u32),
+    /// Extra ticks before a walk, drive or movement tool.
+    pub before_move: u32,
+    /// Sweep the aim at the normal aim speed instead of snapping it.
+    pub sweep: bool,
+}
+
+impl Pacing {
+    /// No added waits: today's timing.
+    pub const FAST: Pacing = Pacing {
+        ready: 0,
+        think: 0,
+        after_select: 0,
+        before_fire: (0, 0),
+        before_move: 0,
+        sweep: false,
+    };
+    /// Pauses a human can follow: about 3–4 s from the hand-over to the shot.
+    pub const WATCHABLE: Pacing = Pacing {
+        ready: 90,
+        think: 60,
+        after_select: 30,
+        before_fire: (20, 40),
+        before_move: 30,
+        sweep: true,
+    };
+}
+
+impl Default for Pacing {
+    fn default() -> Self {
+        Pacing::FAST
+    }
+}
+
+/// Most ticks an aim sweep takes before the exact aim is set.
+pub const MAX_SWEEP_TICKS: u32 = 60;

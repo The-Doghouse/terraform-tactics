@@ -1081,6 +1081,12 @@ not done yet.
     unhurt within 24 px. Each swing is select, face, aim up 60° or 75°, fire, climb 40–120
     ticks so the swing rises, swing 20–70 ticks toward the spot, then release with Jump. It
     gets twice the tool budget, and `ToolMove::Rope` lands, then plans a shot.
+- **Pacing (#343):** `AiPlayer::with_pacing` sets how watchable a turn is, without changing
+  any decision. `Pacing::FAST` (the default: soak, duels, fixtures, fast lobbies) adds
+  nothing. `Pacing::WATCHABLE` (tt-app and real-time lobbies) sits 1.5 s in Ready, thinks
+  1 s, waits 0.5 s after picking a weapon, sweeps the aim at 1°/tick (up to 60 ticks)
+  before the exact `SetAim`, and waits 20–40 ticks before firing and 30 before a walk,
+  drive or tool. A tier-5 shot now comes about 3–4 s after the hand-over.
 - In a match, AI input goes through the lockstep client like a human's, so it reaches the
   sim `delay` ticks (2–8) after the AI computed it from the world. Open-loop steps (hold for
   N ticks, `SetAim`) are unaffected. Closed-loop steps, which press until the world shows a

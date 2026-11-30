@@ -1,7 +1,7 @@
 //! [`AiPlayer`]: plans a shot whenever its worm may aim, then feeds the plan's inputs.
 
 use crate::moves;
-use crate::profile::Profile;
+use crate::profile::{Pacing, Profile, MAX_SWEEP_TICKS};
 use crate::search::{self, Scored};
 use crate::shot::{Executor, Shot, Step};
 use tt_content::Content;
@@ -60,6 +60,12 @@ pub struct AiPlayer {
     /// A shot's inputs are all sent: wait for the sim to show it (input delay, #186)
     /// before planning again. `(turn, shots then, give up at tick)`.
     awaiting: Option<(u32, u32, u64)>,
+    /// How watchable its turns are (#343).
+    pacing: Pacing,
+    /// The turn whose Ready hand-over it is sitting in, and the tick it started.
+    ready_since: Option<(u32, u64)>,
+    /// The turn it last paused to think in.
+    thought: Option<u32>,
 }
 
 /// Ticks to wait for a sent shot to show up in the world before planning again: more than
@@ -89,7 +95,17 @@ impl AiPlayer {
             skip: false,
             shooting: false,
             awaiting: None,
+            pacing: Pacing::FAST,
+            ready_since: None,
+            thought: None,
         }
+    }
+
+    /// Pace its turns so people can follow them (#343). The default is
+    /// [`Pacing::FAST`].
+    pub fn with_pacing(mut self, pacing: Pacing) -> AiPlayer {
+        self.pacing = pacing;
+        self
     }
 
     /// Stop the forward-model search early once `expired()` returns `true` (for hosts that
@@ -115,6 +131,18 @@ impl AiPlayer {
         match world.turn.phase {
             // The hand-over (#263): a harmless press starts the turn at once.
             TurnPhase::Ready { .. } => {
+                // Watchable pacing sits in it a moment first, so the hand-over shows.
+                let turn = world.turn.turn_number;
+                let since = match self.ready_since {
+                    Some((t, at)) if t == turn => at,
+                    _ => {
+                        self.ready_since = Some((turn, world.tick));
+                        world.tick
+                    }
+                };
+                if world.tick < since + u64::from(self.pacing.ready) {
+                    return PlayerInput::EMPTY;
+                }
                 return PlayerInput {
                     buttons: tt_proto::Buttons::FINE,
                     ..PlayerInput::EMPTY
@@ -193,13 +221,28 @@ impl AiPlayer {
     /// Plan the next step for `player`'s worm without producing input: a walk to a better
     /// spot (once per turn), else a shot, else a skip. [`AiPlayer::input`] then executes it.
     pub fn prepare(&mut self, world: &World, content: &Content, player: PlayerId, players: usize) {
+        if world.active.is_none_or(|a| a.player != player) {
+            return;
+        }
+        let turn = world.turn.turn_number;
+        self.plan(world, content, player, players);
+        // The first plan of a turn starts with a moment to "think" (#343).
+        if self.thought != Some(turn) {
+            self.thought = Some(turn);
+            if let (Some(e), t @ 1..) = (&mut self.exec, self.pacing.think) {
+                e.push_front(Step::Wait(t));
+            }
+        }
+    }
+
+    fn plan(&mut self, world: &World, content: &Content, player: PlayerId, players: usize) {
         let Some(active) = world.active.filter(|a| a.player == player) else {
             return;
         };
         let turn = world.turn.turn_number;
+        let lo = self.profile.reaction.0 + self.pacing.before_move;
         if self.walked != Some(turn) && self.profile.walk_spots > 0 {
             self.walked = Some(turn);
-            let (lo, _) = self.profile.reaction;
             if let Some(x) = self.better_spot(world, content, active.worm) {
                 self.exec = Some(Executor::new([Step::Wait(lo), Step::WalkTo(x)]));
                 self.shooting = false;
@@ -226,7 +269,6 @@ impl AiPlayer {
         if self.drove != Some(turn) && world.vehicle_of(active.worm).is_some() {
             self.drove = Some(turn);
             if let Some(steps) = self.drive_move(world, content, player, players, active.worm) {
-                let (lo, _) = self.profile.reaction;
                 self.exec = Some(Executor::new(core::iter::once(Step::Wait(lo)).chain(steps)));
                 self.shooting = false;
                 return;
@@ -234,7 +276,8 @@ impl AiPlayer {
         }
         match self.decide(world, content, player, players) {
             Some(d) => {
-                self.exec = Some(Executor::new(self.steps(&d.planned)));
+                let aim = world.worms.get(active.worm).map_or(Fx::ZERO, |w| w.aim);
+                self.exec = Some(Executor::new(self.steps(&d.planned, aim)));
                 self.shooting = true;
                 self.awaiting = None;
             }
@@ -521,14 +564,41 @@ impl AiPlayer {
         self.deadline.as_mut().is_some_and(|d| d())
     }
 
-    /// The shot's steps with a reaction delay before each.
-    fn steps(&mut self, shot: &Shot) -> Vec<Step> {
+    /// The shot's steps with a reaction delay before each, plus the pacing's waits and aim
+    /// sweep (#343). `aim` is the worm's aim now, degrees.
+    fn steps(&mut self, shot: &Shot, aim: Fx) -> Vec<Step> {
         let (lo, hi) = self.profile.reaction;
+        let pace = self.pacing;
         let mut out = Vec::new();
         for s in shot.steps() {
-            let wait = lo + self.rng.below(u64::from(hi.saturating_sub(lo)) + 1) as u32;
+            let mut wait = lo + self.rng.below(u64::from(hi.saturating_sub(lo)) + 1) as u32;
+            let fires = matches!(&s, Step::Hold(b, _) if b.contains(tt_proto::Buttons::FIRE))
+                || matches!(&s, Step::Cmd(Command::Target { .. }));
+            if fires && pace.before_fire.1 > 0 {
+                let (a, b) = pace.before_fire;
+                wait += a + self.rng.below(u64::from(b.saturating_sub(a)) + 1) as u32;
+            }
             out.push(Step::Wait(wait));
+            // Sweep towards the aim at the normal aim speed (1°/tick), so it can be seen;
+            // the exact `SetAim` after it keeps the shot what was planned.
+            if let (true, Step::Cmd(Command::SetAim { angle })) = (pace.sweep, &s) {
+                let to = Fx::from_ratio(i64::from(angle.0), 100);
+                let d = to - aim;
+                let n = d.abs().floor_int().min(i64::from(MAX_SWEEP_TICKS)) as u32;
+                if n > 0 {
+                    let b = if d > Fx::ZERO {
+                        tt_proto::Buttons::UP
+                    } else {
+                        tt_proto::Buttons::DOWN
+                    };
+                    out.push(Step::Hold(b, n));
+                }
+            }
+            let select = matches!(&s, Step::Cmd(Command::SelectWeapon { .. }));
             out.push(s);
+            if select && pace.after_select > 0 {
+                out.push(Step::Wait(pace.after_select));
+            }
         }
         out
     }

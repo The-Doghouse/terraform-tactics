@@ -39,5 +39,5 @@ pub mod search;
 pub mod shot;
 
 pub use player::AiPlayer;
-pub use profile::Profile;
+pub use profile::{Pacing, Profile};
 pub use shot::{Shot, Step};

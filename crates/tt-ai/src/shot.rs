@@ -78,6 +78,11 @@ pub struct Executor {
 }
 
 impl Executor {
+    /// Put `step` before the rest of the plan.
+    pub fn push_front(&mut self, step: Step) {
+        self.steps.push_front(step);
+    }
+
     /// Start a new plan.
     pub fn new(steps: impl IntoIterator<Item = Step>) -> Executor {
         Executor {

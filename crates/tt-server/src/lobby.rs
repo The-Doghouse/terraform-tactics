@@ -458,6 +458,12 @@ fn run(
         }
         std::thread::sleep(Duration::from_millis(2));
     };
+    // Real-time matches are watched (#343); fast ones aren't.
+    let pacing = if cfg.fast {
+        tt_ai::Pacing::FAST
+    } else {
+        tt_ai::Pacing::WATCHABLE
+    };
     let mut ai: Vec<(PlayerId, tt_ai::AiPlayer)> = client
         .slots()
         .iter()
@@ -471,7 +477,8 @@ fn run(
                 tt_ai::AiPlayer::new(
                     tt_ai::Profile::for_difficulty(level),
                     cfg.seed ^ (0xA1 + p.0 as u64),
-                ),
+                )
+                .with_pacing(pacing),
             )
         })
         .collect();
@@ -511,7 +518,8 @@ fn run(
                 tt_ai::AiPlayer::new(
                     tt_ai::Profile::for_difficulty(3),
                     cfg.seed ^ (0xA1 + slot.0 as u64),
-                ),
+                )
+                .with_pacing(pacing),
             ));
         }
         // Real time unless fast: no further ahead than the wall clock allows.

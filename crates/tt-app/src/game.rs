@@ -563,7 +563,10 @@ impl Game {
                 let profile = tt_ai::Profile::for_difficulty(cfg.ai_level);
                 (
                     p,
-                    Some(tt_ai::AiPlayer::new(profile, seed ^ (0xA1 + p.0 as u64))),
+                    Some(
+                        tt_ai::AiPlayer::new(profile, seed ^ (0xA1 + p.0 as u64))
+                            .with_pacing(tt_ai::Pacing::WATCHABLE),
+                    ),
                 )
             })
             .collect();
@@ -660,7 +663,8 @@ impl Game {
         for p in self.client.take_adopted() {
             eprintln!("net: taking over player {} (its peer dropped)", p.0 + 1);
             let profile = tt_ai::Profile::for_difficulty(3);
-            let ai = tt_ai::AiPlayer::new(profile, self.header.seed ^ (0xA1 + p.0 as u64));
+            let ai = tt_ai::AiPlayer::new(profile, self.header.seed ^ (0xA1 + p.0 as u64))
+                .with_pacing(tt_ai::Pacing::WATCHABLE);
             self.ai.push((p, Some(ai)));
         }
     }
@@ -1637,7 +1641,10 @@ impl Game {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 // The worker panicked: replace the AI so the match carries on.
                 let p = self.ai[*k].0;
-                self.ai[*k].1 = Some(tt_ai::AiPlayer::new(tt_ai::Profile::default(), p.0 as u64));
+                self.ai[*k].1 = Some(
+                    tt_ai::AiPlayer::new(tt_ai::Profile::default(), p.0 as u64)
+                        .with_pacing(tt_ai::Pacing::WATCHABLE),
+                );
                 self.thinking = None;
             }
         }
