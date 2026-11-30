@@ -111,6 +111,8 @@ pub struct SoakReport {
     pub checksum: u128,
     /// Every client agreed on every checksum both had, and the host saw no desync.
     pub agree: bool,
+    /// The most `Fx` saturations any player client's world counted (§3.1: must be 0).
+    pub saturations: u64,
     /// The desync the host reported, if any.
     pub desync: Option<Desync>,
     /// Where the desync dump went.
@@ -474,6 +476,12 @@ pub fn run(cfg: &SoakConfig, content: &Content) -> Result<SoakReport, SoakError>
         phase: session.phase(),
         checksum: first.world.checksum(),
         agree,
+        saturations: peers
+            .iter()
+            .filter(|p| !p.spectator)
+            .map(|p| p.world.diagnostics.saturations)
+            .max()
+            .unwrap_or(0),
         desync,
         dump: None,
         stats: authority.stats(),

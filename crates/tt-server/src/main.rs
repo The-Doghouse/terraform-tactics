@@ -33,6 +33,7 @@ struct Args {
     map: String,
     ai_level: u8,
     ticks: u64,
+    turns: Option<u32>,
     clients: Clients,
     loss: u32,
     latency: u64,
@@ -56,6 +57,7 @@ fn parse() -> Result<Args> {
         map: "classic_hills".into(),
         ai_level: 3,
         ticks: 60 * 60 * 10,
+        turns: None,
         clients: Clients::PerPlayer,
         loss: 0,
         latency: 0,
@@ -79,6 +81,7 @@ fn parse() -> Result<Args> {
             "--map" => a.map = val("TYPE")?,
             "--ai-level" => a.ai_level = val("1-5")?.parse()?,
             "--ticks" => a.ticks = val("N")?.parse()?,
+            "--turns" => a.turns = Some(val("N")?.parse()?),
             "--loss" => a.loss = val("PER_MILLE")?.parse()?,
             "--latency" => a.latency = val("MS")?.parse()?,
             "--jitter" => a.jitter = val("MS")?.parse()?,
@@ -111,7 +114,9 @@ fn parse() -> Result<Args> {
                 println!("tt-server --via-relay ADDR:PORT [same options as --listen]");
                 println!("tt-server --relay ADDR:PORT");
                 println!("tt-server --headless [--seed S] [--teams 2-8] [--size small|medium|large|huge]");
-                println!("          [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N]");
+                println!(
+                    "          [--scheme ID] [--map TYPE] [--ai-level 1-5] [--ticks N] [--turns N]"
+                );
                 println!("          [--clients one|each] [--loss PER_MILLE] [--latency MS] [--jitter MS]");
                 println!("          [--replay FILE] [--content DIR]");
                 println!("          [--desync-dir DIR] [--inject-desync CLIENT@TICK]");
@@ -163,33 +168,70 @@ fn main() -> Result<()> {
         .for_preset(&a.scheme)
         .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", a.scheme))?;
     let teams = a.teams.clamp(2, 8);
-    let mut header = ReplayHeader::new(
-        &content,
-        a.seed,
-        (0..teams)
-            .map(|t| PlayerInfo {
-                name: format!("AI {}", t + 1),
-                team: TeamId(t),
-            })
-            .collect(),
-    );
-    header.map_params = Some(content.resolve_map(MapParams {
-        map_type: MapTypeId(a.map.clone()),
-        theme: ThemeId("grassland".into()),
-        size: a.size,
-        seed: a.seed,
-        water_level: tt_proto::Fx::from_ratio(1, 10),
-        cavern: false,
-        object_density: tt_proto::Fx::ZERO,
-        bridges: 0,
-        custom: Default::default(),
-    }));
+    let make_header = |seed: u64| {
+        let mut header = ReplayHeader::new(
+            &content,
+            seed,
+            (0..teams)
+                .map(|t| PlayerInfo {
+                    name: format!("AI {}", t + 1),
+                    team: TeamId(t),
+                })
+                .collect(),
+        );
+        header.map_params = Some(content.resolve_map(MapParams {
+            map_type: MapTypeId(a.map.clone()),
+            theme: ThemeId("grassland".into()),
+            size: a.size,
+            seed,
+            water_level: tt_proto::Fx::from_ratio(1, 10),
+            cavern: false,
+            object_density: tt_proto::Fx::ZERO,
+            bridges: 0,
+            custom: Default::default(),
+        }));
+        header
+    };
+    let header = make_header(a.seed);
     if let Some(relay) = a.via_relay {
         return listen(Listen::Relay(relay), &base, &header);
     }
     if let Some(bind) = a.listen {
         return listen(Listen::Direct(bind), &base, &header);
     }
+    let Some(target) = a.turns else {
+        soak_match(&a, &content, &header, a.replay.clone())?;
+        return Ok(());
+    };
+    // §17 soak: back-to-back matches on successive seeds until `target` turns have been
+    // played. Any hang, disagreement or saturation fails the run.
+    let (mut turns, mut matches) = (0u64, 0u64);
+    let t0 = std::time::Instant::now();
+    while turns < target as u64 {
+        let seed = a.seed.wrapping_add(matches);
+        let replay = a
+            .replay
+            .as_ref()
+            .map(|p| p.with_extension(format!("seed{seed}.ttrp")));
+        let r = soak_match(&a, &content, &make_header(seed), replay)?;
+        turns += r.turns as u64;
+        matches += 1;
+    }
+    println!(
+        "soak: {turns} turns over {matches} matches, no hang, desync or saturation, in {:.1}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// One headless AI match through the full netcode (§17). Prints a summary line, saves the
+/// replay to `replay` if given, and fails on a hang, a disagreement or an `Fx` saturation.
+fn soak_match(
+    a: &Args,
+    content: &tt_sim::Content,
+    header: &ReplayHeader,
+    replay: Option<PathBuf>,
+) -> Result<soak::SoakReport> {
     let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
     let cfg = SoakConfig {
         ai_level: a.ai_level,
@@ -207,10 +249,11 @@ fn main() -> Result<()> {
         ..SoakConfig::new(header.clone())
     };
     let t0 = std::time::Instant::now();
-    let r = soak::run(&cfg, &content)?;
+    let r = soak::run(&cfg, content)?;
     let dt = t0.elapsed().as_secs_f64();
     println!(
-        "ticks={} ({:.0} s of play) turns={} over={} hung={} phase={:?} agree={} checksum={:032x} forced_closes={} in {dt:.2}s ({:.0}x real time)",
+        "seed={} ticks={} ({:.0} s of play) turns={} over={} hung={} phase={:?} agree={} saturations={} checksum={:032x} forced_closes={} in {dt:.2}s ({:.0}x real time)",
+        header.seed,
         r.ticks,
         r.ticks as f64 / 60.0,
         r.turns,
@@ -218,12 +261,13 @@ fn main() -> Result<()> {
         r.hung,
         r.phase,
         r.agree,
+        r.saturations,
         r.checksum,
         r.stats.forced_closes,
         r.ticks as f64 / 60.0 / dt.max(1e-9),
     );
-    if let Some(path) = &a.replay {
-        let bytes = r.replay(&header)?;
+    if let Some(path) = &replay {
+        let bytes = r.replay(header)?;
         std::fs::write(path, bytes).with_context(|| path.display().to_string())?;
         println!("replay: {}", path.display());
     }
@@ -242,7 +286,13 @@ fn main() -> Result<()> {
             None => bail!("clients disagreed: desync"),
         }
     }
-    Ok(())
+    if r.saturations > 0 {
+        bail!(
+            "{} fixed-point saturations (§3.1: must be 0)",
+            r.saturations
+        );
+    }
+    Ok(r)
 }
 
 /// Where a dedicated host takes players.
