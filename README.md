@@ -1,0 +1,285 @@
+# Terraform Tactics
+
+A turn-based artillery game in the spirit of *Worms Armageddon*. Teams of worms take turns
+on destructible 2D terrain with a large arsenal, wind, crates, water, weather and vehicles.
+Every match is deterministic: it can be replayed exactly, and it plays the same way online.
+
+Contributors start at [`CLAUDE.md`](CLAUDE.md) (the project contract, also called
+AGENTS.md). This README is for players.
+
+---
+
+## Build and run
+
+You need Rust (the version is pinned in `rust-toolchain.toml`, and `rustup` installs it) and a
+GPU with Vulkan, Metal, DX12 or GL.
+
+```sh
+cargo xtask assets           # generate sprites and the font (once, and after art changes)
+cargo run --release -p tt-app
+```
+
+This starts a hot-seat match with two teams on a medium map. Without `cargo xtask assets`
+the game still runs, but draws worms as coloured boxes.
+
+## How to play
+
+Each team takes turns. On your turn you control one worm:
+
+1. **Move.** Walk (← →), jump (Enter) or backflip (Enter twice), climbing small steps. Falling
+   too far hurts, and **water drowns**: the sea along the bottom of the map kills any worm
+   that falls or walks into it.
+2. **Pick a weapon.** Use Tab for the weapon grid, 1–9 for a category, or F1–F3 for quick
+   slots (bazooka, grenade, shotgun). Q and E cycle within a category.
+3. **Aim and fire.**
+   - Aim with ↑ ↓ (hold Shift for fine steps).
+   - Charged weapons fill a power bar while you hold Space. Release to fire.
+   - Timed weapons take a fuse of 1–5 s from the digit keys before you fire.
+   - **Wind** (the bar at the bottom of the screen) pushes rockets, grenades and other
+     wind-affected shots.
+4. **Retreat.** After most shots you get a few seconds to run before the turn ends.
+
+Air strikes, teleports, girders and other **targeted weapons** use a cursor. Move it with
+**Ctrl + arrows** (Shift for fine steps) or the mouse, then confirm with Space or a left
+click. Homing weapons take their target when you release Ctrl.
+
+**Crates** parachute in between turns. Walk into one to collect it: a weapon, health, or
+sometimes a trap. **Mines** and **oil barrels** go off when disturbed. **Environmental
+events** are announced on the banner at the top a turn or more before they arrive: rain,
+earthquakes, acid rain, snow, fog, sandstorms, tides and eruptions.
+
+**Winning:** the last team with living worms wins. Long matches go into **sudden death**,
+announced on the banner. The sea then rises every turn (in some schemes every worm also drops
+to 1 HP, or meteors fall) until someone wins.
+
+When a match ends, Enter starts a new one and Esc quits.
+
+## Controls
+
+Every binding can be changed in `settings.ron` (see [Settings](#settings)). Key names are
+[winit `KeyCode`](https://docs.rs/winit/latest/winit/keyboard/enum.KeyCode.html) names.
+
+| Action | Default keys |
+| --- | --- |
+| Walk left / right | `ArrowLeft` / `ArrowRight` |
+| Aim up / down | `ArrowUp` / `ArrowDown` |
+| Careful step, fine aim, fine cursor | `ShiftLeft`, `ShiftRight` |
+| Jump (twice quickly: backflip) | `Enter`, `NumpadEnter` |
+| Back-jump | `Backspace` |
+| Weapon grid (arrows move, Enter or Space select, Esc close) | `Tab` |
+| Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |
+| Quick weapon slots | `F1` … `F12` (F1 bazooka, F2 grenade, F3 shotgun) |
+| Previous / next weapon in the category | `KeyQ` / `KeyE` |
+| Cycle weapon variant (vehicle weapons when riding) | `KeyR` |
+| Fire (hold to charge, release to fire) | `Space` |
+| Fuse 1–5 s (with a timed weapon selected) | `Digit1` … `Digit5` |
+| Targeting cursor (with the arrows) | `ControlLeft`, `ControlRight` |
+| Confirm a target | left click, or `Space` |
+| Enter / exit a vehicle | `KeyE` |
+| Vehicle controls when riding | `KeyW`, `KeyA`, `KeyS`, `KeyD` |
+| Centre the camera on your worm | `KeyZ` |
+| Pick another worm (schemes with manual worm select) | `KeyX` |
+| Toggle the trajectory hint | `KeyC` |
+| Pause / quit | `Escape` |
+| Dev console (debug builds) | `Backquote` |
+| Replay bookmark | `F5` |
+
+The mouse wheel zooms, and dragging with the middle or right button pans; Z re-centres. With
+`--debug-carve`, a left click blows a crater.
+
+## Command line
+
+```sh
+cargo run --release -p tt-app -- [options]      # the binary is called terraform-tactics
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--seed S` | Match seed (map and everything random). Default 1. |
+| `--size small\|medium\|large\|huge` | Map size. Default medium. |
+| `--teams N` | Number of teams, 2–8. Default 2. |
+| `--scheme ID` | Rules preset (see [Schemes](#schemes)). Default `intermediate`. |
+| `--map TYPE` | Map type (see [Maps](#maps-and-themes)). Default: the scheme's, else `classic_hills`. |
+| `--theme ID` | Visual theme. Default: the scheme's, else `grassland`. |
+| `--ai N` | The AI plays the last N teams on this machine. |
+| `--ai-level 1-5` | AI difficulty. Default 3. |
+| `--host ADDR:PORT` | Host an online match (see [Online play](#online-play)). |
+| `--remote N` | With `--host`: the last N teams join over the network. Default 1. |
+| `--join CODE` | Join an online match with the host's lobby code. |
+| `--no-vsync` | Uncapped frame rate. |
+| `--debug-carve` | Left click carves a crater (testing). |
+| `--headless` | Run offscreen and write a screenshot (with `--frames N`, `--out FILE`). |
+
+Examples:
+
+```sh
+# Four teams, the last two played by a tough AI, on an arctic cavern map
+cargo run --release -p tt-app -- --teams 4 --ai 2 --ai-level 5 --map cavern --theme arctic
+
+# A quick match on a small volcano map with the blast_zone rules
+cargo run --release -p tt-app -- --size small --map volcano --scheme blast_zone
+```
+
+## Maps and themes
+
+The map type and the theme are independent, so any type works with any theme.
+
+| Map type | What it is |
+| --- | --- |
+| `classic_hills` | Rolling hills over the sea. The only type that honours `cavern`. |
+| `multi_island` | Flat-topped islands separated by open water. |
+| `cavern` | A closed cave system. |
+| `tunnels` | Solid rock bored through by winding tunnels. |
+| `floating_platforms` | Slabs hanging in the air over a long drop. |
+| `sky_arena` | A few thin, wide platforms high above the void. |
+| `canyon` | Two cliffs either side of a chasm, linked by girder bridges. |
+| `maze` | A braided maze with thick walls. |
+| `ice_shelf` | A slippery ice shelf with crevasses and icebergs. |
+| `volcano` | A cone with a lava-filled crater and lava lowlands. |
+
+Themes: `grassland`, `desert`, `arctic`, `volcanic`, `urban`, `jungle`, `alien`,
+`underwater`. The theme sets the colours and the sky, and biases which weather turns up.
+
+Preview a map without playing:
+
+```sh
+cargo run -p tt-mapgen --example preview -- map.png cavern 7 medium
+#                                            out    type  seed size  [key=value …]
+```
+
+## Schemes
+
+A scheme is a full rule set: turn timers, health, wind, gravity, crates, mines, weather,
+sudden death, worm selection, vehicles, and per-weapon ammo and damage. The presets are in
+`content/schemes/`:
+
+| Scheme | In short |
+| --- | --- |
+| `beginner` | Long turns, gentle wind, tough worms and plenty of health crates. |
+| `intermediate` | Standard rules: 45 s turns, full wind, 100 HP worms. (Default.) |
+| `pro` | 30 s turns, drifting wind, scarce power weapons, few crates; you pick your worm (X). |
+| `shopper` | Start with the basics; every other weapon comes from a crate every turn. |
+| `crazy_crates` | A crate every turn, lots of traps, and the big weapons are common. |
+| `artillery` | Worms cannot move: aim, fire, hope. No movement weapons, no fall damage. |
+| `darkside` | Low gravity, no wind, floating arenas over a long drop. |
+| `vehicles_only` | Fight from tanks and helicopters; crates bring more vehicles. |
+| `survivor` | One tough worm per team, four teams, no health crates, early sudden death. |
+| `blast_zone` | Bigger explosions, harder falls and the weather turns hostile. |
+
+### Writing your own
+
+Copy a preset to `content/schemes/<id>.ron`, change it, and run with `--scheme <id>`. Fields
+you leave out keep their defaults. For example:
+
+```ron
+Scheme(
+    id: "my_rules",
+    name: "My rules",
+    description: "Short turns, two-shot bananas, early sudden death.",
+    match: (turn_time_s: 25.0, retreat_time_s: 2.0, worm_health: 150.0),
+    physics: (wind_range: 0.5, gravity: 1.0),
+    crates: (rate: 0.5, trap_chance: 0.05),
+    sudden_death: (trigger_turn: 20, mode: HealthTo1, water_rise_px_per_turn: 30.0),
+    misc: (worm_select: Manual, friendly_fire: false),
+    weapons: {
+        "banana_bomb": (ammo: Limited(2), damage: 50.0),
+        "holy_hand_grenade": (ammo: Limited(1), delay_turns: 3),
+        "air_strike": (ammo: Limited(0), crate_probability: 0.1),
+    },
+)
+```
+
+A few useful knobs:
+- `match`: `teams`, `worms_per_team`, `worm_health`, `team_health_pool`, `turn_time_s`,
+  `retreat_time_s`, `round_time_limit_min`.
+- `sudden_death`: `trigger_turn` (0 means only the time limit triggers it), `mode`
+  (`WaterRise`, `HealthTo1`, `Armageddon` or `None`), `water_rise_px_per_turn`.
+- `misc`: `artillery_mode`, `worm_select` (`Sequential`, `Random` or `Manual`),
+  `friendly_fire`.
+- `weapons` overrides per weapon: `ammo` (`Infinite` or `Limited(n)`), `damage`,
+  `damage_scale`, `radius_scale`, `delay_turns`, `crate_probability`, `uses_per_turn`,
+  `ends_turn`, `power`, `fuse_seconds`, `wind_factor`, `cluster_count`, `homing_strength`.
+
+Weapon ids are the file names in `content/weapons/`. An invalid scheme is rejected at
+start-up with a message naming the field. Every player in an online match must have the same
+content: the game checks this and refuses a mismatch.
+
+## Settings
+
+`~/.terraform-tactics/settings.ron` holds key bindings, the quick slots (F1–F12) and audio
+volumes. Any part you leave out keeps its default, so a file can be as small as:
+
+```ron
+(
+    bindings: {
+        Jump: ["Enter", "KeyJ"],
+        Fire: ["Space"],
+        WalkLeft: ["ArrowLeft", "KeyA"],
+    },
+    quick_slots: [Some("bazooka"), Some("grenade"), Some("ninja_rope")],
+    audio: (master: 0.8, sfx: 1.0, voice: 0.6, music: 0.5, ambience: 0.4),
+)
+```
+
+Action names are `WalkLeft`, `WalkRight`, `AimUp`, `AimDown`, `Fine`, `Jump`, `BackJump`,
+`WeaponGrid`, `Category(1)`–`Category(9)`, `QuickSlot(0)`–`QuickSlot(11)`, `PrevWeapon`,
+`NextWeapon`, `CycleVariant`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
+`ToggleVehicle`, `VehicleUp`, `VehicleDown`, `VehicleLeft`, `VehicleRight`, `CenterCamera`,
+`CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`. A file that doesn't
+parse is reported, and the defaults are used.
+
+## Replays
+
+Every match is saved when it ends (or when you quit) to `~/.terraform-tactics/replays/`. A
+replay holds only the inputs, so a whole match is a few KB. Check that one still plays back
+exactly:
+
+```sh
+cargo xtask verify-replay ~/.terraform-tactics/replays/match-<time>-seed<seed>.ttrp
+```
+
+If two players' games ever disagree (a desync), both states are dumped to
+`~/.terraform-tactics/desync/`.
+
+## Online play
+
+Matches go over QUIC. The host prints a **lobby code** (`address:port#fingerprint`), and
+clients join with it. The fingerprint pins the host's certificate, so a client only talks to
+that host.
+
+```sh
+# Host and play: you take team 1, a friend joins as team 2
+cargo run --release -p tt-app -- --host 0.0.0.0:7777 --remote 1
+#   hosting: join with  terraform-tactics --join 203.0.113.7:7777#9f86d0…
+
+# The friend
+cargo run --release -p tt-app -- --join '203.0.113.7:7777#9f86d0…'
+
+# A dedicated host for four remote players (no local player)
+cargo run --release -p tt-server -- --listen 0.0.0.0:7777 --teams 4 --scheme pro
+```
+
+The host chooses the map, the scheme and the seed. A joining player can let the AI play
+their team with `--ai 1`. The host's UDP port must be reachable: forward it if you're behind
+a router (NAT traversal is still to come). There's no lobby screen yet; the match starts
+once everyone has joined.
+
+## AI-only matches
+
+`tt-server --headless` plays all-AI matches through the full netcode, much faster than real
+time. Use it to watch for problems or to benchmark:
+
+```sh
+cargo run --release -p tt-server -- --headless --teams 4 --ai-level 5 --map cavern
+cargo run --release -p tt-server -- --headless --teams 8 --latency 100 --jitter 20 --loss 10 \
+    --replay match.ttrp     # simulated 200 ms RTT and 1% loss, saved as a replay
+```
+
+Its other options are `--seed`, `--size`, `--scheme`, `--ticks N` (a cap), `--clients
+one|each`, `--content DIR`, `--desync-dir DIR` and `--inject-desync CLIENT@TICK` (for
+testing).
+
+## For contributors
+
+The design, the determinism rules, the crate layout and the agent workflow are all in
+[`CLAUDE.md`](CLAUDE.md). `cargo xtask ci` runs the same checks as CI.
