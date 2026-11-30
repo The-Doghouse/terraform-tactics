@@ -865,9 +865,13 @@ cellular automaton:
   call-ins the match can't use,
   and `crates.exclusions` are skipped,
   and the weights are resolved into `Rules::crates` from the match content. A crate lands
-  on a random column's top surface above water, parachuting down at 1.25 px/tick. Blasts
-  knock it loose. Any living worm touching it collects it (`CrateCollected` with
-  contents). Crates never hold a turn. Matches without a scheme drop no crates. A falling
+  on a random column's top surface above water, parachuting down at 1.25 px/tick from at
+  most 240 px above it (`DROP_HEIGHT`, about 3 s). Blasts knock it loose. Any living worm
+  touching it collects it (`CrateCollected` with contents). A crate still parachuting
+  holds the Interlude until it lands, up to `CRATE_WAIT_CAP_TICKS` (6 s) past the gap
+  (#346), so the next turn never starts under a falling crate. Crates knocked loose
+  mid-turn never hold Settle. The app plays `ui/crate`, shows "Crate incoming!" and
+  follows the crate down. Matches without a scheme drop no crates. A falling
   crate hangs under a striped `crate/parachute` canopy, which sways with it (#72). Still to
   do: utility/fuel/vehicle-only crates and crate pings (§11.2).
 

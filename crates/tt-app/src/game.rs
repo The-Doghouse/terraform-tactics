@@ -1173,6 +1173,12 @@ impl Game {
             match e {
                 tt_proto::SimEvent::TurnStarted { .. } => self.ui_sounds.push("ui/turn"),
                 tt_proto::SimEvent::MatchEnded { .. } => self.ui_sounds.push("ui/win"),
+                // A crate on its way down between turns (#346): a call and a note; the
+                // camera follows it (`follow`).
+                tt_proto::SimEvent::CrateDropped { .. } => {
+                    self.ui_sounds.push("ui/crate");
+                    self.toast = Some((String::from("Crate incoming!"), self.time));
+                }
                 _ => {}
             }
         }
@@ -1428,6 +1434,7 @@ impl Game {
         } else {
             self.outcome_focus()
         }
+        .or_else(|| self.falling_crate())
         .or_else(|| {
             let id = self.world.turn.worm?;
             self.world.worms.get(id).map(|w| (v2(w.pos), v2(w.vel)))
@@ -1436,6 +1443,24 @@ impl Game {
             self.camera.target = Some(p);
             self.camera.target_velocity = v * TICKS_PER_SECOND as f32;
         }
+    }
+
+    /// Between turns, a crate still under its parachute (the next turn waits for it, #346).
+    fn falling_crate(&self) -> Option<(Vec2, Vec2)> {
+        if !matches!(self.world.turn.phase, TurnPhase::Interlude { .. }) {
+            return None;
+        }
+        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        self.world
+            .crates
+            .iter()
+            .find(|(_, c)| c.parachute)
+            .map(|(_, c)| {
+                (
+                    Vec2::new(f(c.pos.x), f(c.pos.y)),
+                    Vec2::new(f(c.vel.x), f(c.vel.y)),
+                )
+            })
     }
 
     /// While a shot's outcome plays out (at least [`FOCUS_HOLD_S`], and through Settle): the

@@ -53,7 +53,7 @@ click. Homing weapons take their target when you release Ctrl. The cursor follow
 and **Ctrl + Tab** jumps it to the next enemy worm. A girder or bridge shows its footprint
 (green fits, red is blocked), and a strike shows where each bomb will drop.
 
-**Crates** parachute in between turns. Walk into one to collect it: a weapon, health, or
+**Crates** parachute in between turns, and the next turn waits until they land. Walk into one to collect it: a weapon, health, or
 sometimes a trap. **Mines** and **oil barrels** go off when disturbed. **Environmental
 events** are announced on the banner at the top a turn or more before they arrive: rain,
 earthquakes, acid rain, snow, fog, sandstorms, tides and eruptions.
