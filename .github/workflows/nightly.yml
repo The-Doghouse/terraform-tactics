@@ -40,3 +40,34 @@ jobs:
         with:
           name: desync-dumps
           path: desync/
+
+  fuzz:
+    name: fuzz (content, replays, map PNGs, wire; §17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [replay_read, content_ron, map_png, net_wire]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: cargo install cargo-fuzz --locked
+      - name: Seed the corpus from shipped files
+        run: |
+          mkdir -p fuzz/corpus/${{ matrix.target }}
+          case ${{ matrix.target }} in
+            replay_read) cp tests/replays/*.ttrp fuzz/corpus/replay_read/ ;;
+            content_ron) cp content/weapons/*.ron content/schemes/*.ron content/vehicles/*.ron fuzz/corpus/content_ron/ ;;
+            map_png) cp content/maps/*.png fuzz/corpus/map_png/ ;;
+          esac
+      - name: Fuzz for 8 minutes
+        run: cd fuzz && cargo fuzz run ${{ matrix.target }} corpus/${{ matrix.target }} -- -max_total_time=480 -rss_limit_mb=2048
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target }}-artifacts
+          path: fuzz/artifacts
