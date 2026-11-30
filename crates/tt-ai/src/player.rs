@@ -225,6 +225,11 @@ impl AiPlayer {
             if field.component_at(tt_proto::IVec2::new(x, fy)) != Some(home) {
                 continue;
             }
+            // Reachable in the field may mean a jump or a drop; `WalkTo` only walks. Skip
+            // spots whose path climbs a wall, falls far, or wades into the sea (#188).
+            if !search::safe_walk(world, worm.pos, x) {
+                continue;
+            }
             let centre =
                 tt_fixed::Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(fy + 1) - r);
             let v = best_from(centre);

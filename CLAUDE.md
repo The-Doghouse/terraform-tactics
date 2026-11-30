@@ -922,7 +922,9 @@ not done yet.
 - **Walking (#54):** on tier 3 and up, `AiPlayer::better_spot` weighs `walk_spots`
   standing spots within ±160 px in the worm's `ReachField` area. If one's best filtered
   shot beats staying put by at least 10 HP, the AI walks there (`Step::WalkTo`) and then
-  replans from where it ends up.
+  replans from where it ends up. A spot also needs a safe walking path (`search::safe_walk`): no
+  climb taller than a step, no fall that hurts, and nothing in the sea. Retreat checks the
+  same thing before walking off (#188).
 - **Melee and Placed** shots are candidates too.
 - **Win rates:** `cargo xtask ai-duel --a 5 --b 1 --games N` plays tier against tier,
   switching sides each game. 5 vs 1, 5 vs 3 and 4 vs 2 each win at least 8 in 10, and

@@ -448,6 +448,47 @@ pub fn simulate(
     (score, ticks, fired)
 }
 
+/// Whether walking the worm at `pos` straight to column `to_x` stays on its feet: following
+/// the ground column by column, every rise is a climbable step, every drop is short enough
+/// not to hurt, and nothing on the way is in the sea (#188). `WalkTo` and retreat don't
+/// jump, so neither does this.
+pub fn safe_walk(world: &World, pos: Vec2Fx, to_x: i32) -> bool {
+    let t = &world.terrain;
+    let m = &world.rules.movement;
+    let step = m.max_step_px as i32;
+    let fall_ok = m.fall_threshold_px.floor_int() as i32;
+    let water = t.water_level.floor_int() as i32 - 2;
+    let ground_at = |x: i32, y: i32, span: i32| {
+        (y - span..=y + span).find(|&g| t.is_solid(x, g + 1) && !t.is_solid(x, g))
+    };
+    let (mut x, mut y) = (
+        pos.x.floor_int() as i32,
+        (pos.y + m.radius).floor_int() as i32 - 1,
+    );
+    let dir = (to_x - x).signum();
+    while x != to_x {
+        x += dir;
+        match ground_at(x, y, step) {
+            Some(g) => y = g,
+            None => {
+                // A drop: where does it land?
+                let Some(g) = (y..y + 400).find(|&g| t.is_solid(x, g + 1) && !t.is_solid(x, g))
+                else {
+                    return false; // off the map or into the void
+                };
+                if g - y > fall_ok {
+                    return false; // a fall that hurts
+                }
+                y = g;
+            }
+        }
+        if y >= water {
+            return false;
+        }
+    }
+    true
+}
+
 /// Retreat (§4.3): walk away from the nearest live charge within 160 px; otherwise stay.
 pub fn retreat_input(world: &World, me: WormId) -> tt_proto::PlayerInput {
     let mut out = tt_proto::PlayerInput::EMPTY;
@@ -461,11 +502,16 @@ pub fn retreat_input(world: &World, me: WormId) -> tt_proto::PlayerInput {
         .filter(|p| (*p - worm.pos).length() < Fx::from_int(160))
         .min_by_key(|p| (*p - worm.pos).length());
     if let Some(p) = near {
-        out.buttons = if p.x <= worm.pos.x {
-            tt_proto::Buttons::RIGHT
-        } else {
-            tt_proto::Buttons::LEFT
-        };
+        let away = if p.x <= worm.pos.x { 1 } else { -1 };
+        // Not off a ledge or into the sea: a few steps ahead must be safe ground (#188).
+        let ahead = worm.pos.x.floor_int() as i32 + away * 12;
+        if safe_walk(world, worm.pos, ahead) {
+            out.buttons = if away > 0 {
+                tt_proto::Buttons::RIGHT
+            } else {
+                tt_proto::Buttons::LEFT
+            };
+        }
     }
     out
 }
