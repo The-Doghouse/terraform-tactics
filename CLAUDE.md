@@ -1103,7 +1103,13 @@ Two rules apply as the camera work lands:
   - Several projectiles are framed by their centroid, with the zoom eased out to fit, then
     restored.
   - Poison ticks aren't an outcome, and a manual pan still wins.
-- The default zoom is set by on-screen worm size, not by fitting the map (#260).
+- The default zoom is set by on-screen worm size, not by fitting the map (#260):
+  - A match opens on the whole map for 1 s (`ESTABLISH_S`), then eases to `play_zoom`
+    (`viewport.y / 1080`).
+  - `=`/`-` (and the numpad) zoom without taking the camera, and V toggles the whole-map
+    view.
+  - Nameplates fade by the worm sprite's on-screen height (gone under 9 px, full at
+    16 px).
 
 A pan or wheel zoom sets `CameraController::manual`, which stops the follow. The game hands
 the camera back on `Z`, on a new turn, or when a shot is fired (#154).
