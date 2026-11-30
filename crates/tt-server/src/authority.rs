@@ -10,7 +10,8 @@
 //! A tick closes as soon as every player's input is in ([`LockstepHost::is_ready`]). If some
 //! players are in and others aren't, the tick closes anyway `grace_ms` after the first input
 //! arrived: one slow peer can't stall everyone, and its late input is merged into a later
-//! tick (see `tt_net::host`). If nobody has sent anything (the whole match is paused, e.g. a
+//! tick (see `tt_net::host`). From then on that player is *late*: later ticks close as soon
+//! as everyone else is in, without another grace period, until its input catches up. If nobody has sent anything (the whole match is paused, e.g. a
 //! single local client whose window stopped rendering), nothing closes, so a pause never
 //! turns into a burst of empty ticks.
 //!
@@ -23,7 +24,7 @@
 //! (§12.5 `PostMatch`). A known peer saying hello mid-match is told [`Reject::InProgress`];
 //! joining a running match is #51.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -80,6 +81,9 @@ pub struct Authority<T> {
     cfg: AuthorityConfig,
     host: LockstepHost,
     waiting_since: Option<u64>,
+    /// Players a tick has already been closed without: they don't hold later ticks (each
+    /// would cost another `grace_ms`) until their input catches up (#182).
+    late: BTreeSet<PlayerId>,
     last_frames_ms: Option<u64>,
     halted_at: Option<u64>,
     over: BTreeMap<PeerId, u64>,
@@ -94,6 +98,7 @@ impl<T: Transport> Authority<T> {
             host: LockstepHost::new(cfg.players),
             cfg,
             waiting_since: None,
+            late: BTreeSet::new(),
             last_frames_ms: None,
             halted_at: None,
             over: BTreeMap::new(),
@@ -199,23 +204,42 @@ impl<T: Transport> Authority<T> {
             return 0;
         }
         let mut closed = 0;
-        while closed < self.cfg.max_closes_per_poll && self.host.is_ready() {
-            self.host.close_tick();
-            closed += 1;
+        while closed < self.cfg.max_closes_per_poll {
+            if self.host.is_ready() {
+                self.host.close_tick();
+                closed += 1;
+                continue;
+            }
+            let waiting = self.host.waiting_on();
+            // A late player is back once its input for the next tick is in.
+            self.late.retain(|p| waiting.contains(p));
+            // Only players already late are missing (and someone else is here): close at
+            // the others' pace instead of waiting out another grace period.
+            if waiting.len() < self.cfg.players && waiting.iter().all(|p| self.late.contains(p)) {
+                self.host.close_tick();
+                self.stats.forced_closes += 1;
+                closed += 1;
+                continue;
+            }
+            break;
         }
         if closed > 0 {
             self.waiting_since = None;
-        } else if self.host.waiting_on().len() < self.cfg.players {
-            // Someone is waiting on someone else.
-            let since = *self.waiting_since.get_or_insert(now_ms);
-            if now_ms >= since + self.cfg.grace_ms {
-                self.host.close_tick();
-                self.stats.forced_closes += 1;
-                self.waiting_since = None;
-                closed = 1;
-            }
         } else {
-            self.waiting_since = None;
+            let waiting = self.host.waiting_on();
+            if waiting.len() < self.cfg.players {
+                // Someone is waiting on someone else.
+                let since = *self.waiting_since.get_or_insert(now_ms);
+                if now_ms >= since + self.cfg.grace_ms {
+                    self.host.close_tick();
+                    self.stats.forced_closes += 1;
+                    self.waiting_since = None;
+                    self.late.extend(waiting);
+                    closed = 1;
+                }
+            } else {
+                self.waiting_since = None;
+            }
         }
         self.stats.closes += closed as u64;
         closed
@@ -379,6 +403,34 @@ mod tests {
         b_ep.send(PeerId(0), Channel::Reliable, b"junk").unwrap();
         auth.poll(10_270);
         assert_eq!(auth.stats().bad_messages, 1);
+    }
+
+    #[test]
+    fn a_silent_peer_costs_one_grace_period_not_one_per_tick() {
+        // #182: every tick used to wait a fresh `grace_ms` (250 ms), so the match crawled
+        // at ~4 ticks/s.
+        let mut net = memory_network(3).into_iter();
+        let host_ep = net.next().unwrap();
+        let mut auth = Authority::new(
+            host_ep,
+            AuthorityConfig::new(2, peers(&[(1, &[0]), (2, &[1])])),
+        );
+        let mut c = LockstepClient::new(net.next().unwrap(), ClientConfig::new(PlayerId(0), 2));
+        let _silent = net.next().unwrap();
+        let mut sim = Fold::default();
+        let mut now = 0;
+        while now < 10_000 {
+            now += 1;
+            auth.poll(now);
+            c.poll(now).unwrap();
+            while c.step(&mut sim).unwrap().is_some() {}
+        }
+        assert!(
+            sim.tick >= 500,
+            "{} ticks in 10 s with one silent peer: {:?}",
+            sim.tick,
+            auth.stats()
+        );
     }
 
     #[test]
