@@ -1268,7 +1268,13 @@ mod tests {
         let _ = d.w.ammo(&d.c, team, wid);
         d.w.teams[team.0 as usize].ammo[wid.0 as usize] = Some(2);
         d.select("jetpack");
-        presses(&mut d, 6, 2);
+        // A lit jetpack parks on the ground (#340): put it out with Jump between uses.
+        for _ in 0..6 {
+            d.tick(Buttons::FIRE, None);
+            d.tick(Buttons::empty(), None);
+            d.tick(Buttons::JUMP, None);
+            d.idle(60);
+        }
         assert_eq!(fired(&d, "jetpack"), 2, "two uses, then nothing");
         assert_eq!(d.w.ammo(&d.c, team, wid), Some(0));
         assert_eq!(d.w.turn.weapon, None, "deselected at 0");

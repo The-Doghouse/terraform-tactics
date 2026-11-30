@@ -258,8 +258,20 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     } else {
         AIM_DEG_PER_TICK
     };
-    // On a rope or jetpack, ↑/↓ climb and thrust instead of aiming.
-    let steering = matches!(worm.motion.mode, MovementMode::Rope | MovementMode::Jetpack);
+    // A parked jetpack (lit on the ground) goes out when another weapon is picked (#340).
+    let jetpack = matches!(
+        weapon.launch,
+        LaunchKind::Movement(tt_content::weapon::MovementSpec::Jetpack { .. })
+    );
+    if !jetpack
+        && worm.motion.mode == MovementMode::Walk
+        && matches!(worm.motion.tool, crate::worm::Tool::Jetpack { .. })
+    {
+        worm.motion.tool = crate::worm::Tool::None;
+    }
+    // On a rope or jetpack (flying or parked), ↑/↓ climb and thrust instead of aiming.
+    let steering = matches!(worm.motion.mode, MovementMode::Rope | MovementMode::Jetpack)
+        || matches!(worm.motion.tool, crate::worm::Tool::Jetpack { .. });
     if me.buttons.contains(Buttons::UP) && !steering {
         worm.aim += step;
     }

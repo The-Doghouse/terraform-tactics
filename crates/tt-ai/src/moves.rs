@@ -27,8 +27,8 @@ const LAND_WITHIN: i32 = 24;
 /// Most ticks one candidate flight is played for (engage, fly and land).
 const FLIGHT_TICKS: u64 = 420;
 /// Thrust-up ticks tried, then sideways-only ticks.
-const UP_TICKS: [u32; 3] = [20, 40, 60];
-const SIDE_TICKS: [u32; 4] = [10, 25, 45, 70];
+const UP_TICKS: [u32; 5] = [20, 30, 40, 50, 60];
+const SIDE_TICKS: [u32; 5] = [10, 25, 45, 70, 100];
 
 /// The team's first usable weapon matching `pick`.
 pub fn tool(
@@ -122,9 +122,8 @@ fn flight(jet: WeaponId, dir: i32, up: u32, side: u32) -> Vec<Step> {
     };
     let mut s = vec![
         Step::Cmd(Command::SelectWeapon { weapon: jet }),
-        // Engage and thrust in one hold: a separate FIRE tap would end with an idle
-        // release tick, and a jetpack on the ground with no thrust lands at once. FIRE only
-        // acts on the press, so holding it through the climb is harmless.
+        // Engage and thrust in one hold (a jetpack lit on the ground waits, parked, for ↑;
+        // #340). FIRE only acts on the press, so holding it through the climb is harmless.
         Step::Hold(Buttons::FIRE | Buttons::UP | across, up),
     ];
     if side > 0 {
