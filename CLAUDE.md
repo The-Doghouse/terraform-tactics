@@ -1146,6 +1146,11 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
     - A drowned worm (#335) flails (`worm/drown`) as it sinks 26 px over 1.2 s, bluer and
       fading, trailing bubbles. It leaves no gravestone, and the splash replaces the death
       puff.
+    - Gravestones (#344) are presentation. `SceneSnapshot::capture` finds the ground under
+      each dead worm (`grave_floor`, a read-only scan down its column to the sea), and the
+      grave falls onto it under gravity (`step_grave`). It drops again when that ground is
+      carved away, sits on top of ground painted over it, and sinks with a splash into the
+      sea (`SceneSnapshot::sea_y`).
     - Atlases without the poses fall back to the old frames.
   - Every explosion plays the `fx/blast` flipbook (#72): six 55 ms frames of a fireball that
     swells, cools and breaks into smoke inside a fading shock ring. It's scaled to the blast

@@ -138,6 +138,10 @@ pub struct WormSnap {
     pub rope: Option<Vec2>,
     /// Display name (from team content, #259); empty = the HUD's fallback.
     pub name: String,
+    /// For a dead worm, the ground its gravestone rests on (#344): the top of the first solid
+    /// pixel below its feet in its column, world y. `None` when the column is open down to
+    /// the sea or the map bottom, so the grave falls away.
+    pub grave_floor: Option<f32>,
 }
 
 /// One projectile as the renderer sees it.
@@ -268,6 +272,8 @@ pub struct SceneSnapshot {
     pub env_active: Vec<String>,
     /// Weather haze over the scene (fog, sandstorm): linear colour and opacity `0..=1`.
     pub env_haze: Option<([f32; 3], f32)>,
+    /// Sea level, world y, if the map has one (graves sink into it, #344).
+    pub sea_y: Option<f32>,
 }
 
 /// One team for the HUD.
@@ -360,6 +366,16 @@ impl SceneSnapshot {
                     _ => None,
                 },
                 name: String::new(),
+                grave_floor: (w.motion.mode == MovementMode::Dead)
+                    .then(|| {
+                        grave_floor(
+                            &world.terrain,
+                            fx(w.pos.x),
+                            fx(w.pos.y) + fx(world.rules.movement.radius),
+                            fx(world.terrain.water_level),
+                        )
+                    })
+                    .flatten(),
             })
             .collect();
         let projectiles = world
@@ -591,6 +607,8 @@ impl SceneSnapshot {
                 .chain(world.turn.sudden_death.then(|| "SUDDEN DEATH".to_string()))
                 .collect(),
             active,
+            sea_y: Some(fx(world.terrain.water_level))
+                .filter(|y| *y < world.terrain.height() as f32),
             worm_radius: fx(world.rules.movement.radius),
             wind: fx(world.wind.current),
             wind_range: fx(world.rules.wind.range),
@@ -718,6 +736,84 @@ const LAYERS: usize = 3;
 /// Particle pool size.
 pub const MAX_PARTICLES: u32 = 16_384;
 
+/// The ground a gravestone at `(x, feet_y)` rests on (#344): the top of the first solid pixel
+/// in its column at or below its feet, scanning down to the sea (`sea_y`) or the map bottom.
+/// Feet buried in terrain look up (up to 24 px) for the surface instead. Read-only, so it
+/// changes nothing in the sim.
+pub fn grave_floor(t: &tt_terrain::Terrain, x: f32, feet_y: f32, sea_y: f32) -> Option<f32> {
+    let xi = x.floor() as i32;
+    let mut y = (feet_y - 1.0).floor() as i32;
+    if t.solid_at(xi, y) {
+        for _ in 0..24 {
+            if !t.solid_at(xi, y - 1) {
+                return Some(y as f32);
+            }
+            y -= 1;
+        }
+        return Some(y as f32);
+    }
+    let bottom = (t.height() as f32).min(sea_y).ceil() as i32;
+    while y < bottom {
+        if t.solid_at(xi, y) {
+            return Some(y as f32);
+        }
+        y += 1;
+    }
+    None
+}
+
+/// A gravestone's fall (#344): where it is drawn and how fast it is falling, world px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grave {
+    /// Base of the stone, world y.
+    pub y: f32,
+    /// Fall speed, px/s.
+    pub vy: f32,
+    /// It sank into the sea or fell off the map: no longer drawn.
+    pub gone: bool,
+}
+
+/// Gravity on a falling gravestone, px/s², and its top speed, px/s.
+const GRAVE_G: f32 = 900.0;
+const GRAVE_MAX_VY: f32 = 600.0;
+/// With no sea, a grave falling into the open is dropped once this far below where it started.
+const GRAVE_DROP_PX: f32 = 600.0;
+
+/// Advance a grave by `dt` toward `floor` (see [`grave_floor`]); `sea_y` is where it vanishes
+/// when nothing holds it. `start_y` is where it first stood. Returns whether it just went in.
+pub fn step_grave(
+    g: &mut Grave,
+    floor: Option<f32>,
+    sea_y: Option<f32>,
+    start_y: f32,
+    dt: f32,
+) -> bool {
+    if g.gone {
+        return false;
+    }
+    match floor {
+        // Ground rose under it (e.g. a girder painted there): it sits on top.
+        Some(f) if g.y >= f => {
+            g.y = f;
+            g.vy = 0.0;
+        }
+        _ => {
+            g.vy = (g.vy + GRAVE_G * dt).min(GRAVE_MAX_VY);
+            g.y += g.vy * dt;
+            if let Some(f) = floor {
+                if g.y >= f {
+                    g.y = f;
+                    g.vy = 0.0;
+                }
+            } else if g.y >= sea_y.unwrap_or(start_y + GRAVE_DROP_PX) {
+                g.gone = true;
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Ticks per second of the sim (for converting px/tick to px/s).
 const TPS: f32 = 60.0;
 
@@ -732,6 +828,8 @@ struct WormAnim {
     died_at: f32,
     /// It drowned (#335): it sinks flailing, then leaves no gravestone.
     drowned: bool,
+    /// Its gravestone, once shown, with where it first stood (#344).
+    grave: Option<(Grave, f32)>,
     /// Movement mode last frame (landing and backflip starts are transitions).
     last_mode: Option<MovementMode>,
     /// When the current backflip started, while it lasts.
@@ -748,6 +846,7 @@ impl Default for WormAnim {
             landed_at: f32::NEG_INFINITY,
             died_at: f32::NEG_INFINITY,
             drowned: false,
+            grave: None,
             last_mode: None,
             flip_from: None,
         }
@@ -1066,13 +1165,39 @@ impl SceneState {
                     atlas.frame("worm/die", time - anim.died_at, "worm/die/0")
                 }
                 MovementMode::Dead => {
-                    self.instances[Layer::Back as usize].push(SpriteInstance::new(
-                        atlas.region("obj/gravestone"),
-                        feet,
-                        0.0,
-                        1.0,
-                        [1.0; 4],
+                    // The grave rests on the ground below and falls when it's carved away,
+                    // or sinks into the sea (#344).
+                    let (g, start) = anim.grave.get_or_insert((
+                        Grave {
+                            y: feet.y,
+                            vy: 0.0,
+                            gone: false,
+                        },
+                        feet.y,
                     ));
+                    let sank = step_grave(g, w.grave_floor, cur.sea_y, *start, dt);
+                    let (gy, gone) = (g.y, g.gone);
+                    if sank {
+                        self.burst(
+                            ParticleKind::Droplet,
+                            Vec2::new(feet.x, gy),
+                            10,
+                            (30.0, 110.0),
+                            (0.4, 0.8),
+                            (3.0, 5.0),
+                            [0.5, 0.75, 1.0, 0.9],
+                            Vec2::new(0.0, -140.0),
+                        );
+                    }
+                    if !gone {
+                        self.instances[Layer::Back as usize].push(SpriteInstance::new(
+                            atlas.region("obj/gravestone"),
+                            Vec2::new(feet.x, gy),
+                            0.0,
+                            1.0,
+                            [1.0; 4],
+                        ));
+                    }
                     continue;
                 }
                 _ if hurt && w.mode != MovementMode::Riding => pick("worm/hurt", "worm/fall"),
@@ -1929,6 +2054,79 @@ mod tests {
         assert_eq!(size_of::<Particle>(), 48);
         assert_eq!(size_of::<ParticleParams>(), 80);
         assert_eq!(size_of::<SpriteInstance>(), 64);
+    }
+
+    #[test]
+    fn graves_rest_on_the_ground_fall_when_it_goes_and_sink_in_the_sea() {
+        // #344.
+        let table = tt_terrain::MaterialTable::standard();
+        let mut t = tt_terrain::Terrain::new(64, 128, &table);
+        let soil = tt_proto::MaterialId(1);
+        for y in 100..128 {
+            for x in 0..64 {
+                t.set(x, y, soil);
+            }
+        }
+        // A ledge at y 60 over columns 10..20.
+        for y in 60..64 {
+            for x in 10..20 {
+                t.set(x, y, soil);
+            }
+        }
+        let sea = 120.0;
+        assert_eq!(
+            grave_floor(&t, 15.5, 50.0, sea),
+            Some(60.0),
+            "lands on the ledge"
+        );
+        assert_eq!(
+            grave_floor(&t, 30.5, 50.0, sea),
+            Some(100.0),
+            "the ground below"
+        );
+        assert_eq!(
+            grave_floor(&t, 15.5, 63.0, sea),
+            Some(60.0),
+            "buried feet look up"
+        );
+        assert_eq!(grave_floor(&t, 30.5, 50.0, 90.0), None, "open to the sea");
+
+        // Killed over a carved column: it falls to the next surface and stops there.
+        let mut g = Grave {
+            y: 50.0,
+            vy: 0.0,
+            gone: false,
+        };
+        for _ in 0..120 {
+            step_grave(&mut g, Some(100.0), Some(sea), 50.0, 1.0 / 60.0);
+        }
+        assert_eq!((g.y, g.vy, g.gone), (100.0, 0.0, false));
+        // Carving under a resting grave drops it again.
+        let mut fell = false;
+        for _ in 0..120 {
+            fell |= step_grave(&mut g, None, Some(sea), 50.0, 1.0 / 60.0);
+        }
+        assert!(fell && g.gone, "into the sea");
+        // Ground painted over it lifts it on top.
+        let mut g = Grave {
+            y: 50.0,
+            vy: 0.0,
+            gone: false,
+        };
+        step_grave(&mut g, Some(44.0), Some(sea), 50.0, 1.0 / 60.0);
+        assert_eq!(g.y, 44.0);
+        // No sea: it's dropped once well below where it stood.
+        let mut g = Grave {
+            y: 50.0,
+            vy: 0.0,
+            gone: false,
+        };
+        let mut n = 0;
+        while !g.gone && n < 1000 {
+            step_grave(&mut g, None, None, 50.0, 1.0 / 60.0);
+            n += 1;
+        }
+        assert!(g.gone && g.y >= 50.0 + GRAVE_DROP_PX);
     }
 
     #[test]

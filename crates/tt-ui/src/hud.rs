@@ -1486,6 +1486,7 @@ mod tests {
             frozen: false,
             poisoned: false,
             rope: None,
+            grave_floor: None,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -1531,6 +1532,7 @@ mod tests {
             frozen: false,
             poisoned: false,
             rope: None,
+            grave_floor: None,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -1625,6 +1627,7 @@ mod tests {
             frozen: false,
             poisoned: false,
             rope: None,
+            grave_floor: None,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -1844,6 +1847,7 @@ mod tests {
                 frozen: false,
                 poisoned: false,
                 rope: None,
+                grave_floor: None,
                 name: String::new(),
             };
             let mut s = SceneSnapshot {
