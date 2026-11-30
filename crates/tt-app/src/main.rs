@@ -821,6 +821,9 @@ impl ApplicationHandler for App {
                 let ctx = game.audio_context();
                 st.audio
                     .on_events(&game.frame_events, &game.listener(), &ctx);
+                for cue in game.ui_sounds.drain(..) {
+                    st.audio.play_ui(cue);
+                }
                 st.renderer.sync_terrain(&st.gpu, &game.world.terrain);
                 prepare_scene(&mut st.renderer, game);
                 match st.surface.get_current_texture() {
@@ -897,6 +900,23 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
     }
 }
 
+/// Why the last input did nothing (#253): centred above the wind bar, on a plate.
+fn toast_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    let Some(text) = game.toast() else {
+        return;
+    };
+    let u = viewport.y / 1080.0;
+    let size = (18.0 * u).max(14.0);
+    let w = tt_render::hud::HudBatch::text_width(text, size);
+    let y = viewport.y - 130.0 * u;
+    batch.rect(
+        Vec2::new(viewport.x / 2.0 - w / 2.0 - 12.0 * u, y - 6.0 * u),
+        Vec2::new(w + 24.0 * u, size + 12.0 * u),
+        [0.35, 0.06, 0.04, 0.8],
+    );
+    batch.text_centered(text, viewport.x / 2.0, y, size, [1.0, 0.92, 0.85, 1.0]);
+}
+
 /// How long a chat line stays up, seconds (all recent lines show while typing).
 const CHAT_SECONDS: f64 = 12.0;
 
@@ -962,6 +982,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     let vp = game.camera.camera.viewport;
     let mut batch = std::mem::take(&mut game.hud.1);
     chat_overlay(game, &mut batch, vp);
+    toast_overlay(game, &mut batch, vp);
     end_screen(game, &mut batch, vp);
     renderer.hud().prepare(&batch);
     game.hud.1 = batch;

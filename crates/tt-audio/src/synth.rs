@@ -115,6 +115,13 @@ pub fn beep(freq: f32) -> Vec<f32> {
     sweep(0.09, freq, freq, 12.0, 0.35)
 }
 
+/// Refusal buzz (an input the game can't act on): two short falling low notes.
+pub fn deny() -> Vec<f32> {
+    let mut a = sweep(0.07, 330.0, 300.0, 14.0, 0.3);
+    a.extend(sweep(0.11, 247.0, 220.0, 10.0, 0.3));
+    a
+}
+
 /// Fizzle (dud mine).
 pub fn fizzle(seed: u32) -> Vec<f32> {
     noise_burst(0.6, 3.0, 6000.0, seed, 0.25)

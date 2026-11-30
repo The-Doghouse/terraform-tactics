@@ -187,6 +187,14 @@ pub struct Game {
     pub typing: Option<String>,
     /// Each local team's last-picked weapon, restored when its turn starts (#251).
     last_weapon: Vec<(tt_proto::TeamId, tt_proto::WeaponId)>,
+    /// Why the last input did nothing, and when it was said (#253).
+    pub toast: Option<(String, f64)>,
+    /// Interface sounds to play this frame (`ui/deny`).
+    pub ui_sounds: Vec<&'static str>,
+    /// Fire was held last tick (for press edges).
+    prev_fire: bool,
+    /// A tool or call-in was fired: if no `Fired` arrives by this tick, it couldn't engage.
+    tool_watch: Option<(u64, tt_proto::WeaponId)>,
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
@@ -404,6 +412,10 @@ impl Game {
             chat: std::collections::VecDeque::new(),
             typing: None,
             last_weapon: Vec::new(),
+            toast: None,
+            ui_sounds: Vec::new(),
+            prev_fire: false,
+            tool_watch: None,
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
@@ -469,6 +481,7 @@ impl Game {
         let players = self.header.players.len();
         let active = self.world.active.map(|a| a.player);
         let mut mine = self.input.next_tick().input;
+        self.explain_refusals(&mine);
         if mine.command.is_none() && !self.pending.is_empty() {
             mine.command = Some(self.pending.remove(0));
         }
@@ -633,9 +646,123 @@ impl Game {
             }
         }
         self.restore_weapon();
+        self.watch_tool();
         self.follow();
         self.camera.update(dt as f32);
         stats
+    }
+
+    /// Say why an input did nothing, with a buzz (#253). Shown for 2 s.
+    pub fn refuse(&mut self, why: impl Into<String>) {
+        self.toast = Some((why.into(), self.time));
+        self.ui_sounds.push("ui/deny");
+    }
+
+    /// The toast's text while it shows.
+    pub fn toast(&self) -> Option<&str> {
+        self.toast
+            .as_ref()
+            .filter(|(_, t)| self.time - *t < 2.0)
+            .map(|(s, _)| s.as_str())
+    }
+
+    /// The active team, when a human plays it at this client.
+    fn local_active_team(&self) -> Option<tt_proto::TeamId> {
+        // The turn's team: `World::active` is cleared while a shot settles.
+        let team = self.world.turn.team?;
+        self.local_human_team(team).then_some(team)
+    }
+
+    /// Why selecting `weapon` would be ignored by the sim, if it would. Read-only `World`
+    /// queries only, so this is presentation (§11.4).
+    fn selection_refusal(
+        &self,
+        team: tt_proto::TeamId,
+        weapon: tt_proto::WeaponId,
+    ) -> Option<String> {
+        if self.world.turn.shots > 0 {
+            return Some(String::from("Can't change weapon after firing"));
+        }
+        let st = self.world.weapon_status(&self.content, team, weapon)?;
+        let name = self
+            .content
+            .weapons
+            .get(weapon)
+            .map_or_else(String::new, |w| w.name.clone());
+        tt_ui::weapon_grid::refusal(&tt_ui::weapon_grid::GridEntry {
+            weapon,
+            name,
+            category: tt_content::weapon::Category::Utility,
+            ammo: st.ammo,
+            locked_rounds: st.locked_rounds,
+        })
+    }
+
+    /// Check the local player's input for this tick against what the sim will accept.
+    fn explain_refusals(&mut self, input: &tt_proto::PlayerInput) {
+        let fire = input.buttons.contains(tt_proto::Buttons::FIRE);
+        let pressed = fire && !self.prev_fire;
+        self.prev_fire = fire;
+        let Some(team) = self.local_active_team() else {
+            return;
+        };
+        if let Some(Command::SelectWeapon { weapon }) = &input.command {
+            if Some(*weapon) != self.world.turn.weapon {
+                if let Some(why) = self.selection_refusal(team, *weapon) {
+                    self.refuse(why);
+                }
+            }
+        }
+        // A tool or call-in that can't engage costs nothing and says nothing in the sim;
+        // watch for its `Fired`.
+        if pressed && self.world.turn.phase == TurnPhase::Aim && self.tool_watch.is_none() {
+            if let Some(w) = self.world.turn.weapon {
+                let tool = self.content.weapons.get(w).is_some_and(|d| {
+                    matches!(
+                        d.launch,
+                        tt_content::weapon::LaunchKind::Movement(_)
+                            | tt_content::weapon::LaunchKind::VehicleEntry(_)
+                    )
+                });
+                if tool {
+                    let deadline = self.world.tick + u64::from(self.client.delay()) + 2;
+                    self.tool_watch = Some((deadline, w));
+                }
+            }
+        }
+    }
+
+    /// Resolve a pending tool watch: a `Fired` clears it; silence past the deadline means the
+    /// tool couldn't engage.
+    fn watch_tool(&mut self) {
+        let Some((deadline, w)) = self.tool_watch else {
+            return;
+        };
+        if self
+            .frame_events
+            .iter()
+            .any(|e| matches!(e, tt_proto::SimEvent::Fired { .. }))
+        {
+            self.tool_watch = None;
+            return;
+        }
+        if self.world.tick <= deadline {
+            return;
+        }
+        self.tool_watch = None;
+        use tt_content::weapon::{LaunchKind, MovementSpec};
+        let why = match self.content.weapons.get(w).map(|d| &d.launch) {
+            Some(LaunchKind::Movement(MovementSpec::Rope { .. })) => "Nothing to attach to",
+            Some(LaunchKind::Movement(MovementSpec::Parachute { .. })) => "Only while falling",
+            Some(LaunchKind::Movement(MovementSpec::LowGravity { .. })) => {
+                "Low gravity is already on"
+            }
+            Some(LaunchKind::Movement(MovementSpec::Bungee { .. })) => "Bungee is already armed",
+            Some(LaunchKind::Movement(_)) => "Can't use that here",
+            Some(LaunchKind::VehicleEntry(_)) => "Can't call that in here",
+            _ => return,
+        };
+        self.refuse(why);
     }
 
     /// Whether `team` is played by a human at this client (not an AI, not remote).
@@ -884,6 +1011,31 @@ impl Game {
         self.input.set_grid_open(self.grid.open);
         let ctx = Self::map_context(&self.world, &self.content);
         let actions = self.input.take_ui_actions(&ctx);
+        // Weapon keys that will do nothing say why (#253).
+        if self.local_active_team().is_some() {
+            let weapon_key = |a: &UiAction| {
+                matches!(
+                    a,
+                    UiAction::WeaponGrid
+                        | UiAction::Category(_)
+                        | UiAction::PrevWeapon
+                        | UiAction::NextWeapon
+                )
+            };
+            if !can_pick && self.world.turn.shots > 0 && actions.iter().any(weapon_key) {
+                self.refuse("Can't change weapon after firing");
+            }
+            if can_pick && self.grid.open && actions.contains(&UiAction::GridConfirm) {
+                let entries = self.grid_entries();
+                if let Some(why) = self
+                    .grid
+                    .highlighted(&entries)
+                    .and_then(tt_ui::weapon_grid::refusal)
+                {
+                    self.refuse(why);
+                }
+            }
+        }
         if can_pick {
             let entries = self.grid_entries();
             for a in &actions {
@@ -1264,6 +1416,76 @@ mod tests {
         g.input.key_up(&KeyName::from(k));
         g.ui_actions();
         g.update(STEP_S);
+    }
+
+    #[test]
+    fn refused_inputs_say_why() {
+        // #253: no silent refusals.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none()
+            || g.world.turn.phase != TurnPhase::Aim
+            || g.world.turn.weapon.is_none()
+        {
+            g.update(STEP_S);
+        }
+        let mut toasts = Vec::new();
+        let mut take = |g: &mut Game| {
+            let t = g.toast().map(str::to_owned);
+            assert_eq!(
+                t.is_some(),
+                g.ui_sounds.contains(&"ui/deny"),
+                "a buzz with every toast"
+            );
+            g.toast = None;
+            g.ui_sounds.clear();
+            toasts.push(t);
+        };
+        // A locked or empty weapon, selected directly (as a quick slot does).
+        let entries = g.grid_entries();
+        let locked = entries
+            .iter()
+            .find(|e| !e.usable())
+            .expect("the scheme locks something");
+        g.input.push_command(Command::SelectWeapon {
+            weapon: locked.weapon,
+        });
+        through_delay(&mut g);
+        g.update(STEP_S);
+        take(&mut g);
+        // A parachute on the ground can't engage.
+        let chute = g.content.weapons.id_of("parachute").unwrap();
+        g.input
+            .push_command(Command::SelectWeapon { weapon: chute });
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.weapon, Some(chute));
+        key(&mut g, "Space", 2);
+        for _ in 0..12 {
+            g.update(STEP_S);
+        }
+        take(&mut g);
+        // After firing, weapon keys do nothing.
+        let bazooka = g.content.weapons.id_of("bazooka").unwrap();
+        g.input
+            .push_command(Command::SelectWeapon { weapon: bazooka });
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        key(&mut g, "Space", 20);
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert!(g.world.turn.shots > 0);
+        key(&mut g, "Tab", 1);
+        take(&mut g);
+        let toasts: Vec<String> = toasts.into_iter().map(|t| t.unwrap_or_default()).collect();
+        assert!(
+            toasts[0].ends_with("none left") || toasts[0].contains("locked for"),
+            "{toasts:?}"
+        );
+        assert_eq!(toasts[1], "Only while falling");
+        assert_eq!(toasts[2], "Can't change weapon after firing");
     }
 
     #[test]
