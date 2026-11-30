@@ -16,7 +16,7 @@
 //!   oscillating body cannot hang the match. Quiet means every living worm is grounded, and
 //!   there are no projectiles, falling debris, moving objects, burning fuses or flames.
 //! - **Retreat**: the shooter may move for `retreat_ticks`, then a final Settle.
-//! - **EndTurn**: win check, SuddenDeathCheck (stub), CrateDrop (`crate::crates`), EnvironmentalTick
+//! - **EndTurn**: win check, SuddenDeathCheck (`crate::sudden_death`), CrateDrop (`crate::crates`), EnvironmentalTick
 //!   (`crate::environment`), then Deploy. Deploy ticks poison on every living worm (never below 1 HP)
 //!   and picks the next living team and that team's next living worm (sequential order). If
 //!   that worm is frozen, it thaws by one turn and the team's turn is skipped.
@@ -138,6 +138,8 @@ pub struct TurnState {
     pub target: Option<tt_proto::IVec2>,
     /// Low gravity for the active worm this turn (`LowGravity` tool), as a multiplier.
     pub low_gravity: Option<Fx>,
+    /// Sudden death has started (`crate::sudden_death`).
+    pub sudden_death: bool,
 }
 
 /// One team in [`World::setup_match`].
@@ -522,7 +524,10 @@ fn transitions(world: &mut World) {
                     TurnPhase::SuddenDeathCheck
                 };
             }
-            TurnPhase::SuddenDeathCheck => world.turn.phase = TurnPhase::CrateDrop,
+            TurnPhase::SuddenDeathCheck => {
+                crate::sudden_death::check_phase(world);
+                world.turn.phase = TurnPhase::CrateDrop;
+            }
             TurnPhase::CrateDrop => {
                 crate::crates::drop_phase(world);
                 world.turn.phase = TurnPhase::EnvironmentalTick;

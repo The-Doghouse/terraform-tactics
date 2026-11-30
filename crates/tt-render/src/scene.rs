@@ -402,10 +402,20 @@ impl SceneSnapshot {
                 .collect(),
             crate_radius: fx(tt_sim::crates::RADIUS),
             fires: world.fires.iter().map(|(_, f)| v2(f.pos)).collect(),
-            env_incoming: world.env.pending.and_then(|p| {
-                let name = world.rules.env.events.get(p.event as usize)?.name.clone();
-                Some((name, p.at_turn.saturating_sub(world.turn.turn_number + 1)))
-            }),
+            env_incoming: world
+                .env
+                .pending
+                .and_then(|p| {
+                    let name = world.rules.env.events.get(p.event as usize)?.name.clone();
+                    Some((name, p.at_turn.saturating_sub(world.turn.turn_number + 1)))
+                })
+                .or_else(|| {
+                    // Sudden death is telegraphed like an event, three turns ahead.
+                    let n = tt_sim::sudden_death::turns_until(world)?;
+                    (1..=3)
+                        .contains(&n)
+                        .then(|| ("Sudden death".to_string(), n - 1))
+                }),
             env_haze: {
                 let vis = fx(world.env_visibility());
                 (vis < 0.999).then(|| {
@@ -423,6 +433,7 @@ impl SceneSnapshot {
                 .active
                 .iter()
                 .filter_map(|a| Some(world.rules.env.events.get(a.event as usize)?.name.clone()))
+                .chain(world.turn.sudden_death.then(|| "SUDDEN DEATH".to_string()))
                 .collect(),
             active,
             worm_radius: fx(world.rules.movement.radius),
