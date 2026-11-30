@@ -1184,6 +1184,22 @@ Rules:
 - **Verification:** a headless screenshot matrix (style × theme × a scripted scene) runs in
   CI as a smoke test (renders, no validation errors, a luminance and contrast check). It
   also produces images for review. Per-style frame time must stay within the §10.3 budgets.
+- **Implemented (#121), the framework plus classic:**
+  - `tt_render::style::GraphicsStyle` (`Classic`, `Pixel8`, `Vector`, `Flat`,
+    `Mono { tint }`).
+  - The `g.style` uniform in the frame globals: `x` is the index and `yzw` the mono tint in
+    linear light. Passes branch on it, or a style's issue adds pipeline variants cached per
+    style.
+  - `Renderer::set_style` takes effect on the next frame.
+  - `GraphicsStyle::atlas_dirs` looks in `assets/generated/<id>/`, falling back to classic.
+  - `settings.ron` `graphics: (style, mono_tint)` applies at startup. F9 cycles styles live
+    in debug builds.
+  - `xtask assets --style` accepts known ids and says there's no art yet.
+  - The matrix is `tt-render/tests/style_matrix.rs`: 5 styles × 8 themes, no validation
+    errors, luminance spread. The review images come from `cargo run -p tt-render --example
+    style_matrix`.
+  - Only classic is drawn. The others render as classic until #122 (pixel8), #123 (vector),
+    #124 (flat) and #125 (mono) add their looks.
 
 ## 11. UI/UX (`tt-ui`)
 

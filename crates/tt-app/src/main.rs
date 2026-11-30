@@ -424,6 +424,13 @@ impl App {
         };
         surface.configure(&gpu.device, &config);
         let mut renderer = Renderer::new(&gpu, config.format, (config.width, config.height));
+        // The player's graphics style (§10.5) before its atlas loads.
+        renderer.set_style(
+            tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
+                .unwrap_or_default()
+                .graphics
+                .style(),
+        );
         load_sprites(&mut renderer, &gpu);
         let ctx = egui::Context::default();
         tt_ui::menu::apply_style(&ctx);
@@ -766,6 +773,23 @@ impl ApplicationHandler for App {
                             }
                         }
                     }
+                    return;
+                }
+                // Debug builds: F9 cycles the graphics style, live (§10.5).
+                if cfg!(debug_assertions)
+                    && event.state == ElementState::Pressed
+                    && event.physical_key == PhysicalKey::Code(KeyCode::F9)
+                {
+                    let tint = game.input.settings.graphics.style();
+                    let tint = match tint {
+                        tt_render::style::GraphicsStyle::Mono { tint } => tint,
+                        _ => tt_render::style::SEPIA,
+                    };
+                    let next = st.renderer.style().next(tint);
+                    st.renderer.set_style(next);
+                    load_sprites(&mut st.renderer, &st.gpu);
+                    game.toast =
+                        Some((format!("Graphics style: {}", next.id()), game.time() as f64));
                     return;
                 }
                 // The pause overlay and the end screen take their keys first (#258).
@@ -1226,10 +1250,15 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
 
 /// Load the sprite atlas from `assets/generated` (cwd or the workspace), reporting failure.
 fn load_sprites(renderer: &mut Renderer, gpu: &Gpu) {
-    let candidates = [
+    // The renderer's style picks the atlas: its own directory, else classic (§10.5).
+    let style = renderer.style();
+    let candidates: Vec<std::path::PathBuf> = [
         std::path::PathBuf::from("assets/generated"),
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/generated"),
-    ];
+    ]
+    .iter()
+    .flat_map(|g| style.atlas_dirs(g))
+    .collect();
     let mut last = None;
     for dir in &candidates {
         match renderer.load_sprites(gpu, dir) {

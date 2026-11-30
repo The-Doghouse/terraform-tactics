@@ -63,9 +63,17 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     crate::strict_args("assets", args, &["--out", "--style"], &["--check"])?;
-    // Graphics styles (§10.5) other than classic have no generated art yet (#121).
+    // Graphics styles (§10.5): each may have its own atlas in assets/generated/<style>/, and
+    // falls back to the classic one. Only classic has art so far (#122–#125 add theirs).
     if let Some(style) = flag(args, "--style").filter(|s| *s != "classic") {
-        anyhow::bail!("assets: --style {style} isn't generated yet (only classic; #121)");
+        if !tt_render::style::IDS.contains(&style) {
+            bail!(
+                "assets: unknown style {style} (known: {})",
+                tt_render::style::IDS.join(", ")
+            );
+        }
+        println!("assets: no {style} art yet; the game uses the classic atlas for it");
+        return Ok(());
     }
     let out: PathBuf =
         flag(args, "--out").map_or_else(|| root.join("assets/generated"), PathBuf::from);

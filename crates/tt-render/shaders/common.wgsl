@@ -13,6 +13,9 @@ struct Globals {
     flags: vec4<u32>,
     // x: bloom intensity, y: bloom threshold, z: bloom knee, w: aberration (screen px)
     post: vec4<f32>,
+    // Graphics style (§10.5): x = index (0 classic, 1 pixel8, 2 vector, 3 flat, 4 mono),
+    // yzw = mono tint (linear). Passes branch on it; only classic is drawn so far (#121).
+    style: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;

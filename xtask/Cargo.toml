@@ -16,6 +16,7 @@ tt-replay = { path = "../crates/tt-replay" }
 tt-sim = { workspace = true, features = ["std"] }
 tt-content = { workspace = true, features = ["std"] }
 tt-proto = { workspace = true, features = ["std"] }
+tt-render = { workspace = true }
 tt-mapgen = { workspace = true, features = ["std"] }
 tt-ai = { workspace = true }
 tt-server = { workspace = true }

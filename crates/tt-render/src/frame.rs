@@ -113,6 +113,8 @@ struct Globals {
     cam: [f32; 4],
     flags: [u32; 4],
     post: [f32; 4],
+    /// The graphics style (§10.5): x = index, yzw = mono tint (linear).
+    style: [f32; 4],
 }
 
 /// Aberration split at full pulse, in screen pixels at 1080p (scaled with the viewport).
@@ -157,6 +159,8 @@ pub struct Renderer {
     /// Per-draw uniform ring for passes as they land.
     pub uniforms: UniformRing,
     timer: Option<GpuTimer>,
+    /// The graphics style (§10.5, #121).
+    style: crate::style::GraphicsStyle,
 }
 
 fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
@@ -398,6 +402,7 @@ impl Renderer {
             targets,
             uniforms: UniformRing::new(device, 1 << 20),
             timer: gpu.timestamps.then(|| GpuTimer::new(device, &gpu.queue)),
+            style: crate::style::GraphicsStyle::Classic,
         }
     }
 
@@ -571,6 +576,18 @@ impl Renderer {
         &mut self.scene
     }
 
+    /// Switch the graphics style (§10.5). It takes effect on the next frame through the
+    /// `g.style` uniform, with no reload; the app also loads the style's atlas if it has one
+    /// ([`crate::style::GraphicsStyle::atlas_dirs`]).
+    pub fn set_style(&mut self, style: crate::style::GraphicsStyle) {
+        self.style = style;
+    }
+
+    /// The current graphics style.
+    pub fn style(&self) -> crate::style::GraphicsStyle {
+        self.style
+    }
+
     /// Load the sprite atlas `<dir>/sprites.{ron,png}` (from `cargo xtask assets`). On error
     /// the built-in fallback stays (tinted boxes) and the error is returned for reporting.
     pub fn load_sprites(
@@ -645,6 +662,7 @@ impl Renderer {
                 post.bloom_knee,
                 aberration,
             ],
+            style: self.style.uniform(),
         };
         gpu.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

@@ -276,6 +276,35 @@ pub struct Settings {
     pub language: String,
     /// The first-turn tutorial was finished or turned off (#68).
     pub tutorial_done: bool,
+    /// How the game looks (§10.5, #121).
+    pub graphics: GraphicsSettings,
+}
+
+/// Graphics settings (`settings.ron` `graphics`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphicsSettings {
+    /// The style: `classic`, `pixel8`, `vector`, `flat` or `mono` (unknown = classic).
+    pub style: String,
+    /// The `mono` style's tint, `#rrggbb`.
+    pub mono_tint: String,
+}
+
+impl Default for GraphicsSettings {
+    fn default() -> Self {
+        GraphicsSettings {
+            style: "classic".into(),
+            mono_tint: "#d9b38c".into(),
+        }
+    }
+}
+
+impl GraphicsSettings {
+    /// The style these settings name (classic if unknown; sepia if the tint is bad).
+    pub fn style(&self) -> tt_render::style::GraphicsStyle {
+        let tint = tt_render::style::parse_hex(&self.mono_tint).unwrap_or(tt_render::style::SEPIA);
+        tt_render::style::GraphicsStyle::from_id(&self.style, tint).unwrap_or_default()
+    }
 }
 
 /// Volume settings (`settings.ron`).
@@ -320,6 +349,7 @@ impl Default for Settings {
             hud_scale: 1.0,
             language: crate::i18n::FALLBACK.to_owned(),
             tutorial_done: false,
+            graphics: GraphicsSettings::default(),
         }
     }
 }
