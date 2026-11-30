@@ -63,6 +63,7 @@ axum       = { version = "0.8", features = ["multipart"] }
 utoipa     = "6"
 utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
 getrandom  = "0.3"
+tokio-stream = { version = "0.1", features = ["sync"] }
 tower      = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 # dev

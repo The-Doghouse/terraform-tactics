@@ -47,6 +47,7 @@ impl Api {
             insecure_local: false,
             store: store.clone(),
             replays: None,
+            lobby_bind: std::net::Ipv4Addr::LOCALHOST.into(),
         });
         Api { app, store }
     }
@@ -221,7 +222,7 @@ async fn invalid_content_is_422_with_the_report_and_changes_nothing() {
 #[tokio::test]
 async fn changes_are_refused_while_a_match_is_live() {
     let api = Api::new(&repo_content());
-    api.store.read().expect("lock").set_live(true);
+    api.store.read().expect("lock").begin_match();
     let def = new_weapon(&api, "late_launcher").await;
     let (s, v, _) = api.send("POST", "/weapons", Some(def.clone())).await;
     assert_eq!(s, StatusCode::CONFLICT);
@@ -231,7 +232,7 @@ async fn changes_are_refused_while_a_match_is_live() {
         .ends_with("/match-in-progress"));
     let (s, _, _) = api.send("GET", "/weapons/bazooka", None).await;
     assert_eq!(s, StatusCode::OK, "reads still work");
-    api.store.read().expect("lock").set_live(false);
+    api.store.read().expect("lock").end_match();
     let (s, _, _) = api.send("POST", "/weapons", Some(def)).await;
     assert_eq!(s, StatusCode::CREATED);
 }

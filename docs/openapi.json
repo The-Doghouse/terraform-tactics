@@ -415,6 +415,348 @@
         }
       }
     },
+    "/lobbies": {
+      "get": {
+        "tags": [
+          "lobbies"
+        ],
+        "operationId": "list_lobbies",
+        "parameters": [
+          {
+            "name": "has_space",
+            "in": "query",
+            "description": "Only lobbies not started and with a free human slot.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LobbyInfo"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "lobbies"
+        ],
+        "operationId": "create_lobby",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LobbyConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LobbyInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lobbies/{id}": {
+      "get": {
+        "tags": [
+          "lobbies"
+        ],
+        "operationId": "get_lobby",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lobby id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LobbyInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "lobbies"
+        ],
+        "operationId": "delete_lobby",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lobby id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Closed (its match stopped)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "lobbies"
+        ],
+        "operationId": "patch_lobby",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lobby id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LobbyPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LobbyInfo"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Started",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lobbies/{id}/join": {
+      "post": {
+        "tags": [
+          "lobbies"
+        ],
+        "operationId": "join_lobby",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lobby id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Full",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lobbies/{id}/slots": {
+      "post": {
+        "tags": [
+          "lobbies"
+        ],
+        "operationId": "set_lobby_slots",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lobby id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlotsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LobbyInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/lobbies/{id}/start": {
+      "post": {
+        "tags": [
+          "lobbies"
+        ],
+        "operationId": "start_lobby",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lobby id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Started; `matchId` is the lobby id"
+          },
+          "409": {
+            "description": "Players missing, or started",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/maps/generate": {
       "post": {
         "tags": [
@@ -767,6 +1109,73 @@
             "description": "PNG",
             "content": {
               "image/png": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/matches/{id}": {
+      "get": {
+        "tags": [
+          "matches"
+        ],
+        "operationId": "get_match",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Match (lobby) id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/matches/{id}/events": {
+      "get": {
+        "tags": [
+          "matches"
+        ],
+        "operationId": "match_events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Match (lobby) id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent events: one `{tick, event}` JSON per SimEvent",
+            "content": {
+              "text/event-stream": {}
             }
           }
         },
@@ -2862,6 +3271,169 @@
           }
         }
       },
+      "JoinBody": {
+        "type": "object",
+        "description": "`POST /lobbies/{id}/join`.",
+        "required": [
+          "playerName"
+        ],
+        "properties": {
+          "playerName": {
+            "type": "string",
+            "description": "Display name."
+          }
+        }
+      },
+      "LobbyConfig": {
+        "type": "object",
+        "description": "How a lobby's match is set up.",
+        "required": [
+          "name",
+          "slots"
+        ],
+        "properties": {
+          "fast": {
+            "type": "boolean",
+            "description": "All-AI matches: step as fast as possible rather than in real time."
+          },
+          "mapType": {
+            "type": "string",
+            "description": "Map type (generators, or an imported map's id)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "scheme": {
+            "type": "string",
+            "description": "Scheme preset id."
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Match seed.",
+            "minimum": 0
+          },
+          "size": {
+            "type": "string",
+            "description": "`small`, `medium`, `large` or `huge`."
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Slot"
+            },
+            "description": "One per team, 2–8."
+          },
+          "theme": {
+            "type": "string",
+            "description": "Theme id."
+          }
+        }
+      },
+      "LobbyInfo": {
+        "type": "object",
+        "description": "A lobby as the API shows it.",
+        "required": [
+          "lobbyId",
+          "config",
+          "joinCode",
+          "quicEndpoint",
+          "players",
+          "connected",
+          "humanSlots",
+          "started"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/LobbyConfig",
+            "description": "The setup."
+          },
+          "connected": {
+            "type": "integer",
+            "description": "Human players connected so far.",
+            "minimum": 0
+          },
+          "humanSlots": {
+            "type": "integer",
+            "description": "Human slots.",
+            "minimum": 0
+          },
+          "joinCode": {
+            "type": "string",
+            "description": "Players connect with `terraform-tactics --join <joinCode>`."
+          },
+          "lobbyId": {
+            "type": "string",
+            "description": "Id (also the match id)."
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of players who asked to join."
+          },
+          "quicEndpoint": {
+            "type": "string",
+            "description": "The QUIC host's address."
+          },
+          "started": {
+            "type": "boolean",
+            "description": "Started."
+          }
+        }
+      },
+      "LobbyPatch": {
+        "type": "object",
+        "description": "`PATCH /lobbies/{id}`: any of these.",
+        "properties": {
+          "mapType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Map type."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name."
+          },
+          "scheme": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scheme preset id."
+          },
+          "seed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seed.",
+            "minimum": 0
+          },
+          "size": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Size."
+          },
+          "theme": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Theme."
+          }
+        }
+      },
       "MapInfo": {
         "type": "object",
         "description": "What generation produced.",
@@ -3008,6 +3580,66 @@
           }
         }
       },
+      "MatchStatus": {
+        "type": "object",
+        "description": "A live summary (`GET /matches/{id}`).",
+        "required": [
+          "state",
+          "tick",
+          "turn",
+          "teams"
+        ],
+        "properties": {
+          "activeTeam": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Whose turn it is.",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, if it did."
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `starting`, `playing`, `over` or `failed`."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamStatus"
+            },
+            "description": "Every team."
+          },
+          "tick": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sim tick.",
+            "minimum": 0
+          },
+          "turn": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Turn number.",
+            "minimum": 0
+          },
+          "winner": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The winner, once over (`None` on a draw).",
+            "minimum": 0
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An RFC 9457 problem detail.",
@@ -3142,6 +3774,64 @@
           }
         }
       },
+      "Slot": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A person, joining over the network with the lobby code.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "human"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The AI, at a tier 1–5.",
+            "required": [
+              "level",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ai"
+                ]
+              },
+              "level": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Difficulty tier.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "Who plays a slot (one team each)."
+      },
+      "SlotsBody": {
+        "type": "object",
+        "description": "`POST /lobbies/{id}/slots`.",
+        "required": [
+          "slots"
+        ],
+        "properties": {
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Slot"
+            },
+            "description": "One per team, replacing the current ones."
+          }
+        }
+      },
       "Source": {
         "type": "string",
         "description": "Where an item came from.",
@@ -3149,6 +3839,53 @@
           "content",
           "api"
         ]
+      },
+      "TeamStatus": {
+        "type": "object",
+        "description": "One team's state in a running match.",
+        "required": [
+          "team",
+          "health",
+          "alive"
+        ],
+        "properties": {
+          "alive": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Living worms.",
+            "minimum": 0
+          },
+          "health": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total health of living worms, HP."
+          },
+          "team": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Team index.",
+            "minimum": 0
+          }
+        }
+      },
+      "Ticket": {
+        "type": "object",
+        "description": "What a joining player needs.",
+        "required": [
+          "joinCode",
+          "position"
+        ],
+        "properties": {
+          "joinCode": {
+            "type": "string",
+            "description": "Connect with `terraform-tactics --join <joinCode>`."
+          },
+          "position": {
+            "type": "integer",
+            "description": "Players who asked to join so far, this one included.",
+            "minimum": 0
+          }
+        }
       },
       "ValidationReport": {
         "type": "object",
@@ -3308,6 +4045,14 @@
     {
       "name": "replays",
       "description": "Saved replays and determinism checks (§15)"
+    },
+    {
+      "name": "lobbies",
+      "description": "Lobbies: set up, join and start matches the server runs (§12.5)"
+    },
+    {
+      "name": "matches",
+      "description": "Running matches: live summary and event stream"
     }
   ]
 }

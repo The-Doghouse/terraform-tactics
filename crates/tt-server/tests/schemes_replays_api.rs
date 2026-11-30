@@ -41,6 +41,7 @@ fn app(content: &Path, replays: Option<PathBuf>) -> (axum::Router, tt_server::ap
         insecure_local: false,
         store: store.clone(),
         replays,
+        lobby_bind: std::net::Ipv4Addr::LOCALHOST.into(),
     });
     (app, store)
 }

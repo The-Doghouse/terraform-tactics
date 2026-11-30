@@ -20,6 +20,7 @@ async fn start() -> String {
         insecure_local: false,
         store,
         replays: None,
+        lobby_bind: std::net::Ipv4Addr::LOCALHOST.into(),
     };
     let l = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

@@ -186,6 +186,8 @@ fn main() -> Result<()> {
             store,
             replays: std::env::var_os("HOME")
                 .map(|h| PathBuf::from(h).join(".terraform-tactics/replays")),
+            // Lobbies' QUIC hosts listen where the API does.
+            lobby_bind: addr.ip(),
         };
         println!("api on http://{addr}  (docs: /docs)  token: {token}");
         if a.insecure_local {
@@ -361,9 +363,18 @@ fn listen(
     header: &ReplayHeader,
     api: Option<&tt_server::api::content::Store>,
 ) -> Result<()> {
-    let set_live = |live: bool| {
-        if let Some(s) = api.and_then(|s| s.read().ok()) {
-            s.set_live(live);
+    // Content is frozen from the content handshake until the match is over (§13.3).
+    let mut live = false;
+    let mut set_live = |now: bool| {
+        if now != live {
+            if let Some(s) = api.and_then(|s| s.read().ok()) {
+                if now {
+                    s.begin_match()
+                } else {
+                    s.end_match()
+                }
+            }
+            live = now;
         }
     };
     use tt_net::{Manifest, PeerId, Phase, QuicEndpoint};
@@ -403,7 +414,6 @@ fn listen(
         if phase != last {
             println!("{phase:?}");
             last = phase;
-            // Content is frozen from the content handshake until the match is over.
             set_live(!matches!(phase, Phase::Lobby | Phase::PostMatch));
         }
         if phase == Phase::PostMatch {
