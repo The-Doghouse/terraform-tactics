@@ -867,6 +867,9 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
   `wreck` blast weapon.
 - **Getting in:**
   - A worm boards an empty vehicle within reach with `E` (`Command::ToggleVehicle`).
+    `E` is also next weapon. The mapper gives it to the vehicle when
+    `World::vehicle_toggle_available` (`MapContext::vehicle_toggle`), which is when the
+    worm rides a vehicle or stands by an empty one (#153).
   - Firing a call-in (`LaunchKind::VehicleEntry`, e.g. `call_tank`) drops a vehicle
     at its feet and boards it. Like a movement tool, that isn't a shot.
 - **Riding:** the rider is `MovementMode::Riding`, moves with the vehicle and is

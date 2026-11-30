@@ -365,6 +365,9 @@ pub struct MapContext<'a> {
     pub weapons: Option<&'a tt_content::WeaponTable>,
     /// Map size, world px: the cursor stays on the map.
     pub bounds: Option<[f32; 2]>,
+    /// The active worm rides a vehicle or stands by an empty one, so E (shared by
+    /// `ToggleVehicle` and `NextWeapon`) gets in or out instead of cycling weapons (#153).
+    pub vehicle_toggle: bool,
 }
 
 /// Tracks held keys and turns them into per-tick inputs and UI actions.
@@ -519,7 +522,10 @@ impl InputMapper {
     /// per rendered frame.
     pub fn take_ui_actions(&mut self, ctx: &MapContext<'_>) -> Vec<UiAction> {
         let mut ui = Vec::new();
-        for a in std::mem::take(&mut self.pressed) {
+        let pressed = std::mem::take(&mut self.pressed);
+        // One key may carry both: the vehicle wins when there is one to use.
+        let toggling = ctx.vehicle_toggle && pressed.contains(&Action::ToggleVehicle);
+        for a in pressed {
             if self.grid_open {
                 let grid = match a {
                     Action::WalkLeft => Some(UiAction::GridMove(-1, 0)),
@@ -569,7 +575,10 @@ impl InputMapper {
                 Action::CycleVariant => self.commands.push_back(Command::CycleVariant),
                 Action::WeaponGrid => ui.push(UiAction::WeaponGrid),
                 Action::PrevWeapon => ui.push(UiAction::PrevWeapon),
-                Action::NextWeapon => ui.push(UiAction::NextWeapon),
+                Action::ToggleVehicle if toggling => {
+                    self.commands.push_back(Command::ToggleVehicle)
+                }
+                Action::NextWeapon if !toggling => ui.push(UiAction::NextWeapon),
                 Action::CenterCamera => ui.push(UiAction::CenterCamera),
                 Action::CycleOwnWorms => ui.push(UiAction::CycleOwnWorms),
                 Action::ToggleTrajectory => ui.push(UiAction::ToggleTrajectory),
@@ -700,6 +709,7 @@ mod tests {
             weapons: None,
             bounds: None,
             cursor: CursorMode::None,
+            vehicle_toggle: false,
         });
         assert!(ui.is_empty());
         assert_eq!(
@@ -711,6 +721,24 @@ mod tests {
         let ui = m.take_ui_actions(&MapContext::default());
         assert_eq!(ui, [UiAction::Category(2)]);
         assert_eq!(m.next_tick().input.command, None);
+    }
+
+    #[test]
+    fn e_gets_in_or_out_of_a_vehicle_when_there_is_one_and_cycles_weapons_otherwise() {
+        // #153: E is bound to both ToggleVehicle and NextWeapon.
+        let mut m = InputMapper::default();
+        m.key_down(k("KeyE"));
+        let ui = m.take_ui_actions(&MapContext::default());
+        assert_eq!(ui, [UiAction::NextWeapon]);
+        assert_eq!(m.next_tick().input.command, None);
+        m.key_up(&k("KeyE"));
+        m.key_down(k("KeyE"));
+        let ui = m.take_ui_actions(&MapContext {
+            vehicle_toggle: true,
+            ..MapContext::default()
+        });
+        assert!(ui.is_empty(), "no weapon cycling: {ui:?}");
+        assert_eq!(m.next_tick().input.command, Some(Command::ToggleVehicle));
     }
 
     #[test]
@@ -737,6 +765,7 @@ mod tests {
             weapons: Some(&content.weapons),
             bounds: None,
             cursor: CursorMode::None,
+            vehicle_toggle: false,
         });
         let grenade = content.weapons.id_of("grenade").expect("grenade");
         assert_eq!(
