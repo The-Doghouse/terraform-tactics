@@ -18,18 +18,23 @@
 use glam::Vec2;
 use tt_render::camera::Camera;
 use tt_render::hud::{HudBatch, Rgba};
-use tt_render::scene::{SceneSnapshot, TEAM_COLORS};
+use tt_render::scene::SceneSnapshot;
 
 /// Global HUD sizing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HudStyle {
     /// Text-size multiplier (accessibility option, ≥ 1).
     pub scale: f32,
+    /// The graphics style (§10.5): team colours follow it (mono: brightness steps, #125).
+    pub graphics: tt_render::style::GraphicsStyle,
 }
 
 impl Default for HudStyle {
     fn default() -> Self {
-        HudStyle { scale: 1.0 }
+        HudStyle {
+            scale: 1.0,
+            graphics: tt_render::style::GraphicsStyle::Classic,
+        }
     }
 }
 
@@ -98,6 +103,8 @@ pub struct HudState {
     keys: KeyHints,
     /// Fine aim is held: the angle readout shows a decimal (#256).
     pub fine_aim: bool,
+    /// The graphics style of the last [`HudState::build`] (team colours follow it, #125).
+    graphics: tt_render::style::GraphicsStyle,
 }
 
 /// Key names the HUD's control hints quote.
@@ -263,8 +270,8 @@ pub fn team_label(cur: &SceneSnapshot, palette: u8) -> String {
         .map_or_else(|| team_name(palette), |t| t.name.clone())
 }
 
-fn team_color(palette: u8, alpha: f32) -> Rgba {
-    let c = TEAM_COLORS[palette as usize % TEAM_COLORS.len()];
+fn team_color(palette: u8, alpha: f32, style: tt_render::style::GraphicsStyle) -> Rgba {
+    let c = tt_render::scene::team_color(palette, style);
     [c[0], c[1], c[2], alpha]
 }
 
@@ -274,10 +281,14 @@ const HEAL: Rgba = [0.45, 1.0, 0.45, 1.0];
 /// World-anchored text plates (#259): near-opaque, so contrast never rests on the theme.
 pub const PLATE: Rgba = [0.04, 0.05, 0.07, 0.9];
 
-/// A team colour lightened for text on [`PLATE`] (the darker Okabe–Ito hues read poorly
-/// on it at full saturation).
-pub fn plate_text(palette: u8, alpha: f32) -> Rgba {
-    let c = team_color(palette, alpha);
+/// A team colour for text on [`PLATE`]: lightened (the darker Okabe–Ito hues read poorly on
+/// it at full saturation), except in mono, whose brightness steps already have 3:1 on the
+/// plate and would lose their spacing.
+pub fn plate_text(palette: u8, alpha: f32, style: tt_render::style::GraphicsStyle) -> Rgba {
+    let c = team_color(palette, alpha, style);
+    if matches!(style, tt_render::style::GraphicsStyle::Mono { .. }) {
+        return c;
+    }
     [0.5 + 0.5 * c[0], 0.5 + 0.5 * c[1], 0.5 + 0.5 * c[2], alpha]
 }
 
@@ -484,7 +495,7 @@ impl HudState {
             worm: Some(worm),
             at: w.pos,
             text: format!("-{amount}"),
-            color: team_color(w.palette, 1.0),
+            color: team_color(w.palette, 1.0, self.graphics),
             born: time,
             damage: Some(u32::from(amount)),
             slot,
@@ -529,6 +540,7 @@ impl HudState {
         dt: f32,
         style: HudStyle,
     ) {
+        self.graphics = style.graphics;
         batch.clear();
         // Weather haze first, so every HUD element stays on top and legible.
         if let Some((c, a)) = cur.env_haze {
@@ -595,14 +607,14 @@ impl HudState {
                 Vec2::new(x0 - 14.0 * u, y + row_h / 2.0),
                 Vec2::splat(row_h * 0.85),
                 false,
-                team_color(t.palette, a),
+                team_color(t.palette, a, style.graphics),
             );
             batch.rect(Vec2::new(x0, y), Vec2::new(bar_w, row_h), PANEL);
             let frac = (*shown / max_all).clamp(0.0, 1.0);
             batch.rect(
                 Vec2::new(x0 + 2.0 * u, y + 2.0 * u),
                 Vec2::new((bar_w - 4.0 * u) * frac, row_h - 4.0 * u),
-                team_color(t.palette, a),
+                team_color(t.palette, a, style.graphics),
             );
             if cur.turn.team == Some(t.palette) {
                 // Active-team marker, left of the name.
@@ -653,7 +665,7 @@ impl HudState {
                 let mut head = camera
                     .world_to_screen(pos - Vec2::new(0.0, cur.worm_radius * 3.8 + 10.0))
                     - Vec2::new(0.0, small * 1.2);
-                let c = team_color(w.palette, fade);
+                let c = team_color(w.palette, fade, style.graphics);
                 let hp = format!("{}", w.health.ceil() as i32);
                 let label = worm_label(cur, i);
                 let name = label.as_str();
@@ -688,7 +700,7 @@ impl HudState {
                     r.1 - r.0 + Vec2::splat(4.0 * u),
                     [PLATE[0], PLATE[1], PLATE[2], PLATE[3] * fade],
                 );
-                let hc = plate_text(w.palette, fade);
+                let hc = plate_text(w.palette, fade, style.graphics);
                 batch.text_centered(&hp, head.x, head.y - small * 0.2, small, hc);
                 let nw = HudBatch::text_width(name, small);
                 batch.text(
@@ -1022,7 +1034,7 @@ impl HudState {
                 Vec2::new(24.0 * u + small / 2.0, ky + small / 2.0),
                 Vec2::splat(small * 0.9),
                 false,
-                team_color(*palette, a),
+                team_color(*palette, a, style.graphics),
             );
             batch.text(
                 line,
@@ -1051,7 +1063,7 @@ impl HudState {
                     head - Vec2::new(0.0, small * 2.2 + size.y / 2.0 + bob),
                     size,
                     false,
-                    team_color(w.palette, 1.0),
+                    team_color(w.palette, 1.0, style.graphics),
                 );
             }
         }
@@ -1097,13 +1109,13 @@ impl HudState {
                 Vec2::new(vp.x / 2.0 - w / 2.0 + big * 0.5, y + big * 0.5),
                 Vec2::splat(big),
                 false,
-                team_color(palette, fade),
+                team_color(palette, fade, style.graphics),
             );
             batch.text(
                 &label,
                 Vec2::new(vp.x / 2.0 - w / 2.0 + big * 1.4, y),
                 big,
-                team_color(palette, fade),
+                team_color(palette, fade, style.graphics),
             );
         }
 
@@ -1118,7 +1130,10 @@ impl HudState {
                 Vec2::new(w + 24.0 * u, size + 16.0 * u),
                 PLATE,
             );
-            let c = cur.turn.team.map_or(WHITE, |p| plate_text(p, 1.0));
+            let c = cur
+                .turn
+                .team
+                .map_or(WHITE, |p| plate_text(p, 1.0, style.graphics));
             batch.text_centered(&label, vp.x / 2.0, y, size, c);
         }
 
@@ -1127,7 +1142,7 @@ impl HudState {
             let (label, col) = match winner {
                 Some(p) => (
                     format!("{} WINS!", team_label(cur, p).to_uppercase()),
-                    team_color(p, 1.0),
+                    team_color(p, 1.0, style.graphics),
                 ),
                 None => ("DRAW".to_string(), WHITE),
             };
@@ -1776,7 +1791,7 @@ mod tests {
             let ratio = |fg: f32| (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
             assert!(ratio(1.0) >= 4.5, "{id}: names {:.2}", ratio(1.0));
             for p in 0..8u8 {
-                let c = plate_text(p, 1.0);
+                let c = plate_text(p, 1.0, tt_render::style::GraphicsStyle::Classic);
                 let r = ratio(lum([c[0], c[1], c[2]]));
                 assert!(r >= 3.0, "{id}: team {p} health {r:.2}");
             }
@@ -1937,5 +1952,46 @@ mod tests {
             (s.y - 26.0).abs() < 1e-4 && (s.x - 22.75).abs() < 1e-4,
             "{s}"
         );
+    }
+
+    #[test]
+    fn mono_teams_differ_by_brightness_and_read_on_the_plate() {
+        // #125: in mono, team identity is the glyph plus a brightness step, never hue.
+        use tt_render::style::{GraphicsStyle, SEPIA};
+        let mono = GraphicsStyle::Mono { tint: SEPIA };
+        let lin = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let lum = |c: Rgba| 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+        let lstar = |y: f32| {
+            if y > 0.008856 {
+                116.0 * y.cbrt() - 16.0
+            } else {
+                903.3 * y
+            }
+        };
+        let plate = lum(PLATE);
+        let mut levels = Vec::new();
+        for p in 0..8u8 {
+            let c = plate_text(p, 1.0, mono);
+            assert!(c[0] == c[1] && c[1] == c[2], "team {p}: grey, no hue");
+            let y = lum(c);
+            let ratio = (y + 0.05) / (plate + 0.05);
+            assert!(ratio >= 3.0, "team {p}: {ratio:.2}:1 on the plate");
+            levels.push(lstar(y));
+        }
+        for i in 0..levels.len() {
+            for j in i + 1..levels.len() {
+                let d = (levels[i] - levels[j]).abs();
+                assert!(d >= 8.0, "teams {i} and {j}: only ΔL* {d:.1} apart");
+            }
+        }
+        // Classic keeps the Okabe–Ito hues, lightened for the plate.
+        let c = plate_text(0, 1.0, GraphicsStyle::Classic);
+        assert!(c[0] != c[2], "classic team 0 has a hue");
     }
 }

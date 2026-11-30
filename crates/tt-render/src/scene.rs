@@ -13,6 +13,7 @@
 
 use crate::atlas::{GpuAtlas, SpriteRegion};
 use crate::gpu::Gpu;
+use crate::style::GraphicsStyle;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 use std::collections::BTreeMap;
@@ -42,8 +43,24 @@ pub const TEAM_COLORS: [[f32; 3]; 8] = [
     [0.85, 0.85, 0.85], // light grey
 ];
 
-/// Team colour `palette` in linear light, for tinting world sprites so they match the HUD.
-pub fn team_color_linear(palette: u8) -> [f32; 3] {
+/// Team brightness steps for the mono style (#125, §10.5): sRGB greys evenly spaced in
+/// perceived lightness, L* 100 down to 40.5 (8.5 apart), so teams differ by brightness, never
+/// hue. The darkest still has 3:1 contrast on the nameplate plate. The glyph stays the primary
+/// identity (§11.4).
+pub const MONO_TEAM_LEVELS: [f32; 8] = [1.000, 0.904, 0.810, 0.719, 0.629, 0.541, 0.456, 0.374];
+
+/// Team colour `palette` in sRGB for `style`: the Okabe–Ito colour, or a mono brightness step.
+pub fn team_color(palette: u8, style: GraphicsStyle) -> [f32; 3] {
+    let i = palette as usize % TEAM_COLORS.len();
+    match style {
+        GraphicsStyle::Mono { .. } => [MONO_TEAM_LEVELS[i]; 3],
+        _ => TEAM_COLORS[i],
+    }
+}
+
+/// Team colour `palette` in linear light for `style`, for tinting world sprites so they
+/// match the HUD.
+pub fn team_color_linear(palette: u8, style: GraphicsStyle) -> [f32; 3] {
     let lin = |c: f32| {
         if c <= 0.04045 {
             c / 12.92
@@ -51,7 +68,7 @@ pub fn team_color_linear(palette: u8) -> [f32; 3] {
             ((c + 0.055) / 1.055).powf(2.4)
         }
     };
-    let c = TEAM_COLORS[palette as usize % TEAM_COLORS.len()];
+    let c = team_color(palette, style);
     [lin(c[0]), lin(c[1]), lin(c[2])]
 }
 
@@ -725,6 +742,8 @@ pub struct SceneState {
     time: f32,
     /// Spin angle of each thrown projectile, integrated from its velocity.
     spins: BTreeMap<ProjectileId, f32>,
+    /// The graphics style (team colours follow it); [`crate::Renderer::set_style`] sets it.
+    pub style: GraphicsStyle,
 }
 
 impl Default for SceneState {
@@ -737,6 +756,7 @@ impl Default for SceneState {
             trail_accum: 0.0,
             time: 0.0,
             spins: BTreeMap::new(),
+            style: GraphicsStyle::Classic,
         }
     }
 }
@@ -993,7 +1013,7 @@ impl SceneState {
                 tint
             } else {
                 // No art loaded: colour the placeholder box by team.
-                let c = team_color_linear(w.palette);
+                let c = team_color_linear(w.palette, self.style);
                 [c[0], c[1], c[2], 1.0]
             };
             // A rider is inside its vehicle: only its nameplate and crosshair show.
@@ -1003,7 +1023,7 @@ impl SceneState {
                 // Team marker over the head, always on: the nameplate hides while things fly
                 // and when zoomed out, and team must never rest on colour alone (§11.4).
                 if w.mode != MovementMode::Dead {
-                    let c = team_color_linear(w.palette);
+                    let c = team_color_linear(w.palette, self.style);
                     let head = pos - Vec2::new(0.0, cur.worm_radius * 3.8 + 5.0);
                     self.instances[Layer::Overlay as usize].push(SpriteInstance::new(
                         atlas.region(&format!("glyph/{}", w.palette % 8)),
@@ -1028,7 +1048,7 @@ impl SceneState {
                 let r = aim.to_radians();
                 let dir = Vec2::new(r.cos() * facing, -r.sin());
                 let at = pos + dir * AIM_LINE_PX;
-                let c = team_color_linear(w.palette);
+                let c = team_color_linear(w.palette, self.style);
                 // A dotted aim line out to the crosshair, and the power wedge filling along
                 // it while charging (#256). Dark under-dots keep it readable on any sky.
                 // The weapon in its hands (#267): the round it fires, pointed along the aim.
@@ -1684,7 +1704,7 @@ mod tests {
     fn world_team_colours_are_the_hud_colours_in_linear_light() {
         for p in 0..8u8 {
             let s = TEAM_COLORS[p as usize];
-            let l = team_color_linear(p);
+            let l = team_color_linear(p, GraphicsStyle::Classic);
             for k in 0..3 {
                 // Back to sRGB: the same colour the HUD draws.
                 let back = if l[k] <= 0.0031308 {
