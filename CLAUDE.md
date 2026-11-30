@@ -785,7 +785,8 @@ cellular automaton:
 - Implemented in `tt_sim::crates` (`World::crates`), dropped in the turn machine's
   `CrateDrop` phase. The `CRATES` stream rolls `crates.rate`, then the contents: a trap
   (`trapChance`, which runs the `crate_trap` blast weapon), health (3 in 10), or a weapon
-  weighted by `crate_probability`. `Fragment` weapons and `crates.exclusions` are skipped,
+  weighted by `crate_probability`. `Fragment` weapons, weapons with infinite ammo in the match (their crate would be empty),
+  and `crates.exclusions` are skipped,
   and the weights are resolved into `Rules::crates` from the match content. A crate lands
   on a random column's top surface above water, parachuting down at 1.25 px/tick. Blasts
   knock it loose. Any living worm touching it collects it (`CrateCollected` with
