@@ -225,6 +225,16 @@ const HURT_PLATE_SECONDS: f32 = 2.0;
 /// How long the turn banner shows, seconds.
 pub const TURN_BANNER_SECONDS: f32 = 1.5;
 
+/// The wind bar's label: "WIND", then the strength (±1 = full) with an arrow for its
+/// direction, e.g. `WIND < 0.6` (#267; the HUD font has no ◀).
+pub fn wind_label(wind: f32) -> String {
+    if wind.abs() < 0.05 {
+        return String::from("WIND 0.0");
+    }
+    let arrow = if wind < 0.0 { "<" } else { ">" };
+    format!("WIND {arrow} {:.1}", wind.abs())
+}
+
 /// A worm's display name, by its index in the snapshot (as the nameplates name it).
 pub fn worm_name(index: usize) -> &'static str {
     NAMES[index % NAMES.len()]
@@ -559,6 +569,13 @@ impl HudState {
             let a = if t.alive { 1.0 } else { 0.35 };
             let name = team_label(cur, t.palette);
             let name_w = HudBatch::text_width(&name, small);
+            // A plate behind the marker, name, glyph and health, so the bar reads over bright
+            // cloud (#267, seen on arctic in #259).
+            batch.rect(
+                Vec2::new(x0 - name_w - 52.0 * u, y - 1.0 * u),
+                Vec2::new(name_w + 52.0 * u + bar_w + 64.0 * u, row_h + 2.0 * u),
+                [PLATE[0], PLATE[1], PLATE[2], 0.55],
+            );
             batch.text(
                 &name,
                 Vec2::new(x0 - name_w - 30.0 * u, y + 4.0 * u),
@@ -718,8 +735,18 @@ impl HudState {
                 wcol,
             );
         }
+        // Ticks at every quarter of the range, and the signed value (#267).
+        for k in -4..=4 {
+            let x = wc.x + ww / 2.0 * k as f32 / 4.0;
+            let h = if k == 0 { wh } else { wh * 0.4 };
+            batch.rect(
+                Vec2::new(x - 0.75 * u, wc.y + wh / 2.0 - h),
+                Vec2::new(1.5 * u, h),
+                [1.0, 1.0, 1.0, 0.35],
+            );
+        }
         batch.text_centered(
-            "WIND",
+            &wind_label(cur.wind),
             wc.x,
             wc.y - wh / 2.0 - small - 8.0 * u,
             small,
@@ -750,6 +777,23 @@ impl HudState {
                 PANEL,
             );
             batch.text(&label, Vec2::new(tx - w - 8.0 * u, 17.0 * u), big, col);
+        }
+        // Waiting on a shot (Flight, Settle): a quiet "..." where the clock was (#267).
+        if cur.turn.seconds_left.is_none() && cur.turn.retreat_left.is_none() && cur.turn.waiting {
+            let dots = ".".repeat(1 + (time * 3.0) as usize % 3);
+            let label = format!("{dots:<3}");
+            let w = HudBatch::text_width("...", text * 1.4);
+            batch.rect(
+                Vec2::new(tx - w - 16.0 * u, 10.0 * u),
+                Vec2::new(w + 16.0 * u, text * 1.4 + 14.0 * u),
+                PANEL,
+            );
+            batch.text(
+                &label,
+                Vec2::new(tx - w - 8.0 * u, 17.0 * u),
+                text * 1.4,
+                [0.8, 0.8, 0.8, 1.0],
+            );
         }
         if let Some(r) = cur.turn.retreat_left {
             let label = format!("RETREAT {}", r.ceil() as i32);
@@ -804,7 +848,8 @@ impl HudState {
                     w + 16.0 * u,
                     lines.len() as f32 * (small + 6.0 * u) + 30.0 * u,
                 ),
-                PANEL,
+                // Near-opaque, like nameplates: it sits over snow and sky alike (#267).
+                [PLATE[0], PLATE[1], PLATE[2], 0.8],
             );
             for (k, l) in lines.iter().enumerate() {
                 batch.text(
@@ -1133,7 +1178,7 @@ mod tests {
         assert!(t.contains(&"Team 1".to_string()) && t.contains(&"Team 2".to_string()));
         assert!(t.contains(&"4".to_string()), "timer rounds up: {t:?}");
         assert!(t.contains(&"Bazooka".to_string()) && t.contains(&"AIM +30".to_string()));
-        assert!(t.contains(&"WIND".to_string()));
+        assert!(t.iter().any(|x| x.starts_with("WIND")), "{t:?}");
         // A cursor weapon (not angle-aimed, not charged) shows no aim readout (#156).
         let mut c = snap();
         c.turn.charges = false;
@@ -1690,5 +1735,26 @@ mod tests {
                 assert!(r >= 3.0, "{id}: team {p} health {r:.2}");
             }
         }
+    }
+
+    #[test]
+    fn wind_shows_its_value_and_waiting_shows_dots() {
+        // #267.
+        assert_eq!(wind_label(-0.62), "WIND < 0.6");
+        assert_eq!(wind_label(0.31), "WIND > 0.3");
+        assert_eq!(wind_label(0.01), "WIND 0.0");
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
+        let mut s = snap();
+        s.wind = -0.62;
+        s.turn.seconds_left = None;
+        s.turn.waiting = true;
+        let b = build(&s, &cam);
+        let t = texts(&b);
+        assert!(t.iter().any(|x| x == "WIND < 0.6"), "{t:?}");
+        assert!(
+            t.iter()
+                .any(|x| x.trim_end().chars().all(|c| c == '.') && !x.trim().is_empty()),
+            "{t:?}"
+        );
     }
 }

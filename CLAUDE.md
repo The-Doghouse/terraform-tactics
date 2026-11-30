@@ -1197,8 +1197,9 @@ Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, st
 | --- | --- | --- |
 | Team bar (top) | per-team total health bars, team colour, name | animates on damage |
 | Worm nameplates | name + health on a near-opaque plate (`hud::PLATE`; health in a lightened team colour), team glyph, above worm | fade when camera far; hide during flight. Names come from team content (#259) |
-| Wind indicator (bottom-centre) | direction arrow + magnitude bar | colour-shifts at extremes |
-| Turn timer (top-right) | seconds, plus retreat timer | pulses red < 5s |
+| Wind indicator (bottom-centre) | direction arrow + magnitude bar, quarter ticks and a signed value (`WIND < 0.6`, #267) | colour-shifts at extremes |
+| Turn timer (top-right) | seconds, plus retreat timer; an animated "..." while a shot plays out (Fire/Flight/Settle, `TurnSnap::waiting`, #267) | pulses red < 5s |
+| Held weapon | the selected projectile weapon's round in the active worm's hands, along the aim (`TurnSnap::held`, #267) | Overlay layer |
 | Weapon wheel / grid (`Tab`) | categorized grid, ammo counts, delay locks | keyboard navigable, radial option |
 | Aim HUD | weapon name with ammo (`Grenade x3`), angle readout, `FUSE 3s [1-5]`, shots left, power charge bar, a control hint per aim mode quoting the player's bindings (#255), a dotted aim line to a crosshair 90 px out with a tapered power wedge filling it while charging, and the angle to 0.1° while fine aim is held (#256), trajectory hint (optional per scheme) | arc hint off in "pro" schemes |
 | Crate ping | off-screen arrow + icon | |
