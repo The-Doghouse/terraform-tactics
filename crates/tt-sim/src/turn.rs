@@ -85,6 +85,9 @@ pub enum TurnPhase {
     Interlude {
         /// Ticks until the next team deploys.
         ticks_left: u32,
+        /// Ticks spent so far (crates still parachuting hold it, up to
+        /// [`CRATE_WAIT_CAP_TICKS`] past the gap; #346).
+        waited: u32,
     },
     /// Hand-over (#263): the turn clock waits until the active player presses something,
     /// or `ticks_left` runs out. The worm doesn't move meanwhile.
@@ -394,10 +397,17 @@ pub(crate) fn post_step(world: &mut World) {
                 t => TurnPhase::Ready { ticks_left: t },
             };
         }
-        TurnPhase::Interlude { ticks_left } => {
-            world.turn.phase = match ticks_left.saturating_sub(1) {
-                0 => world.next_deploy(),
-                t => TurnPhase::Interlude { ticks_left: t },
+        TurnPhase::Interlude { ticks_left, waited } => {
+            let ticks_left = ticks_left.saturating_sub(1);
+            let waited = waited + 1;
+            // A crate still under its parachute holds the next turn until it lands (#346),
+            // capped so a snagged one can't hang the match.
+            let crate_falling = world.crates.iter().any(|(_, c)| c.parachute);
+            let capped = waited >= world.rules.turn.interlude_ticks + CRATE_WAIT_CAP_TICKS;
+            world.turn.phase = if ticks_left == 0 && (!crate_falling || capped) {
+                world.next_deploy()
+            } else {
+                TurnPhase::Interlude { ticks_left, waited }
             };
         }
         TurnPhase::Aim | TurnPhase::Charge => {
@@ -627,6 +637,9 @@ impl World {
     }
 }
 
+/// Most ticks a parachuting crate can hold the pause between turns past its length (#346).
+pub const CRATE_WAIT_CAP_TICKS: u32 = 360;
+
 /// Run instant transitions until the machine reaches a phase that waits for ticks.
 fn transitions(world: &mut World) {
     for _ in 0..MAX_TRANSITIONS {
@@ -663,9 +676,13 @@ fn transitions(world: &mut World) {
             }
             TurnPhase::EnvironmentalTick => {
                 crate::environment::tick_phase(world);
+                let crate_falling = world.crates.iter().any(|(_, c)| c.parachute);
                 world.turn.phase = match world.rules.turn.interlude_ticks {
-                    0 => world.next_deploy(),
-                    t => TurnPhase::Interlude { ticks_left: t },
+                    0 if !crate_falling => world.next_deploy(),
+                    t => TurnPhase::Interlude {
+                        ticks_left: t,
+                        waited: 0,
+                    },
                 };
             }
             _ => return,
@@ -1248,6 +1265,50 @@ mod tests {
         idle(&mut w, 10);
         assert_eq!(w.turn.phase, TurnPhase::Idle);
         assert_eq!(w.active, None);
+    }
+
+    #[test]
+    fn the_next_turn_waits_for_a_falling_crate_but_not_forever() {
+        // #346: a crate dropped between turns lands before the next turn starts.
+        let mut w = two_teams();
+        w.rules.turn.interlude_ticks = 10;
+        w.rules.crates.rate = Fx::ONE;
+        w.rules.crates.health = Fx::from_int(25);
+        while w.active.is_none() {
+            tick(&mut w, |_| {});
+        }
+        let p = w.active.expect("active").player.0 as usize;
+        tick(&mut w, cmd(p, Command::SkipTurn));
+        let mut waited = 0;
+        loop {
+            let ev = tick(&mut w, |_| {});
+            if ev.iter().any(|e| matches!(e, SimEvent::TurnStarted { .. })) {
+                break;
+            }
+            waited += 1;
+            assert!(waited < 2000);
+        }
+        assert!(w.crates.iter().count() >= 1, "a crate dropped");
+        assert!(w.crates.iter().all(|(_, c)| !c.parachute), "and it landed");
+        assert!(waited > 30, "the wait covered the fall: {waited}");
+
+        // A crate that never lands holds the pause only up to the cap.
+        let p = w.active.expect("active").player.0 as usize;
+        tick(&mut w, cmd(p, Command::SkipTurn));
+        let mut n = 0;
+        loop {
+            for (_, c) in w.crates.iter_mut() {
+                if c.parachute {
+                    c.pos.y = -Fx::from_int(20); // keep it in the air
+                }
+            }
+            let ev = tick(&mut w, |_| {});
+            if ev.iter().any(|e| matches!(e, SimEvent::TurnStarted { .. })) {
+                break;
+            }
+            n += 1;
+            assert!(n < 10 + CRATE_WAIT_CAP_TICKS + 400, "capped");
+        }
     }
 
     #[test]

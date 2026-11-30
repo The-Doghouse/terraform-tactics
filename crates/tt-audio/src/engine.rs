@@ -93,6 +93,7 @@ fn bank() -> BTreeMap<&'static str, Vec<StaticSoundData>> {
     add("ui/turn", vec![synth::turn_chime()]);
     add("ui/select", vec![synth::select()]);
     add("ui/win", vec![synth::win()]);
+    add("ui/crate", vec![synth::crate_drop()]);
     add("fire/charge", vec![synth::charge()]);
     add("mine/fizzle", vec![synth::fizzle(10)]);
     add("teleport", vec![synth::zap()]);
@@ -125,6 +126,7 @@ const KEYS: &[&str] = &[
     "ui/turn",
     "ui/select",
     "ui/win",
+    "ui/crate",
     "fire/charge",
     "mine/fizzle",
     "teleport",

@@ -127,6 +127,13 @@ pub fn turn_chime() -> Vec<f32> {
     a
 }
 
+/// A crate on its way down (#346): a soft falling two-note call.
+pub fn crate_drop() -> Vec<f32> {
+    let mut a = sweep(0.14, 784.0, 784.0, 10.0, 0.2);
+    a.extend(sweep(0.32, 587.0, 523.0, 6.0, 0.2));
+    a
+}
+
 /// Weapon select: a quick low click.
 pub fn select() -> Vec<f32> {
     sweep(0.05, 900.0, 700.0, 40.0, 0.25)

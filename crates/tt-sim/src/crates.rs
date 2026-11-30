@@ -38,8 +38,12 @@ pub const RADIUS: Fx = Fx::from_int(7);
 /// Descent speed under a parachute, px/tick.
 pub const PARACHUTE_SPEED: Fx = Fx::from_raw(5 << 30); // 1.25
 
-/// Height above the top of the map that crates start from, px.
+/// Height above the top of the map that crates start from at most, px.
 const START_ABOVE: i32 = 24;
+
+/// Crates start at most this far above where they land, px (#346: about 3 s under the
+/// parachute, so the pause between turns can wait for them).
+const DROP_HEIGHT: i32 = 240;
 
 /// Landing spots stay this far from the left/right edges, px.
 const EDGE_MARGIN: i32 = 32;
@@ -170,10 +174,11 @@ pub(crate) fn drop_phase(world: &mut World) {
             CrateContents::Weapon(chosen)
         }
     };
-    let Some(x) = landing_column(world, &mut rng) else {
+    let Some((x, top)) = landing_column(world, &mut rng) else {
         return;
     };
-    let pos = Vec2Fx::new(Fx::from_int(x) + Fx::HALF, -Fx::from_int(START_ABOVE));
+    let y = (top - DROP_HEIGHT).max(-START_ABOVE);
+    let pos = Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y));
     let id = world.crates.insert(CratePickup {
         pos,
         vel: Vec2Fx::ZERO,
@@ -203,7 +208,7 @@ fn living_feet(world: &World) -> Vec<IVec2> {
 
 /// A column whose top surface is a valid landing spot: above the sea, below the map top,
 /// and (preferably) reachable by the living worms. See the module docs.
-fn landing_column(world: &World, rng: &mut tt_rng::Pcg64) -> Option<i32> {
+fn landing_column(world: &World, rng: &mut tt_rng::Pcg64) -> Option<(i32, i32)> {
     let t = &world.terrain;
     let (w, h) = (t.width() as i32, t.height() as i32);
     let water = t.water_level.floor_int().clamp(0, h as i64) as i32;
@@ -228,12 +233,12 @@ fn landing_column(world: &World, rng: &mut tt_rng::Pcg64) -> Option<i32> {
             continue;
         }
         let (Some(f), Some(main)) = (&field, main) else {
-            return Some(x); // nobody to reach: the basic rule decides
+            return Some((x, top)); // nobody to reach: the basic rule decides
         };
         if f.component_at(IVec2::new(x, top - 1)) == Some(main) {
-            return Some(x);
+            return Some((x, top));
         }
-        fallback.get_or_insert(x);
+        fallback.get_or_insert((x, top));
     }
     fallback
 }
@@ -630,11 +635,12 @@ mod tests {
             .next()
             .map(|(i, c)| (i, c.clone()))
             .expect("dropped");
-        assert!(cr.parachute && cr.pos.y < Fx::ZERO);
+        // It starts at most DROP_HEIGHT above the ground it lands on (#346).
+        assert!(cr.parachute && cr.pos.y >= Fx::from_int(293 - DROP_HEIGHT - 8));
         run(&mut w, &c, 60);
         let mid = w.crates.get(id).expect("c").pos.y;
         assert!(
-            mid > cr.pos.y && mid < Fx::from_int(60),
+            mid > cr.pos.y && mid < cr.pos.y + Fx::from_int(80),
             "slow descent: {mid:?}"
         );
         run(&mut w, &c, 400);

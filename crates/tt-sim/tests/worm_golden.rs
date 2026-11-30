@@ -14,7 +14,7 @@ use tt_proto::{
 use tt_sim::worm::MovementMode;
 use tt_sim::{ActiveWorm, Content, MapRequirements, World};
 
-const GOLDEN: u128 = 0x6ba8ad47f7cc30282bbcdd2068e4dfa0;
+const GOLDEN: u128 = 0x135872b1b8c8881efe0ec53b257a7f2b;
 
 fn world() -> World {
     let map = MapParams {
