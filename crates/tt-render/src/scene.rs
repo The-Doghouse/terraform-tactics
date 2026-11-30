@@ -536,6 +536,8 @@ pub struct SceneState {
     instances: [Vec<SpriteInstance>; LAYERS],
     trail_accum: f32,
     time: f32,
+    /// Spin angle of each thrown projectile, integrated from its velocity.
+    spins: BTreeMap<ProjectileId, f32>,
 }
 
 impl Default for SceneState {
@@ -547,11 +549,21 @@ impl Default for SceneState {
             instances: Default::default(),
             trail_accum: 0.0,
             time: 0.0,
+            spins: BTreeMap::new(),
         }
     }
 }
 
 impl SceneState {
+    /// Advance a thrown projectile's spin by `dt` seconds at a rate set by its horizontal
+    /// speed (2 rad/s per px/tick), so it turns smoothly, reverses on a bounce and stops at
+    /// rest. Integrated rather than `time × speed`, which jumped whenever the speed changed.
+    fn spin(&mut self, id: ProjectileId, vel: Vec2, dt: f32) -> f32 {
+        let a = self.spins.entry(id).or_insert(0.0);
+        *a = (*a + vel.x * 2.0 * dt) % core::f32::consts::TAU;
+        *a
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn burst(
         &mut self,
@@ -892,6 +904,8 @@ impl SceneState {
         if emit_trail {
             self.trail_accum = 0.0;
         }
+        self.spins
+            .retain(|id, _| cur.projectiles.iter().any(|p| p.id == *id));
         for p in &cur.projectiles {
             let before = prev
                 .projectiles
@@ -902,7 +916,7 @@ impl SceneState {
             let rot = if p.sprite.contains("rocket") || p.sprite.contains("homing") {
                 p.vel.y.atan2(p.vel.x)
             } else {
-                time * p.vel.x * 2.0
+                self.spin(p.id, p.vel, dt)
             };
             self.instances[Layer::Main as usize].push(SpriteInstance::new(
                 atlas.region(&p.sprite),
@@ -1373,6 +1387,31 @@ mod tests {
         let mean = xs.iter().sum::<f32>() / 1000.0;
         assert!((mean - 0.5).abs() < 0.05, "{mean}");
         assert_eq!(xs[0], b.unit());
+    }
+
+    #[test]
+    fn projectile_spin_is_smooth_and_follows_velocity() {
+        let mut s = SceneState::default();
+        let id = ProjectileId(tt_proto::EntityId {
+            index: 0,
+            generation: 0,
+        });
+        let dt = 1.0 / 60.0;
+        // Long into a match, a slowly changing speed must not make the angle jump (#158).
+        let mut last = s.spin(id, Vec2::new(3.0, 0.0), dt);
+        for i in 0..7200 {
+            let vx = 3.0 - i as f32 * 0.0001;
+            let a = s.spin(id, Vec2::new(vx, 0.0), dt);
+            let step = (a - last).rem_euclid(core::f32::consts::TAU);
+            assert!((step - vx * 2.0 * dt).abs() < 1e-3, "tick {i}: {step}");
+            last = a;
+        }
+        // A bounce reverses the spin instead of teleporting the angle.
+        let a = s.spin(id, Vec2::new(-3.0, 0.0), dt);
+        let back = (last - a).rem_euclid(core::f32::consts::TAU);
+        assert!((back - 0.1).abs() < 1e-3, "{back}");
+        // At rest it stays put.
+        assert_eq!(s.spin(id, Vec2::ZERO, dt), a);
     }
 
     #[test]
