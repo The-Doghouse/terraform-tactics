@@ -363,6 +363,8 @@ pub struct MapContext<'a> {
     pub cursor: CursorMode,
     /// Resolves weapon ids for quick slots.
     pub weapons: Option<&'a tt_content::WeaponTable>,
+    /// Map size, world px: the cursor stays on the map.
+    pub bounds: Option<[f32; 2]>,
 }
 
 /// Tracks held keys and turns them into per-tick inputs and UI actions.
@@ -377,6 +379,8 @@ pub struct InputMapper {
     cursor: Option<[f32; 2]>,
     /// The cursor moved since the target was last committed (Trajectory).
     cursor_dirty: bool,
+    /// The player has moved the cursor since it appeared (the camera follows it then).
+    cursor_moved: bool,
     /// The weapon grid is open: arrows, Enter, Space and Esc drive it, not the worm.
     grid_open: bool,
     /// Keys that were held while the grid closed. They stay invisible to the sim until
@@ -461,6 +465,12 @@ impl InputMapper {
         self.cursor
     }
 
+    /// The cursor, once the player has moved it with the keyboard: the camera follows it
+    /// so keyboard-only targeting can reach anywhere on the map (§11.4).
+    pub fn steered_cursor(&self) -> Option<[f32; 2]> {
+        self.cursor.filter(|_| self.cursor_moved)
+    }
+
     /// Per-frame cursor update: shows it at `anchor` (the active worm) when a cursor weapon
     /// is selected, moves it with Ctrl + arrows, and commits a Trajectory target on Ctrl
     /// release. `dt` is wall-clock seconds.
@@ -468,6 +478,7 @@ impl InputMapper {
         if ctx.cursor == CursorMode::None {
             self.cursor = None;
             self.cursor_dirty = false;
+            self.cursor_moved = false;
             return;
         }
         let b = self.raw_buttons();
@@ -479,7 +490,12 @@ impl InputMapper {
             if dx != 0 || dy != 0 {
                 c[0] += dx as f32 * speed * dt;
                 c[1] += dy as f32 * speed * dt;
+                if let Some([w, h]) = ctx.bounds {
+                    c[0] = c[0].clamp(0.0, w);
+                    c[1] = c[1].clamp(0.0, h);
+                }
                 self.cursor_dirty = true;
+                self.cursor_moved = true;
             }
         } else if self.cursor_dirty && ctx.cursor == CursorMode::Trajectory {
             let at = target_at(*c);
@@ -679,6 +695,7 @@ mod tests {
         let ui = m.take_ui_actions(&MapContext {
             timed_weapon: true,
             weapons: None,
+            bounds: None,
             cursor: CursorMode::None,
         });
         assert!(ui.is_empty());
@@ -715,6 +732,7 @@ mod tests {
         m.take_ui_actions(&MapContext {
             timed_weapon: false,
             weapons: Some(&content.weapons),
+            bounds: None,
             cursor: CursorMode::None,
         });
         let grenade = content.weapons.id_of("grenade").expect("grenade");
@@ -898,5 +916,31 @@ mod tests {
                 .buttons
                 .intersects(Buttons::JUMP | Buttons::FIRE));
         }
+    }
+
+    #[test]
+    fn keyboard_cursor_stays_on_the_map_and_reports_being_steered() {
+        let mut m = InputMapper::default();
+        let c = MapContext {
+            cursor: CursorMode::Free,
+            bounds: Some([200.0, 100.0]),
+            ..MapContext::default()
+        };
+        m.update_cursor(0.016, &c, [50.0, 50.0]);
+        assert_eq!(
+            m.steered_cursor(),
+            None,
+            "not moved yet: the camera stays on the worm"
+        );
+        m.key_down("ControlLeft".into());
+        m.key_down("ArrowRight".into());
+        m.key_down("ArrowUp".into());
+        for _ in 0..120 {
+            m.update_cursor(0.016, &c, [50.0, 50.0]);
+        }
+        assert_eq!(m.cursor(), Some([200.0, 0.0]), "clamped to the map (#156)");
+        assert_eq!(m.steered_cursor(), Some([200.0, 0.0]));
+        m.update_cursor(0.016, &MapContext::default(), [50.0, 50.0]);
+        assert_eq!(m.steered_cursor(), None, "gone with the cursor weapon");
     }
 }

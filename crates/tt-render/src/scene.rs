@@ -134,7 +134,8 @@ pub struct CrateSnap {
 pub struct ActiveSnap {
     /// The worm.
     pub worm: WormId,
-    /// A weapon is selected (show the crosshair).
+    /// An angle-aimed weapon is selected and the worm may still aim (show the crosshair
+    /// and the aim readout).
     pub aiming: bool,
     /// Aim range, degrees.
     pub aim_range: (f32, f32),
@@ -207,6 +208,8 @@ pub struct TurnSnap {
     pub fuse: Option<u8>,
     /// Charge fraction while charging.
     pub charge: Option<f32>,
+    /// The selected weapon is charged (show the power bar).
+    pub charges: bool,
     /// `Some(winner palette)` once the match is over (`Some(None)` = draw).
     pub match_over: Option<Option<u8>>,
 }
@@ -273,7 +276,8 @@ impl SceneSnapshot {
             ActiveSnap {
                 worm: a.worm,
                 // Only while it can still aim: not during Retreat with the weapon still set.
-                aiming: weapon.is_some()
+                aiming: weapon
+                    .is_some_and(|w| matches!(w.aim, tt_content::weapon::AimMode::Angular { .. }))
                     && matches!(
                         world.turn.phase,
                         tt_sim::turn::TurnPhase::Aim | tt_sim::turn::TurnPhase::Charge
@@ -310,6 +314,7 @@ impl SceneSnapshot {
                 _ => None,
             },
             weapon: weapon.map(|w| w.name.clone()),
+            charges: weapon.is_some_and(|w| w.charge.is_some()),
             fuse: weapon
                 .and_then(|w| w.fuse.as_ref())
                 .map(|f| match world.turn.fuse_seconds {

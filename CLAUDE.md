@@ -1091,7 +1091,9 @@ Implemented in `tt_ui::input`. Keys use winit `KeyCode` names, and the file is
 within an action group, so digits can mean fuse seconds while a timed weapon is selected and
 categories otherwise. Quick slots F1–F3 default to bazooka/grenade/shotgun. Cursor weapons
 (`FreeCursor`/`Trajectory`) show a crosshair that starts on the worm. Ctrl + arrows move
-it (Shift for fine steps), and the arrows stop moving the worm while Ctrl is held. Space
+it (Shift for fine steps), and the arrows stop moving the worm while Ctrl is held. The cursor
+stays on the map, and the camera follows it once it has moved. The angle readout and power
+bar show only for angle-aimed and charged weapons. Space
 or a left click confirms a `FreeCursor` shot. Releasing Ctrl (or clicking) sets a homing
 target. Only `Command::Target` reaches the sim. The mapper emits
 held `Buttons` plus at most one queued `Command` per tick, and `LocalEcho` is the §12.4

@@ -301,13 +301,17 @@ impl HudState {
         if let Some(name) = &cur.turn.weapon {
             let x = 20.0 * u;
             let y = vp.y - 96.0 * u;
-            let aim = aim_deg.or_else(|| {
-                let active = cur.active?;
-                cur.worms
-                    .iter()
-                    .find(|w| w.id == active.worm)
-                    .map(|w| w.aim_deg)
-            });
+            // Angle and power only mean something for angle-aimed and charged weapons; cursor
+            // weapons aim with the target cursor instead.
+            let aim = aim_deg
+                .filter(|_| cur.active.is_some_and(|a| a.aiming))
+                .or_else(|| {
+                    let active = cur.active.filter(|a| a.aiming)?;
+                    cur.worms
+                        .iter()
+                        .find(|w| w.id == active.worm)
+                        .map(|w| w.aim_deg)
+                });
             let mut lines = vec![name.clone()];
             if let Some(a) = aim {
                 lines.push(format!("AIM {:+.0}", a));
@@ -341,18 +345,20 @@ impl HudState {
                 );
             }
             let py = y + lines.len() as f32 * (small + 6.0 * u) + 4.0 * u;
-            batch.rect(
-                Vec2::new(x, py),
-                Vec2::new(w, 10.0 * u),
-                [1.0, 1.0, 1.0, 0.15],
-            );
-            if let Some(c) = cur.turn.charge {
-                let c = c.clamp(0.0, 1.0);
+            if cur.turn.charges {
                 batch.rect(
                     Vec2::new(x, py),
-                    Vec2::new(w * c, 10.0 * u),
-                    [1.0, 0.35 + 0.5 * (1.0 - c), 0.1, 1.0],
+                    Vec2::new(w, 10.0 * u),
+                    [1.0, 1.0, 1.0, 0.15],
                 );
+                if let Some(c) = cur.turn.charge {
+                    let c = c.clamp(0.0, 1.0);
+                    batch.rect(
+                        Vec2::new(x, py),
+                        Vec2::new(w * c, 10.0 * u),
+                        [1.0, 0.35 + 0.5 * (1.0 - c), 0.1, 1.0],
+                    );
+                }
             }
         }
 
@@ -409,7 +415,7 @@ impl HudState {
 mod tests {
     use super::*;
     use tt_render::hud::HudItem;
-    use tt_render::scene::{TeamSnap, TurnSnap};
+    use tt_render::scene::{ActiveSnap, TeamSnap, TurnSnap};
 
     fn snap() -> SceneSnapshot {
         SceneSnapshot {
@@ -430,8 +436,17 @@ mod tests {
                 seconds_left: Some(3.2),
                 weapon: Some("Bazooka".into()),
                 charge: Some(0.5),
+                charges: true,
                 ..TurnSnap::default()
             },
+            active: Some(ActiveSnap {
+                worm: tt_proto::WormId(tt_proto::EntityId {
+                    index: 0,
+                    generation: 0,
+                }),
+                aiming: true,
+                aim_range: (-90.0, 90.0),
+            }),
             wind: 0.9,
             wind_range: 1.0,
             ..SceneSnapshot::default()
@@ -470,6 +485,28 @@ mod tests {
         assert!(t.contains(&"4".to_string()), "timer rounds up: {t:?}");
         assert!(t.contains(&"Bazooka".to_string()) && t.contains(&"AIM +30".to_string()));
         assert!(t.contains(&"WIND".to_string()));
+        // A cursor weapon (not angle-aimed, not charged) shows no aim readout (#156).
+        let mut c = snap();
+        c.turn.charges = false;
+        c.turn.charge = None;
+        if let Some(a) = c.active.as_mut() {
+            a.aiming = false;
+        }
+        let mut b2 = HudBatch::default();
+        HudState::default().build(
+            &mut b2,
+            &c,
+            &c,
+            1.0,
+            &cam,
+            Some(30.0),
+            0.0,
+            0.016,
+            HudStyle::default(),
+        );
+        let t2 = texts(&b2);
+        assert!(t2.contains(&"Bazooka".to_string()));
+        assert!(!t2.iter().any(|x| x.starts_with("AIM")), "{t2:?}");
         let glyphs = b
             .items
             .iter()
