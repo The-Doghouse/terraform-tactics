@@ -128,6 +128,16 @@ Each one has its own weapons, cycled with R:
 | Submarine | Launched into the nearest open sea. It moves freely under water (W up, S down) and fires torpedoes. You can't get out while submerged. |
 | Drill rig | Tunnels through any wall in its way, or straight down while S is held. Drilling uses fuel. |
 
+**Movement tools** are in the Movement row. Using one doesn't end your turn, so you can still
+fire afterwards. The weapon panel shows each tool's controls with your own keys:
+
+| Tool | How to use it |
+| --- | --- |
+| Jetpack | Space lights it, then Up thrusts and Left/Right steer. It stays lit when you land, so Up takes off again; Enter, or picking another weapon, switches it off. A fuel gauge shows under your worm. |
+| Ninja rope | Aim, then Space fires the rope. Left/Right swing, Up/Down climb, Enter lets go. |
+| Bungee | Space arms it; it catches you when you jump or walk off a ledge. |
+| Parachute | Space opens it while you're falling. Left/Right drift, Enter closes it. |
+
 The mouse wheel zooms, and dragging with the middle or right button pans; Z re-centres. With
 `--debug-carve`, a left click blows a crater.
 

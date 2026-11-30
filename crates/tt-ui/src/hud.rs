@@ -116,6 +116,16 @@ pub struct KeyHints {
     pub cursor: String,
     /// The fuse keys ("1-5").
     pub fuse: String,
+    /// Aim up / thrust / climb ("Up").
+    pub up: String,
+    /// Aim down / climb down ("Down").
+    pub down: String,
+    /// Walk left / steer ("Left").
+    pub left: String,
+    /// Walk right / steer ("Right").
+    pub right: String,
+    /// Jump / let go ("Enter").
+    pub jump: String,
 }
 
 impl Default for KeyHints {
@@ -124,6 +134,11 @@ impl Default for KeyHints {
             fire: "Space".into(),
             cursor: "Ctrl".into(),
             fuse: "1-5".into(),
+            up: "Up".into(),
+            down: "Down".into(),
+            left: "Left".into(),
+            right: "Right".into(),
+            jump: "Enter".into(),
         }
     }
 }
@@ -174,6 +189,11 @@ impl KeyHints {
                 first(Action::Fuse(1), "1"),
                 first(Action::Fuse(5), "5")
             ),
+            up: first(Action::AimUp, "Up"),
+            down: first(Action::AimDown, "Down"),
+            left: first(Action::WalkLeft, "Left"),
+            right: first(Action::WalkRight, "Right"),
+            jump: first(Action::Jump, "Enter"),
         }
     }
 }
@@ -384,8 +404,52 @@ impl HudState {
             lines.push(format!("SHOTS LEFT {n}"));
         }
         let k = &self.keys;
+        // A tool in use (#341): say so, and give its controls rather than the weapon's.
+        use tt_render::scene::ToolHint;
+        if let Some(t) = turn.tool_on {
+            let (on, how) = match t {
+                ToolHint::Jetpack => (
+                    "JETPACK ON",
+                    format!(
+                        "{} thrust, {}/{} steer, {} switch off",
+                        k.up, k.left, k.right, k.jump
+                    ),
+                ),
+                ToolHint::Rope => (
+                    "ON THE ROPE",
+                    format!(
+                        "{}/{} swing, {}/{} climb, {} let go",
+                        k.left, k.right, k.up, k.down, k.jump
+                    ),
+                ),
+                ToolHint::Bungee => (
+                    "BUNGEE",
+                    format!("{}/{} swing, {} let go", k.left, k.right, k.jump),
+                ),
+                ToolHint::Parachute => (
+                    "PARACHUTE OPEN",
+                    format!("{}/{} drift, {} close", k.left, k.right, k.jump),
+                ),
+            };
+            lines.push(on.into());
+            if can_act {
+                lines.push(how);
+            }
+            return lines;
+        }
         let hint = match turn.hint {
             _ if !can_act => None,
+            AimHint::Tool(ToolHint::Jetpack) => Some(format!(
+                "{} lights it, then {} thrust, {}/{} steer",
+                k.fire, k.up, k.left, k.right
+            )),
+            AimHint::Tool(ToolHint::Rope) => Some(format!("Aim, then {} fires the rope", k.fire)),
+            AimHint::Tool(ToolHint::Bungee) => {
+                Some(format!("{} arms it; it catches you off a ledge", k.fire))
+            }
+            AimHint::Tool(ToolHint::Parachute) => {
+                Some(format!("{} opens it while falling", k.fire))
+            }
             AimHint::None => None,
             AimHint::Charge => Some(format!("Hold {} to charge, release to fire", k.fire)),
             AimHint::Tap => Some(format!("{} to fire", k.fire)),
@@ -901,8 +965,10 @@ impl HudState {
             }
         }
 
-        // --- Fuel gauge (#271): under the vehicle the active worm rides, if it burns fuel ---
+        // --- Fuel gauges: under the vehicle the active worm rides, if it burns fuel (#271),
+        // and under a worm with a jetpack lit (#341) ---
         let rider = cur.active.map(|a| a.worm);
+        let mut gauge: Option<(Vec2, f32)> = None;
         if let Some(v) = cur
             .vehicles
             .iter()
@@ -915,7 +981,23 @@ impl HudState {
                 .map_or(v.pos, |q| q.pos);
             let at = camera.world_to_screen(before.lerp(v.pos, alpha) + Vec2::new(0.0, v.radius))
                 + Vec2::new(0.0, 8.0 * u);
-            let frac = (v.fuel / v.fuel_max).clamp(0.0, 1.0);
+            gauge = Some((at, (v.fuel / v.fuel_max).clamp(0.0, 1.0)));
+        }
+        if let (Some(frac), Some(w)) = (
+            cur.turn.jet_fuel,
+            rider.and_then(|r| cur.worms.iter().find(|w| w.id == r)),
+        ) {
+            let before = prev
+                .worms
+                .iter()
+                .find(|p| p.id == w.id)
+                .map_or(w.pos, |p| p.pos);
+            let at = camera
+                .world_to_screen(before.lerp(w.pos, alpha) + Vec2::new(0.0, cur.worm_radius))
+                + Vec2::new(0.0, 10.0 * u);
+            gauge = Some((at, frac));
+        }
+        if let Some((at, frac)) = gauge {
             let (w, h) = (64.0 * u, 7.0 * u);
             let label = format!("FUEL {}%", (frac * 100.0).round() as i32);
             let lw = HudBatch::text_width(&label, small);
@@ -1754,6 +1836,34 @@ mod tests {
             h.weapon_lines(&uzi, None, true),
             ["Shotgun", "SHOTS LEFT 2", "F to fire"]
         );
+
+        // Movement tools (#341): their own controls, and a status line once lit.
+        let jet = TurnSnap {
+            weapon: Some("Jetpack".into()),
+            ammo: Some(1),
+            hint: AimHint::Tool(tt_render::scene::ToolHint::Jetpack),
+            ..TurnSnap::default()
+        };
+        assert_eq!(
+            h.weapon_lines(&jet, None, true),
+            [
+                "Jetpack x1",
+                "F lights it, then Up thrust, Left/Right steer"
+            ]
+        );
+        let lit = TurnSnap {
+            tool_on: Some(tt_render::scene::ToolHint::Jetpack),
+            jet_fuel: Some(0.5),
+            ..jet
+        };
+        assert_eq!(
+            h.weapon_lines(&lit, None, true),
+            [
+                "Jetpack x1",
+                "JETPACK ON",
+                "Up thrust, Left/Right steer, Enter switch off"
+            ]
+        );
     }
 
     #[test]
@@ -1946,6 +2056,50 @@ mod tests {
             None,
             "nobody aboard"
         );
+    }
+
+    #[test]
+    fn a_lit_jetpack_shows_its_fuel_under_the_worm() {
+        // #341.
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
+        let me = tt_proto::WormId(tt_proto::EntityId {
+            index: 0,
+            generation: 0,
+        });
+        let worm = tt_render::scene::WormSnap {
+            id: me,
+            pos: Vec2::new(500.0, 500.0),
+            vel: Vec2::ZERO,
+            facing: 1.0,
+            mode: tt_sim::worm::MovementMode::Jetpack,
+            aim_deg: 0.0,
+            palette: 0,
+            health: 80.0,
+            frozen: false,
+            poisoned: false,
+            rope: None,
+            grave_floor: None,
+            name: String::new(),
+        };
+        let with = |fuel| {
+            let base = snap();
+            SceneSnapshot {
+                worms: vec![worm.clone()],
+                worm_radius: 5.0,
+                turn: TurnSnap {
+                    jet_fuel: fuel,
+                    ..base.turn.clone()
+                },
+                ..base
+            }
+        };
+        let label = |s: &SceneSnapshot| {
+            texts(&build(s, &cam))
+                .into_iter()
+                .find(|t| t.starts_with("FUEL"))
+        };
+        assert_eq!(label(&with(Some(0.4))).as_deref(), Some("FUEL 40%"));
+        assert_eq!(label(&with(None)), None);
     }
 
     #[test]

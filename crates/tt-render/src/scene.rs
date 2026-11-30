@@ -303,6 +303,21 @@ pub enum AimHint {
     Cursor,
     /// Pick a homing target with the cursor, then fire.
     Homing,
+    /// A movement tool: its own controls (#341).
+    Tool(ToolHint),
+}
+
+/// A movement tool, for the weapon panel's hints and status line (#341).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolHint {
+    /// Jetpack.
+    Jetpack,
+    /// Ninja rope.
+    Rope,
+    /// Bungee.
+    Bungee,
+    /// Parachute.
+    Parachute,
 }
 
 /// Turn state for the HUD.
@@ -332,6 +347,10 @@ pub struct TurnSnap {
     pub hint: AimHint,
     /// Seconds left of the Ready hand-over, while it waits for a key (#263).
     pub ready: Option<f32>,
+    /// The movement tool the active worm has lit or is hanging from (#341).
+    pub tool_on: Option<ToolHint>,
+    /// The active worm's jetpack fuel, `0..=1` of a full tank, while it has one lit (#341).
+    pub jet_fuel: Option<f32>,
     /// A shot is playing out (Fire, Flight, Settle): the HUD shows it's waiting (#267).
     pub waiting: bool,
     /// The sprite of the selected weapon's projectile, drawn in the worm's hands (#267).
@@ -454,6 +473,11 @@ impl SceneSnapshot {
         use tt_sim::turn::TurnPhase;
         let tps = tt_sim::TICKS_PER_SECOND as f32;
         let weapon = world.turn.weapon.and_then(|w| content.weapons.get(w));
+        // The active worm's movement tool (#341).
+        let active_tool = world
+            .active
+            .and_then(|a| world.worms.get(a.worm))
+            .map(|w| w.motion.tool.clone());
         let turn = TurnSnap {
             team: world.turn.team.map(palette),
             seconds_left: matches!(world.turn.phase, TurnPhase::Aim | TurnPhase::Charge)
@@ -501,13 +525,46 @@ impl SceneSnapshot {
                 TurnPhase::Ready { ticks_left } => Some(ticks_left as f32 / tps),
                 _ => None,
             },
+            tool_on: active_tool.as_ref().and_then(|t| match t {
+                tt_sim::worm::Tool::Jetpack { .. } => Some(ToolHint::Jetpack),
+                tt_sim::worm::Tool::Rope { elastic: false, .. } => Some(ToolHint::Rope),
+                tt_sim::worm::Tool::Rope { elastic: true, .. } => Some(ToolHint::Bungee),
+                tt_sim::worm::Tool::Parachute { .. } => Some(ToolHint::Parachute),
+                _ => None,
+            }),
+            jet_fuel: match active_tool {
+                Some(tt_sim::worm::Tool::Jetpack { fuel, .. }) => {
+                    // A full tank: the jetpack weapon's fuel (the first one, if several).
+                    let full = content.weapons.iter().find_map(|(_, w)| match &w.launch {
+                        tt_content::weapon::LaunchKind::Movement(
+                            tt_content::weapon::MovementSpec::Jetpack { fuel_ticks, .. },
+                        ) => Some(*fuel_ticks),
+                        _ => None,
+                    });
+                    full.filter(|f| *f > 0)
+                        .map(|f| (fuel as f32 / f as f32).clamp(0.0, 1.0))
+                }
+                _ => None,
+            },
             hint: match weapon {
                 None => AimHint::None,
                 Some(w) => match w.aim {
                     tt_content::weapon::AimMode::FreeCursor => AimHint::Cursor,
                     tt_content::weapon::AimMode::Trajectory => AimHint::Homing,
                     _ if w.charge.is_some() => AimHint::Charge,
-                    _ => AimHint::Tap,
+                    _ => match &w.launch {
+                        tt_content::weapon::LaunchKind::Movement(m) => {
+                            use tt_content::weapon::MovementSpec as M;
+                            match m {
+                                M::Jetpack { .. } => AimHint::Tool(ToolHint::Jetpack),
+                                M::Rope { .. } => AimHint::Tool(ToolHint::Rope),
+                                M::Bungee { .. } => AimHint::Tool(ToolHint::Bungee),
+                                M::Parachute { .. } => AimHint::Tool(ToolHint::Parachute),
+                                _ => AimHint::Tap,
+                            }
+                        }
+                        _ => AimHint::Tap,
+                    },
                 },
             },
         };

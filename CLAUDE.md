@@ -318,6 +318,9 @@ movement is a specific, tuned feel:
   - **Low gravity:** `TurnState::low_gravity`, applied to the active worm until the turn
     ends.
 
+  The HUD (#341) gives each tool its own control hint (`AimHint::Tool`), a status line
+  while one is in use (`TurnSnap::tool_on`, e.g. "JETPACK ON"), and a fuel gauge under a
+  worm with a jetpack lit (`TurnSnap::jet_fuel`).
   None of them take fall damage while active. Losing control drops the rope or jetpack.
   On a rope or jetpack, ↑/↓ don't change the aim.
 
