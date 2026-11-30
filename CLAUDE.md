@@ -1171,8 +1171,8 @@ Rules:
   pipeline variants in the existing passes: terrain, background, sprites, particles,
   lighting/post and tonemap. Styles are never forked renderers. Each pass picks its
   variant at pipeline creation (cached per style) or branches on the uniform.
-- **Art per style is generated.** `cargo xtask assets --style <s>` (only `classic` until
-  #121; others are refused) produces each atlas variant (`assets/generated/<style>/`), with the classic art as the fallback. Themes (§6.4)
+- **Art per style is generated.** `cargo xtask assets --style <s>` (`classic`,
+  `flat` and `vector` so far; other known ids say there's no art yet) produces each atlas variant (`assets/generated/<style>/`), with the classic art as the fallback. Themes (§6.4)
   may override per-style palettes. A theme × style must never be unreadable, and the
   screenshot test enforces it.
 - **The HUD follows the style** (fonts, palette, panel shapes), but the §11.4 rules hold
@@ -1198,6 +1198,22 @@ Rules:
 - **Test:** the matrix requires 95% of a flat image to be solid colours (classic is about
   70%).
 
+**Vector** (#123) branches on `is_vector()`. Strokes use `stroke(d_screen, half_px)` in
+`common.wgsl`, with the distance in screen px (`d / px`), so they keep their width at any
+zoom.
+- **Terrain:** a smooth gradient per material (lighter at the surface, deeper inside), a
+  smooth grass band on surfaces facing up, and a 1.5 px outline stroke straddling the SDF
+  edge. No noise patterns.
+- **Background:** parallax layers get a 1 px silhouette stroke over a smooth gradient.
+- **Water:** a smooth depth gradient under a 1.5 px surface stroke, with no wobble or caustics.
+- **Particles:** hard-edged shapes in their solid colour.
+- **Sprites:** `cargo xtask assets --style vector` writes `assets/generated/vector/sprites.*`,
+  the classic sprites with a near-black 1 px outline drawn round each shape inside its own
+  cell (same layout). Ropes are sprite segments, so they get it too.
+- **Test:** the matrix renders classic and vector at 960 × 540 and requires vector's fine
+  texture below the sky (`texture`) to be under half of classic's. It measures about
+  0.010–0.016 against 0.040–0.095.
+
 **Mono** (#125) is `mono_map` in `common.wgsl`, run by tonemap on the scene and by the HUD.
 - **Mapping:** a colour becomes the tint at exactly its luminance. Past the tint's brightest
   pure form, the rest is white, so highlights stay bright and the hue never shifts.
@@ -1219,12 +1235,10 @@ Rules:
   - `GraphicsStyle::atlas_dirs` looks in `assets/generated/<id>/`, falling back to classic.
   - `settings.ron` `graphics: (style, mono_tint)` applies at startup. F9 cycles styles live
     in debug builds.
-  - `xtask assets --style` accepts known ids and says there's no art yet.
   - The matrix is `tt-render/tests/style_matrix.rs`: 5 styles × 8 themes, no validation
     errors, luminance spread. The review images come from `cargo run -p tt-render --example
     style_matrix`.
-  - Only classic is drawn. The others render as classic until #122 (pixel8), #123 (vector),
-    #124 (flat) and #125 (mono) add their looks.
+  - Pixel8 still renders as classic until #122 adds its look.
 
 ## 11. UI/UX (`tt-ui`)
 

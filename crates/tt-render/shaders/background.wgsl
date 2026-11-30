@@ -205,7 +205,12 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
         a = clamp(depth * s + 0.5, 0.0, 1.0);
         // Faint lit rim, then gentle darkening with depth.
         let rim = 1.0 - smoothstep(0.0, 3.0 / s + 1.0, depth);
-        if (!is_flat()) {
+        if (is_vector()) {
+            // A clean 1-px stroke along the silhouette, over a smooth gradient (#123).
+            let line = stroke(depth * s, 0.5);
+            c = mix(c * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0)), c * 0.6, line);
+            a = max(a, line);
+        } else if (!is_flat()) {
             c = c * (1.0 + 0.12 * rim) * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0));
         }
     }

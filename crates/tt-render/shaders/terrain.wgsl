@@ -229,7 +229,19 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     let sd_shadow = sd_at(w + ldir * 5.0);
     let shadow = smoothstep(-6.0, 1.5, sd_shadow) * pal.light.z * (1.0 - coverage);
 
+    if (coverage <= 0.001 && !is_vector()) {
+        if (shadow <= 0.001) { discard; }
+        return vec4<f32>(0.0, 0.0, 0.0, shadow);
+    }
+
+    // Vector (#123): a ~1.5 screen-px stroke straddles the edge, so it reaches past the
+    // terrain's own coverage; handle that ring before the inside-only early outs.
+    let d_screen = d / px;
+    let vstroke = select(0.0, stroke(d_screen, 0.75), is_vector());
     if (coverage <= 0.001) {
+        if (vstroke > 0.001) {
+            return vec4<f32>(pal.outline.rgb * vstroke, max(vstroke, shadow));
+        }
         if (shadow <= 0.001) { discard; }
         return vec4<f32>(0.0, 0.0, 0.0, shadow);
     }
@@ -245,6 +257,23 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
                          sd_at(w + vec2<f32>(0.0, e)) - sd_at(w - vec2<f32>(0.0, e)));
     let gl = length(grad);
     let n = select(vec2<f32>(0.0, -1.0), -grad / gl, gl > 1e-4);
+
+    // Vector (#123): a smooth gradient fill per material (lighter near the surface, deeper
+    // further in), a smooth grass band on surfaces facing up, and the edge stroke on top. No
+    // noise patterns.
+    if (is_vector()) {
+        let vl = pal.looks[min(m_near, 15u)];
+        let depth_v = max(d, 0.0);
+        var vc = mix(vl.base.rgb * 1.12, vl.base.rgb * 0.78, smoothstep(0.0, info.sdf_range, depth_v));
+        let crust_v = vl.params.z;
+        if (crust_v > 0.0 && vl.params.w > 0.0) {
+            let grass = smoothstep(0.5, 0.7, -n.y) * (1.0 - smoothstep(crust_v - 1.0, crust_v, depth_v));
+            vc = mix(vc, vl.accent.rgb, grass);
+        }
+        vc = mix(vc, pal.outline.rgb, vstroke);
+        let va = coverage + shadow * (1.0 - coverage);
+        return vec4<f32>(vc * max(coverage, vstroke), max(va, vstroke));
+    }
 
     // Flat (#124): the material's solid fill and one crust tone, nothing else. Grass colour
     // on surfaces facing up, the dark tone on the rest of the edge. No patterns, seams,

@@ -7,8 +7,10 @@
 //!
 //! `--style flat` (#124) writes `<DIR>/flat/sprites.*`: the same sprites and layout, with each
 //! pixel's brightness posterized to three tones (hue and saturation kept), so shading
-//! gradients become flat, icon-like bands. Other styles use the classic atlas until theirs
-//! land.
+//! gradients become flat, icon-like bands. `--style vector` (#123) writes
+//! `<DIR>/vector/sprites.*`: every sprite with a dark one-pixel outline drawn round its shape
+//! inside its own cell, before packing, so nothing bleeds into a neighbour. Other styles use
+//! the classic atlas until theirs land.
 
 mod art;
 mod canvas;
@@ -55,6 +57,27 @@ fn flatten(c: canvas::Rgba) -> canvas::Rgba {
         .unwrap_or(v);
     let k = q / v;
     [c[0] * k, c[1] * k, c[2] * k, c[3]]
+}
+
+/// The vector style's outline colour: a near-black ink.
+const VECTOR_INK: canvas::Rgba = [0.07, 0.07, 0.09, 1.0];
+
+/// The vector style's sprite atlas: every sprite outlined in its own cell, then packed (#123).
+fn build_vector() -> Result<Vec<Output>> {
+    let (mut sprites, anims) = art::sprites();
+    for it in &mut sprites {
+        // Tinted sprites (team colour, particles) are tinted by multiplication, so a dark ink
+        // stays dark under any tint.
+        it.img.outline(VECTOR_INK);
+    }
+    let (img, atlas) = pack::pack("sprites.png", &sprites, anims)?;
+    let ron = ron::ser::to_string_pretty(&atlas, ron::ser::PrettyConfig::default())?;
+    Ok(vec![Output {
+        stem: "sprites",
+        png: encode_png(&img)?,
+        ron: ron + "\n",
+        atlas,
+    }])
 }
 
 /// The flat style's sprite atlas: classic's, flattened (same regions).
@@ -111,7 +134,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 tt_render::style::IDS.join(", ")
             );
         }
-        if style != "flat" {
+        if style != "flat" && style != "vector" {
             println!("assets: no {style} art yet; the game uses the classic atlas for it");
             return Ok(());
         }
@@ -123,10 +146,10 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         None => generated,
     };
     let check = args.iter().any(|a| a == "--check");
-    let outs = if style == Some("flat") {
-        build_flat()?
-    } else {
-        build()?
+    let outs = match style {
+        Some("flat") => build_flat()?,
+        Some("vector") => build_vector()?,
+        _ => build()?,
     };
     for o in &outs {
         let files = [
@@ -203,6 +226,21 @@ mod tests {
         }
         assert_eq!(flatten([0.0, 0.0, 0.0, 0.0]), [0.0, 0.0, 0.0, 0.0]);
         assert!(build_flat().unwrap()[0].png == f.png, "deterministic");
+    }
+
+    #[test]
+    fn vector_sprites_are_outlined_in_their_own_cells() {
+        let mut c = canvas::Canvas::new(5, 5);
+        c.map_px(|_| [0.0, 0.0, 0.0, 0.0]);
+        c.set(2, 2, [1.0, 0.5, 0.2, 1.0]);
+        c.outline(VECTOR_INK);
+        assert_eq!(c.get(2, 2), [1.0, 0.5, 0.2, 1.0], "the shape is kept");
+        assert_eq!(c.get(1, 1), VECTOR_INK, "a ring round it");
+        assert_eq!(c.get(3, 2), VECTOR_INK);
+        assert_eq!(c.get(0, 0)[3], 0.0, "nothing further out");
+        let v = build_vector().unwrap();
+        assert_eq!(v[0].stem, "sprites");
+        assert!(build_vector().unwrap()[0].png == v[0].png, "deterministic");
     }
 
     #[test]

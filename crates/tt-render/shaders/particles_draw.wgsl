@@ -39,6 +39,11 @@ fn vs_particle(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -
 @fragment
 fn fs_particle(in: PartOut) -> @location(0) vec4<f32> {
     let t = textureSample(atlas, atlas_sampler, in.uv);
+    if (is_vector()) {
+        // Geometric (#123): the particle's shape, hard-edged, in its solid colour.
+        let va = smoothstep(0.45, 0.55, t.a) * in.color.a;
+        return vec4<f32>(in.color.rgb * va, va);
+    }
     let a = t.a * in.color.a;
     return vec4<f32>(t.rgb * in.color.rgb * a, a);
 }

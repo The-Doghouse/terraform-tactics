@@ -90,6 +90,27 @@ impl Canvas {
     }
 
     /// Straight-alpha RGBA8 bytes.
+    /// Outline the shape (#123): every mostly-transparent pixel touching a mostly-opaque one
+    /// (8-neighbourhood) becomes `color`. Stays inside the canvas.
+    pub fn outline(&mut self, color: Rgba) {
+        let (w, h) = (self.w as i32, self.h as i32);
+        let solid = |px: &[Rgba], x: i32, y: i32| {
+            x >= 0 && y >= 0 && x < w && y < h && px[(y * w + x) as usize][3] >= 0.5
+        };
+        let before = self.px.clone();
+        for y in 0..h {
+            for x in 0..w {
+                if solid(&before, x, y) {
+                    continue;
+                }
+                let edge = (-1..=1).any(|dy| (-1..=1).any(|dx| solid(&before, x + dx, y + dy)));
+                if edge {
+                    self.px[(y * w + x) as usize] = color;
+                }
+            }
+        }
+    }
+
     /// Apply `f` to every pixel (straight-alpha sRGB).
     pub fn map_px(&mut self, f: impl Fn(Rgba) -> Rgba) {
         for p in &mut self.px {
