@@ -120,6 +120,10 @@ The deterministic chain (`tt-fixed`, `tt-rng`, `tt-proto`, `tt-terrain`, `tt-map
 `Cargo.toml`; add a `[workspace.dependencies]` entry when a crate first needs one.
 
 > This file is checked in as `CLAUDE.md`; references to "AGENTS.md" mean this file.
+>
+> `README.md` is the player guide: how to play, every flag, schemes, settings and online play.
+> `crates/tt-app/tests/readme.rs` fails if a default key or a CLI flag is missing from it,
+> or if its example scheme or settings stop loading. Update it with the code.
 
 ---
 
