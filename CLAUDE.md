@@ -1231,7 +1231,8 @@ Implemented in `tt_server::authority` (#47).
     stay frame-exact.
   - Local input lands `delay` ticks after it is given: 3 by default, 2 once RTT is measured.
 - **`tt-server --headless`** runs an all-AI match through the authority and real clients
-  (§17). Listening for remote players needs the QUIC transport (#48).
+  (§17). Listening for remote players uses `tt_net::QuicEndpoint` (#48), not yet wired into the
+  CLI.
 
 ### 12.3 Transport
 
@@ -1242,6 +1243,16 @@ Implemented in `tt_server::authority` (#47).
   hasn't consumed yet, oldest first, trimmed from the newest end to fit. Frames go the
   same way, from the first one the client lacks. Nothing is dropped until the other side
   has it, and receiving input *n* implies having every input before it.
+- Implemented in `tt_net::quic` (#48). `QuicEndpoint` is a sync `Transport`, with quinn
+  on its own tokio thread.
+  - `QuicEndpoint::host(addr)` listens as `PeerId(0)` with a fresh self-signed cert.
+    `lobby_code()` gives `<addr>#<sha256 hex>`.
+  - `QuicEndpoint::connect(&LobbyCode, timeout)` accepts only that cert (pinned, with no
+    CAs) and is assigned the next `PeerId`.
+  - The topology is a star (clients talk only to the host). Reliable messages go on one
+    length-framed bidirectional stream per connection. Unreliable ones are QUIC datagrams.
+  - The initial MTU is 1400, so a full `MAX_DATAGRAM` fits.
+  - Wiring it into the lobby and `tt-server` (listening for remote players) is still to do.
 - NAT traversal: UDP hole punching through a small STUN-ish rendezvous service; fall back to
   a TURN-style relay operated alongside the lobby service. The lobby service and the content
   API are the same `axum` app (§13).

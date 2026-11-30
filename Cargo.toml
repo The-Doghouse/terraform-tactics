@@ -49,6 +49,11 @@ rayon      = "1.11"
 winit      = "0.30"
 serde_json = "1.0"
 tokio      = { version = "1", default-features = false, features = ["rt", "time"] }
+quinn      = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls     = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rcgen      = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+sha2       = "0.10"
+bytes      = "1"
 ron        = "0.12"
 kira       = { version = "0.12", default-features = false, features = ["cpal"] }
 # dev
