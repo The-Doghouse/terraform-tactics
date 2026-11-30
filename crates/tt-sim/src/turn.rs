@@ -725,11 +725,15 @@ mod tests {
                 worst.0,
                 worst.1
             );
-            if map_type == "multi_island" {
-                continue; // only ~20 candidates for 16 worms: nothing to spread (#193)
-            }
-            assert!(worst.0 >= 50, "{map_type}: enemies {} px apart", worst.0);
-            assert!(worst.1 >= 50, "{map_type}: teammates {} px apart", worst.1);
+            // Islands are apart by design, so 16 worms share four mesa tops (~1000 px of
+            // standing room on Small): 36 px there, up from 20 before #193.
+            let floor = if map_type == "multi_island" { 36 } else { 50 };
+            assert!(worst.0 >= floor, "{map_type}: enemies {} px apart", worst.0);
+            assert!(
+                worst.1 >= floor,
+                "{map_type}: teammates {} px apart",
+                worst.1
+            );
         }
     }
 

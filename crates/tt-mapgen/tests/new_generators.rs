@@ -70,3 +70,24 @@ fn new_generators_are_deterministic() {
         assert_eq!(a.spawn_points, b.spawn_points);
     }
 }
+
+#[test]
+fn multi_island_tops_have_room_for_a_4x4_match() {
+    // #193: rounded peaks left 16–22 spawn candidates for 16 worms on Small, so worms could
+    // not be spread out; flat-topped islands give about 3× the worms.
+    for seed in 1..=10u64 {
+        let map = generate_map(
+            &Registry::standard(),
+            &params("multi_island", MapSize::Small, seed),
+            &MaterialTable::standard(),
+            &Requirements::for_match(4, 4),
+        )
+        .expect("map");
+        assert_eq!(map.stats.attempts, 1, "seed {seed}: no retry needed");
+        assert!(
+            map.spawn_points.len() >= 40,
+            "seed {seed}: {} candidates",
+            map.spawn_points.len()
+        );
+    }
+}
