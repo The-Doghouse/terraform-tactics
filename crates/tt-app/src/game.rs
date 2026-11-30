@@ -1135,6 +1135,28 @@ mod tests {
             .unwrap()
             .pos;
         assert_eq!(pos, after, "grid keys never moved or jumped the worm");
+        // Holding the confirm key across later ticks (#152): Tab, then Enter or Space held
+        // for 10 frames, neither jumps nor fires.
+        for key in ["Enter", "Space"] {
+            press(&mut g, "Tab");
+            assert!(g.grid.open);
+            g.input.key_down(key.into());
+            g.ui_actions();
+            for _ in 0..10 {
+                g.update(STEP_S * 1.01);
+            }
+            g.input.key_up(&key.into());
+            through_delay(&mut g);
+            assert!(!g.grid.open);
+            assert_eq!(g.world.turn.phase, TurnPhase::Aim, "{key} fired");
+            let now = g
+                .world
+                .active
+                .and_then(|a| g.world.worms.get(a.worm))
+                .unwrap()
+                .pos;
+            assert_eq!(pos, now, "{key} jumped");
+        }
         // Fragments are never listed.
         assert!(g.grid_entries().iter().all(|e| !g
             .content

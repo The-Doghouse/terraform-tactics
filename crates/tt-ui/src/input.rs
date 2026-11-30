@@ -379,6 +379,9 @@ pub struct InputMapper {
     cursor_dirty: bool,
     /// The weapon grid is open: arrows, Enter, Space and Esc drive it, not the worm.
     grid_open: bool,
+    /// Keys that were held while the grid closed. They stay invisible to the sim until
+    /// released, so the Enter/Space that confirmed the grid can't also jump or fire.
+    swallowed: BTreeSet<KeyName>,
 }
 
 impl InputMapper {
@@ -401,11 +404,13 @@ impl InputMapper {
     /// A key went up.
     pub fn key_up(&mut self, key: &KeyName) {
         self.held.remove(key);
+        self.swallowed.remove(key);
     }
 
     /// Release everything (window lost focus).
     pub fn clear(&mut self) {
         self.held.clear();
+        self.swallowed.clear();
     }
 
     /// Queue a command directly (mouse targeting, weapon grid clicks).
@@ -415,13 +420,17 @@ impl InputMapper {
 
     fn raw_buttons(&self) -> Buttons {
         self.held
-            .iter()
+            .difference(&self.swallowed)
             .flat_map(|k| self.settings.bindings.actions_for(k))
             .fold(Buttons::empty(), |b, a| b | a.button())
     }
 
     /// Tell the mapper whether the weapon grid is open (call each frame).
     pub fn set_grid_open(&mut self, open: bool) {
+        if self.grid_open && !open {
+            // Whatever closed the grid (Enter, Space, a click, Esc) may still be held.
+            self.swallowed.extend(self.held.iter().cloned());
+        }
         self.grid_open = open;
     }
 
@@ -857,6 +866,37 @@ mod tests {
             ]
         );
         m.set_grid_open(false);
-        assert!(m.held_buttons().contains(Buttons::DOWN | Buttons::RIGHT));
+        // Keys still held as the grid closes stay with the grid until released (#152).
+        assert!(m.held_buttons().is_empty());
+        m.key_up(&"ArrowRight".into());
+        m.key_down("ArrowRight".into());
+        assert_eq!(m.held_buttons(), Buttons::RIGHT);
+    }
+
+    #[test]
+    fn held_grid_confirm_neither_jumps_nor_fires_after_the_grid_closes() {
+        for key in ["Enter", "Space"] {
+            let mut m = InputMapper::default();
+            m.set_grid_open(true);
+            m.key_down(key.into());
+            assert_eq!(
+                m.take_ui_actions(&MapContext::default()),
+                [UiAction::GridConfirm]
+            );
+            m.set_grid_open(false);
+            // Held for several more ticks: the sim never sees it.
+            for _ in 0..10 {
+                assert!(m.next_tick().input.buttons.is_empty(), "{key}");
+            }
+            // Released and pressed again: a real jump/fire.
+            m.key_up(&key.into());
+            assert!(m.next_tick().input.buttons.is_empty());
+            m.key_down(key.into());
+            assert!(m
+                .next_tick()
+                .input
+                .buttons
+                .intersects(Buttons::JUMP | Buttons::FIRE));
+        }
     }
 }
