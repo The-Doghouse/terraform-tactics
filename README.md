@@ -95,6 +95,7 @@ Every binding can be changed in `settings.ron` (see [Settings](#settings)). Key 
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
 | Zoom in / out (the mouse wheel zooms too) | `Equal`, `NumpadAdd` / `Minus`, `NumpadSubtract` |
 | Whole-map view (press again to go back) | `KeyV` |
+| Controls card (shown on your first turn; any key closes it) | `KeyH` |
 
 **Vehicles** are called in from the Super row of the weapon grid (schemes with vehicles
 enabled). Each one has its own weapons, cycled with R:
@@ -278,7 +279,7 @@ Action names are `WalkLeft`, `WalkRight`, `AimUp`, `AimDown`, `Fine`, `Jump`, `B
 `NextWeapon`, `CycleVariant`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
 `ToggleVehicle`, `VehicleUp`, `VehicleDown`, `VehicleLeft`, `VehicleRight`, `CenterCamera`,
 `CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`, `Chat`, `ZoomIn`,
-`ZoomOut`, `MapView`. A file that doesn't
+`ZoomOut`, `MapView`, `Help`. A file that doesn't
 parse is reported, and the defaults are used.
 
 ## Replays

@@ -95,6 +95,8 @@ pub enum Action {
     ZoomOut,
     /// Toggle the whole-map view.
     MapView,
+    /// Show or hide the controls card (#266).
+    Help,
 }
 
 impl Action {
@@ -110,7 +112,7 @@ impl Action {
             Cursor | ConfirmTarget => Group::Targeting,
             ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
             CenterCamera | CycleOwnWorms | ToggleTrajectory | Pause | Console | Bookmark | Chat
-            | ZoomIn | ZoomOut | MapView => Group::Utility,
+            | ZoomIn | ZoomOut | MapView | Help => Group::Utility,
         }
     }
 
@@ -160,6 +162,8 @@ pub enum UiAction {
     ZoomOut,
     /// Toggle the whole-map view.
     MapView,
+    /// Show or hide the controls card (#266).
+    Help,
     ConfirmTarget,
     /// Weapon grid open: move its cursor `(dx, dy)`.
     GridMove(i8, i8),
@@ -221,6 +225,7 @@ impl Default for Bindings {
         bind(ZoomIn, &["Equal", "NumpadAdd"]);
         bind(ZoomOut, &["Minus", "NumpadSubtract"]);
         bind(MapView, &["KeyV"]);
+        bind(Help, &["KeyH"]);
         Bindings(m)
     }
 }
@@ -261,6 +266,8 @@ pub struct Settings {
     pub quick_slots: Vec<Option<String>>,
     /// Per-bus volumes, linear `0..=1` (§16).
     pub audio: AudioSettings,
+    /// The controls card was dismissed once; it no longer opens by itself (#266).
+    pub seen_controls: bool,
 }
 
 /// Volume settings (`settings.ron`).
@@ -301,6 +308,7 @@ impl Default for Settings {
             bindings: Bindings::default(),
             quick_slots,
             audio: AudioSettings::default(),
+            seen_controls: false,
         }
     }
 }
@@ -632,6 +640,7 @@ impl InputMapper {
                 Action::ZoomIn => ui.push(UiAction::ZoomIn),
                 Action::ZoomOut => ui.push(UiAction::ZoomOut),
                 Action::MapView => ui.push(UiAction::MapView),
+                Action::Help => ui.push(UiAction::Help),
                 Action::ConfirmTarget => ui.push(UiAction::ConfirmTarget),
                 _ => {}
             }

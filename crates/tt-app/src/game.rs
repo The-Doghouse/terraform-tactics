@@ -128,6 +128,16 @@ impl Game {
     /// A key press while the pause overlay is up or the match is over (#258). Returns
     /// whether the key was taken (the worm doesn't see it).
     pub fn overlay_key(&mut self, key: &str) -> bool {
+        // The controls card (#266): any key closes it (and is used up doing so). The first
+        // dismissal of the automatic card is remembered.
+        if self.help {
+            self.help = false;
+            if !self.input.settings.seen_controls {
+                self.input.settings.seen_controls = true;
+                save_settings(&self.input.settings);
+            }
+            return true;
+        }
         if self.paused {
             match key {
                 "Escape" => self.paused = false,
@@ -305,6 +315,10 @@ pub struct Game {
     pub over_at: Option<f64>,
     /// What the player asked the window loop to do (pause overlay, end screen).
     pub request: Option<Request>,
+    /// The controls card is up (H, or automatically on the first local turn, #266).
+    pub help: bool,
+    /// The card was shown automatically this match.
+    help_auto_shown: bool,
     /// Per-team match stats for the end screen (#264), indexed by team.
     pub stats: Vec<TeamStats>,
     /// Damage the current turn's team has dealt this turn (for the best single shot).
@@ -565,6 +579,8 @@ impl Game {
             target_cycle: 0,
             restored_for: None,
             stats: Vec::new(),
+            help: false,
+            help_auto_shown: false,
             turn_damage: (None, 0),
             sound_state: (None, None, false),
             map_view: None,
@@ -819,6 +835,15 @@ impl Game {
             self.over_at = Some(self.time);
         }
         self.tally();
+        // The first local human turn shows the controls card until a key is pressed (#266).
+        if !self.input.settings.seen_controls
+            && !self.help_auto_shown
+            && self.world.turn.phase == TurnPhase::Aim
+            && self.local_active_team().is_some()
+        {
+            self.help_auto_shown = true;
+            self.help = true;
+        }
         self.restore_weapon();
         self.watch_tool();
         self.ui_audio();
@@ -1696,6 +1721,9 @@ impl Game {
                     }
                 }
             }
+            if *a == UiAction::Help {
+                self.help = !self.help;
+            }
             if *a == UiAction::NextTarget {
                 self.next_target();
             }
@@ -2110,8 +2138,28 @@ pub(crate) fn team_names(
     (teams, worms)
 }
 
+/// Write `settings.ron` (presentation choices such as `seen_controls`). Tests never write
+/// to the player's home.
+fn save_settings(s: &Settings) {
+    if cfg!(test) {
+        return;
+    }
+    let path = data_dir().join("settings.ron");
+    let res = s.to_ron().map_err(|e| e.to_string()).and_then(|text| {
+        std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| e.to_string())
+    });
+    if let Err(e) = res {
+        eprintln!("settings: {}: {e}", path.display());
+    }
+}
+
 /// `~/.terraform-tactics/settings.ron`, or defaults (a broken file is reported, not fatal).
 fn load_settings() -> Settings {
+    // Tests don't depend on the player's own file.
+    if cfg!(test) {
+        return Settings::default();
+    }
     let path = data_dir().join("settings.ron");
     Settings::load_or_default(&path).unwrap_or_else(|e| {
         eprintln!("settings: {}: {e}; using defaults", path.display());
@@ -2582,6 +2630,33 @@ mod tests {
         let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
         g.update(STEP_S);
         assert_eq!(g.net_status(), None);
+    }
+
+    #[test]
+    fn controls_card_opens_on_the_first_turn_and_any_key_closes_it() {
+        // #266.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        assert!(!g.input.settings.seen_controls);
+        while g.world.turn.phase != TurnPhase::Aim {
+            assert!(!g.help, "not before the turn starts");
+            g.update(STEP_S);
+        }
+        assert!(g.help, "shown on the first local turn");
+        assert!(g.overlay_key("Space"), "the key is used up closing it");
+        assert!(!g.help);
+        assert!(g.input.settings.seen_controls, "remembered");
+        key(&mut g, "KeyH", 1);
+        assert!(g.help, "H opens it");
+        assert!(g.overlay_key("KeyH"));
+        assert!(!g.help);
+        // Once seen, the next match doesn't open it by itself.
+        let mut g2 = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        g2.input.settings.seen_controls = true;
+        while g2.world.turn.phase != TurnPhase::Aim {
+            g2.update(STEP_S);
+        }
+        g2.update(STEP_S);
+        assert!(!g2.help);
     }
 
     #[test]

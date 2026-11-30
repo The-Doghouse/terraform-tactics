@@ -130,6 +130,14 @@ pub fn key_label(key: &str) -> String {
         .unwrap_or(k);
     match k {
         "Control" => "Ctrl".into(),
+        "Equal" => "=".into(),
+        "Minus" => "-".into(),
+        "Backquote" => "`".into(),
+        "Escape" => "Esc".into(),
+        "ArrowUp" => "Up".into(),
+        "ArrowDown" => "Down".into(),
+        "NumpadAdd" => "Num+".into(),
+        "NumpadSubtract" => "Num-".into(),
         "Arrow" => key.trim_start_matches("Arrow").into(),
         other => other.into(),
     }

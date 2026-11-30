@@ -1293,7 +1293,14 @@ presentation-only prediction.
 - Colour-blind-safe team palettes (8 teams) verified against deuteranopia/protanopia sims;
   team identity is also encoded by a shape glyph on nameplates, never colour alone.
 - Full-screen text scaling option; minimum 14 px effective font at 1080p.
-- A "first turn" contextual tutorial overlay, dismissible permanently.
+- A "first turn" contextual tutorial overlay, dismissible permanently. The stop-gap is
+  `tt_ui::controls::controls_card` (#266):
+  - It's built from the live `Bindings`, first key per action.
+  - H toggles it, and it opens by itself on the first local human turn until any key is
+    pressed.
+  - The dismissal is saved as `settings.ron` `seen_controls`. Tests use default settings
+    and never write the file.
+  - The full tutorial is #68.
 - Input latency budget: key press → visible response ≤ 2 frames locally (input is applied
   predictively for the local active player; see §12.4).
 - **No silent refusals.** Every player input the sim ignores (locked weapon, no ammo, a tool
