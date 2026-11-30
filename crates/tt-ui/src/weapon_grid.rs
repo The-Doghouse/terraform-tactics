@@ -243,7 +243,7 @@ impl WeaponGrid {
         let w = label_w + cols as f32 * (cw + gap) + gap;
         let h = shown.len() as f32 * (ch + gap) + gap + head;
         let origin = (viewport - Vec2::new(w, h)) * 0.5;
-        batch.rect(origin, Vec2::new(w, h), [0.02, 0.03, 0.06, 0.92]);
+        batch.panel(origin, Vec2::new(w, h), [0.02, 0.03, 0.06, 0.92]);
         // Header: the highlighted weapon in full (cells may wrap or shorten long names).
         if let Some(e) = self.highlighted(entries) {
             let state = if e.locked_rounds > 0 {
@@ -287,7 +287,7 @@ impl WeaponGrid {
                 } else {
                     [0.15, 0.17, 0.22, 0.97]
                 };
-                batch.rect(min, Vec2::new(cw, ch), bg);
+                batch.panel(min, Vec2::new(cw, ch), bg);
                 let fg: Rgba = if hl { [0.05, 0.05, 0.05, 1.0] } else { WHITE };
                 let fg = if e.usable() {
                     fg

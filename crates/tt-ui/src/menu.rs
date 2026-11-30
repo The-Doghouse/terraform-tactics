@@ -798,6 +798,14 @@ pub fn apply_style(ctx: &egui::Context) {
     ] {
         w.corner_radius = egui::CornerRadius::same(6);
     }
+    // The same skin as the HUD panels (#333): rounded frames with a thin light rim.
+    let rim = Color32::from_rgb(0x3a, 0x45, 0x58);
+    v.window_corner_radius = egui::CornerRadius::same(8);
+    v.menu_corner_radius = egui::CornerRadius::same(6);
+    v.window_stroke = egui::Stroke::new(1.0, rim);
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, rim);
+    v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(6);
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(0x34, 0x3e, 0x50));
     v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x2a, 0x33, 0x42);
     v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x3a, 0x45, 0x58);
     v.widgets.active.weak_bg_fill = Color32::from_rgb(0xc8, 0x6a, 0x1e);

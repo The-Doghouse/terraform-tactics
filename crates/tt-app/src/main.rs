@@ -974,7 +974,7 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
     // The stats table (#264), one row per team, on a plate.
     let cols = [-300.0, 20.0, 120.0, 210.0, 300.0].map(|c| viewport.x / 2.0 + c * u);
     let rows = game.stats.len() + 1;
-    batch.rect(
+    batch.panel(
         Vec2::new(cols[0] - 16.0 * u, y - 8.0 * u),
         Vec2::new(
             cols[4] - cols[0] + 120.0 * u,
@@ -1041,7 +1041,7 @@ fn net_overlay(game: &mut Game, batch: &mut tt_render::hud::HudBatch, viewport: 
     } else {
         [0.45, 0.3, 0.02, 0.9]
     };
-    batch.rect(
+    batch.panel(
         Vec2::new(viewport.x / 2.0 - w / 2.0 - 14.0 * u, y - 8.0 * u),
         Vec2::new(w + 28.0 * u, size + 16.0 * u),
         bg,
@@ -1063,7 +1063,7 @@ fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec
     let h = half as f32 * line + size * 4.0;
     let x0 = viewport.x / 2.0 - col_w;
     let y0 = (viewport.y - h) / 2.0;
-    batch.rect(
+    batch.panel(
         Vec2::new(x0 - 20.0 * u, y0 - 16.0 * u),
         Vec2::new(col_w * 2.0 + 40.0 * u, h + 32.0 * u),
         [0.04, 0.05, 0.07, 0.92],
@@ -1107,7 +1107,7 @@ fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport:
     let small = (14.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(&text, size).max(300.0 * u);
     let y = viewport.y * 0.7;
-    batch.rect(
+    batch.panel(
         Vec2::new(viewport.x / 2.0 - w / 2.0 - 16.0 * u, y - 10.0 * u),
         Vec2::new(w + 32.0 * u, size + small + 26.0 * u),
         [0.04, 0.05, 0.07, 0.88],
@@ -1161,7 +1161,7 @@ fn toast_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     let size = (18.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(text, size);
     let y = viewport.y - 130.0 * u;
-    batch.rect(
+    batch.panel(
         Vec2::new(viewport.x / 2.0 - w / 2.0 - 12.0 * u, y - 6.0 * u),
         Vec2::new(w + 24.0 * u, size + 12.0 * u),
         [0.35, 0.06, 0.04, 0.8],
@@ -1193,7 +1193,7 @@ fn chat_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec
     let line_h = size * 1.4;
     let rows = recent.len() + usize::from(typing);
     let width = 640.0 * u;
-    batch.rect(
+    batch.panel(
         Vec2::new(x - 8.0, y - line_h * rows as f32 - 6.0),
         Vec2::new(width, line_h * rows as f32 + 12.0),
         [0.05, 0.07, 0.10, 0.6],
