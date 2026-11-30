@@ -9,7 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 tt-proto = { workspace = true, features = ["std"] }
-tt-content = { workspace = true, features = ["std", "openapi"] }
+tt-content = { workspace = true, features = ["std"] }
 tt-mapgen = { workspace = true, features = ["std"] }
 tt-terrain = { workspace = true, features = ["std"] }
 tt-fixed = { workspace = true, features = ["std"] }
@@ -17,18 +17,66 @@ tt-sim = { workspace = true, features = ["std"] }
 tt-ai = { workspace = true }
 tt-net = { workspace = true }
 tt-replay = { workspace = true }
-tokio = { workspace = true, features = ["net", "macros", "rt-multi-thread", "sync"] }
-anyhow = { workspace = true }
-axum = { workspace = true }
-utoipa = { workspace = true }
-utoipa-swagger-ui = { workspace = true }
+anyhow = { workspace = true, optional = true }
 serde = { workspace = true, features = ["std"] }
-serde_json = { workspace = true }
-getrandom = { workspace = true }
-tokio-stream = { workspace = true }
-ron = { workspace = true }
-png = { workspace = true }
+tokio = { workspace = true, optional = true, features = ["net", "macros", "rt-multi-thread", "sync"] }
+axum = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+utoipa-swagger-ui = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
+tokio-stream = { workspace = true, optional = true }
+ron = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
+
+[features]
+default = ["net", "api"]
+# Threads, tokio and QUIC: `spawn` (the background host loop), lobbies' QUIC hosts.
+# Off for the browser build, which keeps the authority and session (pumped inline, #368).
+net = ["dep:tokio", "tt-net/quic"]
+# The HTTP content and lobby service (§13).
+api = [
+    "net",
+    "dep:axum",
+    "dep:utoipa",
+    "dep:utoipa-swagger-ui",
+    "dep:serde_json",
+    "dep:getrandom",
+    "dep:tokio-stream",
+    "dep:ron",
+    "dep:png",
+    "dep:anyhow",
+    "tt-content/openapi",
+]
+
+[[bin]]
+name = "tt-server"
+path = "src/main.rs"
+required-features = ["net", "api"]
 
 [dev-dependencies]
 tower = { workspace = true }
 http-body-util = { workspace = true }
+
+# Integration tests that need the HTTP service or QUIC.
+[[test]]
+name = "clients"
+required-features = ["api"]
+[[test]]
+name = "content_api"
+required-features = ["api"]
+[[test]]
+name = "lobbies_api"
+required-features = ["api"]
+[[test]]
+name = "lobby"
+required-features = ["api"]
+[[test]]
+name = "maps_api"
+required-features = ["api"]
+[[test]]
+name = "quic"
+required-features = ["net"]
+[[test]]
+name = "schemes_replays_api"
+required-features = ["api"]

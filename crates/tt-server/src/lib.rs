@@ -9,17 +9,23 @@
 //! - [`soak`]: an all-AI match through the full netcode stack, pumped as fast as the sim runs
 //!   (`tt-server --headless`, §17).
 //!
+//! Features: `net` (default) adds [`spawn`]'s tokio thread and QUIC; `api` (default) adds
+//! [`api`] and [`lobby`]. Without them the authority, session and soak build for
+//! `wasm32-unknown-unknown`, which the browser build pumps inline (#368).
+//!
 //! See CLAUDE.md §2 for this crate's place in the dependency graph.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "api")]
 pub mod api;
 pub mod authority;
+#[cfg(feature = "api")]
 pub mod lobby;
 pub mod session;
 pub mod soak;
 
-pub use authority::{
-    spawn, Authority, AuthorityConfig, AuthorityStats, HostHandle, HostLoop, LateJoin,
-};
+#[cfg(feature = "net")]
+pub use authority::{spawn, HostHandle};
+pub use authority::{Authority, AuthorityConfig, AuthorityStats, HostLoop, LateJoin};
 pub use session::{PeerState, Session, SessionConfig};

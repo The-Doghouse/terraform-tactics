@@ -19,9 +19,9 @@ tt-mapgen  = { path = "crates/tt-mapgen",  default-features = false }
 tt-content = { path = "crates/tt-content", default-features = false }
 tt-sim     = { path = "crates/tt-sim",     default-features = false }
 tt-ai      = { path = "crates/tt-ai" }
-tt-net     = { path = "crates/tt-net" }
+tt-net     = { path = "crates/tt-net",    default-features = false }
 tt-replay  = { path = "crates/tt-replay" }
-tt-server  = { path = "crates/tt-server" }
+tt-server  = { path = "crates/tt-server", default-features = false }
 tt-render  = { path = "crates/tt-render" }
 tt-ui      = { path = "crates/tt-ui" }
 tt-audio   = { path = "crates/tt-audio" }

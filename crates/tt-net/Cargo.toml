@@ -12,12 +12,18 @@ tt-proto = { workspace = true, features = ["std"] }
 tt-sim = { workspace = true, features = ["std"] }
 serde = { workspace = true }
 postcard = { workspace = true }
-quinn = { workspace = true }
-rustls = { workspace = true }
-rcgen = { workspace = true }
-sha2 = { workspace = true }
-bytes = { workspace = true }
-tokio = { workspace = true, features = ["rt", "net", "sync", "time", "macros"] }
+quinn = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rcgen = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "net", "sync", "time", "macros"] }
+
+[features]
+default = ["quic"]
+# The QUIC transport and the UDP relay (§12.3). Off for the browser build, which plays
+# host-and-play over `memory_network` only (#368).
+quic = ["dep:quinn", "dep:rustls", "dep:rcgen", "dep:sha2", "dep:bytes", "dep:tokio"]
 
 [dev-dependencies]
 tt-content = { workspace = true, features = ["std"] }

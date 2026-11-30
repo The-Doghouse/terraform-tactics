@@ -25,9 +25,13 @@
 //! joining a running match is #51.
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "net")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "net")]
 use std::sync::Arc;
+#[cfg(feature = "net")]
 use std::thread::JoinHandle;
+#[cfg(feature = "net")]
 use std::time::{Duration, Instant};
 use tt_net::wire::{decode, encode, ClientMsg, HostMsg};
 use tt_net::{Channel, LockstepHost, PeerId, Reject, Transport};
@@ -513,6 +517,7 @@ impl<T: Transport + Send + 'static> HostLoop for Authority<T> {
     }
 }
 
+#[cfg(feature = "net")]
 /// A host loop running on a tokio runtime in a background thread. Dropping the handle stops
 /// it; [`HostHandle::stop`] also returns the loop (for the authority's input log).
 pub struct HostHandle<H> {
@@ -520,9 +525,11 @@ pub struct HostHandle<H> {
     thread: Option<JoinHandle<H>>,
 }
 
+#[cfg(feature = "net")]
 /// How often the background authority polls.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
+#[cfg(feature = "net")]
 /// Run `host` on a single-threaded tokio runtime in a new thread (§12.2 host-and-play). Its
 /// clock is wall time since this call, plus `start_ms` (so a session pumped inline during
 /// its handshake keeps a monotonic clock).
@@ -552,6 +559,7 @@ pub fn spawn<H: HostLoop>(mut host: H, start_ms: u64) -> std::io::Result<HostHan
     })
 }
 
+#[cfg(feature = "net")]
 impl<H> HostHandle<H> {
     /// Stop the loop and return it (`None` if its thread panicked).
     pub fn stop(mut self) -> Option<H> {
@@ -560,6 +568,7 @@ impl<H> HostHandle<H> {
     }
 }
 
+#[cfg(feature = "net")]
 impl<H> Drop for HostHandle<H> {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -573,7 +582,9 @@ impl<H> Drop for HostHandle<H> {
 mod tests {
     use super::*;
     use tt_net::{memory_network, ClientConfig, LockstepClient, LockstepSim};
-    use tt_proto::{Buttons, TickInput};
+    #[cfg(feature = "net")]
+    use tt_proto::Buttons;
+    use tt_proto::TickInput;
 
     /// A sim that folds inputs into a hash.
     #[derive(Default)]
@@ -676,6 +687,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "net")]
     #[test]
     fn host_and_play_on_tokio_runs_a_hot_seat_client_in_real_time() {
         // One local client owning both slots (hot-seat), the authority on its own runtime.
