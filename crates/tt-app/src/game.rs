@@ -75,6 +75,50 @@ pub struct MatchConfig {
     pub net: NetMode,
 }
 
+/// A request from the pause overlay or the end screen to the window loop (#258).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// Leave for the main menu (the replay is saved).
+    Quit,
+    /// Start this match again (same seed).
+    Restart,
+    /// A new match with the next seed.
+    NewMatch,
+}
+
+impl Game {
+    /// A key press while the pause overlay is up or the match is over (#258). Returns
+    /// whether the key was taken (the worm doesn't see it).
+    pub fn overlay_key(&mut self, key: &str) -> bool {
+        if self.paused {
+            match key {
+                "Escape" => self.paused = false,
+                "KeyQ" => self.request = Some(Request::Quit),
+                "KeyR" => self.request = Some(Request::Restart),
+                _ => {}
+            }
+            return true;
+        }
+        if self.is_over() {
+            match key {
+                "Enter" | "NumpadEnter" if self.can_restart() => {
+                    self.request = Some(Request::NewMatch);
+                }
+                "Escape" => self.request = Some(Request::Quit),
+                _ => {}
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Open the pause overlay; held keys are released so nothing keeps moving.
+    pub fn pause(&mut self) {
+        self.paused = true;
+        self.input.clear();
+    }
+}
+
 /// Who plays (§12.2, #231).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum NetMode {
@@ -202,6 +246,14 @@ pub struct Game {
     pub trajectory_on: bool,
     /// Replay bookmarks (F5): ticks, saved beside the replay (#257).
     pub bookmarks: Vec<u64>,
+    /// The pause overlay is up (Esc, #258). A local match stops stepping meanwhile.
+    pub paused: bool,
+    /// Every team plays on this machine: pausing stops the match.
+    pub local_only: bool,
+    /// Game time the match ended, for the end screen's Enter delay (#258).
+    pub over_at: Option<f64>,
+    /// What the player asked the window loop to do (pause overlay, end screen).
+    pub request: Option<Request>,
     host: Host,
     started: std::time::Instant,
     desync_reported: bool,
@@ -430,6 +482,10 @@ impl Game {
             tool_watch: None,
             trajectory_on: false,
             bookmarks: Vec::new(),
+            paused: false,
+            local_only: cfg.net == NetMode::Local,
+            over_at: None,
+            request: None,
             host,
             started: std::time::Instant::now(),
             desync_reported: false,
@@ -583,6 +639,12 @@ impl Game {
     /// Advance wall-clock time by `dt` seconds: run whole sim ticks, update the camera.
     pub fn update(&mut self, dt: f64) -> FrameStats {
         self.drain_chat();
+        // Paused locally: nothing steps and no input goes out, so no ticks close (#258).
+        if self.paused && self.local_only {
+            self.frame_events.clear();
+            self.camera.update(dt as f32);
+            return FrameStats::default();
+        }
         self.time += dt;
         self.last_dt = dt as f32;
         self.accumulator = (self.accumulator + dt).min(STEP_S * MAX_STEPS_PER_FRAME as f64);
@@ -660,6 +722,9 @@ impl Game {
             if let Err(e) = self.save_replay() {
                 eprintln!("replay: {e}");
             }
+        }
+        if self.is_over() && self.over_at.is_none() {
+            self.over_at = Some(self.time);
         }
         self.restore_weapon();
         self.watch_tool();
@@ -1001,6 +1066,12 @@ impl Game {
         self.camera.target_zoom = fit.min(base);
     }
 
+    /// Enter may start a new match: at least 1 s after it ended, so a held or mashed key
+    /// can't skip the result (#258).
+    pub fn can_restart(&self) -> bool {
+        self.over_at.is_some_and(|t| self.time - t >= 1.0)
+    }
+
     /// The match has a winner (or a draw).
     pub fn is_over(&self) -> bool {
         matches!(self.world.turn.phase, TurnPhase::MatchOver { .. })
@@ -1210,6 +1281,10 @@ impl Game {
                 if let Some(next) = self.next_own_worm() {
                     self.input.push_command(Command::SelectWorm { worm: next });
                 }
+            }
+            // Esc pauses; quitting takes a second key (§11.4, #258).
+            if *a == UiAction::Pause && !self.is_over() {
+                self.pause();
             }
             if *a == UiAction::ToggleTrajectory {
                 if self.trajectory_allowed() {
@@ -1696,6 +1771,53 @@ mod tests {
         assert!((arc[arc.len() - 1] - at).length() > 30.0);
         key(&mut g, "KeyC", 1);
         assert!(g.trajectory().is_empty(), "C toggles it off");
+    }
+
+    #[test]
+    fn pause_stops_a_local_match_and_quitting_takes_a_second_key() {
+        // #258.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        for _ in 0..30 {
+            g.update(STEP_S);
+        }
+        key(&mut g, "Escape", 1);
+        assert!(g.paused, "Esc pauses");
+        assert_eq!(g.request, None, "and doesn't quit");
+        let tick = g.world.tick;
+        for _ in 0..60 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.tick, tick, "nothing steps while paused");
+        assert!(g.overlay_key("KeyE"), "keys go to the overlay");
+        assert!(g.overlay_key("Escape"));
+        assert!(!g.paused, "Esc resumes");
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert!(g.world.tick > tick);
+        g.pause();
+        g.overlay_key("KeyQ");
+        assert_eq!(g.request, Some(Request::Quit));
+        g.request = None;
+        g.overlay_key("KeyR");
+        assert_eq!(g.request, Some(Request::Restart));
+        // Not paused, not over: keys are the worm's.
+        g.request = None;
+        g.paused = false;
+        assert!(!g.overlay_key("Enter"));
+    }
+
+    #[test]
+    fn a_new_match_needs_a_fresh_enter_a_second_after_the_end() {
+        // #258: a held or mashed Enter can't skip the result.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        g.over_at = Some(g.time);
+        g.world.turn.phase = TurnPhase::MatchOver { winner: None };
+        assert!(g.overlay_key("Enter"));
+        assert_eq!(g.request, None, "too soon");
+        g.time += 1.1;
+        g.overlay_key("Enter");
+        assert_eq!(g.request, Some(Request::NewMatch));
     }
 
     #[test]

@@ -739,6 +739,15 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                // The pause overlay and the end screen take their keys first (#258).
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if event.state == ElementState::Pressed
+                        && !event.repeat
+                        && game.overlay_key(&key_name(code).0)
+                    {
+                        return;
+                    }
+                }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let key = key_name(code);
                     match event.state {
@@ -778,33 +787,33 @@ impl ApplicationHandler for App {
                 let now = Instant::now();
                 let dt = (now - st.last).as_secs_f64();
                 st.last = now;
-                let mut to_menu = false;
+                // (Esc pauses inside `ui_actions`; quitting takes a second key, #258.)
                 for a in game.ui_actions() {
-                    // Esc leaves the match for the main menu (the replay is saved).
-                    if a == tt_ui::input::UiAction::Pause {
-                        to_menu = true;
-                    }
                     if a == tt_ui::input::UiAction::Chat {
                         // Release held keys: the worm stops while you type.
                         game.input.clear();
                         game.typing = Some(String::new());
                     }
                 }
-                if to_menu {
+                let request = game.request.take();
+                if request == Some(game::Request::Quit) {
                     quit(game);
                     st.mode = Mode::Menu;
                     st.ui.menu.screen = tt_ui::menu::Screen::Main;
                     st.window.set_title("Terraform Tactics");
                     return;
                 }
-                // Enter after the match: a new match with the next seed.
-                if game.is_over() && game.input.held_buttons().contains(tt_proto::Buttons::JUMP) {
+                // Restart (same seed), or after the match a new one with the next seed.
+                if let Some(r @ (game::Request::Restart | game::Request::NewMatch)) = request {
+                    quit(game);
                     let vp = game.camera.camera.viewport;
                     let mut cfg = st
                         .match_cfg
                         .clone()
                         .unwrap_or_else(|| self.args.match_config());
-                    cfg.seed = cfg.seed.wrapping_add(1);
+                    if r == game::Request::NewMatch {
+                        cfg.seed = cfg.seed.wrapping_add(1);
+                    }
                     st.match_cfg = Some(cfg.clone());
                     match Game::new(&cfg, vp) {
                         Ok(g) => {
@@ -900,6 +909,31 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
     }
 }
 
+/// The pause overlay (#258): dims the scene and lists the keys.
+fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    if !game.paused {
+        return;
+    }
+    let u = viewport.y / 1080.0;
+    batch.rect(Vec2::ZERO, viewport, [0.0, 0.0, 0.0, 0.55]);
+    let big = (40.0 * u).max(20.0);
+    let size = (20.0 * u).max(14.0);
+    let y = viewport.y * 0.4;
+    batch.text_centered("PAUSED", viewport.x / 2.0, y, big, [1.0, 1.0, 1.0, 1.0]);
+    let sub = if game.local_only {
+        "Esc: resume    Q: quit to menu    R: restart"
+    } else {
+        "Esc: resume    Q: leave the match    R: restart    (online: the match continues)"
+    };
+    batch.text_centered(
+        sub,
+        viewport.x / 2.0,
+        y + big * 1.6,
+        size,
+        [0.9, 0.9, 0.9, 1.0],
+    );
+}
+
 /// Why the last input did nothing (#253): centred above the wind bar, on a plate.
 fn toast_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     let Some(text) = game.toast() else {
@@ -982,6 +1016,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     let vp = game.camera.camera.viewport;
     let mut batch = std::mem::take(&mut game.hud.1);
     chat_overlay(game, &mut batch, vp);
+    pause_overlay(game, &mut batch, vp);
     toast_overlay(game, &mut batch, vp);
     end_screen(game, &mut batch, vp);
     renderer.hud().prepare(&batch);
