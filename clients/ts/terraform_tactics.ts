@@ -241,6 +241,11 @@ export class Client {
     return this.request("POST", `/schemes`, { query, json, idempotencyKey });
   }
 
+  /**  (`POST /teams`) */
+  async createTeams(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("POST", `/teams`, { query, json, idempotencyKey });
+  }
+
   /**  (`POST /themes`) */
   async createThemes(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
     return this.request("POST", `/themes`, { query, json, idempotencyKey });
@@ -264,6 +269,11 @@ export class Client {
   /**  (`DELETE /schemes/{id}`) */
   async deleteSchemes(id: string, idempotencyKey?: string): Promise<void> {
     return this.request("DELETE", `/schemes/${encodeURIComponent(id)}`, { idempotencyKey });
+  }
+
+  /**  (`DELETE /teams/{id}`) */
+  async deleteTeams(id: string, idempotencyKey?: string): Promise<void> {
+    return this.request("DELETE", `/teams/${encodeURIComponent(id)}`, { idempotencyKey });
   }
 
   /**  (`DELETE /themes/{id}`) */
@@ -311,6 +321,11 @@ export class Client {
     return this.request("GET", `/schemes/${encodeURIComponent(id)}`, {  });
   }
 
+  /**  (`GET /teams/{id}`) */
+  async getTeams(id: string): Promise<Item> {
+    return this.request("GET", `/teams/${encodeURIComponent(id)}`, {  });
+  }
+
   /**  (`GET /themes/{id}`) */
   async getThemes(id: string): Promise<Item> {
     return this.request("GET", `/themes/${encodeURIComponent(id)}`, {  });
@@ -349,6 +364,11 @@ export class Client {
   /**  (`GET /schemes`) */
   async listSchemes(query: { category?: string; tag?: string; page?: number; per_page?: number } = {}): Promise<Array<Item>> {
     return this.request("GET", `/schemes`, { query });
+  }
+
+  /**  (`GET /teams`) */
+  async listTeams(query: { category?: string; tag?: string; page?: number; per_page?: number } = {}): Promise<Array<Item>> {
+    return this.request("GET", `/teams`, { query });
   }
 
   /**  (`GET /themes`) */
@@ -396,6 +416,11 @@ export class Client {
     return this.request("PUT", `/schemes/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
   }
 
+  /**  (`PUT /teams/{id}`) */
+  async replaceTeams(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("PUT", `/teams/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
+  }
+
   /**  (`PUT /themes/{id}`) */
   async replaceThemes(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
     return this.request("PUT", `/themes/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
@@ -411,6 +436,36 @@ export class Client {
     return this.request("PUT", `/weapons/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
   }
 
+  /**  (`GET /effects/schema`) */
+  async schemaEffects(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/effects/schema`, {  });
+  }
+
+  /**  (`GET /schemes/schema`) */
+  async schemaSchemes(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/schemes/schema`, {  });
+  }
+
+  /**  (`GET /teams/schema`) */
+  async schemaTeams(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/teams/schema`, {  });
+  }
+
+  /**  (`GET /themes/schema`) */
+  async schemaThemes(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/themes/schema`, {  });
+  }
+
+  /**  (`GET /vehicles/schema`) */
+  async schemaVehicles(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/vehicles/schema`, {  });
+  }
+
+  /**  (`GET /weapons/schema`) */
+  async schemaWeapons(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/weapons/schema`, {  });
+  }
+
   /**  (`POST /effects/validate`) */
   async validateEffects(json: unknown, idempotencyKey?: string): Promise<ValidationReport> {
     return this.request("POST", `/effects/validate`, { json, idempotencyKey });
@@ -424,6 +479,11 @@ export class Client {
   /**  (`POST /schemes/validate`) */
   async validateSchemes(json: unknown, idempotencyKey?: string): Promise<ValidationReport> {
     return this.request("POST", `/schemes/validate`, { json, idempotencyKey });
+  }
+
+  /**  (`POST /teams/validate`) */
+  async validateTeams(json: unknown, idempotencyKey?: string): Promise<ValidationReport> {
+    return this.request("POST", `/teams/validate`, { json, idempotencyKey });
   }
 
   /**  (`POST /themes/validate`) */

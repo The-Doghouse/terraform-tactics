@@ -199,6 +199,10 @@ class Client:
         """ (`POST /schemes`)"""
         return self._request("POST", f"/schemes", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
 
+    def create_teams(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`POST /teams`)"""
+        return self._request("POST", f"/teams", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
     def create_themes(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`POST /themes`)"""
         return self._request("POST", f"/themes", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
@@ -218,6 +222,10 @@ class Client:
     def delete_schemes(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /schemes/{id}`)"""
         return self._request("DELETE", f"/schemes/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
+
+    def delete_teams(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
+        """ (`DELETE /teams/{id}`)"""
+        return self._request("DELETE", f"/teams/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
 
     def delete_themes(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /themes/{id}`)"""
@@ -255,6 +263,10 @@ class Client:
         """ (`GET /schemes/{id}`)"""
         return self._request("GET", f"/schemes/{urllib.parse.quote(id, safe='')}")
 
+    def get_teams(self, id: str) -> Item:
+        """ (`GET /teams/{id}`)"""
+        return self._request("GET", f"/teams/{urllib.parse.quote(id, safe='')}")
+
     def get_themes(self, id: str) -> Item:
         """ (`GET /themes/{id}`)"""
         return self._request("GET", f"/themes/{urllib.parse.quote(id, safe='')}")
@@ -286,6 +298,10 @@ class Client:
     def list_schemes(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
         """ (`GET /schemes`)"""
         return self._request("GET", f"/schemes", query={"category": category, "tag": tag, "page": page, "per_page": per_page})
+
+    def list_teams(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
+        """ (`GET /teams`)"""
+        return self._request("GET", f"/teams", query={"category": category, "tag": tag, "page": page, "per_page": per_page})
 
     def list_themes(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
         """ (`GET /themes`)"""
@@ -323,6 +339,10 @@ class Client:
         """ (`PUT /schemes/{id}`)"""
         return self._request("PUT", f"/schemes/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
 
+    def replace_teams(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`PUT /teams/{id}`)"""
+        return self._request("PUT", f"/teams/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
     def replace_themes(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`PUT /themes/{id}`)"""
         return self._request("PUT", f"/themes/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
@@ -335,6 +355,30 @@ class Client:
         """ (`PUT /weapons/{id}`)"""
         return self._request("PUT", f"/weapons/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
 
+    def schema_effects(self) -> Dict[str, Any]:
+        """ (`GET /effects/schema`)"""
+        return self._request("GET", f"/effects/schema")
+
+    def schema_schemes(self) -> Dict[str, Any]:
+        """ (`GET /schemes/schema`)"""
+        return self._request("GET", f"/schemes/schema")
+
+    def schema_teams(self) -> Dict[str, Any]:
+        """ (`GET /teams/schema`)"""
+        return self._request("GET", f"/teams/schema")
+
+    def schema_themes(self) -> Dict[str, Any]:
+        """ (`GET /themes/schema`)"""
+        return self._request("GET", f"/themes/schema")
+
+    def schema_vehicles(self) -> Dict[str, Any]:
+        """ (`GET /vehicles/schema`)"""
+        return self._request("GET", f"/vehicles/schema")
+
+    def schema_weapons(self) -> Dict[str, Any]:
+        """ (`GET /weapons/schema`)"""
+        return self._request("GET", f"/weapons/schema")
+
     def validate_effects(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
         """ (`POST /effects/validate`)"""
         return self._request("POST", f"/effects/validate", json_body=body, idempotency_key=idempotency_key)
@@ -346,6 +390,10 @@ class Client:
     def validate_schemes(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
         """ (`POST /schemes/validate`)"""
         return self._request("POST", f"/schemes/validate", json_body=body, idempotency_key=idempotency_key)
+
+    def validate_teams(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
+        """ (`POST /teams/validate`)"""
+        return self._request("POST", f"/teams/validate", json_body=body, idempotency_key=idempotency_key)
 
     def validate_themes(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
         """ (`POST /themes/validate`)"""

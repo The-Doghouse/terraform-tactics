@@ -24,6 +24,7 @@ use tt_fixed::Fx;
 
 /// A vehicle kind.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Vehicle<N> {
     /// Stable id, `snake_case`.
@@ -58,9 +59,11 @@ pub type ResolvedVehicle = Vehicle<Fx>;
 
 /// Locomotion.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all_fields = "camelCase")]
 pub enum Movement<N> {
     /// Drives along the ground (tank): `speed` px/tick, climbing steps up to `maxStepPx`.
+    #[serde(rename_all = "camelCase")]
     Tracked {
         /// Driving speed, px per tick.
         speed: N,
@@ -70,6 +73,7 @@ pub enum Movement<N> {
     },
     /// Flies (helicopter): `thrust` px/tick² up while powered, `strafe` px/tick² sideways,
     /// at most `maxSpeed` px/tick. Unpowered (no rider, no fuel), it falls.
+    #[serde(rename_all = "camelCase")]
     Rotor {
         /// Upward acceleration while thrusting, px/tick².
         thrust: N,
@@ -81,6 +85,7 @@ pub enum Movement<N> {
     },
     /// Hovers (hovercraft): drives like `Tracked`, but the sea surface is ground to it, and
     /// on ice or water it glides on after the controls are let go.
+    #[serde(rename_all = "camelCase")]
     Hover {
         /// Driving speed, px per tick.
         speed: N,
@@ -90,6 +95,7 @@ pub enum Movement<N> {
     },
     /// Walks (mech): like `Tracked`, plus a jump (Enter or W) of `jump` px/tick upward and
     /// twice `speed` forward.
+    #[serde(rename_all = "camelCase")]
     Walker {
         /// Walking speed, px per tick.
         speed: N,
@@ -101,12 +107,14 @@ pub enum Movement<N> {
     },
     /// Swims (submarine): moves freely in any direction under the sea at up to `speed`
     /// px/tick (arrows or W/A/S/D). Out of the water it falls and is stranded.
+    #[serde(rename_all = "camelCase")]
     Submarine {
         /// Top speed under water, px per tick.
         speed: N,
     },
     /// Burrows (drill rig): drives like `Tracked`, and where a wall blocks it, or while S
     /// is held, it drills a tunnel its own size at `speed`. Drilling burns fuel.
+    #[serde(rename_all = "camelCase")]
     Burrow {
         /// Driving and drilling speed, px per tick.
         speed: N,

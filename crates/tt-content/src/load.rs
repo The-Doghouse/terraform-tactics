@@ -175,6 +175,44 @@ pub fn read_maps(root: &Path) -> Result<Vec<(crate::map::MapDef, crate::map::Rgb
         .collect()
 }
 
+/// Parse one team file.
+pub fn parse_team(src: &str) -> Result<crate::team::TeamDef, String> {
+    ron::from_str(src).map_err(|e| e.to_string())
+}
+
+/// Read `<root>/teams/<id>/team.ron` for every team directory that has one, in directory
+/// order (missing directory = none). The directory name must equal the `id`.
+pub fn read_teams(root: &Path) -> Result<Vec<crate::team::TeamDef>, LoadError> {
+    let dir = root.join("teams");
+    let mut dirs: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.join("team.ron").is_file())
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(source) => return Err(LoadError::Io { path: dir, source }),
+    };
+    dirs.sort();
+    let mut out = Vec::with_capacity(dirs.len());
+    for d in dirs {
+        let path = d.join("team.ron");
+        let src = std::fs::read_to_string(&path).map_err(|source| LoadError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let t = parse_team(&src).map_err(|message| LoadError::Parse {
+            path: path.clone(),
+            message,
+        })?;
+        if d.file_name().and_then(|n| n.to_str()) != Some(t.id.as_str()) {
+            return Err(LoadError::Name { path, id: t.id });
+        }
+        out.push(t);
+    }
+    Ok(out)
+}
+
 /// Read and parse `<root>/schemes/*.ron` in file-name order (missing directory = none).
 pub fn read_schemes(root: &Path) -> Result<Vec<Scheme>, LoadError> {
     read_all(root, "schemes", parse_scheme, |s: &Scheme| s.id.clone())

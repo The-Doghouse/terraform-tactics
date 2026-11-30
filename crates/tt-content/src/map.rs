@@ -37,6 +37,7 @@ pub const MIN_SIZE: (u32, u32) = (256, 128);
 
 /// An imported map definition (the RON half; the mask is the PNG beside it).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MapDef {
     /// Stable id, `snake_case`; also the PNG's file stem.
@@ -57,6 +58,7 @@ pub struct MapDef {
 
 /// A map edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum Side {
     /// x < 0.
     Left,

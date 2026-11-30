@@ -34,6 +34,7 @@ pub type ResolvedWeapon = Weapon<Fx>;
 
 /// A weapon: composed behaviour nodes (§7.2). The sim walks `launch` then `effects`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Weapon<N> {
     /// Stable id, `snake_case` (`"bazooka"`). Unique within loaded content.
@@ -82,6 +83,7 @@ pub struct Weapon<N> {
 
 /// Weapon-grid category (§7.3 families).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[allow(missing_docs)]
 pub enum Category {
     Projectile,
@@ -98,6 +100,7 @@ pub enum Category {
 
 /// Starting ammunition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum Ammo {
     /// Unlimited.
     Infinite,
@@ -107,6 +110,7 @@ pub enum Ammo {
 
 /// Hold-to-charge launch power.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Charge<N> {
     /// Power at zero charge, `0..=1`.
@@ -122,9 +126,11 @@ pub struct Charge<N> {
 
 /// Aiming mode (§7.2).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all_fields = "camelCase")]
 pub enum AimMode<N> {
     /// Crosshair angle in degrees, 0 = horizontal facing, +90 = straight up.
+    #[serde(rename_all = "camelCase")]
     Angular {
         /// Lowest angle, degrees.
         #[serde(alias = "min_deg")]
@@ -146,6 +152,7 @@ pub enum AimMode<N> {
 
 /// Timed fuse.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Fuse<N> {
     /// Default fuse, seconds.
@@ -157,6 +164,7 @@ pub struct Fuse<N> {
 
 /// How a weapon is launched (§7.2).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(bound(deserialize = "N: Deserialize<'de> + Default"))]
 pub enum LaunchKind<N> {
     /// A simulated body fired from the muzzle (§4.5).
@@ -199,6 +207,7 @@ impl<N> LaunchKind<N> {
 
 /// A launched body.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectileSpec<N> {
     /// Sprite region name.
@@ -215,6 +224,7 @@ pub struct ProjectileSpec<N> {
     pub gravity_scale: N,
     /// Launch speed at full power, px per tick; `None` = the sim's standard launch speed.
     #[serde(default, alias = "launch_speed")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<f64>))]
     pub launch_speed: Option<N>,
     /// Collision response.
     pub impact: ImpactBehaviour<N>,
@@ -229,6 +239,7 @@ pub struct ProjectileSpec<N> {
 
 /// An instant ray, e.g. shotgun or handgun.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HitscanSpec<N> {
     /// Maximum range, px.
@@ -251,6 +262,7 @@ fn one() -> u32 {
 
 /// A melee strike.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MeleeSpec<N> {
     /// Distance from the worm's centre to the strike point along the aim, px.
@@ -260,6 +272,7 @@ pub struct MeleeSpec<N> {
 
 /// Bombs from the sky.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 #[serde(bound(deserialize = "N: Deserialize<'de> + Default"))]
 pub struct AirStrikeSpec<N> {
@@ -276,9 +289,11 @@ pub struct AirStrikeSpec<N> {
 
 /// Movement tools (§7.3 movement family).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all_fields = "camelCase")]
 pub enum MovementSpec<N> {
     /// Ninja rope: shoot along the aim, swing with ←/→, climb with ↑/↓, release with Jump.
+    #[serde(rename_all = "camelCase")]
     Rope {
         /// Longest rope, px.
         #[serde(alias = "max_length_px")]
@@ -289,6 +304,7 @@ pub enum MovementSpec<N> {
     },
     /// Bungee: armed on use; when the worm next falls, an elastic cord from where it left
     /// the ground catches it. Jump releases.
+    #[serde(rename_all = "camelCase")]
     Bungee {
         /// Cord length before it stretches, px.
         #[serde(alias = "rest_length_px")]
@@ -296,6 +312,7 @@ pub enum MovementSpec<N> {
     },
     /// Jetpack: ↑ thrusts up, ←/→ sideways, each thrusting tick burns fuel. Jump or landing
     /// ends it.
+    #[serde(rename_all = "camelCase")]
     Jetpack {
         /// Thrust ticks available.
         #[serde(alias = "fuel_ticks")]
@@ -305,12 +322,14 @@ pub enum MovementSpec<N> {
     },
     /// Parachute: fall no faster than `fallSpeed`, drift with ←/→, no fall damage. Jump
     /// closes it.
+    #[serde(rename_all = "camelCase")]
     Parachute {
         /// Maximum descent, px per tick.
         #[serde(alias = "fall_speed")]
         fall_speed: N,
     },
     /// Low gravity for the active worm for the rest of the turn.
+    #[serde(rename_all = "camelCase")]
     LowGravity {
         /// Gravity multiplier.
         scale: N,
@@ -319,6 +338,7 @@ pub enum MovementSpec<N> {
 
 /// A self-sacrificing dash.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 #[serde(bound(deserialize = "N: Deserialize<'de> + Default"))]
 pub struct DashSpec<N> {
@@ -333,6 +353,7 @@ pub struct DashSpec<N> {
 
 /// Summoned entity (stub; see [`LaunchKind::Summon`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SummonSpec {
     /// Entity kind id.
@@ -341,6 +362,7 @@ pub struct SummonSpec {
 
 /// Vehicle boarding (stub; see [`LaunchKind::VehicleEntry`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct VehicleEntrySpec {
     /// Vehicle kind id.
@@ -349,11 +371,13 @@ pub struct VehicleEntrySpec {
 
 /// Collision response of a projectile (§4.5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all_fields = "camelCase")]
 pub enum ImpactBehaviour<N> {
     /// Run `effects` on first contact.
     Detonate,
     /// Bounce until the fuse runs out (or `max_bounces`, 0 = unlimited).
+    #[serde(rename_all = "camelCase")]
     Bounce {
         /// Velocity kept along the normal, `0..=1`.
         restitution: N,
@@ -365,15 +389,18 @@ pub enum ImpactBehaviour<N> {
     Stick,
     /// On hitting terrain, keep flying through it, carving a tunnel, for `depth` px, then
     /// detonate. Hitting a worm detonates at once.
+    #[serde(rename_all = "camelCase")]
     Dig {
         /// Tunnel length, px.
         depth: N,
         /// Tunnel width, px (default 12).
         #[serde(default, alias = "width_px")]
+        #[cfg_attr(feature = "openapi", schema(value_type = Option<f64>))]
         width_px: Option<N>,
     },
     /// Detonate, then scatter `count` bodies of weapon `spawn` (see [`ClusterSpec`] for the
     /// effect form, which also sets speed and spread).
+    #[serde(rename_all = "camelCase")]
     Cluster {
         /// Weapon id of the bomblets.
         spawn: String,
@@ -382,12 +409,14 @@ pub enum ImpactBehaviour<N> {
     },
     /// Run the effects at every contact and keep going (a falling statue): stops after
     /// `count` smashes.
+    #[serde(rename_all = "camelCase")]
     Smash {
         /// Contacts before it is spent.
         count: u32,
     },
     /// Pass through `count` worms, running the effects on each, then detonate on the next
     /// worm or on terrain.
+    #[serde(rename_all = "camelCase")]
     Pierce {
         /// Worms passed through.
         count: u32,
@@ -396,6 +425,7 @@ pub enum ImpactBehaviour<N> {
 
 /// What a weapon does where it lands (§7.2), applied in list order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(bound(deserialize = "N: Deserialize<'de> + Default"))]
 pub enum EffectSpec<N> {
     /// Damage, knockback and a crater.
@@ -455,6 +485,7 @@ impl<N> EffectSpec<N> {
 
 /// An explosion.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExplosionSpec<N> {
     /// Damage at the centre, HP.
@@ -478,6 +509,7 @@ pub struct ExplosionSpec<N> {
 
 /// Bomblets.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterSpec<N> {
     /// Weapon id of the bomblets (must launch a body).
@@ -493,6 +525,7 @@ pub struct ClusterSpec<N> {
 
 /// Status effects on worms in a radius (stub).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StatusSpec<N> {
     /// Affected radius, px.
@@ -508,6 +541,7 @@ pub struct StatusSpec<N> {
 
 /// Knockback only.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PushSpec<N> {
     /// Affected radius, px (measured from the worm's edge).
@@ -525,6 +559,7 @@ pub struct PushSpec<N> {
 
 /// Healing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HealSpec<N> {
     /// HP restored.
@@ -536,6 +571,7 @@ pub struct HealSpec<N> {
 
 /// Terrain deposition.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PaintSpec<N> {
     /// Material name from the material table (`"girder"`, `"concrete"`, …).
@@ -549,15 +585,18 @@ pub struct PaintSpec<N> {
 
 /// Painted shape.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all_fields = "camelCase")]
 pub enum PaintShape<N> {
     /// A disk.
+    #[serde(rename_all = "camelCase")]
     Circle {
         /// Radius, px.
         #[serde(alias = "radius_px")]
         radius_px: N,
     },
     /// A bar along the shot direction (horizontal for cursor weapons).
+    #[serde(rename_all = "camelCase")]
     Bar {
         /// Length, px.
         #[serde(alias = "length_px")]
@@ -570,6 +609,7 @@ pub enum PaintShape<N> {
 
 /// Map object kinds (§9.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum EntityKind {
     /// Proximity mine: arms, senses worms, runs a fuse (scheme `mines`), may be a dud.
     Mine,
@@ -579,6 +619,7 @@ pub enum EntityKind {
 
 /// Objects to spawn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpawnEntitySpec<N> {
     /// What.
@@ -593,11 +634,13 @@ pub struct SpawnEntitySpec<N> {
     pub blast: String,
     /// Mine fuse once triggered, seconds; `None` = the scheme's mine fuse.
     #[serde(default, alias = "fuse_seconds")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<f64>))]
     pub fuse_seconds: Option<N>,
 }
 
 /// Homing flight.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HomingSpec<N> {
     /// Fraction of the velocity turned towards the target each tick, `0..=1`.
@@ -609,6 +652,7 @@ pub struct HomingSpec<N> {
 
 /// A tunnel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrillSpec<N> {
     /// Tunnel length from the effect point, px.
@@ -624,6 +668,7 @@ pub struct DrillSpec<N> {
 
 /// A continuous ray (stub).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BeamSpec<N> {
     /// Range, px.
@@ -639,6 +684,7 @@ pub struct BeamSpec<N> {
 
 /// Environmental event to start (stub).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SpawnWeatherSpec {
     /// Event id (`"earthquake"`, …).
@@ -647,6 +693,7 @@ pub struct SpawnWeatherSpec {
 
 /// Damage falloff curve.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum Falloff {
     /// Full damage across the radius.
     None,
@@ -660,6 +707,7 @@ pub enum Falloff {
 /// Sound cue names (presentation only; not part of the content hash's sim meaning but hashed
 /// anyway so peers agree on everything loaded).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Sounds {
     /// Played on launch.
     #[serde(default)]
@@ -671,6 +719,7 @@ pub struct Sounds {
 
 /// Classification flags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[allow(missing_docs)]
 pub enum Tag {
     Standard,

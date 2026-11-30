@@ -3939,6 +3939,7 @@ dependencies = [
  "tt-fixed",
  "tt-proto",
  "tt-terrain",
+ "utoipa",
 ]
 
 [[package]]
@@ -3991,6 +3992,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tt-fixed",
+ "utoipa",
 ]
 
 [[package]]

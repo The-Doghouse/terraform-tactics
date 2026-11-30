@@ -11,6 +11,7 @@ rust-version.workspace = true
 tt-fixed = { workspace = true, default-features = false }
 serde = { workspace = true }
 bitflags = { workspace = true }
+utoipa = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
@@ -19,3 +20,5 @@ postcard = { workspace = true }
 [features]
 default = ["std"]
 std = ["tt-fixed/std"]
+# utoipa::ToSchema on wire types (the HTTP API spec; std only, never in the sim).
+openapi = ["std", "dep:utoipa"]

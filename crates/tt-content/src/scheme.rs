@@ -31,6 +31,7 @@ use tt_proto::MapSize;
 
 /// A scheme (§14). Every section has defaults (the `intermediate` feel).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Scheme {
     /// Stable id, `snake_case` (`"pro"`). Equals the file stem for shipped presets.
@@ -90,6 +91,7 @@ impl Default for Scheme {
 
 /// Match rules.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct MatchRules {
     /// Teams in a match, `2..=8`.
@@ -134,6 +136,7 @@ impl Default for MatchRules {
 
 /// Sudden-death mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum SuddenDeathMode {
     /// The sea rises every turn.
     #[default]
@@ -148,6 +151,7 @@ pub enum SuddenDeathMode {
 
 /// Sudden death.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct SuddenDeath {
     /// Turn number that starts it (0 = only the round time limit).
@@ -172,6 +176,7 @@ impl Default for SuddenDeath {
 
 /// Physics.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Physics {
     /// Gravity multiplier (1 = standard).
@@ -208,6 +213,7 @@ impl Default for Physics {
 
 /// Crate drops (§9.1).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Crates {
     /// Chance of a drop at each turn end, `0..=1`.
@@ -239,6 +245,7 @@ impl Default for Crates {
 
 /// Proximity mines (§9.3).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Mines {
     /// Fuse after a mine senses a worm, seconds (`0..=5`).
@@ -264,6 +271,7 @@ impl Default for Mines {
 
 /// Default map settings for lobbies on this scheme.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct SchemeMap {
     /// Map generator id (§6.1).
@@ -294,6 +302,7 @@ impl Default for SchemeMap {
 
 /// Environmental events (§8.3).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Environment {
     /// Events happen at all.
@@ -329,6 +338,7 @@ impl Default for Environment {
 
 /// AI players (§9.4).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct AiRules {
     /// Default difficulty for AI slots, `1..=5`.
@@ -353,6 +363,7 @@ impl Default for AiRules {
 
 /// Vehicles (§9.2).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Vehicles {
     /// Vehicles appear at all.
@@ -386,6 +397,7 @@ impl Default for Vehicles {
 /// One vehicle kind's overrides in a scheme. Every field is optional; a field that doesn't
 /// apply to the kind (e.g. `jump` on a tank) is an error.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct VehicleOverride {
     /// Hit points.
@@ -405,6 +417,7 @@ pub struct VehicleOverride {
 
 /// How the next worm is chosen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum WormSelect {
     /// Each team's worms in order.
     #[default]
@@ -417,6 +430,7 @@ pub enum WormSelect {
 
 /// Everything else (§14 `misc`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Misc {
     /// Worms cannot move; only aim and fire.
@@ -461,6 +475,7 @@ impl Default for Misc {
 
 /// Per-weapon override (§7.4). Absent fields keep the weapon's value.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase", default)]
 pub struct WeaponOverride {
     /// Starting ammo.

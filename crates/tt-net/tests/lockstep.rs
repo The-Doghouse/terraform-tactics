@@ -202,7 +202,7 @@ impl Net {
         for _ in 0..400 {
             self.iterate(false);
             if self.peers.iter().all(|p| p.client.queued_commands() == 0)
-                && commands_in_log(&self.host) == self.peers.iter().map(|p| p.queued.len()).sum()
+                && commands_in_log(&self.host) == self.peers.iter().map(|p| p.queued.len()).sum::<usize>()
             {
                 break;
             }

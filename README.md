@@ -361,8 +361,8 @@ testing).
 the token (off by default). The interactive docs are at `/docs` and the spec at
 `/openapi.json`. Errors come back as `application/problem+json`.
 
-So far there are `/health`, `/version` and `/catalog`, plus weapons, vehicles, effects and
-themes:
+So far there are `/health`, `/version` and `/catalog`, plus weapons, vehicles, effects,
+themes, schemes and teams (each with a JSON Schema at `/weapons/schema` and so on):
 - List and fetch items, and check one with `POST /weapons/validate`.
 - Add one with `POST /weapons`, replace it with `PUT /weapons/{id}`, and delete it with
   `DELETE /weapons/{id}`.

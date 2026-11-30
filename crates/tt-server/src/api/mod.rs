@@ -143,6 +143,7 @@ pub fn paginate<T>(items: Vec<T>, p: Pagination) -> (HeaderMap, Vec<T>) {
 pub mod content;
 pub mod maps;
 pub mod replays;
+pub mod schemas;
 
 /// Service configuration.
 #[derive(Clone, Debug)]
@@ -249,7 +250,7 @@ fn json_body(
 
 /// Documented handlers for one content kind (the generic work is in [`content`]).
 macro_rules! kind_api {
-    ($m:ident, $T:ty, $list:literal, $one:literal, $val:literal, $tag:literal) => {
+    ($m:ident, $T:ty, $list:literal, $one:literal, $val:literal, $sch:literal, $tag:literal) => {
         mod $m {
             use super::content::{self, Item, ListQuery, PersistQuery, Store, ValidationReport};
             use super::*;
@@ -312,6 +313,13 @@ macro_rules! kind_api {
                 content::delete::<$T>(s, id).await
             }
 
+            #[utoipa::path(get, path = $sch, tag = $tag, operation_id = concat!("schema_", $tag),
+                security(("bearer" = [])),
+                responses((status = 200, description = "JSON Schema 2020-12 of the definition", body = Object)))]
+            pub async fn schema() -> Response {
+                content::schema::<$T>().await
+            }
+
             #[utoipa::path(post, path = $val, tag = $tag, operation_id = concat!("validate_", $tag), security(("bearer" = [])),
                 request_body(content = Object, description = "The definition to check"),
                 responses((status = 200, body = ValidationReport)))]
@@ -334,6 +342,7 @@ kind_api!(
     "/weapons",
     "/weapons/{id}",
     "/weapons/validate",
+    "/weapons/schema",
     "weapons"
 );
 kind_api!(
@@ -342,6 +351,7 @@ kind_api!(
     "/vehicles",
     "/vehicles/{id}",
     "/vehicles/validate",
+    "/vehicles/schema",
     "vehicles"
 );
 kind_api!(
@@ -350,6 +360,7 @@ kind_api!(
     "/effects",
     "/effects/{id}",
     "/effects/validate",
+    "/effects/schema",
     "effects"
 );
 kind_api!(
@@ -358,7 +369,17 @@ kind_api!(
     "/schemes",
     "/schemes/{id}",
     "/schemes/validate",
+    "/schemes/schema",
     "schemes"
+);
+kind_api!(
+    teams,
+    tt_content::team::TeamDef,
+    "/teams",
+    "/teams/{id}",
+    "/teams/validate",
+    "/teams/schema",
+    "teams"
 );
 kind_api!(
     themes,
@@ -366,6 +387,7 @@ kind_api!(
     "/themes",
     "/themes/{id}",
     "/themes/validate",
+    "/themes/schema",
     "themes"
 );
 
@@ -532,16 +554,17 @@ impl utoipa::Modify for BearerAuth {
     ),
     paths(
         health, version, catalog,
-        weapons::list, weapons::get_one, weapons::create, weapons::replace, weapons::delete, weapons::validate,
-        vehicles::list, vehicles::get_one, vehicles::create, vehicles::replace, vehicles::delete, vehicles::validate,
-        effects::list, effects::get_one, effects::create, effects::replace, effects::delete, effects::validate,
-        themes::list, themes::get_one, themes::create, themes::replace, themes::delete, themes::validate,
+        weapons::list, weapons::get_one, weapons::create, weapons::replace, weapons::delete, weapons::validate, weapons::schema,
+        vehicles::list, vehicles::get_one, vehicles::create, vehicles::replace, vehicles::delete, vehicles::validate, vehicles::schema,
+        effects::list, effects::get_one, effects::create, effects::replace, effects::delete, effects::validate, effects::schema,
+        themes::list, themes::get_one, themes::create, themes::replace, themes::delete, themes::validate, themes::schema,
         schemes::list,
         schemes::get_one,
         schemes::create,
         schemes::replace,
         schemes::delete,
-        schemes::validate,
+        schemes::validate, schemes::schema,
+        teams::list, teams::get_one, teams::create, teams::replace, teams::delete, teams::validate, teams::schema,
         map_api::types,
         map_api::themes,
         map_api::generate,
@@ -574,6 +597,7 @@ impl utoipa::Modify for BearerAuth {
         (name = "effects", description = "Environmental events (§8.2)"),
         (name = "themes", description = "Themes (§6.4)"),
         (name = "schemes", description = "Schemes (§14): presets and session-scoped ones"),
+        (name = "teams", description = "Teams and their worm names (presentation)"),
         (name = "maps", description = "Map generation, previews and imports (§6)"),
         (name = "replays", description = "Saved replays and determinism checks (§15)"),
     )
@@ -776,6 +800,20 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
             get(schemes::get_one)
                 .put(schemes::replace)
                 .delete(schemes::delete),
+        )
+        .route("/weapons/schema", get(weapons::schema))
+        .route("/vehicles/schema", get(vehicles::schema))
+        .route("/effects/schema", get(effects::schema))
+        .route("/schemes/schema", get(schemes::schema))
+        .route("/themes/schema", get(themes::schema))
+        .route("/teams/schema", get(teams::schema))
+        .route("/teams", get(teams::list).post(teams::create))
+        .route("/teams/validate", post(teams::validate))
+        .route(
+            "/teams/{id}",
+            get(teams::get_one)
+                .put(teams::replace)
+                .delete(teams::delete),
         )
         .route("/replays", get(replay_api::list))
         .route("/replays/verify", post(replay_api::verify))

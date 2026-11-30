@@ -1,5 +1,6 @@
-//! Content endpoints (§13.2, #59, #61): weapons, vehicles, effects, themes and schemes, plus
-//! `/catalog`.
+//! Content endpoints (§13.2, #59, #61, #278): weapons, vehicles, effects, themes, schemes and
+//! teams, each with its JSON Schema, plus `/catalog`. Teams are presentation: validated, but
+//! not part of the rebuilt `Content` or its hash.
 //!
 //! The service holds a [`ContentStore`]: the authoring definitions it was started with
 //! (`source: "content"`), plus anything registered over HTTP (`source: "api"`), which lasts
@@ -28,6 +29,7 @@ use std::sync::{Arc, RwLock};
 use tt_content::env::EnvEventDef;
 use tt_content::map::{MapDef, Rgba};
 use tt_content::scheme::Scheme;
+use tt_content::team::TeamDef;
 use tt_content::theme::Theme;
 use tt_content::validate::{Issue, Report};
 use tt_content::vehicle::VehicleDef;
@@ -61,6 +63,7 @@ pub struct ContentStore {
     vehicles: BTreeMap<String, Entry<VehicleDef>>,
     effects: BTreeMap<String, Entry<EnvEventDef>>,
     themes: BTreeMap<String, Entry<Theme>>,
+    teams: BTreeMap<String, Entry<TeamDef>>,
     schemes: BTreeMap<String, Entry<Scheme>>,
     maps: Vec<(MapDef, Rgba)>,
     content: Content,
@@ -116,6 +119,7 @@ impl ContentStore {
             vehicles: entries(l::read_vehicles(root)?),
             effects: entries(l::read_effects(root)?),
             themes: entries(l::read_themes(root)?),
+            teams: entries(l::read_teams(root)?),
             schemes: entries(l::read_schemes(root)?),
             maps: l::read_maps(root)?,
             content: Content::default(),
@@ -192,6 +196,7 @@ impl ContentStore {
             vehicles: self.vehicles.clone(),
             effects: self.effects.clone(),
             themes: self.themes.clone(),
+            teams: self.teams.clone(),
             schemes: self.schemes.clone(),
             maps: self.maps.clone(),
             content: Content::default(),
@@ -240,6 +245,12 @@ pub trait Kind: Serialize + DeserializeOwned + Clone + Send + Sync + 'static {
     fn matches(&self, _q: &ListQuery) -> bool {
         true
     }
+    /// Its JSON Schema (`GET /{kind}/schema`).
+    fn json_schema() -> serde_json::Value;
+    /// Where `?persist=true` writes it, under the content directory.
+    fn file(root: &std::path::Path, id: &str) -> PathBuf {
+        root.join(Self::DIR).join(format!("{id}.ron"))
+    }
     /// RON text that `tt_content::load` reads back as the same item.
     fn to_ron(&self) -> Result<String, String> {
         ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
@@ -255,6 +266,9 @@ fn name_of<T: Serialize>(v: &T) -> Option<String> {
 }
 
 impl Kind for WeaponDef {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<WeaponDef>()
+    }
     const DIR: &'static str = "weapons";
     fn id(&self) -> &str {
         &self.id
@@ -281,6 +295,9 @@ impl Kind for WeaponDef {
 }
 
 impl Kind for VehicleDef {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<VehicleDef>()
+    }
     const DIR: &'static str = "vehicles";
     fn id(&self) -> &str {
         &self.id
@@ -294,6 +311,9 @@ impl Kind for VehicleDef {
 }
 
 impl Kind for EnvEventDef {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<EnvEventDef>()
+    }
     const DIR: &'static str = "effects";
     fn id(&self) -> &str {
         &self.id
@@ -310,6 +330,9 @@ impl Kind for EnvEventDef {
 }
 
 impl Kind for Scheme {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<Scheme>()
+    }
     const DIR: &'static str = "schemes";
     fn id(&self) -> &str {
         &self.id
@@ -322,7 +345,33 @@ impl Kind for Scheme {
     }
 }
 
+impl Kind for TeamDef {
+    const DIR: &'static str = "teams";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn table(s: &ContentStore) -> &BTreeMap<String, Entry<Self>> {
+        &s.teams
+    }
+    fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
+        &mut s.teams
+    }
+    fn check(&self) -> Report {
+        tt_content::team::validate_team(self)
+    }
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<TeamDef>()
+    }
+    /// Beside the team's speech bank: `teams/<id>/team.ron`.
+    fn file(root: &std::path::Path, id: &str) -> PathBuf {
+        root.join("teams").join(id).join("team.ron")
+    }
+}
+
 impl Kind for Theme {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<Theme>()
+    }
     const DIR: &'static str = "themes";
     fn id(&self) -> &str {
         &self.id
@@ -574,7 +623,7 @@ pub async fn write<K: Kind>(
                 "this service has no content directory to persist into".into(),
             );
         };
-        let path = root.join(K::DIR).join(format!("{id}.ron"));
+        let path = K::file(&root, &id);
         let text = match def.to_ron() {
             Ok(t) => t,
             Err(e) => {
@@ -588,8 +637,8 @@ pub async fn write<K: Kind>(
             }
         };
         let header = format!("// Written by the HTTP API (?persist=true).\n{text}\n");
-        if let Err(e) =
-            std::fs::create_dir_all(root.join(K::DIR)).and_then(|_| std::fs::write(&path, header))
+        if let Err(e) = std::fs::create_dir_all(path.parent().unwrap_or(&root))
+            .and_then(|_| std::fs::write(&path, header))
         {
             return Problem::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -650,6 +699,11 @@ pub async fn delete<K: Kind>(State(store): State<Store>, Path(id): Path<String>)
             invalid(r)
         }
     }
+}
+
+/// `GET /{kind}/schema`.
+pub async fn schema<K: Kind>() -> Response {
+    Json(K::json_schema()).into_response()
 }
 
 /// `GET /catalog`.
