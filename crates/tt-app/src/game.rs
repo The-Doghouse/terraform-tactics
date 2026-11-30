@@ -116,6 +116,10 @@ impl Game {
     pub fn pause(&mut self) {
         self.paused = true;
         self.input.clear();
+        if self.sound_state.2 {
+            self.sound_state.2 = false;
+            self.ui_sounds.push("charge:stop");
+        }
     }
 }
 
@@ -264,6 +268,9 @@ pub struct Game {
     pub request: Option<Request>,
     /// The establishing shot is over and play zoom was set (#260).
     established: bool,
+    /// Interface-sound state (#261): the last whole second shown, the last weapon held,
+    /// and whether the charging whine is on.
+    sound_state: (Option<i32>, Option<tt_proto::WeaponId>, bool),
     /// The whole-map view (V) is on: the zoom to go back to.
     map_view: Option<f32>,
     /// Display names from team content (#259): `(team names, worm id → name)`.
@@ -504,6 +511,7 @@ impl Game {
             request: None,
             names: (Vec::new(), Vec::new()),
             established: false,
+            sound_state: (None, None, false),
             map_view: None,
             host,
             started: std::time::Instant::now(),
@@ -752,6 +760,7 @@ impl Game {
         }
         self.restore_weapon();
         self.watch_tool();
+        self.ui_audio();
         self.follow();
         self.camera.update(dt as f32);
         stats
@@ -917,6 +926,39 @@ impl Game {
             .into_iter()
             .map(|p| Vec2::new(f(p.x), f(p.y)))
             .collect()
+    }
+
+    /// Interface sounds from this frame's state (#261): the turn chime, a tick for each of
+    /// the last 5 seconds, a click on weapon select, the charging whine and the win sting.
+    fn ui_audio(&mut self) {
+        for e in &self.frame_events {
+            match e {
+                tt_proto::SimEvent::TurnStarted { .. } => self.ui_sounds.push("ui/turn"),
+                tt_proto::SimEvent::MatchEnded { .. } => self.ui_sounds.push("ui/win"),
+                _ => {}
+            }
+        }
+        let cur = &self.snapshots.1;
+        let (last_second, last_weapon, charging) = self.sound_state;
+        let second = cur.turn.seconds_left.map(|s| s.ceil() as i32);
+        if let (Some(s), Some(l)) = (second, last_second) {
+            if (1..=5).contains(&s) && s < l {
+                self.ui_sounds.push("ui/tick");
+            }
+        }
+        let weapon = self.world.turn.weapon;
+        if weapon.is_some() && weapon != last_weapon && self.local_active_team().is_some() {
+            self.ui_sounds.push("ui/select");
+        }
+        let charge = cur.turn.charge.is_some() && !self.paused;
+        if charge != charging {
+            self.ui_sounds.push(if charge {
+                "charge:start"
+            } else {
+                "charge:stop"
+            });
+        }
+        self.sound_state = (second, weapon, charge);
     }
 
     /// Whether `team` is played by a human at this client (not an AI, not remote).
@@ -2030,6 +2072,56 @@ mod tests {
         assert!((g.camera.target_zoom - whole).abs() < 1e-4, "whole map");
         key(&mut g, "KeyV", 1);
         assert!((g.camera.target_zoom - play).abs() < 1e-4, "and back");
+    }
+
+    #[test]
+    fn interface_sounds_follow_the_turn() {
+        // #261.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let mut heard: Vec<&'static str> = Vec::new();
+        fn run(g: &mut Game, frames: u32, heard: &mut Vec<&'static str>) {
+            for _ in 0..frames {
+                g.update(STEP_S);
+                heard.append(&mut g.ui_sounds);
+            }
+        }
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+            heard.append(&mut g.ui_sounds);
+        }
+        run(&mut g, 20, &mut heard);
+        assert!(heard.contains(&"ui/turn"), "{heard:?}");
+        assert!(
+            heard.contains(&"ui/select"),
+            "the restored weapon clicks: {heard:?}"
+        );
+        heard.clear();
+        // Charge the bazooka: the whine starts and stops.
+        g.input.key_down("Space".into());
+        g.ui_actions();
+        run(&mut g, 20, &mut heard);
+        g.input.key_up(&"Space".into());
+        g.ui_actions();
+        run(&mut g, 20, &mut heard);
+        let start = heard
+            .iter()
+            .position(|c| *c == "charge:start")
+            .expect("whine starts");
+        let stop = heard
+            .iter()
+            .position(|c| *c == "charge:stop")
+            .expect("and stops");
+        assert!(start < stop);
+        // Let the next turn's clock run down: five ticks.
+        while g.world.turn.phase != TurnPhase::Aim || g.snapshots.1.turn.seconds_left.is_none() {
+            run(&mut g, 1, &mut heard);
+        }
+        heard.clear();
+        while g.snapshots.1.turn.seconds_left.is_some_and(|s| s > 0.05) {
+            run(&mut g, 1, &mut heard);
+        }
+        let ticks = heard.iter().filter(|c| **c == "ui/tick").count();
+        assert_eq!(ticks, 5, "seconds 5..1 tick as they begin: {heard:?}");
     }
 
     #[test]
