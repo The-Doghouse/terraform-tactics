@@ -51,6 +51,9 @@ pub struct Rules {
     pub no_friendly_fire: bool,
     /// `misc.wormSelect`: which worm plays each turn.
     pub worm_select: WormSelect,
+    /// `match.teamHealthPool`: each team's HP, split evenly across its worms at setup
+    /// (replacing `wormHealth`).
+    pub team_health_pool: Option<Fx>,
 }
 
 /// Which worm of a team plays its turn (`misc.wormSelect`, §14).
@@ -108,6 +111,11 @@ impl Rules {
             r.vehicles.persist = v.persist_between_turns;
             r.vehicles.fuel_scale =
                 tt_content::fixed::decimal_to_fx(v.fuel_scale).unwrap_or(Fx::ONE);
+            r.team_health_pool = m
+                .def
+                .rules
+                .team_health_pool
+                .and_then(|p| tt_content::fixed::decimal_to_fx(p).ok());
             let misc = &m.def.misc;
             r.artillery = misc.artillery_mode;
             r.no_friendly_fire = !misc.friendly_fire;
@@ -796,5 +804,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x1111_4cb6_eecc_24a7_3091_11c9_d1e7_f70f;
+    const GOLDEN: u128 = 0x0a4b_c93d_9524_4248_3852_899b_64c7_7126;
 }

@@ -1417,7 +1417,8 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
 - **`wormSelect`:** `Sequential`, `Random` (the `WORM_SELECT` stream), or `Manual`. Under
   `Manual`, `Command::SelectWorm` (X in the app) switches to a living teammate until the
   worm moves or fires.
-- **`teamHealthPool`:** not implemented yet (#217). See `docs/adr/0002-schemes-and-match-content.md`.
+- **`teamHealthPool`:** split evenly across the team's worms at setup, rounded down,
+  replacing `wormHealth` (`Rules::team_health_pool`). See `docs/adr/0002-schemes-and-match-content.md`.
 
 ---
 
