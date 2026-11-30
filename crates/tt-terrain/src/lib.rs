@@ -33,12 +33,14 @@ extern crate alloc;
 mod carve;
 mod debris;
 mod grid;
+mod mask;
 mod material;
 mod query;
 
 pub use carve::{AffectedRegion, Mask, PaintMode};
 pub use debris::{DebrisConfig, DebrisStepReport, DetachReport, FallingDebris};
 pub use grid::{BorderFlags, ChunkMeta, Terrain, CHUNK, CHUNK_PIXELS};
+pub use mask::{MapAsset, MapAssets, MaterialMask};
 pub use material::{materials, Material, MaterialFlags, MaterialTable};
 pub use query::{Normal, RayHit, SweepHit, NORMAL_DIRECTIONS};
 

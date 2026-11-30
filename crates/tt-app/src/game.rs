@@ -248,6 +248,8 @@ impl Game {
             bridges: 0,
             custom: Default::default(),
         };
+        // `--map <id>` may name an imported map (content/maps/).
+        let map = content.resolve_map(map);
         let teams = cfg.teams.clamp(2, 8);
         let mut header = ReplayHeader::new(
             &content,
@@ -1134,7 +1136,13 @@ mod tests {
             }
         };
         settle(&mut g);
-        g.camera.pan_screen(Vec2::new(-150.0, 0.0));
+        // Pan toward the middle of the map, so the bounds clamp can't move it back.
+        let inward = if g.camera.camera.center.x > g.world.terrain.width() as f32 / 2.0 {
+            150.0
+        } else {
+            -150.0
+        };
+        g.camera.pan_screen(Vec2::new(inward, 0.0));
         let panned = g.camera.camera.center;
         settle(&mut g);
         assert_eq!(g.camera.camera.center, panned, "the pan held");

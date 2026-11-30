@@ -420,7 +420,8 @@ fn an_expired_deadline_cuts_the_whole_search_short_but_still_picks_a_shot() {
     // #189: the deadline was only polled between forward sims; the filter (~1,600
     // candidates at tier 5) and better_spot ran uncapped.
     let c = content();
-    let mut w = world(&c, 2);
+    // A world where tier 5 has a shot worth taking (it passes when nothing scores, #187).
+    let mut w = world(&c, 5);
     while w.active.is_none() || w.turn.phase != TurnPhase::Aim {
         let t = TickInput::empty(w.tick, 2);
         w.step(&t, &c);

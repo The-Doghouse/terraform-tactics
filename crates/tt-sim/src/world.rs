@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 use tt_content::Content;
 use tt_fixed::Fx;
-use tt_mapgen::{generate_map, GeneratedMap, MapGenError, Registry, Requirements};
+use tt_mapgen::{generate_map_with, GeneratedMap, MapGenError, Registry, Requirements};
 use tt_proto::{
     Command, IVec2, MapParams, PlayerId, ProjectileId, SimEvent, TeamId, TickInput, WormId,
     SIM_VERSION,
@@ -346,6 +346,7 @@ impl World {
     }
 
     /// A new world with a generated, validated map (§6). Returns the spawn points too.
+    /// The `imported` type reads `content.maps`.
     pub fn generate(
         match_seed: u64,
         content: &Content,
@@ -357,7 +358,13 @@ impl World {
             spawn_points,
             object_points,
             ..
-        } = generate_map(&Registry::standard(), map, &MaterialTable::standard(), req)?;
+        } = generate_map_with(
+            &Registry::standard(),
+            map,
+            &MaterialTable::standard(),
+            &content.maps,
+            req,
+        )?;
         let mut world = Self::with_terrain(match_seed, content, terrain);
         world.rules.apply_theme_bias(content, &map.theme.0);
         world.place_map_objects(content, &object_points);
@@ -804,5 +811,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xd43c_6264_992e_701b_f9c4_37af_8a05_b60a;
+    const GOLDEN: u128 = 0xb130_d1d7_b7ba_9b68_35c4_5d93_ecfd_505f;
 }

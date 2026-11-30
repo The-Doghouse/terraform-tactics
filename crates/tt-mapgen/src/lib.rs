@@ -51,6 +51,7 @@ pub mod classic_hills;
 mod error;
 pub mod floating_platforms;
 pub mod ice_shelf;
+pub mod imported;
 pub mod maze;
 pub mod multi_island;
 pub mod noise;
@@ -74,7 +75,7 @@ use alloc::vec::Vec;
 use tt_fixed::Fx;
 use tt_proto::{IVec2, MapParams, MapSize, MapTypeId};
 use tt_rng::Pcg64;
-use tt_terrain::{MaterialTable, Terrain};
+use tt_terrain::{MapAssets, MaterialTable, Terrain};
 
 /// Attempts per generator before falling back (§6.3).
 pub const MAX_ATTEMPTS: u32 = 8;
@@ -107,6 +108,8 @@ pub struct GenContext<'a> {
     /// Material table for the new [`Terrain`]. Generators use the ids in
     /// [`tt_terrain::materials`], so a content-supplied table must keep those ids.
     pub materials: &'a MaterialTable,
+    /// Imported map masks from content, by id (read by the `imported` type).
+    pub maps: &'a MapAssets,
 }
 
 /// One map type (§6).
@@ -120,6 +123,20 @@ pub trait MapGenerator: Send + Sync {
     /// Produce terrain. Must be a pure function of `ctx` and the draws from `rng`, and must
     /// size the terrain to `ctx.params.size.dims()`. Validation happens in the pipeline.
     fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain;
+    /// Reject a request the schema can't (e.g. a name that refers to nothing) before any
+    /// attempt is made. The default accepts everything.
+    fn check(&self, _ctx: &GenContext<'_>) -> Result<(), MapGenError> {
+        Ok(())
+    }
+    /// Attempts before giving up. Generators that ignore their RNG return 1.
+    fn max_attempts(&self) -> u32 {
+        MAX_ATTEMPTS
+    }
+    /// Whether a failed request falls back to `classic_hills` (§6.3). `false` for maps
+    /// chosen on purpose (`imported`), which fail with the validation error instead.
+    fn fallback(&self) -> bool {
+        true
+    }
     /// A lower solid-fraction floor than [`Requirements::solid_fraction`], for map types
     /// that are sparse by design (floating platforms, sky arenas). `None` (the default)
     /// keeps the requirement's floor. The ceiling and every other check still apply.
@@ -166,6 +183,7 @@ impl Registry {
         r.register(Box::new(maze::Maze));
         r.register(Box::new(ice_shelf::IceShelf));
         r.register(Box::new(volcano::Volcano));
+        r.register(Box::new(imported::Imported));
         r
     }
 
@@ -292,26 +310,20 @@ fn check_common(p: &MapParams) -> Result<(), MapGenError> {
     unit("objectDensity", p.object_density)
 }
 
-/// Run one generator for up to [`MAX_ATTEMPTS`] attempts.
+/// Run one generator for up to [`MapGenerator::max_attempts`] attempts.
 fn attempts(
     gen: &dyn MapGenerator,
-    params: &MapParams,
-    custom: &ResolvedParams,
-    materials: &MaterialTable,
+    ctx: &GenContext<'_>,
     req: &Requirements,
     made: &mut u32,
 ) -> Result<(Terrain, Vec<IVec2>, Fx), Rejection> {
-    let ctx = GenContext {
-        params,
-        custom,
-        materials,
-    };
+    let params = ctx.params;
     let mut base = Pcg64::from_seed(params.seed);
     let mut last = Rejection::SolidFraction(Fx::ZERO);
-    for _ in 0..MAX_ATTEMPTS {
+    for _ in 0..gen.max_attempts().max(1) {
         *made += 1;
         let mut rng = base.fork(ATTEMPT_DOMAIN);
-        let terrain = gen.generate(&ctx, &mut rng);
+        let terrain = gen.generate(ctx, &mut rng);
         debug_assert_eq!((terrain.width(), terrain.height()), params.size.dims());
         let frac = solid_fraction(&terrain);
         let floor = gen
@@ -349,10 +361,23 @@ fn attempts(
 }
 
 /// Generate and validate a map (§6.2–6.3). See the [crate docs](crate) for the pipeline.
+/// No imported maps are available; see [`generate_map_with`].
 pub fn generate_map(
     registry: &Registry,
     params: &MapParams,
     materials: &MaterialTable,
+    req: &Requirements,
+) -> Result<GeneratedMap, MapGenError> {
+    generate_map_with(registry, params, materials, &MapAssets::new(), req)
+}
+
+/// [`generate_map`] with content's imported map masks (`Content::maps`), which the
+/// `imported` type reads.
+pub fn generate_map_with(
+    registry: &Registry,
+    params: &MapParams,
+    materials: &MaterialTable,
+    maps: &MapAssets,
     req: &Requirements,
 ) -> Result<GeneratedMap, MapGenError> {
     check_common(params)?;
@@ -360,6 +385,13 @@ pub fn generate_map(
         .get(&params.map_type.0)
         .ok_or_else(|| MapGenError::UnknownMapType(params.map_type.0.clone()))?;
     let custom = gen.params_schema().resolve(&params.custom)?;
+    let ctx = GenContext {
+        params,
+        custom: &custom,
+        materials,
+        maps,
+    };
+    gen.check(&ctx)?;
     let mut made = 0;
     let min_spawns = req.min_spawn_points as usize;
     let done = |(terrain, mut spawn_points, solid_fraction): (Terrain, Vec<IVec2>, Fx),
@@ -382,11 +414,11 @@ pub fn generate_map(
             solid_fraction,
         },
     };
-    let mut last = match attempts(gen, params, &custom, materials, req, &mut made) {
+    let mut last = match attempts(gen, &ctx, req, &mut made) {
         Ok(m) => return Ok(done(m, gen.id(), made, false)),
         Err(r) => r,
     };
-    if gen.id() != classic_hills::ID {
+    if gen.id() != classic_hills::ID && gen.fallback() {
         if let Some(fallback) = registry.get(classic_hills::ID) {
             let fb_params = MapParams {
                 map_type: MapTypeId(String::from(classic_hills::ID)),
@@ -394,7 +426,13 @@ pub fn generate_map(
                 ..params.clone()
             };
             let fb_custom = fallback.params_schema().resolve(&fb_params.custom)?;
-            match attempts(fallback, &fb_params, &fb_custom, materials, req, &mut made) {
+            let fb_ctx = GenContext {
+                params: &fb_params,
+                custom: &fb_custom,
+                materials,
+                maps,
+            };
+            match attempts(fallback, &fb_ctx, req, &mut made) {
                 Ok(m) => return Ok(done(m, fallback.id(), made, true)),
                 Err(r) => last = r,
             }

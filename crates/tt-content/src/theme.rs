@@ -45,7 +45,7 @@ pub const SHIPPED: [&str; 8] = [
 ];
 
 /// An sRGB colour, written `"#rrggbb"`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Color(pub String);
 

@@ -450,8 +450,24 @@ height.
   filled with lava up to the `lavaLevel` line. Edge rims keep the lava on the map, and
   closed lava tubes inside the cone are half full.
 
-`imported` is #129: the mask is content (`content/maps/<id>.ron` plus a PNG), as decided on
-that issue.
+`imported` shipped with #129. The mask is content: `content/maps/<id>.ron` (`MapDef`) plus
+`<id>.png`.
+- **Loading:** `tt_content::load` decodes the PNG on the std side, and `MapDef::build` maps
+  each `#rrggbb` to a material. An unknown colour is an error naming the colour and pixel,
+  and fully transparent pixels are air. The result is a `tt_terrain::MapAsset`, a
+  run-length-encoded `MaterialMask`.
+- **Hashing:** assets are in `Content::maps`, the content hash, and the manifest
+  (`map/<id>`).
+- **Generator:** the `map` param (`ParamKind::Text`) names the asset, and
+  `GenContext::maps` (`generate_map_with`) supplies it. The mask is copied 1:1 at its own
+  size, and scaled by nearest neighbour otherwise.
+- **Validation:** an imported map makes one attempt and never falls back to
+  `classic_hills` (`MapGenerator::max_attempts`, `fallback`). Bad requests fail with the
+  validation error, or `UnknownMap` (`MapGenerator::check`). The solid floor is 0.005 and
+  there is no reachability floor, since the author decides.
+- **Picking one:** `Content::resolve_map` turns `--map <asset id>` (app and `tt-server`)
+  into `imported` at the mask's size. `mapgen-sweep` skips the type. `twin_peaks` ships as
+  the example.
 
 ### 6.2 Generation pipeline
 
