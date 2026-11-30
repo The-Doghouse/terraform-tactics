@@ -1,7 +1,7 @@
 //! The HTTP content and lobby service (CLAUDE.md §13), embedded in the host or run alone
-//! (`tt-server --api ADDR`). This is the skeleton (#58): the conventions every endpoint
-//! shares, plus `GET /health` and `GET /version`. Content, maps, schemes, lobbies and
-//! replays come in #59–#62.
+//! (`tt-server --api ADDR`): the conventions every endpoint shares (#58), `GET /health`,
+//! `GET /version`, and the content endpoints in [`content`] (#59). Maps, schemes, lobbies
+//! and replays come in #60–#62.
 //!
 //! - **Spec:** utoipa generates OpenAPI 3.1, served at `/openapi.json` with Swagger UI at
 //!   `/docs`. `cargo xtask gen-openapi` writes `docs/openapi.json`, and `--check` (run by
@@ -21,11 +21,12 @@
 //! - **Wire format:** JSON with `camelCase` fields (§13.3).
 
 use axum::body::{to_bytes, Body, Bytes};
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{ConnectInfo, FromRef, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -63,6 +64,10 @@ pub struct Problem {
     /// What went wrong in this case.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Extension: the validator's report, for invalid content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub report: Option<serde_json::Value>,
 }
 
 impl Problem {
@@ -73,6 +78,7 @@ impl Problem {
             title: title.into(),
             status: status.as_u16(),
             detail,
+            report: None,
         }
     }
 }
@@ -134,15 +140,17 @@ pub fn paginate<T>(items: Vec<T>, p: Pagination) -> (HeaderMap, Vec<T>) {
     (headers, out)
 }
 
+pub mod content;
+
 /// Service configuration.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ApiConfig {
     /// Bearer token every protected request must carry.
     pub token: String,
     /// Let loopback clients in without a token (`--insecure-local`).
     pub insecure_local: bool,
-    /// `Content::hash` of the content the host serves.
-    pub content_hash: u128,
+    /// The content it serves and edits (shared with the host, which flags live matches).
+    pub store: content::Store,
 }
 
 /// A fresh 128-bit random token, as 32 hex digits.
@@ -173,6 +181,12 @@ struct AppState {
     idem: Arc<Mutex<IdempotencyCache>>,
 }
 
+impl FromRef<AppState> for content::Store {
+    fn from_ref(s: &AppState) -> content::Store {
+        s.cfg.store.clone()
+    }
+}
+
 /// Health check (public).
 #[utoipa::path(get, path = "/health", tag = "meta",
     responses((status = 200, description = "Up", body = Health)))]
@@ -195,8 +209,146 @@ async fn version(State(s): State<AppState>) -> Json<Version> {
         game: env!("CARGO_PKG_VERSION").into(),
         protocol: tt_net::wire::PROTOCOL_VERSION,
         sim_version: tt_proto::SIM_VERSION,
-        content_hash: format!("{:032x}", s.cfg.content_hash),
+        content_hash: format!(
+            "{:032x}",
+            s.cfg.store.read().map_or(0, |c| c.content().hash)
+        ),
     })
+}
+
+/// A JSON body, or a problem+json 400 for one that isn't JSON.
+fn json_body(
+    b: Result<Json<serde_json::Value>, JsonRejection>,
+) -> Result<serde_json::Value, Problem> {
+    b.map(|Json(v)| v).map_err(|e| {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "bad-body",
+            "Malformed body",
+            Some(e.body_text()),
+        )
+    })
+}
+
+/// Documented handlers for one content kind (the generic work is in [`content`]).
+macro_rules! kind_api {
+    ($m:ident, $T:ty, $list:literal, $one:literal, $val:literal, $tag:literal) => {
+        mod $m {
+            use super::content::{self, Item, ListQuery, PersistQuery, Store, ValidationReport};
+            use super::*;
+
+            #[utoipa::path(get, path = $list, tag = $tag, security(("bearer" = [])),
+                params(ListQuery),
+                responses((status = 200, description = "Items (X-Total-Count has the total)", body = Vec<Item>)))]
+            pub async fn list(s: State<Store>, q: Query<ListQuery>) -> Response {
+                content::list::<$T>(s, q).await
+            }
+
+            #[utoipa::path(get, path = $one, tag = $tag, security(("bearer" = [])),
+                params(("id" = String, Path, description = "Item id")),
+                responses((status = 200, body = Item),
+                    (status = 404, body = Problem, content_type = "application/problem+json")))]
+            pub async fn get_one(s: State<Store>, id: Path<String>) -> Response {
+                content::get_one::<$T>(s, id).await
+            }
+
+            #[utoipa::path(post, path = $list, tag = $tag, security(("bearer" = [])),
+                params(PersistQuery),
+                request_body(content = Object, description = "The definition (camelCase JSON)"),
+                responses((status = 201, body = Item),
+                    (status = 409, description = "Exists, or a match is live", body = Problem, content_type = "application/problem+json"),
+                    (status = 422, description = "Invalid; `report` has the errors", body = Problem, content_type = "application/problem+json")))]
+            pub async fn create(
+                State(s): State<Store>,
+                Query(p): Query<PersistQuery>,
+                b: Result<Json<serde_json::Value>, JsonRejection>,
+            ) -> Response {
+                match json_body(b) {
+                    Ok(v) => content::write::<$T>(s, None, p.persist, v).await,
+                    Err(p) => p.into_response(),
+                }
+            }
+
+            #[utoipa::path(put, path = $one, tag = $tag, security(("bearer" = [])),
+                params(("id" = String, Path, description = "Item id"), PersistQuery),
+                request_body(content = Object, description = "The definition (camelCase JSON)"),
+                responses((status = 200, description = "Replaced", body = Item), (status = 201, description = "Created", body = Item),
+                    (status = 409, description = "A match is live", body = Problem, content_type = "application/problem+json"),
+                    (status = 422, description = "Invalid", body = Problem, content_type = "application/problem+json")))]
+            pub async fn replace(
+                State(s): State<Store>,
+                Path(id): Path<String>,
+                Query(p): Query<PersistQuery>,
+                b: Result<Json<serde_json::Value>, JsonRejection>,
+            ) -> Response {
+                match json_body(b) {
+                    Ok(v) => content::write::<$T>(s, Some(id), p.persist, v).await,
+                    Err(p) => p.into_response(),
+                }
+            }
+
+            #[utoipa::path(delete, path = $one, tag = $tag, security(("bearer" = [])),
+                params(("id" = String, Path, description = "Item id")),
+                responses((status = 204, description = "Deleted"),
+                    (status = 409, description = "Shipped content, or a match is live", body = Problem, content_type = "application/problem+json")))]
+            pub async fn delete(s: State<Store>, id: Path<String>) -> Response {
+                content::delete::<$T>(s, id).await
+            }
+
+            #[utoipa::path(post, path = $val, tag = $tag, security(("bearer" = [])),
+                request_body(content = Object, description = "The definition to check"),
+                responses((status = 200, body = ValidationReport)))]
+            pub async fn validate(
+                s: State<Store>,
+                b: Result<Json<serde_json::Value>, JsonRejection>,
+            ) -> Response {
+                match json_body(b) {
+                    Ok(v) => content::validate::<$T>(s, Json(v)).await,
+                    Err(p) => p.into_response(),
+                }
+            }
+        }
+    };
+}
+
+kind_api!(
+    weapons,
+    tt_content::weapon::WeaponDef,
+    "/weapons",
+    "/weapons/{id}",
+    "/weapons/validate",
+    "weapons"
+);
+kind_api!(
+    vehicles,
+    tt_content::vehicle::VehicleDef,
+    "/vehicles",
+    "/vehicles/{id}",
+    "/vehicles/validate",
+    "vehicles"
+);
+kind_api!(
+    effects,
+    tt_content::env::EnvEventDef,
+    "/effects",
+    "/effects/{id}",
+    "/effects/validate",
+    "effects"
+);
+kind_api!(
+    themes,
+    tt_content::theme::Theme,
+    "/themes",
+    "/themes/{id}",
+    "/themes/validate",
+    "themes"
+);
+
+/// Everything loaded, with per-item hashes.
+#[utoipa::path(get, path = "/catalog", tag = "content", security(("bearer" = [])),
+    responses((status = 200, body = content::Catalog)))]
+async fn catalog(s: State<content::Store>) -> Response {
+    content::catalog(s).await
 }
 
 struct BearerAuth;
@@ -218,10 +370,24 @@ impl utoipa::Modify for BearerAuth {
         description = "Content, maps, schemes, lobbies and replays (CLAUDE.md §13). Errors are \
                        RFC 9457 problem+json. Mutating requests accept an Idempotency-Key."
     ),
-    paths(health, version),
-    components(schemas(Health, Version, Problem)),
+    paths(
+        health, version, catalog,
+        weapons::list, weapons::get_one, weapons::create, weapons::replace, weapons::delete, weapons::validate,
+        vehicles::list, vehicles::get_one, vehicles::create, vehicles::replace, vehicles::delete, vehicles::validate,
+        effects::list, effects::get_one, effects::create, effects::replace, effects::delete, effects::validate,
+        themes::list, themes::get_one, themes::create, themes::replace, themes::delete, themes::validate,
+    ),
+    components(schemas(Health, Version, Problem, content::Item, content::Source,
+        content::ValidationReport, content::Catalog)),
     modifiers(&BearerAuth),
-    tags((name = "meta", description = "Service health and versions"))
+    tags(
+        (name = "meta", description = "Service health and versions"),
+        (name = "content", description = "Everything loaded"),
+        (name = "weapons", description = "Weapons (§7): session-scoped unless ?persist=true"),
+        (name = "vehicles", description = "Vehicle kinds (§9.2)"),
+        (name = "effects", description = "Environmental events (§8.2)"),
+        (name = "themes", description = "Themes (§6.4)"),
+    )
 )]
 struct ApiDoc;
 
@@ -380,6 +546,39 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
     };
     let api = Router::new()
         .route("/version", get(version))
+        .route("/catalog", get(catalog))
+        .route("/weapons", get(weapons::list).post(weapons::create))
+        .route("/weapons/validate", post(weapons::validate))
+        .route(
+            "/weapons/{id}",
+            get(weapons::get_one)
+                .put(weapons::replace)
+                .delete(weapons::delete),
+        )
+        .route("/vehicles", get(vehicles::list).post(vehicles::create))
+        .route("/vehicles/validate", post(vehicles::validate))
+        .route(
+            "/vehicles/{id}",
+            get(vehicles::get_one)
+                .put(vehicles::replace)
+                .delete(vehicles::delete),
+        )
+        .route("/effects", get(effects::list).post(effects::create))
+        .route("/effects/validate", post(effects::validate))
+        .route(
+            "/effects/{id}",
+            get(effects::get_one)
+                .put(effects::replace)
+                .delete(effects::delete),
+        )
+        .route("/themes", get(themes::list).post(themes::create))
+        .route("/themes/validate", post(themes::validate))
+        .route(
+            "/themes/{id}",
+            get(themes::get_one)
+                .put(themes::replace)
+                .delete(themes::delete),
+        )
         .with_state(state.clone())
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), idempotency))
@@ -413,11 +612,18 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    fn store() -> content::Store {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        Arc::new(std::sync::RwLock::new(
+            content::ContentStore::load(&root).expect("content"),
+        ))
+    }
+
     fn cfg(insecure_local: bool) -> ApiConfig {
         ApiConfig {
             token: "secret".into(),
             insecure_local,
-            content_hash: 0xabc,
+            store: store(),
         }
     }
 
@@ -462,7 +668,13 @@ mod tests {
         let (s, _, b) = call(&app, get_req("/version", Some("secret"))).await;
         assert_eq!(s, StatusCode::OK);
         let v: Version = serde_json::from_slice(&b).expect("version");
-        assert_eq!(v.content_hash, format!("{:032x}", 0xabc));
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let loaded = tt_content::load::load_dir(&root).expect("content").0;
+        assert_eq!(
+            v.content_hash,
+            format!("{:032x}", loaded.hash),
+            "the game's own hash"
+        );
         assert_eq!(v.sim_version, tt_proto::SIM_VERSION);
         assert!(
             String::from_utf8_lossy(&b).contains("\"simVersion\""),

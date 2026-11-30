@@ -3,7 +3,7 @@
 //! Two peers with different content must not start a match: they would desync on the first
 //! shot. The content hash alone says *that* they differ. A [`Manifest`] also says *where*:
 //! it hashes every item that reaches the sim (each resolved weapon, scheme preset,
-//! environmental event, theme weather table and imported map) on its own, so [`Manifest::diff`] can name
+//! environmental event, theme weather table, vehicle kind and imported map) on its own, so [`Manifest::diff`] can name
 //! what is missing, extra or different.
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub struct Manifest {
     /// `Content::hash`.
     pub content_hash: u128,
     /// Item key (`weapon/bazooka`, `scheme/pro`, `effect/rain`, `themeWeather/arctic`,
-    /// `map/twin_peaks`) →
+    /// `vehicle/tank`, `map/twin_peaks`) →
     /// hash of its resolved form.
     pub items: BTreeMap<String, u128>,
 }
@@ -41,6 +41,9 @@ impl Manifest {
         }
         for (id, weights) in &content.theme_weather {
             items.insert(format!("themeWeather/{id}"), checksum_of(weights));
+        }
+        for v in &content.vehicles {
+            items.insert(format!("vehicle/{}", v.id), checksum_of(v));
         }
         for (id, map) in &content.maps {
             items.insert(format!("map/{id}"), checksum_of(map));
