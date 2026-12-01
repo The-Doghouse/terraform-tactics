@@ -278,6 +278,8 @@ pub struct Settings {
     pub tutorial_done: bool,
     /// How the game looks (§10.5, #121).
     pub graphics: GraphicsSettings,
+    /// Show ping, input delay and lag in online matches (#366).
+    pub net_stats: bool,
 }
 
 /// Graphics settings (`settings.ron` `graphics`).
@@ -350,6 +352,7 @@ impl Default for Settings {
             language: crate::i18n::FALLBACK.to_owned(),
             tutorial_done: false,
             graphics: GraphicsSettings::default(),
+            net_stats: true,
         }
     }
 }

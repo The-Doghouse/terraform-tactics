@@ -1304,6 +1304,28 @@ fn net_overlay(game: &mut Game, batch: &mut tt_render::hud::HudBatch, viewport: 
     batch.text_centered(&text, viewport.x / 2.0, y, size, [1.0, 1.0, 1.0, 1.0]);
 }
 
+/// Online: ping, input delay and lag in the bottom-right corner (#366), amber when slow.
+fn net_stats_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    let Some((text, slow)) = game.net_stats() else {
+        return;
+    };
+    let u = ui_unit(game, viewport);
+    let size = (14.0 * u).max(14.0);
+    let w = tt_render::hud::HudBatch::text_width(&text, size);
+    let at = Vec2::new(viewport.x - w - 22.0 * u, viewport.y - size - 22.0 * u);
+    batch.panel(
+        at - Vec2::new(8.0 * u, 6.0 * u),
+        Vec2::new(w + 16.0 * u, size + 12.0 * u),
+        [0.0, 0.0, 0.0, 0.6],
+    );
+    let color = if slow {
+        [1.0, 0.72, 0.25, 1.0]
+    } else {
+        [0.8, 0.85, 0.9, 1.0]
+    };
+    batch.text(&text, at, size, color);
+}
+
 /// The controls card (#266): every action and its keys, from the player's bindings, laid out
 /// to fit the window (#389).
 fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, _viewport: Vec2) {
@@ -1528,6 +1550,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     let mut batch = std::mem::take(&mut game.hud.1);
     chat_overlay(game, &mut batch, vp);
     net_overlay(game, &mut batch, vp);
+    net_stats_overlay(game, &mut batch, vp);
     pause_overlay(game, &mut batch, vp);
     replay_overlay(game, &mut batch, vp);
     tutorial_overlay(game, &mut batch, vp);
