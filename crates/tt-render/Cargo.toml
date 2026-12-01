@@ -21,6 +21,10 @@ png = { workspace = true }
 thiserror = { workspace = true }
 rayon = { workspace = true }
 
+# WebGL2 for browsers without WebGPU (#376).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgl"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = { workspace = true }
 

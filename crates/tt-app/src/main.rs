@@ -58,6 +58,8 @@ struct Args {
     direct: bool,
     /// `--replay FILE`: watch a saved match instead (#362).
     replay: Option<std::path::PathBuf>,
+    /// `--webgl` (`?webgl` in the browser): use WebGL2 even where WebGPU works (#376).
+    webgl: bool,
 }
 
 impl Args {
@@ -111,6 +113,7 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
         net: NetMode::Local,
         direct: false,
         replay: None,
+        webgl: false,
     };
     let mut host_bind: Option<std::net::SocketAddr> = None;
     let mut remote = 1u8;
@@ -120,6 +123,7 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
             "--headless" => a.headless = true,
             "--replay" => a.replay = Some(it.next().context("--replay FILE")?.into()),
             "--no-vsync" => a.vsync = false,
+            "--webgl" => a.webgl = true,
             "--frames" => a.frames = it.next().context("--frames N")?.parse()?,
             "--out" => a.out = it.next().context("--out FILE")?.into(),
             "--seed" => a.seed = it.next().context("--seed S")?.parse()?,
@@ -177,7 +181,7 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
         // Anything that describes a match skips the menu.
         if !matches!(
             arg.as_str(),
-            "--no-vsync" | "--headless" | "--frames" | "--out"
+            "--no-vsync" | "--headless" | "--frames" | "--out" | "--webgl"
         ) {
             a.direct = true;
         }
@@ -500,12 +504,16 @@ fn replay_list() -> Vec<(String, std::path::PathBuf)> {
 }
 
 /// Hand a freshly set-up match to the renderer and play it.
-fn begin(st: &mut State, game: Game) {
+fn begin(st: &mut State, mut game: Game) {
+    // The window may have changed size while the match was set up.
+    game.set_viewport(Vec2::new(st.config.width as f32, st.config.height as f32));
     st.renderer.set_background(&game.background());
     st.renderer
         .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
     st.mode = Mode::Playing(Box::new(game));
     st.last = Instant::now();
+    #[cfg(target_arch = "wasm32")]
+    web::playing();
 }
 
 impl App {
@@ -874,7 +882,14 @@ impl ApplicationHandler for App {
         #[cfg(target_arch = "wasm32")]
         if self.state.is_none() && self.pending.is_none() {
             match Self::create_window(el) {
-                Ok(w) => self.pending = Some(web::PendingGpu::start(w)),
+                Ok(w) => {
+                    let backends = if self.args.webgl {
+                        wgpu::Backends::GL
+                    } else {
+                        Gpu::backends()
+                    };
+                    self.pending = Some(web::PendingGpu::start(w, backends));
+                }
                 Err(e) => web::fatal(&format!("startup failed: {e:#}")),
             }
         }
@@ -918,7 +933,7 @@ impl ApplicationHandler for App {
                 st.surface.configure(&st.gpu.device, &st.config);
                 st.renderer.resize(&st.gpu, (size.width, size.height));
                 if let Mode::Playing(game) = &mut st.mode {
-                    game.camera.camera.viewport = Vec2::new(size.width as f32, size.height as f32);
+                    game.set_viewport(Vec2::new(size.width as f32, size.height as f32));
                 }
             }
             _ => {}

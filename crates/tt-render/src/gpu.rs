@@ -26,6 +26,9 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     /// `true` if per-pass GPU timestamps are available.
     pub timestamps: bool,
+    /// `true` if compute shaders and storage buffers in vertex shaders work (not on WebGL2,
+    /// #376): the GPU particle pool needs both.
+    pub compute: bool,
 }
 
 impl Gpu {
@@ -48,10 +51,10 @@ impl Gpu {
 
     /// The backends to try. Native: the `WGPU_BACKEND` environment variable (e.g. `vulkan`,
     /// `gl`), else the primary backend for the platform (Vulkan / Metal / DX12) plus GL, then
-    /// a software fallback. Browser: WebGPU.
+    /// a software fallback. Browser: WebGPU, else WebGL2 (#376).
     pub fn backends() -> wgpu::Backends {
         if cfg!(target_arch = "wasm32") {
-            wgpu::Backends::BROWSER_WEBGPU
+            wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL
         } else {
             wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL)
         }
@@ -61,7 +64,27 @@ impl Gpu {
     pub async fn new_async<'w>(
         make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'w>>,
     ) -> Result<(Gpu, Option<wgpu::Surface<'w>>), GpuError> {
-        let backends = Self::backends();
+        Self::new_async_with(Self::backends(), make_surface).await
+    }
+
+    /// [`Gpu::new_async`] on chosen backends (the web build's `?webgl` forces WebGL2).
+    pub async fn new_async_with<'w>(
+        backends: wgpu::Backends,
+        make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'w>>,
+    ) -> Result<(Gpu, Option<wgpu::Surface<'w>>), GpuError> {
+        // In the browser, exactly one of WebGPU and WebGL2: a canvas holds one kind of
+        // context, so an instance with both can draw through the wrong one. WebGPU when it
+        // gives an adapter, else WebGL2.
+        #[cfg(target_arch = "wasm32")]
+        let backends = if backends.contains(wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL) {
+            if wgpu::util::is_browser_webgpu_supported().await {
+                wgpu::Backends::BROWSER_WEBGPU
+            } else {
+                wgpu::Backends::GL
+            }
+        } else {
+            backends
+        };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
             flags: wgpu::InstanceFlags::from_build_config().with_env(),
@@ -96,6 +119,11 @@ impl Gpu {
             })
             .await?;
         let timestamps = features.contains(wgpu::Features::TIMESTAMP_QUERY);
+        let downlevel = adapter.get_downlevel_capabilities();
+        let compute = downlevel
+            .flags
+            .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+            && device.limits().max_storage_buffers_per_shader_stage > 0;
         Ok((
             Gpu {
                 instance,
@@ -103,6 +131,7 @@ impl Gpu {
                 device,
                 queue,
                 timestamps,
+                compute,
             },
             surface,
         ))

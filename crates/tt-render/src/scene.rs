@@ -1610,6 +1610,16 @@ impl SceneState {
     }
 }
 
+/// The GPU particle pool: a storage buffer integrated by a compute pass, drawn instanced.
+struct ParticlesGpu {
+    buffer: wgpu::Buffer,
+    params: wgpu::Buffer,
+    draw_bind: wgpu::BindGroup,
+    cs_bind: wgpu::BindGroup,
+    compute: wgpu::ComputePipeline,
+    pipeline: wgpu::RenderPipeline,
+}
+
 /// GPU resources for sprites and particles.
 pub struct SceneGpu {
     atlas: GpuAtlas,
@@ -1618,12 +1628,9 @@ pub struct SceneGpu {
     sprite_pipeline: wgpu::RenderPipeline,
     layer_bufs: [Option<(wgpu::Buffer, u32)>; LAYERS],
     layer_counts: [u32; LAYERS],
-    particles: wgpu::Buffer,
-    params: wgpu::Buffer,
-    particle_bind: wgpu::BindGroup,
-    cs_bind: wgpu::BindGroup,
-    compute: wgpu::ComputePipeline,
-    particle_pipeline: wgpu::RenderPipeline,
+    /// The particle pool; `None` without compute shaders (WebGL2, #376): particles are
+    /// cosmetic, so they are simply off there.
+    particles: Option<ParticlesGpu>,
     cursor: u32,
     sampler: wgpu::Sampler,
     particles_until: f32,
@@ -1744,132 +1751,144 @@ impl SceneGpu {
             cache: None,
         });
 
-        // Particles.
-        let particles = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("particles"),
-            size: (MAX_PARTICLES as usize * size_of::<Particle>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        gpu.queue.write_buffer(
-            &particles,
-            0,
-            &vec![0u8; MAX_PARTICLES as usize * size_of::<Particle>()],
-        );
-        let params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("particle params"),
-            size: size_of::<ParticleParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        // Storage is read-write for compute but read-only for the vertex stage (WebGPU), so
-        // the same buffer gets two layouts/bind groups.
-        let particle_layout = |label, stage: wgpu::ShaderStages, read_only| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some(label),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: stage,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
+        // Particles, when the GPU runs compute shaders.
+        let particles = gpu.compute.then(|| {
+            let particles = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("particles"),
+                size: (MAX_PARTICLES as usize * size_of::<Particle>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            gpu.queue.write_buffer(
+                &particles,
+                0,
+                &vec![0u8; MAX_PARTICLES as usize * size_of::<Particle>()],
+            );
+            let params = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("particle params"),
+                size: size_of::<ParticleParams>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            // Storage is read-write for compute but read-only for the vertex stage (WebGPU), so
+            // the same buffer gets two layouts/bind groups.
+            let particle_layout = |label, stage: wgpu::ShaderStages, read_only| {
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(label),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: stage,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
                         },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: stage,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: stage,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
                         },
-                        count: None,
-                    },
+                    ],
+                })
+            };
+            let cs_layout = particle_layout("particles rw", wgpu::ShaderStages::COMPUTE, false);
+            let draw_layout = particle_layout("particles ro", wgpu::ShaderStages::VERTEX, true);
+            let bind = |label, layout: &wgpu::BindGroupLayout| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: particles.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: params.as_entire_binding(),
+                        },
+                    ],
+                })
+            };
+            let cs_bind = bind("particles rw", &cs_layout);
+            let particle_bind = bind("particles ro", &draw_layout);
+            let pc = include_str!("../shaders/particles_common.wgsl");
+            let cs_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("particles cs"),
+                source: wgpu::ShaderSource::Wgsl(
+                    [pc, include_str!("../shaders/particles_cs.wgsl")]
+                        .concat()
+                        .into(),
+                ),
+            });
+            let part_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("particles draw"),
+                source: wgpu::ShaderSource::Wgsl(
+                    [common, pc, include_str!("../shaders/particles_draw.wgsl")]
+                        .concat()
+                        .into(),
+                ),
+            });
+            let cs_pipeline_layout =
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("particles cs"),
+                    bind_group_layouts: &[Some(&cs_layout)],
+                    immediate_size: 0,
+                });
+            let part_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("particles draw"),
+                bind_group_layouts: &[
+                    Some(globals_layout),
+                    Some(&atlas_layout),
+                    Some(&draw_layout),
                 ],
-            })
-        };
-        let cs_layout = particle_layout("particles rw", wgpu::ShaderStages::COMPUTE, false);
-        let draw_layout = particle_layout("particles ro", wgpu::ShaderStages::VERTEX, true);
-        let bind = |label, layout: &wgpu::BindGroupLayout| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: particles.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: params.as_entire_binding(),
-                    },
-                ],
-            })
-        };
-        let cs_bind = bind("particles rw", &cs_layout);
-        let particle_bind = bind("particles ro", &draw_layout);
-        let pc = include_str!("../shaders/particles_common.wgsl");
-        let cs_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("particles cs"),
-            source: wgpu::ShaderSource::Wgsl(
-                [pc, include_str!("../shaders/particles_cs.wgsl")]
-                    .concat()
-                    .into(),
-            ),
-        });
-        let part_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("particles draw"),
-            source: wgpu::ShaderSource::Wgsl(
-                [common, pc, include_str!("../shaders/particles_draw.wgsl")]
-                    .concat()
-                    .into(),
-            ),
-        });
-        let cs_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("particles cs"),
-            bind_group_layouts: &[Some(&cs_layout)],
-            immediate_size: 0,
-        });
-        let part_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("particles draw"),
-            bind_group_layouts: &[
-                Some(globals_layout),
-                Some(&atlas_layout),
-                Some(&draw_layout),
-            ],
-            immediate_size: 0,
-        });
-        let compute = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("particles integrate"),
-            layout: Some(&cs_pipeline_layout),
-            module: &cs_mod,
-            entry_point: Some("cs_particles"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let particle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("particles draw"),
-            layout: Some(&part_layout),
-            vertex: wgpu::VertexState {
-                module: &part_mod,
-                entry_point: Some("vs_particle"),
+                immediate_size: 0,
+            });
+            let compute = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("particles integrate"),
+                layout: Some(&cs_pipeline_layout),
+                module: &cs_mod,
+                entry_point: Some("cs_particles"),
                 compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &part_mod,
-                entry_point: Some("fs_particle"),
-                compilation_options: Default::default(),
-                targets: &target,
-            }),
-            multiview_mask: None,
-            cache: None,
+                cache: None,
+            });
+            let particle_pipeline =
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("particles draw"),
+                    layout: Some(&part_layout),
+                    vertex: wgpu::VertexState {
+                        module: &part_mod,
+                        entry_point: Some("vs_particle"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &part_mod,
+                        entry_point: Some("fs_particle"),
+                        compilation_options: Default::default(),
+                        targets: &target,
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                });
+            ParticlesGpu {
+                buffer: particles,
+                params,
+                draw_bind: particle_bind,
+                cs_bind,
+                compute,
+                pipeline: particle_pipeline,
+            }
         });
         SceneGpu {
             atlas,
@@ -1879,11 +1898,6 @@ impl SceneGpu {
             layer_bufs: Default::default(),
             layer_counts: [0; LAYERS],
             particles,
-            params,
-            particle_bind,
-            cs_bind,
-            compute,
-            particle_pipeline,
             cursor: 0,
             sampler,
             particles_until: 0.0,
@@ -1945,6 +1959,9 @@ impl SceneGpu {
         }
         // New particles go into the ring, overwriting the oldest.
         let spawns = std::mem::take(&mut self.state.spawns);
+        let Some(pg) = &self.particles else {
+            return;
+        };
         if let Some(longest) = spawns.iter().map(|p| p.max_life).reduce(f32::max) {
             self.particles_until = self.particles_until.max(self.state.time + longest);
         }
@@ -1954,7 +1971,7 @@ impl SceneGpu {
             let room = (MAX_PARTICLES - self.cursor) as usize;
             let n = rest.len().min(room);
             gpu.queue.write_buffer(
-                &self.particles,
+                &pg.buffer,
                 self.cursor as u64 * stride,
                 bytemuck::cast_slice(&rest[..n]),
             );
@@ -1975,23 +1992,26 @@ impl SceneGpu {
             ],
         };
         gpu.queue
-            .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+            .write_buffer(&pg.params, 0, bytemuck::bytes_of(&params));
     }
 
     /// Integrate particles (compute).
     pub(crate) fn simulate(&self, encoder: &mut wgpu::CommandEncoder) {
+        let Some(pg) = &self.particles else {
+            return;
+        };
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("particles integrate"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.compute);
-        pass.set_bind_group(0, &self.cs_bind, &[]);
+        pass.set_pipeline(&pg.compute);
+        pass.set_bind_group(0, &pg.cs_bind, &[]);
         pass.dispatch_workgroups(MAX_PARTICLES.div_ceil(64), 1, 1);
     }
 
     /// `true` while any particle may still be alive (skip the pass otherwise).
     pub(crate) fn has_particles(&self) -> bool {
-        self.state.time <= self.particles_until
+        self.particles.is_some() && self.state.time <= self.particles_until
     }
 
     /// `true` if any sprite layer has instances.
@@ -2024,10 +2044,13 @@ impl SceneGpu {
         pass: &mut wgpu::RenderPass<'a>,
         globals: &'a wgpu::BindGroup,
     ) {
-        pass.set_pipeline(&self.particle_pipeline);
+        let Some(pg) = &self.particles else {
+            return;
+        };
+        pass.set_pipeline(&pg.pipeline);
         pass.set_bind_group(0, globals, &[]);
         pass.set_bind_group(1, &self.atlas_bind, &[]);
-        pass.set_bind_group(2, &self.particle_bind, &[]);
+        pass.set_bind_group(2, &pg.draw_bind, &[]);
         pass.draw(0..6, 0..MAX_PARTICLES);
     }
 }

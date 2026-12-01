@@ -1642,6 +1642,22 @@ impl Game {
 
     /// Camera follows the projectile in flight, else the active worm (§10.4). A new turn
     /// hands a panned camera back.
+    /// The window's size changed (or, in the browser, is known for the first time: the
+    /// canvas can report its size after the match was built, #376). The zoom limits follow,
+    /// and during the establishing shot the whole map stays framed.
+    pub fn set_viewport(&mut self, viewport: Vec2) {
+        if viewport == self.camera.camera.viewport || viewport.min_element() < 1.0 {
+            return;
+        }
+        self.camera.camera.viewport = viewport;
+        let whole = self.whole_map_zoom();
+        self.camera.zoom_limits.0 = whole * 0.9;
+        if self.time < ESTABLISH_S {
+            self.camera.camera.zoom = whole;
+            self.camera.target_zoom = whole;
+        }
+    }
+
     /// The zoom that shows the whole map in the current viewport.
     pub fn whole_map_zoom(&self) -> f32 {
         let t = &self.world.terrain;
@@ -2895,6 +2911,24 @@ mod tests {
         t.sort_unstable();
         t.dedup();
         assert_eq!(t.len(), 8, "unique team names");
+    }
+
+    /// A browser canvas can report its size after the match was built (#376): the camera
+    /// takes the real size and still frames the whole map.
+    #[test]
+    fn a_late_viewport_reframes_the_establishing_shot() {
+        let mut g = Game::new(&cfg(false), Vec2::new(1.0, 1.0)).unwrap();
+        g.set_viewport(Vec2::new(1280.0, 720.0));
+        assert_eq!(g.camera.camera.viewport, Vec2::new(1280.0, 720.0));
+        let whole = g.whole_map_zoom();
+        assert!((g.camera.camera.zoom - whole).abs() < 1e-4);
+        assert!((g.camera.zoom_limits.0 - whole * 0.9).abs() < 1e-4);
+        g.set_viewport(Vec2::new(0.0, 0.0));
+        assert_eq!(
+            g.camera.camera.viewport,
+            Vec2::new(1280.0, 720.0),
+            "ignores 0×0"
+        );
     }
 
     #[test]

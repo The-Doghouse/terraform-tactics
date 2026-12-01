@@ -1115,8 +1115,11 @@ seams.
 GL fallback, WebGPU for a future web build. Shaders in WGSL under `crates/tt-render/shaders/`.
 
 Browser (#369): `Gpu::new_async` is the init; native `Gpu::new` blocks on it with
-`pollster`. On wasm32 the backend is WebGPU, and a missing one is `GpuError::NoWebGpu`, a
-message the page can show. Per-pass timestamps stay optional. Atlases load through a
+`pollster`. On wasm32 the backend is WebGPU when the browser gives an adapter, else WebGL2
+(#376; `?webgl` forces it). Exactly one is enabled, since a canvas holds one kind of
+context. Neither is `GpuError::NoWebGpu`, a message the page can show. WebGL2 has no compute
+shaders or storage buffers, so `Gpu::compute` is false there and the GPU particle pool is
+off. Particles are cosmetic, and blasts keep their flipbook sprite. Per-pass timestamps stay optional. Atlases load through a
 `FileReader` (`Renderer::load_sprites_with`, `atlas::dir_reader` on native), so the web
 build can hand it embedded bytes. Client crates use `web_time::Instant`, since
 `std::time::Instant` panics on wasm32. `tests/webgpu_shaders.rs` validates every shader
@@ -1387,8 +1390,11 @@ thin light rim.
   a WebGPU check, a "Click to play" gesture for audio, and only relative URLs.
   - It fails if the gzipped `.wasm` is over `web/budget.ron`. The first build was 3.6 MB
     gzipped without wasm-opt.
-  - `--smoke` loads `index.html#smoke` in headless Chromium on SwiftShader's WebGPU. The
-    page reports menu-up or its error back to xtask's server.
+  - `--smoke` runs headless Chromium on SwiftShader three times: the menu, then 5 s of an
+    AI match on WebGPU and on WebGL2. The page reports success or its error back to xtask's
+    server. The game marks a running match with `<body data-tt="playing">`.
+  - `Game::set_viewport` handles a canvas that reports its size only after the match was
+    built.
   - It isn't part of `cargo xtask ci`, since it needs `wasm-bindgen-cli`.
 - **Rendering:** egui goes through `egui-winit` and `egui-wgpu` into the surface. Texture
   deltas must be applied and then cleared, because egui asserts on unhandled ones.

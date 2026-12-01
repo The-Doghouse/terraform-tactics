@@ -33,8 +33,8 @@ the game still runs, but draws worms as coloured boxes.
 ### Play in the browser
 
 The game also runs in a web page, on WebGPU (current Chrome, Edge or Safari, or Firefox
-141+). It plays local matches, hot-seat and against the AI. Online play isn't available
-there yet.
+141+), or on WebGL2 in browsers without it (with no particle effects). It plays local
+matches, hot-seat and against the AI. Online play isn't available there yet.
 
 ```sh
 cargo install wasm-bindgen-cli --version 0.2.130 --locked   # once; must match Cargo.lock
@@ -182,6 +182,7 @@ cargo run --release -p tt-app -- [options]      # the binary is called terraform
 | `--join CODE` | Join an online match with the host's lobby code. |
 | `--replay FILE` | Watch a saved match (see Replays). |
 | `--no-vsync` | Uncapped frame rate. |
+| `--webgl` | Browser build only (`?webgl`): use WebGL2 even where WebGPU works. |
 | `--debug-carve` | Left click carves a crater (testing). |
 | `--headless` | Run offscreen and write a screenshot (with `--frames N`, `--out FILE`). |
 
