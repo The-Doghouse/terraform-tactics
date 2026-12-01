@@ -16,5 +16,14 @@ postcard = { workspace = true, features = ["use-std"] }
 zstd = { workspace = true }
 thiserror = { workspace = true }
 
-[dev-dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 proptest = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+
+# The replay digest on wasm32, for `cargo xtask determinism-wasm` (#372).
+[[example]]
+name = "wasm_digest"
+crate-type = ["cdylib"]
+

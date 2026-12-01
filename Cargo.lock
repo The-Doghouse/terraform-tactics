@@ -4209,6 +4209,7 @@ dependencies = [
  "tt-content",
  "tt-proto",
  "tt-sim",
+ "wasm-bindgen",
  "zstd",
 ]
 

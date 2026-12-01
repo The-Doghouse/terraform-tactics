@@ -74,6 +74,8 @@ jobs:
           - { name: macos-aarch64, os: macos-latest, i686: false }
           # 32-bit: different pointer width and i128 lowering — where fixed-point drifts.
           - { name: linux-i686, os: ubuntu-latest, i686: true }
+          # The browser build's target (#372): wasm32 under Node.
+          - { name: wasm32, os: ubuntu-latest, i686: false, wasm: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -84,11 +86,17 @@ jobs:
       - if: ${{ !matrix.i686 }}
         uses: Swatinem/rust-cache@v2
       - name: Golden tests + replay gate (native)
-        if: ${{ !matrix.i686 }}
+        if: ${{ !matrix.i686 && !matrix.wasm }}
         run: |
           cargo test -p tt-fixed -p tt-rng -p tt-proto -p tt-terrain -p tt-mapgen -p tt-content -p tt-sim -p tt-replay
           cargo xtask verify-replays
           cargo xtask replay-digest --out digest-${{ matrix.name }}.txt
+      - name: Replay digest on wasm32 (Node)
+        if: ${{ matrix.wasm }}
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
+          cargo xtask determinism-wasm --out digest-${{ matrix.name }}.txt
       - name: Golden tests + replay gate (32-bit x86 container)
         if: ${{ matrix.i686 }}
         run: cargo xtask determinism-i686 --out digest-${{ matrix.name }}.txt

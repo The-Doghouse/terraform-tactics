@@ -173,6 +173,7 @@ fn main() -> Result<()> {
         Some("new-replay") => new_replay(&args[1..]),
         Some("replay-digest") => replay_digest(&args[1..]),
         Some("determinism-i686") => determinism_i686(&args[1..]),
+        Some("determinism-wasm") => determinism_wasm(&args[1..]),
         Some("assets") => assets::run(&workspace_root(), &args[1..]),
         Some("mapgen-sweep") => sweep::run(&args[1..]),
         Some("ai-duel") => duel::run(&args[1..]),
@@ -194,6 +195,10 @@ fn main() -> Result<()> {
                 "  verify-replay <file>...       verify specific replays (e.g. a saved match)"
             );
             eprintln!("  bless-replays <names|--all> --reason <why>");
+            eprintln!("  determinism-i686 | determinism-wasm [--out FILE]");
+            eprintln!(
+                "                             replay digests on i686 (docker) / wasm32 (node) vs this host"
+            );
             eprintln!("  bench-check                compare target/criterion results with benches/budgets.ron");
             eprintln!("  regen-fixtures [--reason <why>] [--init]");
             eprintln!(
@@ -1086,6 +1091,97 @@ fn determinism_i686(args: &[String]) -> Result<()> {
     }
     println!(
         "determinism-i686: i686 and host agree on {} replay(s)",
+        theirs.lines().count()
+    );
+    Ok(())
+}
+
+/// The Node driver for [`determinism_wasm`]: feeds `content/` and every replay to the
+/// wasm-bindgen module and prints its digest lines.
+const WASM_DIGEST_DRIVER: &str = r#"
+const [pkg, contentDir, replayDir] = process.argv.slice(2);
+const fs = require('node:fs');
+const path = require('node:path');
+const m = require(path.resolve(pkg, 'wasm_digest.js'));
+const walk = (dir, rel = '') => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) walk(path.join(dir, e.name), r);
+    else m.add_content(r, fs.readFileSync(path.join(dir, e.name)));
+  }
+};
+walk(contentDir);
+const names = fs.readdirSync(replayDir).filter((n) => n.endsWith('.ttrp')).sort();
+let out = '';
+for (const n of names) out += m.digest(n, fs.readFileSync(path.join(replayDir, n))) + '\n';
+process.stdout.write(out);
+"#;
+
+/// The replay digest on `wasm32-unknown-unknown` (the browser build's target), run under
+/// Node and compared with this host's (#372). Like the i686 check: wasm32 is 32-bit with
+/// emulated 64/128-bit arithmetic.
+fn determinism_wasm(args: &[String]) -> Result<()> {
+    strict_args("determinism-wasm", args, &["--out"], &[])?;
+    let root = workspace_root();
+    let out_dir = root.join("target").join("determinism");
+    let pkg = out_dir.join("wasm");
+    std::fs::create_dir_all(&pkg)?;
+    run(
+        env!("CARGO"),
+        &[
+            "build",
+            "-p",
+            "tt-replay",
+            "--example",
+            "wasm_digest",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--release",
+        ],
+    )?;
+    let wasm = root.join("target/wasm32-unknown-unknown/release/examples/wasm_digest.wasm");
+    run(
+        "wasm-bindgen",
+        &[
+            "--target",
+            "nodejs",
+            "--no-typescript",
+            "--out-dir",
+            &pkg.to_string_lossy(),
+            &wasm.to_string_lossy(),
+        ],
+    )
+    .context("wasm-bindgen (cargo install wasm-bindgen-cli at the Cargo.lock version)")?;
+    let driver = pkg.join("driver.cjs");
+    std::fs::write(&driver, WASM_DIGEST_DRIVER)?;
+    let output = Command::new("node")
+        .arg(&driver)
+        .arg(&pkg)
+        .arg(root.join("content"))
+        .arg(root.join(REPLAY_DIR))
+        .output()
+        .context("running node (is it installed?)")?;
+    if !output.status.success() {
+        bail!(
+            "the wasm digest failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let theirs = String::from_utf8(output.stdout)?;
+    std::fs::write(out_dir.join("digest-wasm32.txt"), &theirs)?;
+    replay_digest(&[
+        "--out".into(),
+        out_dir.join("digest-host.txt").display().to_string(),
+    ])?;
+    let ours = std::fs::read_to_string(out_dir.join("digest-host.txt"))?;
+    if theirs != ours {
+        bail!("DESYNC: wasm32 digest differs from host\n--- host\n{ours}--- wasm32\n{theirs}");
+    }
+    if let Some(file) = flag(args, "--out") {
+        std::fs::write(file, &theirs)?;
+    }
+    println!(
+        "determinism-wasm: wasm32 and host agree on {} replay(s)",
         theirs.lines().count()
     );
     Ok(())
