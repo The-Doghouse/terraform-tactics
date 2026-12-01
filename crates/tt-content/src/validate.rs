@@ -323,6 +323,32 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
                 v.range(&f("damagePerTick"), b.damage_per_tick, 0.0, 1000.0);
             }
             EffectSpec::SpawnWeather(_) => {}
+            EffectSpec::CrateSpy => {}
+            EffectSpec::Shield(sh) => {
+                v.range(&f("factor"), sh.factor, 0.0, 1.0);
+                if !(1..=20).contains(&sh.turns) {
+                    v.error(&f("turns"), format!("{} is outside 1..=20", sh.turns));
+                }
+            }
+        }
+    }
+    // A Utility that doesn't end the turn is an instant action, not a shot (#363): only
+    // effects that act on the user's own side make sense there.
+    if matches!(w.launch, LaunchKind::Utility) && !w.ends_turn {
+        for (i, e) in w.effects.iter().enumerate() {
+            if !matches!(
+                e,
+                EffectSpec::CrateSpy | EffectSpec::Shield(_) | EffectSpec::Heal(_)
+            ) {
+                v.error(
+                    &format!("effects[{i}]"),
+                    format!(
+                        "{} can't be an instant action: a Utility with endsTurn: false may only \
+                         have CrateSpy, Shield or Heal",
+                        e.kind()
+                    ),
+                );
+            }
         }
     }
     // Catch anything Q32.32 could not hold (also covered by resolve, but report it here so
@@ -742,6 +768,11 @@ mod tests {
             }),
             EffectSpec::SpawnWeather(SpawnWeatherSpec {
                 event: "earthquake".into(),
+            }),
+            EffectSpec::CrateSpy,
+            EffectSpec::Shield(ShieldSpec {
+                factor: 0.5,
+                turns: 1,
             }),
         ];
         let mut w = with(

@@ -134,6 +134,8 @@ pub struct WormSnap {
     pub frozen: bool,
     /// Poisoned.
     pub poisoned: bool,
+    /// Under a team shield (#363).
+    pub shielded: bool,
     /// Rope or bungee anchor, world px, while hanging on one.
     pub rope: Option<Vec2>,
     /// Display name (from team content, #259); empty = the HUD's fallback.
@@ -192,6 +194,9 @@ pub struct CrateSnap {
     pub sprite: &'static str,
     /// Still under its parachute.
     pub parachute: bool,
+    /// What's inside, while a crate spy is on this turn (#363): "Bazooka", "+25 HP",
+    /// "Trap!". `None` otherwise.
+    pub spied: Option<String>,
 }
 
 /// The controlled worm and its aim limits (for the crosshair).
@@ -382,6 +387,7 @@ impl SceneSnapshot {
                 health: fx(w.health),
                 frozen: w.frozen_turns > 0,
                 poisoned: w.poison > tt_fixed::Fx::ZERO,
+                shielded: w.shield_turns > 0 && w.is_alive(),
                 rope: match w.motion.tool {
                     tt_sim::worm::Tool::Rope { anchor, .. } => Some(v2(anchor)),
                     _ => None,
@@ -626,11 +632,20 @@ impl SceneSnapshot {
                         }
                         _ => "crate/weapon",
                     };
+                    let spied = world.turn.crate_spy.then(|| match c.contents {
+                        tt_proto::CrateContents::Weapon(w) => content
+                            .weapons
+                            .get(w)
+                            .map_or_else(|| "Weapon".to_string(), |w| w.name.clone()),
+                        tt_proto::CrateContents::Health(hp) => format!("+{hp} HP"),
+                        tt_proto::CrateContents::Trap => "Trap!".to_string(),
+                    });
                     CrateSnap {
                         id,
                         pos: v2(c.pos),
                         sprite,
                         parachute: c.parachute,
+                        spied,
                     }
                 })
                 .collect(),
@@ -1395,6 +1410,20 @@ impl SceneState {
                     .push(SpriteInstance::new(region, feet, rot, facing, tint));
                 // Team marker over the head, always on: the nameplate hides while things fly
                 // and when zoomed out, and team must never rest on colour alone (§11.4).
+                // A team shield (#363): a pale bubble round the worm, pulsing gently.
+                if w.shielded && atlas.has("fx/shield") {
+                    let pulse = 1.0 + 0.06 * (self.time * 4.0).sin();
+                    let d = (cur.worm_radius * 2.0 + 10.0) * pulse;
+                    let mut bubble = SpriteInstance::new(
+                        atlas.region("fx/shield"),
+                        pos,
+                        0.0,
+                        1.0,
+                        [0.75, 0.95, 1.3, 0.8],
+                    );
+                    bubble.size = [d, d];
+                    self.instances[Layer::Overlay as usize].push(bubble);
+                }
                 if w.mode != MovementMode::Dead {
                     let c = team_color_linear(w.palette, self.style);
                     let head = pos - Vec2::new(0.0, cur.worm_radius * 3.8 + 5.0);

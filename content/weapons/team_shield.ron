@@ -1,0 +1,17 @@
+// Your whole team takes half damage from weapons, falls and the environment until your
+// next turn starts. Doesn't end the turn.
+Weapon(
+    id: "team_shield",
+    name: "Team Shield",
+    category: Utility,
+    icon: "weapons/team_shield",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.25,
+    aim: None,
+    launch: Utility,
+    effects: [Shield(ShieldSpec(factor: 0.5, turns: 1))],
+    sounds: (fire: "fire/super"),
+    tags: [Standard],
+)

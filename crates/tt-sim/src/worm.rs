@@ -405,8 +405,41 @@ fn depenetrate(t: &Terrain, pos: &mut Vec2Fx, r: Fx, limit: i32) -> bool {
     false
 }
 
-/// Apply `amount` HP of damage; emits `Damaged` and, at zero health, `Died`.
+/// Apply `amount` HP of damage; emits `Damaged` and, at zero health, `Died`. A team shield
+/// (#363) scales damage from weapons, falls and the environment, but not drowning, sudden
+/// death or poison.
 pub fn damage(
+    worm: &mut crate::entities::Worm,
+    id: WormId,
+    amount: Fx,
+    source: DamageSource,
+    events: &mut EventQueue,
+) {
+    let shielded = worm.shield_turns > 0
+        && matches!(
+            source,
+            DamageSource::Weapon { .. } | DamageSource::Fall | DamageSource::Environment
+        );
+    let amount = if shielded {
+        amount * worm.shield_factor
+    } else {
+        amount
+    };
+    hurt(worm, id, amount, source, events);
+}
+
+/// The worm gives its life (kamikaze): all of its health, whatever shields it.
+pub fn sacrifice(
+    worm: &mut crate::entities::Worm,
+    id: WormId,
+    source: DamageSource,
+    events: &mut EventQueue,
+) {
+    let hp = worm.health;
+    hurt(worm, id, hp, source, events);
+}
+
+fn hurt(
     worm: &mut crate::entities::Worm,
     id: WormId,
     amount: Fx,

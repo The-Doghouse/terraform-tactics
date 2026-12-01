@@ -530,6 +530,14 @@ impl HudState {
                 SimEvent::Poisoned { worm, .. } => {
                     (*worm, "Poisoned".to_owned(), [0.75, 0.55, 1.0, 1.0])
                 }
+                SimEvent::Shielded { worm, turns } => (
+                    *worm,
+                    match turns {
+                        0 => "Shield down".to_owned(),
+                        _ => "Shielded".to_owned(),
+                    },
+                    [0.75, 0.95, 1.0, 1.0],
+                ),
                 SimEvent::Frozen { worm, turns } => (
                     *worm,
                     match turns {
@@ -1160,6 +1168,28 @@ impl HudState {
             );
         }
 
+        // --- Crate spy (#363): what's in each crate on screen, on a plate above it ---
+        for c in cur.crates.iter().filter(|c| c.spied.is_some()) {
+            let label = c.spied.as_deref().unwrap_or_default();
+            let p = camera.world_to_screen(c.pos);
+            let w = HudBatch::text_width(label, small);
+            let top = p.y - cur.crate_radius * camera.zoom - small - 14.0 * u;
+            if p.x + w < 0.0 || p.x - w > vp.x || top > vp.y || top + small < 0.0 {
+                continue;
+            }
+            batch.panel(
+                Vec2::new(p.x - w / 2.0 - 6.0 * u, top - 4.0 * u),
+                Vec2::new(w + 12.0 * u, small + 8.0 * u),
+                PLATE,
+            );
+            let color = if label == "Trap!" {
+                [1.0, 0.45, 0.4, 1.0]
+            } else {
+                [1.0, 0.9, 0.55, 1.0]
+            };
+            batch.text_centered(label, p.x, top, small, color);
+        }
+
         // --- Crate pings (§11.2, #345): off-screen crates get a marker on the screen edge,
         // pointing their way ---
         for c in &cur.crates {
@@ -1649,6 +1679,7 @@ mod tests {
             health: 100.0,
             frozen: false,
             poisoned: false,
+            shielded: false,
             rope: None,
             grave_floor: None,
             name: String::new(),
@@ -1695,6 +1726,7 @@ mod tests {
             health: 80.0,
             frozen: false,
             poisoned: false,
+            shielded: false,
             rope: None,
             grave_floor: None,
             name: String::new(),
@@ -1790,6 +1822,7 @@ mod tests {
             health: 80.0,
             frozen: false,
             poisoned: false,
+            shielded: false,
             rope: None,
             grave_floor: None,
             name: String::new(),
@@ -2038,6 +2071,7 @@ mod tests {
                 health: 80.0,
                 frozen: false,
                 poisoned: false,
+                shielded: false,
                 rope: None,
                 grave_floor: None,
                 name: String::new(),
@@ -2152,6 +2186,7 @@ mod tests {
             pos: Vec2::new(x, y),
             sprite: "crate/health",
             parachute: false,
+            spied: None,
         };
         let icons = |s: &SceneSnapshot| -> Vec<Vec2> {
             build(s, &cam)
@@ -2213,6 +2248,7 @@ mod tests {
             health: 80.0,
             frozen: false,
             poisoned: false,
+            shielded: false,
             rope: None,
             grave_floor: None,
             name: String::new(),

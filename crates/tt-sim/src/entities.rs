@@ -49,6 +49,10 @@ pub struct Worm {
     pub poison: Fx,
     /// Own turns still to skip while frozen (0 = not frozen).
     pub frozen_turns: u32,
+    /// Team shield (#363): own team's turns it still lasts (0 = unshielded).
+    pub shield_turns: u32,
+    /// Damage multiplier while shielded (`EffectSpec::Shield::factor`).
+    pub shield_factor: Fx,
 }
 
 impl Worm {
@@ -66,6 +70,8 @@ impl Worm {
             aim: Fx::ZERO,
             poison: Fx::ZERO,
             frozen_turns: 0,
+            shield_turns: 0,
+            shield_factor: Fx::ONE,
         }
     }
 

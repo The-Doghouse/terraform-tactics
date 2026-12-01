@@ -236,11 +236,18 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     let not_a_shot = matches!(
         weapon.launch,
         LaunchKind::Movement(_) | LaunchKind::VehicleEntry(_)
-    );
+    ) || instant(weapon);
+    let instant_used = world
+        .turn
+        .instant_uses
+        .iter()
+        .filter(|&&u| u == wid)
+        .count();
     let usable = world
         .weapon_status(content, team, wid)
         .is_some_and(|s| s.usable())
-        && (not_a_shot || world.turn.shots < weapon.uses_per_turn);
+        && (not_a_shot || world.turn.shots < weapon.uses_per_turn)
+        && (!instant(weapon) || instant_used < weapon.uses_per_turn as usize);
     let Some(worm) = world.worms.get_mut(active.worm) else {
         return;
     };
@@ -289,6 +296,14 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
             && usable
         {
             call_in(world, content, active.worm, team, wid, &spec.vehicle);
+        }
+        return;
+    }
+
+    // Instant utilities (crate spy, team shield): used on the press, like a tool (#363).
+    if instant(weapon) {
+        if pressed.contains(Buttons::FIRE) && world.turn.phase == TurnPhase::Aim && usable {
+            use_instant(world, content, active.worm, team, wid);
         }
         return;
     }
@@ -479,12 +494,11 @@ fn fire(
             // The worm gives itself: it dies here, and its body flies as the projectile.
             let start = world.worms.get(worm_id).map_or(muzzle, |w| w.pos);
             if let Some(w) = world.worms.get_mut(worm_id) {
-                let hp = w.health;
                 let source = tt_proto::DamageSource::Weapon {
                     weapon: wid,
                     by: Some(worm_id),
                 };
-                crate::worm::damage(w, worm_id, hp, source, &mut world.events);
+                crate::worm::sacrifice(w, worm_id, source, &mut world.events);
             }
             let ticks = if d.speed > Fx::ZERO {
                 (d.range_px / d.speed).ceil_int().clamp(1, u32::MAX as i64) as u32
@@ -583,6 +597,53 @@ fn call_in(
 /// the worm under control, so a weapon can still be chosen and fired afterwards. A tool that
 /// can't engage (a rope that hits nothing, a parachute on the ground) costs nothing and
 /// emits nothing (#170).
+/// A Utility that doesn't end the turn is an instant action (#363): used on the press, not
+/// a shot, and the worm keeps control. The validator allows only own-side effects there.
+pub fn instant(weapon: &tt_content::weapon::Weapon<Fx>) -> bool {
+    matches!(weapon.launch, LaunchKind::Utility) && !weapon.ends_turn
+}
+
+/// Use an instant utility: its effects run on the user at once. Refused at no cost when
+/// none of them would do anything (crate spy already on, the team already shielded as
+/// long, a healthy worm), like a tool that can't engage.
+fn use_instant(
+    world: &mut World,
+    content: &Content,
+    worm_id: WormId,
+    team: tt_proto::TeamId,
+    wid: WeaponId,
+) {
+    let Some(weapon) = content.weapons.get(wid) else {
+        return;
+    };
+    let Some(w) = world.worms.get(worm_id) else {
+        return;
+    };
+    let (pos, dir) = (w.pos, aim_dir(w.aim, w.motion.facing.sign()));
+    if !weapon
+        .effects
+        .iter()
+        .any(|e| effects::would_act(world, worm_id, e))
+    {
+        return;
+    }
+    world.events.push(SimEvent::Fired {
+        worm: worm_id,
+        weapon: wid,
+        pos,
+        dir,
+    });
+    let ctx = EffectCtx {
+        weapon: wid,
+        owner: Some(worm_id),
+        dir,
+        immune: None,
+    };
+    effects::run(world, content, &ctx, pos);
+    spend(world, content, team, wid);
+    world.turn.instant_uses.push(wid);
+}
+
 fn use_tool(
     world: &mut World,
     content: &Content,

@@ -459,6 +459,11 @@ pub enum EffectSpec<N> {
     Beam(BeamSpec<N>),
     /// Start an environmental event (content `effects/<event>`) at once (supers).
     SpawnWeather(SpawnWeatherSpec),
+    /// Show every crate's contents on the HUD for the rest of the turn (#363).
+    CrateSpy,
+    /// Shield the firing worm's whole team: every worm takes `factor` × damage from
+    /// weapons, falls and the environment until the team's next `turns` turns start (#363).
+    Shield(ShieldSpec<N>),
 }
 
 impl<N> EffectSpec<N> {
@@ -479,6 +484,8 @@ impl<N> EffectSpec<N> {
             EffectSpec::Drill(_) => "Drill",
             EffectSpec::Beam(_) => "Beam",
             EffectSpec::SpawnWeather(_) => "SpawnWeather",
+            EffectSpec::CrateSpy => "CrateSpy",
+            EffectSpec::Shield(_) => "Shield",
         }
     }
 }
@@ -536,6 +543,17 @@ pub struct StatusSpec<N> {
     pub amount: N,
     /// Turns it lasts (0 = until cured).
     #[serde(default)]
+    pub turns: u32,
+}
+
+/// A team-wide damage shield.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ShieldSpec<N> {
+    /// Damage taken is multiplied by this (0.5 = half), `[0, 1)`.
+    pub factor: N,
+    /// The team's own turns it lasts: it drops as the `turns`-th next one starts.
     pub turns: u32,
 }
 
@@ -917,6 +935,11 @@ impl<N: Copy> EffectSpec<N> {
                 duration_ticks: b.duration_ticks,
             }),
             EffectSpec::SpawnWeather(s) => EffectSpec::SpawnWeather(s.clone()),
+            EffectSpec::CrateSpy => EffectSpec::CrateSpy,
+            EffectSpec::Shield(s) => EffectSpec::Shield(ShieldSpec {
+                factor: f(&at(p, "factor"), s.factor),
+                turns: s.turns,
+            }),
         }
     }
 }

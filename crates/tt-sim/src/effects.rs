@@ -97,6 +97,53 @@ pub fn apply(
                 crate::environment::start_now(world, id);
             }
         }
+        EffectSpec::CrateSpy => world.turn.crate_spy = true,
+        EffectSpec::Shield(s) => shield(world, ctx, s),
+    }
+}
+
+/// Whether `effect`, used by `worm` as an instant action, would change anything (#363).
+/// Effects other than crate spy and shield always act.
+pub fn would_act(world: &World, worm: WormId, effect: &EffectSpec<Fx>) -> bool {
+    let Some(w) = world.worms.get(worm) else {
+        return false;
+    };
+    match effect {
+        EffectSpec::CrateSpy => !world.turn.crate_spy,
+        EffectSpec::Shield(s) => team_worms(world, w.team)
+            .any(|(_, m)| m.shield_turns < s.turns || m.shield_factor > s.factor),
+        _ => true,
+    }
+}
+
+/// The living worms of `team`, in index order.
+fn team_worms(
+    world: &World,
+    team: tt_proto::TeamId,
+) -> impl Iterator<Item = (WormId, &crate::entities::Worm)> {
+    world
+        .worms
+        .iter()
+        .filter(move |(_, w)| w.team == team && w.is_alive())
+}
+
+/// Shield the owner's team (#363): every living worm takes `factor` × damage until the
+/// team's next `turns` turns start. A stronger or longer shield replaces a weaker one.
+fn shield(world: &mut World, ctx: &EffectCtx, s: &tt_content::weapon::ShieldSpec<Fx>) {
+    let Some(team) = ctx.owner.and_then(|o| world.worms.get(o)).map(|w| w.team) else {
+        return;
+    };
+    let ids: alloc::vec::Vec<WormId> = team_worms(world, team).map(|(id, _)| id).collect();
+    for id in ids {
+        let Some(w) = world.worms.get_mut(id) else {
+            continue;
+        };
+        w.shield_turns = w.shield_turns.max(s.turns);
+        w.shield_factor = w.shield_factor.min(s.factor);
+        world.events.push(SimEvent::Shielded {
+            worm: id,
+            turns: w.shield_turns,
+        });
     }
 }
 
@@ -1285,6 +1332,118 @@ mod tests {
         assert_eq!(d.w.turn.weapon, Some(wid));
         presses(&mut d, 2, 2);
         assert_eq!(fired(&d, "jetpack"), 2, "nothing with 0 left");
+    }
+
+    /// Pass the turn with skip go and wait for the next one to start.
+    fn pass(d: &mut Duel) {
+        let team = d.w.turn.team;
+        d.select("skip_go");
+        presses(d, 1, 1);
+        for _ in 0..2000 {
+            if d.w.turn.team != team && d.w.turn.phase == TurnPhase::Aim {
+                return;
+            }
+            d.idle(1);
+        }
+        panic!("the turn didn't pass");
+    }
+
+    #[test]
+    fn crate_spy_is_an_instant_action_for_this_turn() {
+        // #363.
+        let mut d = Duel::new(content(&[]));
+        let team = d.w.turn.team.expect("team");
+        let spy = d.c.weapons.id_of("crate_spy").expect("crate_spy");
+        let _ = d.w.ammo(&d.c, team, spy);
+        d.w.teams[team.0 as usize].ammo[spy.0 as usize] = Some(3);
+        d.select("crate_spy");
+        presses(&mut d, 2, 5);
+        assert_eq!(fired(&d, "crate_spy"), 1, "once a turn");
+        assert!(d.w.turn.crate_spy);
+        assert_eq!(d.w.ammo(&d.c, team, spy), Some(2), "one spent");
+        assert_eq!(d.w.turn.phase, TurnPhase::Aim, "not a shot: still aiming");
+        assert_eq!(d.w.turn.shots, 0);
+        // A weapon can still be picked and fired after it.
+        d.select("bazooka");
+        assert_eq!(d.w.turn.weapon, d.c.weapons.id_of("bazooka"));
+        pass(&mut d);
+        assert!(!d.w.turn.crate_spy, "for one turn only");
+    }
+
+    #[test]
+    fn team_shield_halves_damage_until_the_teams_next_turn() {
+        // #363.
+        let mut d = Duel::new(content(&[]));
+        let me = d.me();
+        let them = d.other();
+        let mine = d.w.worms.get(me).expect("me").team;
+        d.select("team_shield");
+        presses(&mut d, 1, 5);
+        assert_eq!(fired(&d, "team_shield"), 1);
+        assert_eq!(d.w.turn.phase, TurnPhase::Aim, "the turn goes on");
+        assert!(d
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Shielded { worm, turns: 1 } if *worm == me)));
+        // On a copy: hurting the active worm would end the turn.
+        let hit = |d: &mut Duel, id: WormId, hp: i32, source: DamageSource| {
+            let mut w = d.w.worms.get(id).expect("w").clone();
+            let before = w.health;
+            let mut ev = crate::world::EventQueue::default();
+            worm::damage(&mut w, id, Fx::from_int(hp), source, &mut ev);
+            before - w.health
+        };
+        let blast = DamageSource::Weapon {
+            weapon: WeaponId(0),
+            by: Some(them),
+        };
+        assert_eq!(hit(&mut d, me, 20, blast), Fx::from_int(10), "halved");
+        assert_eq!(
+            hit(&mut d, them, 20, blast),
+            Fx::from_int(20),
+            "only my team"
+        );
+        assert_eq!(hit(&mut d, me, 4, DamageSource::Fall), Fx::from_int(2));
+        // Using it again while it's up does nothing and costs nothing.
+        let wid = d.c.weapons.id_of("team_shield").expect("ts");
+        let _ = d.w.ammo(&d.c, mine, wid);
+        d.w.teams[mine.0 as usize].ammo[wid.0 as usize] = Some(1);
+        d.select("team_shield");
+        d.w.turn.instant_uses.clear(); // as if on a later turn
+        presses(&mut d, 1, 2);
+        assert_eq!(fired(&d, "team_shield"), 1, "already shielded");
+        assert_eq!(d.w.ammo(&d.c, mine, wid), Some(1));
+        // It lasts through the other team's turn and drops as mine starts again.
+        pass(&mut d);
+        assert_eq!(hit(&mut d, me, 10, blast), Fx::from_int(5), "still up");
+        d.events.clear();
+        pass(&mut d);
+        assert_eq!(d.w.worms.get(me).expect("me").shield_turns, 0);
+        assert!(d
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Shielded { worm, turns: 0 } if *worm == me)));
+        assert_eq!(hit(&mut d, me, 10, blast), Fx::from_int(10), "gone");
+    }
+
+    #[test]
+    fn a_shield_never_saves_a_kamikaze_or_a_drowning_worm() {
+        let mut d = Duel::new(content(&[]));
+        d.select("team_shield");
+        presses(&mut d, 1, 5);
+        let me = d.me();
+        let w = d.w.worms.get_mut(me).expect("me");
+        let mut ev = crate::world::EventQueue::default();
+        let mut half = w.clone();
+        let hp = half.health;
+        worm::damage(&mut half, me, hp, DamageSource::Drown, &mut ev);
+        assert!(!half.is_alive(), "drowning isn't shielded");
+        let source = DamageSource::Weapon {
+            weapon: WeaponId(0),
+            by: Some(me),
+        };
+        worm::sacrifice(w, me, source, &mut ev);
+        assert!(!w.is_alive(), "a kamikaze gives all its health");
     }
 
     #[test]
