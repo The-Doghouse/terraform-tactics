@@ -543,8 +543,7 @@ pub enum NetMode {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Join(LobbyCode),
     /// Join over WebTransport with a host's browser code (`wt:…`, #378): the browser's way
-    /// in, which native players can use too.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// into a native host (#399), which native players can use too.
     JoinWeb(tt_net::WtLobbyCode),
     /// Join a browser's match with its WebRTC invite (`tt1-…`, #401): browser only.
     #[cfg(target_arch = "wasm32")]
@@ -567,14 +566,25 @@ impl NetMode {
         }
     }
 
-    /// `--join CODE` in the browser: another browser's invite (#401). Native lobby codes
-    /// need QUIC, which browsers can't speak.
+    /// `--join CODE` in the browser: a native host's browser code (`wt:…`, #399), or
+    /// another browser's invite (#401). Native lobby codes need QUIC, which browsers can't
+    /// speak.
     #[cfg(target_arch = "wasm32")]
     pub fn join(code: &str) -> Result<NetMode, String> {
-        if code.trim().starts_with("wt:") {
+        let code = code.trim();
+        // A `wt:` code, alone or as a `?join=` link (where its `#` comes as `%23`).
+        let wt = code
+            .split("join=")
+            .last()
+            .map(|c| c.split('&').next().unwrap_or(c).replace("%23", "#"))
+            .filter(|c| c.starts_with("wt:"));
+        if let Some(wt) = wt {
+            return wt.parse().map(NetMode::JoinWeb).map_err(|e| format!("{e}"));
+        }
+        if !code.starts_with(tt_net::rtccode::PREFIX) && !code.contains("join=") {
             return Err(
-                "joining a native host from the browser isn't supported yet (#399): \
-                        ask the host for a browser invite"
+                "that's a native lobby code: ask the host for the browser code \
+                        (wt:…) it prints too"
                     .into(),
             );
         }
@@ -840,7 +850,7 @@ impl Game {
             viewport,
             base,
             session,
-            client: Some(client),
+            client,
             built: None,
             t0: web_time::Instant::now(),
             wait,
@@ -872,7 +882,7 @@ impl Game {
         if let Some((link, code)) = joined {
             let joining = SessionClient::new(link, PeerId(0), "remote", Manifest::of(&base));
             println!("joined {code}; waiting for the host to start");
-            return Ok(pending(None, joining, JOIN_WAIT, None, base));
+            return Ok(pending(None, Some(joining), JOIN_WAIT, None, base));
         }
         // A browser joins another browser over WebRTC (#401): the link opens as the
         // player's reply code is made, and the host's frames arrive over it.
@@ -883,10 +893,22 @@ impl Game {
             ));
             let link: Link = Box::new(SharedRtc(rtc.clone()));
             let joining = SessionClient::new(link, PeerId(0), "remote", Manifest::of(&base));
-            let mut p = pending(None, joining, JOIN_WAIT, None, base);
+            let mut p = pending(None, Some(joining), JOIN_WAIT, None, base);
             p.browser = Some(BrowserNet::Join {
                 rtc,
                 status: "Making your reply code".into(),
+            });
+            return Ok(p);
+        }
+        // A browser joins a native host over WebTransport (#399). The host assigns this
+        // client's id over the connection, so the session client waits for it.
+        #[cfg(target_arch = "wasm32")]
+        if let NetMode::JoinWeb(code) = &cfg.net {
+            let wt = tt_net::WtWebClient::connect(code).map_err(|e| anyhow::anyhow!("{e}"))?;
+            let mut p = pending(None, None, JOIN_WAIT, None, base);
+            p.browser = Some(BrowserNet::JoinHost {
+                wt: Some(wt),
+                status: format!("Connecting to {}", code.addr),
             });
             return Ok(p);
         }
@@ -1044,7 +1066,12 @@ impl Game {
                 countdown_ms: 0,
             },
         );
-        let joining = SessionClient::new(Box::new(client_ep) as Link, PeerId(0), "local", manifest);
+        let joining = Some(SessionClient::new(
+            Box::new(client_ep) as Link,
+            PeerId(0),
+            "local",
+            manifest,
+        ));
         let wait = if remote > 0 {
             println!("waiting for {remote} remote player(s)");
             JOIN_WAIT
@@ -3019,6 +3046,21 @@ impl Pending {
         if let Some(s) = self.session.as_mut() {
             s.poll(now);
         }
+        // A browser joining a native host starts its session once connected (#399).
+        #[cfg(target_arch = "wasm32")]
+        if self.client.is_none() && self.built.is_none() {
+            match self.browser.as_mut().and_then(BrowserNet::take_link) {
+                Some(link) => {
+                    self.client = Some(SessionClient::new(
+                        link,
+                        PeerId(0),
+                        "remote",
+                        Manifest::of(&self.base),
+                    ))
+                }
+                None => return Ok(None),
+            }
+        }
         let Some(c) = self.client.as_mut() else {
             anyhow::bail!("the match already started");
         };
@@ -3137,13 +3179,21 @@ enum BrowserNet {
         rtc: std::rc::Rc<std::cell::RefCell<tt_net::RtcEndpoint>>,
         status: String,
     },
+    /// Joining a native host over WebTransport (#399): no codes to swap, just wait for
+    /// the connection and the host's id (`wt` is taken for the session then).
+    JoinHost {
+        wt: Option<tt_net::WtWebClient>,
+        status: String,
+    },
 }
 
 #[cfg(target_arch = "wasm32")]
 impl BrowserNet {
     fn status(&self) -> String {
         match self {
-            BrowserNet::Host { status, .. } | BrowserNet::Join { status, .. } => status.clone(),
+            BrowserNet::Host { status, .. }
+            | BrowserNet::Join { status, .. }
+            | BrowserNet::JoinHost { status, .. } => status.clone(),
         }
     }
 
@@ -3224,6 +3274,17 @@ impl BrowserNet {
                     error: error.clone(),
                 }));
             }
+            BrowserNet::JoinHost { wt, status } => {
+                code_panel(None);
+                match wt {
+                    Some(c) => {
+                        if let Some(e) = c.failed() {
+                            anyhow::bail!("couldn't join the host: {e}");
+                        }
+                    }
+                    None => *status = "Connected: waiting for the host to start".into(),
+                }
+            }
             BrowserNet::Join { rtc, status } => {
                 let ep = rtc.borrow();
                 if let Some(e) = ep.failed(PeerId(0)) {
@@ -3253,6 +3314,16 @@ impl BrowserNet {
             }
         }
         Ok(())
+    }
+
+    /// The connection to a native host, once it has assigned this client's id.
+    fn take_link(&mut self) -> Option<Link> {
+        match self {
+            BrowserNet::JoinHost { wt, .. } if wt.as_ref()?.id().is_some() => {
+                Some(Box::new(wt.take()?))
+            }
+            _ => None,
+        }
     }
 
     /// The match started: the panel goes away.

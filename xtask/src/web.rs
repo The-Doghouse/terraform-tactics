@@ -50,7 +50,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     std::fs::copy(root.join("web/ai-worker.js"), out.join("ai-worker.js"))?;
     sizes(root, &out)?;
     if has("--smoke") {
-        smoke(&out)?;
+        smoke(root, &out)?;
     }
     if let Some(addr) = serve_addr {
         println!(
@@ -291,7 +291,7 @@ fn serve_on(
 
 /// Load the site in headless Chromium (SwiftShader) and require it to work: the menu on
 /// the default backend, and a few seconds of an AI match on WebGPU and on WebGL2 (#376).
-fn smoke(out: &Path) -> Result<()> {
+fn smoke(root: &Path, out: &Path) -> Result<()> {
     let Some(browser) = [
         "chromium",
         "chromium-browser",
@@ -329,30 +329,72 @@ fn smoke(out: &Path) -> Result<()> {
         "host",
     )?;
     let mut join = Browser::open(browser, &format!("{base}?webgl#smoke-rtc-join"), "join")?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
-    let mut oks = Vec::new();
-    let result = loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let got = rx.recv_timeout(left).ok();
-        match verdict(got.as_deref()) {
-            Ok(()) => {
-                oks.push(percent_decode(
-                    got.as_deref()
-                        .and_then(|r| r.split_once('?'))
-                        .map_or("", |r| r.1),
-                ));
-                if oks.len() == 2 {
-                    break Ok(());
-                }
-            }
-            Err(e) => break Err(e),
-        }
-    };
+    let result = two_oks(&rx);
     host.close();
     join.close();
-    result.with_context(|| format!("smoke: {what}"))?;
+    let oks = result.with_context(|| format!("smoke: {what}"))?;
+    println!("web: smoke: {what} ok ({})", oks.join(", "));
+    // Two browsers joining a native dedicated host over WebTransport (#399).
+    let what = "two browsers joining a native host over WebTransport";
+    crate::run(env!("CARGO"), &["build", "-q", "-p", "tt-server"])?;
+    let server = root.join("target/debug/tt-server");
+    let mut host = Command::new(&server)
+        .args(["--listen", "127.0.0.1:0", "--teams", "2", "--size", "small"])
+        .current_dir(root)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .with_context(|| format!("running {}", server.display()))?;
+    // Read its output on a thread that keeps draining it: a closed pipe would make the
+    // server's next print fail.
+    let (code_tx, code_rx) = std::sync::mpsc::channel();
+    if let Some(out) = host.stdout.take() {
+        std::thread::spawn(move || {
+            for l in std::io::BufRead::lines(std::io::BufReader::new(out)).map_while(|l| l.ok()) {
+                if let Some((_, c)) = l.split_once("browsers join with: ") {
+                    let _ = code_tx.send(c.trim().to_string());
+                }
+            }
+        });
+    }
+    let code = code_rx
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .ok();
+    let Some(code) = code else {
+        let _ = host.kill();
+        bail!("smoke: {what}: tt-server printed no browser code");
+    };
+    let page = format!(
+        "{base}?webgl&ai=1&join={}#smoke-wt",
+        code.replace('#', "%23")
+    );
+    let mut a = Browser::open(browser, &page, "wt-a")?;
+    let mut b = Browser::open(browser, &page, "wt-b")?;
+    let result = two_oks(&rx);
+    a.close();
+    b.close();
+    let _ = host.kill();
+    let _ = host.wait();
+    let oks = result.with_context(|| format!("smoke: {what}"))?;
     println!("web: smoke: {what} ok ({})", oks.join(", "));
     Ok(())
+}
+
+/// Wait for two pages to report success (150 s at most); the first failure fails.
+fn two_oks(rx: &std::sync::mpsc::Receiver<String>) -> Result<Vec<String>> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
+    let mut oks = Vec::new();
+    while oks.len() < 2 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let got = rx.recv_timeout(left).ok();
+        verdict(got.as_deref())?;
+        oks.push(percent_decode(
+            got.as_deref()
+                .and_then(|r| r.split_once('?'))
+                .map_or("", |r| r.1),
+        ));
+    }
+    Ok(oks)
 }
 
 /// A headless Chromium on SwiftShader, with its own profile.

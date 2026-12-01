@@ -23,7 +23,7 @@
 //!   [`Transport`].
 //!
 //! [`WtEndpoint::connect`] is the native client, for tests and tools. The browser client
-//! (web-sys `WebTransport`) speaks the same wire and lives with the web build.
+//! is `crate::wtweb::WtWebClient` (wasm32, #399), on the same wire.
 
 use crate::transport::{check_size, Channel, Packet, PeerId, PeerIds, Transport, TransportError};
 use crate::wtcode::WtLobbyCode;
@@ -173,7 +173,10 @@ impl WtEndpoint {
             inbox: in_rx,
             peers,
             local_addr: local,
-            lobby: Some(WtLobbyCode { addr: local, hash }),
+            lobby: Some(WtLobbyCode {
+                addr: crate::transport::advertised(local),
+                hash,
+            }),
             thread: Some(thread),
         })
     }

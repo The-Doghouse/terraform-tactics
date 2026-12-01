@@ -394,9 +394,13 @@ cargo run --release -p tt-server -- --listen 0.0.0.0:7777 --teams 4 --scheme pro
 ```
 
 Hosts also open a **browser endpoint** (WebTransport) on the next port up, and print a
-second code for it, `wt:address:port#hash`. The browser build's join screen will take it
-(#378 follow-up). Native players can join with it too: `--join 'wt:…'`. Open both UDP
-ports (7777 and 7778 above). Hosts behind a relay don't get a browser endpoint.
+second code for it, `wt:address:port#hash`. Browser players paste it under **Join online**
+(or open the page with `?join=wt:…`, writing the `#` as `%23`). Browsers only allow
+WebTransport on a page served over `https://` or from `localhost`, so serve the page from
+an HTTPS host, or open it on the host machine itself. Native players can join with the
+code too: `--join 'wt:…'`. Open both UDP ports (7777 and 7778 above). Hosts behind a relay
+don't get a browser endpoint. A host listening on `0.0.0.0` puts this machine's LAN
+address in its codes.
 
 ### Two browsers, no server
 

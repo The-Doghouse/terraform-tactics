@@ -697,7 +697,6 @@ impl App {
             st.ui.menu.lobby(match cfg.net {
                 NetMode::Local => "Building the map",
                 NetMode::Host { .. } => "Waiting for players",
-                #[cfg(not(target_arch = "wasm32"))]
                 NetMode::JoinWeb(_) => "Joining",
                 #[cfg(target_arch = "wasm32")]
                 NetMode::JoinRtc(_) => "Joining",

@@ -95,8 +95,10 @@
   // (#401), swapping their codes through the smoke server's mailbox as players would by
   // hand. Success is a match that keeps stepping for 10 s with no desync.
   const rtc = location.hash.startsWith('#smoke-rtc-') ? location.hash.slice(11) : null;
-  const wantMatch = location.hash === '#smoke-match' || rtc !== null;
-  const minTicks = rtc ? 600 : 0;
+  // `#smoke-wt`: a browser joined to a native host over WebTransport (#399).
+  const wt = location.hash === '#smoke-wt';
+  const wantMatch = location.hash === '#smoke-match' || rtc !== null || wt;
+  const minTicks = rtc || wt ? 600 : 0;
   let playingSince = 0;
   let reported = false;
   const report = (kind, msg = '') => {
