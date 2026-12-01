@@ -131,7 +131,7 @@ names:
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
 | Zoom in / out (the mouse wheel zooms too) | `Equal`, `NumpadAdd` / `Minus`, `NumpadSubtract` |
 | Whole-map view (press again to go back) | `KeyV` |
-| Controls card (shown on your first turn; any key closes it) | `KeyH` |
+| Controls card (shown on your first turn; any key closes it; in a small window PgDn/PgUp turn its pages) | `KeyH` |
 
 **Vehicles** are called in from the Super row of the weapon grid. Under the default
 `intermediate` scheme every team gets one tank from round 4, and crates sometimes hold

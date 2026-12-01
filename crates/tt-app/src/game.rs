@@ -375,13 +375,32 @@ impl Game {
         Some((line, warn))
     }
 
+    /// The controls card laid out for the current window and HUD scale (#389).
+    pub fn help_layout(&self) -> tt_ui::controls::CardLayout {
+        let vp = self.camera.camera.viewport;
+        let unit = vp.y / 1080.0 * self.input.settings.hud_scale.clamp(1.0, 2.0);
+        let rows = tt_ui::controls::controls_card(&self.input.settings.bindings);
+        tt_ui::controls::card_layout(&rows, vp, unit, self.help_page)
+    }
+
     /// A key press while the pause overlay is up or the match is over (#258). Returns
     /// whether the key was taken (the worm doesn't see it).
     pub fn overlay_key(&mut self, key: &str) -> bool {
         // The controls card (#266): any key closes it (and is used up doing so). The first
         // dismissal of the automatic card is remembered.
         if self.help {
+            // A card too big for the window comes in pages (#389).
+            let pages = self.help_layout().pages;
+            if pages > 1 && matches!(key, "PageDown" | "PageUp") {
+                self.help_page = if key == "PageDown" {
+                    (self.help_page + 1) % pages
+                } else {
+                    (self.help_page + pages - 1) % pages
+                };
+                return true;
+            }
             self.help = false;
+            self.help_page = 0;
             if !self.input.settings.seen_controls {
                 self.input.settings.seen_controls = true;
                 save_settings(&self.input.settings);
@@ -643,6 +662,8 @@ pub struct Game {
     lava: (bool, f64),
     /// The controls card is up (H, or automatically on the first local turn, #266).
     pub help: bool,
+    /// The controls card's page, when the window is too small for it on one (#389).
+    pub help_page: usize,
     /// First-turn tips (#68).
     pub tutorial: tt_ui::tutorial::Tutorial,
     /// The card was shown automatically this match.
@@ -939,6 +960,7 @@ impl Game {
             restored_for: None,
             stats: Vec::new(),
             help: false,
+            help_page: 0,
             help_auto_shown: false,
             tutorial: tt_ui::tutorial::Tutorial::default(),
             audio_ctx,
@@ -3353,6 +3375,18 @@ pub(crate) mod tests {
         key(&mut g, "KeyH", 1);
         assert!(g.help, "H opens it");
         assert!(g.overlay_key("KeyH"));
+        assert!(!g.help);
+        // A small window pages it (#389): PgDn/PgUp flip, other keys still close.
+        g.set_viewport(Vec2::new(800.0, 360.0));
+        key(&mut g, "KeyH", 1);
+        assert!(g.help);
+        let pages = g.help_layout().pages;
+        assert!(pages > 1, "800 x 360 needs pages");
+        assert!(g.overlay_key("PageDown"));
+        assert!(g.help && g.help_page == 1);
+        assert!(g.overlay_key("PageUp"));
+        assert!(g.help && g.help_page == 0);
+        assert!(g.overlay_key("Space"));
         assert!(!g.help);
         // Once seen, the next match doesn't open it by itself.
         let mut g2 = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
