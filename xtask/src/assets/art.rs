@@ -982,6 +982,17 @@ fn hud_and_particles(items: &mut Vec<Item>) {
         |_, _| hex(0xffffff),
     );
     items.push(tinted(item("fx/debris", chunk, [4, 4])));
+    // Team shield bubble (#363): a bright rim, a faint fill and a highlight, white for tinting.
+    let mut bubble = Canvas::new(32, 32);
+    bubble.fill(circle(16.0, 16.0, 15.5), |px, py| {
+        let d = ((px - 16.0).powi(2) + (py - 16.0).powi(2)).sqrt() / 15.0;
+        let rim = (1.0 - ((d - 0.92) / 0.1).abs()).clamp(0.0, 1.0);
+        let shine =
+            (1.0 - (((px - 10.0).powi(2) + (py - 9.0).powi(2)).sqrt() / 4.0)).clamp(0.0, 1.0);
+        let a = (0.12 + 0.85 * rim + 0.6 * shine).min(1.0);
+        [1.0, 1.0, 1.0, if d <= 1.03 { a } else { 0.0 }]
+    });
+    items.push(tinted(item("fx/shield", bubble, [16, 16])));
 }
 
 /// All sprites plus their animations.

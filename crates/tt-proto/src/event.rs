@@ -206,6 +206,14 @@ pub enum SimEvent {
         /// Its turns still to skip.
         turns: u32,
     },
+    /// A worm's shield (team shield, #363) went up or changed: it takes reduced damage
+    /// until its team's next `turns` turns have started. `turns: 0` means it's down.
+    Shielded {
+        /// Who.
+        worm: WormId,
+        /// Own team's turns it still lasts (0 = gone).
+        turns: u32,
+    },
     /// An environmental event was telegraphed (§8.3): it starts in `turns` turns.
     EnvAnnounced {
         /// Event index (content `effects`, id order).

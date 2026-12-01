@@ -1394,7 +1394,7 @@ impl Game {
                         d.launch,
                         tt_content::weapon::LaunchKind::Movement(_)
                             | tt_content::weapon::LaunchKind::VehicleEntry(_)
-                    )
+                    ) || tt_sim::firing::instant(d)
                 });
                 if tool {
                     let deadline = self.world.tick + u64::from(self.client.delay()) + 2;
@@ -1436,9 +1436,36 @@ impl Game {
                 self.refuse(why);
                 return;
             }
+            Some(LaunchKind::Utility) => self.instant_failure(w),
             _ => return,
         };
         self.refuse(why);
+    }
+
+    /// Why an instant utility (crate spy, team shield, #363) did nothing.
+    fn instant_failure(&self, w: tt_proto::WeaponId) -> &'static str {
+        use tt_content::weapon::EffectSpec;
+        let Some(d) = self.content.weapons.get(w) else {
+            return "Can't use that here";
+        };
+        let used = self
+            .world
+            .turn
+            .instant_uses
+            .iter()
+            .filter(|&&u| u == w)
+            .count();
+        if used >= d.uses_per_turn as usize {
+            return "Already used this turn";
+        }
+        if d.effects.iter().any(|e| matches!(e, EffectSpec::CrateSpy)) && self.world.turn.crate_spy
+        {
+            return "Crate spy is already on";
+        }
+        if d.effects.iter().any(|e| matches!(e, EffectSpec::Shield(_))) {
+            return "Your team is already shielded";
+        }
+        "Can't use that here"
     }
 
     /// The scheme lets players show the trajectory hint (`misc.trajectoryHint`).

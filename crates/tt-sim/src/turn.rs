@@ -159,6 +159,11 @@ pub struct TurnState {
     pub target: Option<tt_proto::IVec2>,
     /// Low gravity for the active worm this turn (`LowGravity` tool), as a multiplier.
     pub low_gravity: Option<Fx>,
+    /// Crate contents are shown for the rest of this turn (`CrateSpy`, #363).
+    pub crate_spy: bool,
+    /// Instant utilities used this turn, one entry per use (they aren't shots, but still
+    /// get only `usesPerTurn` each, #170/#363).
+    pub instant_uses: alloc::vec::Vec<tt_proto::WeaponId>,
     /// Sudden death has started (`crate::sudden_death`).
     pub sudden_death: bool,
     /// Ticks spent in the current Flight (capped at [`FLIGHT_CAP_TICKS`]).
@@ -584,8 +589,29 @@ impl World {
         }
     }
 
+    /// A team shield counts the team's own turns: it drops as the last one starts (#363).
+    fn tick_shields(&mut self, team: TeamId) {
+        let ids = self.teams[team.0 as usize].worms.clone();
+        for id in ids {
+            let Some(w) = self.worms.get_mut(id) else {
+                continue;
+            };
+            if w.shield_turns == 0 {
+                continue;
+            }
+            w.shield_turns -= 1;
+            if w.shield_turns == 0 {
+                w.shield_factor = Fx::ONE;
+                if w.is_alive() {
+                    self.events.push(SimEvent::Shielded { worm: id, turns: 0 });
+                }
+            }
+        }
+    }
+
     fn deploy(&mut self, team: TeamId) {
         self.tick_poison();
+        self.tick_shields(team);
         let t = &self.teams[team.0 as usize];
         let n = t.worms.len();
         let start = match self.rules.worm_select {
@@ -631,6 +657,8 @@ impl World {
         self.turn.shots = 0;
         self.turn.target = None;
         self.turn.low_gravity = None;
+        self.turn.crate_spy = false;
+        self.turn.instant_uses.clear();
         self.wind.roll(&self.rules.wind);
         self.give_control();
         self.events.push(SimEvent::TurnStarted { team, worm });

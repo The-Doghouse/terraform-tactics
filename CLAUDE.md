@@ -641,7 +641,22 @@ effects (skip go) ends the turn at once, with no Flight or Retreat.
 - **A beam doesn't hit the worm it comes out of (#171):** the owner is skipped when the beam
   starts inside its disk, as Utility beams (lightning rod, blowtorch) do.
 - **A tool that can't engage** (a rope that hits nothing, a parachute on the ground, low
-  gravity already on) emits no `Fired` and costs nothing. Fixtures:
+  gravity already on) emits no `Fired` and costs nothing.
+- **Instant utilities (#363):** a `Utility` weapon with `endsTurn: false` is used on the
+  press, like a tool (`firing::instant`, `use_instant`). It isn't a shot, so a weapon can
+  still be picked and fired after it, but it gets only `usesPerTurn` uses a turn
+  (`TurnState::instant_uses`). The validator allows only `CrateSpy`, `Shield` and `Heal`
+  effects there. When none of its effects would act (`effects::would_act`), it is refused
+  at no cost, and the app names the reason.
+  - **Crate spy:** `CrateSpy` sets `TurnState::crate_spy` for the turn.
+    `CrateSnap::spied` carries each crate's contents ("Bazooka", "+25 HP", "Trap!"), and
+    the HUD shows them on plates above the crates.
+  - **Team shield:** `Shield { factor, turns }` sets `Worm::shield_factor`/`shield_turns`
+    on every living worm of the user's team (`SimEvent::Shielded`). `worm::damage` scales
+    weapon, fall and environment damage by it, but not drowning, sudden death or poison.
+    A kamikaze uses `worm::sacrifice`, so a shield can't save it. It counts down at the
+    team's own Deploy and drops as the `turns`-th starts. Shielded worms show a pale
+    `fx/shield` bubble, and the HUD floats "Shielded" and "Shield down". Fixtures:
 `new-replay --match --weapon <id>` (`tests/replays/weapon-*.ttrp`).
 
 ### 7.2 Behaviour node taxonomy
@@ -650,7 +665,8 @@ effects (skip go) ends the turn at once, with no Flight or Retreat.
   `Utility`, `VehicleEntry`.
 - `ImpactBehaviour`: as §4.5.
 - `EffectSpec`: `Explosion`, `Cluster`, `Burn`, `Poison`, `Freeze`, `Push`, `Teleport`,
-  `Heal`, `TerrainPaint`, `SpawnEntity`, `Homing`, `Drill`, `Beam`, `SpawnWeather`.
+  `Heal`, `TerrainPaint`, `SpawnEntity`, `Homing`, `Drill`, `Beam`, `SpawnWeather`,
+  `CrateSpy`, `Shield`.
 - `AimMode`: `Angular`, `FreeCursor`, `DirectionOnly`, `Trajectory` (homing target pick),
   `None`.
 
@@ -688,7 +704,8 @@ Grouped by family — ship at least two per family in Phase 3:
 Shipped so far: the ballistic and hitscan/precision families, plus melee (fire punch,
 dragon ball, baseball bat, prod), dynamite, and air/carpet/mail strikes
 (`content/weapons/`). Each has a `tests/replays/weapon-<id>.ttrp` fixture. Mine weapons
-shipped with #33. Utility and elemental weapons shipped with #31: skip go, health
+shipped with #33. Crate spy and team shield shipped with #363 (see "Instant utilities"
+below). Utility and elemental weapons shipped with #31: skip go, health
 boost, flamethrower, freeze ray, acid flask, lightning rod, lava bomb and napalm strike.
 Terrain tools and teleport shipped with #30: girder and bridge kit (`TerrainPaint` bars
 at the cursor), drill missile (`Dig`), blowtorch (`Drill` plus `Beam`), pneumatic drill
