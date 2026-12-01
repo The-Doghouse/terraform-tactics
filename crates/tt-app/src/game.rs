@@ -123,6 +123,22 @@ pub fn net_status_text(
     ))
 }
 
+/// RTT at or above which the net readout turns amber, ms (#366).
+pub const NET_SLOW_RTT_MS: u64 = 150;
+/// Frames waiting to be stepped at or above which the readout turns amber (#366).
+pub const NET_BEHIND_TICKS: usize = 10;
+
+/// The online readout (§11.2, #366): ping, input delay and how many of the host's frames
+/// wait to be stepped. The flag is `true` (amber) when the link is slow or this client lags.
+pub fn net_stats_text(rtt_ms: Option<u64>, delay: u32, behind: usize) -> (String, bool) {
+    let ping = rtt_ms.map_or_else(|| "--".to_owned(), |r| r.to_string());
+    let slow = rtt_ms.is_some_and(|r| r > NET_SLOW_RTT_MS) || behind > NET_BEHIND_TICKS;
+    (
+        format!("PING {ping} ms  DELAY {delay}  BEHIND {behind}"),
+        slow,
+    )
+}
+
 /// What audio needs from a match: fire and impact cues by `WeaponId`, and worm → team.
 fn audio_context_for(content: &Content, world: &World) -> tt_audio::Context {
     tt_audio::Context {
@@ -1987,6 +2003,19 @@ impl Game {
     /// The HUD's network status line, when there is something to say (§11.2, #265): a
     /// desync that halted the match, or a pause waiting for a peer, with the time left
     /// before it is dropped and an AI takes over.
+    /// The online readout (#366): `None` in local matches, replays, or with
+    /// `settings.ron` `net_stats: false`.
+    pub fn net_stats(&self) -> Option<(String, bool)> {
+        if self.local_only || self.playback.is_some() || !self.input.settings.net_stats {
+            return None;
+        }
+        Some(net_stats_text(
+            self.client.rtt_ms(),
+            self.client.delay(),
+            self.client.buffered(),
+        ))
+    }
+
     pub fn net_status(&mut self) -> Option<String> {
         let desync = self
             .client
@@ -3732,6 +3761,33 @@ pub(crate) mod tests {
         assert_eq!(calls.len(), 6, "every kind is allowed");
         let t = calls.iter().find(|e| e.weapon == tank).expect("tank");
         assert_eq!(t.ammo, Some(1));
+    }
+
+    #[test]
+    fn the_net_readout_shows_online_and_turns_amber_when_slow() {
+        // #366.
+        assert_eq!(
+            net_stats_text(Some(84), 3, 0),
+            ("PING 84 ms  DELAY 3  BEHIND 0".to_owned(), false)
+        );
+        assert!(
+            net_stats_text(Some(NET_SLOW_RTT_MS + 1), 8, 0).1,
+            "slow link"
+        );
+        assert!(
+            net_stats_text(Some(20), 2, NET_BEHIND_TICKS + 1).1,
+            "lagging"
+        );
+        assert_eq!(
+            net_stats_text(None, 3, 0).0,
+            "PING -- ms  DELAY 3  BEHIND 0"
+        );
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        assert_eq!(g.net_stats(), None, "not in a local match");
+        g.local_only = false;
+        assert!(g.net_stats().is_some_and(|(t, _)| t.starts_with("PING")));
+        g.input.settings.net_stats = false;
+        assert_eq!(g.net_stats(), None, "turned off in settings");
     }
 
     #[test]

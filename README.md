@@ -331,6 +331,8 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     // How the game looks: "classic", "pixel8" (8-bit), "vector", "flat" or "mono"
     // (one hue), and mono's tint.
     graphics: (style: "classic", mono_tint: "#d9b38c"),
+    // Online: ping, input delay and how far behind the host you are, bottom right.
+    net_stats: true,
 )
 ```
 
