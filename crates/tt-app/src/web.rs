@@ -41,9 +41,32 @@ fn args_from_query(search: &str) -> Vec<String> {
     out
 }
 
-/// Panics go to the console (and the page), not to a stderr nobody sees.
+/// Panics go to the console (and the page), not to a stderr nobody sees. Warnings and
+/// errors logged by libraries (wgpu's GPU errors among them) go to the console too.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| fatal(&format!("panic: {info}"))));
+    if log::set_logger(&ConsoleLog).is_ok() {
+        log::set_max_level(log::LevelFilter::Warn);
+    }
+}
+
+struct ConsoleLog;
+
+impl log::Log for ConsoleLog {
+    fn enabled(&self, m: &log::Metadata<'_>) -> bool {
+        m.level() <= log::Level::Warn
+    }
+    fn log(&self, r: &log::Record<'_>) {
+        if !self.enabled(r.metadata()) {
+            return;
+        }
+        let msg = format!("{}: {}", r.target(), r.args()).into();
+        match r.level() {
+            log::Level::Error => web_sys::console::error_1(&msg),
+            _ => web_sys::console::warn_1(&msg),
+        }
+    }
+    fn flush(&self) {}
 }
 
 /// Show an error the game can't continue past.
@@ -71,6 +94,16 @@ pub fn fatal(msg: &str) {
 pub fn loaded() {
     if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
         hide(&doc, "tt-loading");
+    }
+}
+
+/// A match is on screen: `<body data-tt="playing">` (the smoke test waits for it).
+pub fn playing() {
+    if let Some(body) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.body())
+    {
+        let _ = body.set_attribute("data-tt", "playing");
     }
 }
 
@@ -145,13 +178,16 @@ pub struct PendingGpu {
 }
 
 impl PendingGpu {
-    /// Start the GPU for `window`.
-    pub fn start(window: Arc<Window>) -> PendingGpu {
+    /// Start the GPU for `window` on `backends`.
+    pub fn start(window: Arc<Window>, backends: wgpu::Backends) -> PendingGpu {
         let slot = Rc::new(RefCell::new(None));
         let (w, s) = (window.clone(), slot.clone());
         wasm_bindgen_futures::spawn_local(async move {
             let surface_window = w.clone();
-            let r = Gpu::new_async(move |inst| inst.create_surface(surface_window).ok()).await;
+            let r = Gpu::new_async_with(backends, move |inst| {
+                inst.create_surface(surface_window).ok()
+            })
+            .await;
             *s.borrow_mut() = Some(r);
             w.request_redraw();
         });

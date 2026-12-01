@@ -37,8 +37,11 @@
 <pre id="tt-error"></pre>
 <script type="module">
   import init from './tt.js';
-  // `#smoke` (cargo xtask web --smoke): report menu-up or the first error to the server.
-  const smoke = location.hash === '#smoke';
+  // `#smoke` (cargo xtask web --smoke): report the first error, or success, to the server.
+  // Success is the menu up, or with `#smoke-match` a match playing for 5 s.
+  const smoke = location.hash.startsWith('#smoke');
+  const wantMatch = location.hash === '#smoke-match';
+  let playingSince = 0;
   let reported = false;
   const report = (kind, msg = '') => {
     if (!smoke || reported) return;
@@ -48,8 +51,13 @@
   if (smoke) {
     setInterval(() => {
       const err = document.getElementById('tt-error').textContent;
+      const up = document.getElementById('tt-loading').style.display === 'none';
       if (err) report('error', err);
-      else if (document.getElementById('tt-loading').style.display === 'none') report('ok');
+      else if (up && !wantMatch) report('ok');
+      else if (document.body.dataset.tt === 'playing') {
+        playingSince ||= performance.now();
+        if (performance.now() - playingSince > 5000) report('ok');
+      }
     }, 250);
   }
   const error = (msg) => {
@@ -58,9 +66,11 @@
     e.style.display = 'block';
     document.getElementById('tt-loading').style.display = 'none';
   };
-  if (!('gpu' in navigator)) {
-    error("This browser doesn't support WebGPU, which the game needs.\n" +
-      'Try a current Chrome, Edge or Safari, or Firefox 141+.');
+  // WebGPU, else WebGL2 (#376); the game reports it if there is neither.
+  const gl2 = !!document.createElement('canvas').getContext('webgl2');
+  if (!('gpu' in navigator) && !gl2) {
+    error("This browser supports neither WebGPU nor WebGL2, which the game needs.\n" +
+      'Try a current Chrome, Edge, Safari or Firefox.');
   } else {
     const bar = document.querySelector('#tt-bar > div');
     const status = document.getElementById('tt-status');

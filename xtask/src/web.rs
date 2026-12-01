@@ -8,10 +8,10 @@
 //!    sub-path such as GitHub Pages' `/<repo>/` works).
 //! 5. The gzip and brotli sizes of the `.wasm`, failing over `web/budget.ron`.
 //!
-//! `--serve [ADDR]` then serves the site (default `127.0.0.1:8000`). `--smoke` loads
-//! `index.html#smoke` in headless Chromium (if installed, on SwiftShader's WebGPU). The page
-//! then reports to `/__smoke/ok` once the game's menu is up, or `/__smoke/error?<message>`,
-//! and the test fails on an error or after a minute without a report. `--skip-build` reuses
+//! `--serve [ADDR]` then serves the site (default `127.0.0.1:8000`). `--smoke` loads it in
+//! headless Chromium (if installed, on SwiftShader) three times: the menu, then 5 s of an
+//! AI match on WebGPU and on WebGL2. The page reports `/__smoke/ok`, or
+//! `/__smoke/error?<message>`, and a run fails on an error or after 90 s without a report. `--skip-build` reuses
 //! the last build (for `--serve` and `--smoke`).
 
 use anyhow::{bail, Context, Result};
@@ -250,7 +250,8 @@ fn serve_on(
     Ok(())
 }
 
-/// Load the site in headless Chromium and require the menu to come up with no error.
+/// Load the site in headless Chromium (SwiftShader) and require it to work: the menu on
+/// the default backend, and a few seconds of an AI match on WebGPU and on WebGL2 (#376).
 fn smoke(out: &Path) -> Result<()> {
     let Some(browser) = [
         "chromium",
@@ -264,43 +265,49 @@ fn smoke(out: &Path) -> Result<()> {
         return Ok(());
     };
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let url = format!("http://{}/#smoke", listener.local_addr()?);
+    let base = format!("http://{}/", listener.local_addr()?);
     let dir = out.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || serve_on(&dir, listener, Some(tx)));
-    let profile = std::env::temp_dir().join(format!("tt-web-smoke-{}", std::process::id()));
-    let mut child = Command::new(browser)
-        .args([
-            "--headless=new",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--enable-unsafe-webgpu",
-            "--enable-features=Vulkan,WebGPU",
-            "--use-vulkan=swiftshader",
-            "--use-webgpu-adapter=swiftshader",
-            "--use-angle=swiftshader",
-            "--window-size=800,600",
-        ])
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(&url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .with_context(|| format!("running {browser}"))?;
-    let got = rx.recv_timeout(std::time::Duration::from_secs(60));
-    let _ = child.kill();
-    let _ = child.wait();
-    let _ = std::fs::remove_dir_all(&profile);
-    verdict(got.ok().as_deref())
+    for (what, page) in [
+        ("menu", "#smoke"),
+        ("WebGPU match", "?ai=2&size=small#smoke-match"),
+        ("WebGL2 match", "?webgl&ai=2&size=small#smoke-match"),
+    ] {
+        let profile = std::env::temp_dir().join(format!("tt-web-smoke-{}", std::process::id()));
+        let mut child = Command::new(browser)
+            .args([
+                "--headless=new",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--enable-unsafe-webgpu",
+                "--enable-unsafe-swiftshader",
+                "--enable-features=Vulkan,WebGPU",
+                "--use-vulkan=swiftshader",
+                "--use-webgpu-adapter=swiftshader",
+                "--use-angle=swiftshader",
+                "--window-size=800,600",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("{base}{page}"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .with_context(|| format!("running {browser}"))?;
+        let got = rx.recv_timeout(std::time::Duration::from_secs(90));
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&profile);
+        verdict(got.ok().as_deref()).with_context(|| format!("smoke: {what}"))?;
+        println!("web: smoke: {what} ok");
+    }
+    Ok(())
 }
 
 /// Judge the page's report (`None`: it never sent one).
 fn verdict(report: Option<&str>) -> Result<()> {
     match report {
-        Some(r) if r == "ok" || r.starts_with("ok?") => {
-            println!("web: smoke test passed (menu up, no errors)");
-            Ok(())
-        }
+        Some(r) if r == "ok" || r.starts_with("ok?") => Ok(()),
         Some(r) => {
             let msg = r.split_once('?').map_or("", |(_, m)| m);
             bail!(
@@ -308,7 +315,7 @@ fn verdict(report: Option<&str>) -> Result<()> {
                 percent_decode(msg)
             )
         }
-        None => bail!("web smoke: the game didn't reach its menu within a minute"),
+        None => bail!("web smoke: no report from the page within 90 s"),
     }
 }
 
