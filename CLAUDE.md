@@ -1379,8 +1379,20 @@ thin light rim.
     `--scheme pro --ai 1 --seed 3`.
   - With no threads, `background` jobs (match setup, loading a replay) run after the next
     frame, so the lobby screen shows first. The host is always inline (`HostMode::Background`
-    falls back to it). AI turns plan on the main thread under `WEB_THINK_MS` (60 ms); a Web
-    Worker is #377.
+    falls back to it).
+  - AI turns plan in a Web Worker (#377, `src/ai_worker.rs`, `web/ai-worker.js`), a second
+    copy of the same wasm module (its `main` sees no window and returns). It uses messages
+    only, so no `SharedArrayBuffer` and no COOP/COEP headers.
+    - The worker builds the match from the header plus the player's saved content, checked
+      by content hash.
+    - Each request carries the inputs stepped since the last one, the world checksum, and
+      the `AiPlayer` (serde, postcard; all but its deadline). The worker steps its own world
+      to the same tick, checks the checksum and plans with the scheme's `ai.think_ms`
+      (at most 2 s).
+    - Any failure retires the worker, and the page plans inline under `WEB_THINK_MS`
+      (60 ms).
+    - Measured: the first tier-5 decision of a small match takes 360 ms on wasm and
+      119 ms native.
   - `LobbyCode` is uninhabited on wasm, so online modes can't be built there (#378).
   - Clocks are `web_time`.
 - **Packaging (#374):** `cargo xtask web [--serve [ADDR]] [--smoke] [--skip-build]` builds

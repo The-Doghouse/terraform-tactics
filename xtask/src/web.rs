@@ -4,7 +4,7 @@
 //! 2. `tt-app` for `wasm32-unknown-unknown` in the `web` profile.
 //! 3. `wasm-bindgen --target web`, at the version `Cargo.lock` pins, then `wasm-opt -Oz` if
 //!    it is installed.
-//! 4. `web/index.html` beside the output, in `target/web/` (every URL relative, so a
+//! 4. `web/index.html` and `web/ai-worker.js` (#377) beside the output, in `target/web/` (every URL relative, so a
 //!    sub-path such as GitHub Pages' `/<repo>/` works).
 //! 5. The gzip and brotli sizes of the `.wasm`, failing over `web/budget.ron`.
 //!
@@ -45,6 +45,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     }
     // The page is copied every time, so `--skip-build` picks up edits to it.
     std::fs::copy(root.join("web/index.html"), out.join("index.html"))?;
+    std::fs::copy(root.join("web/ai-worker.js"), out.join("ai-worker.js"))?;
     sizes(root, &out)?;
     if has("--smoke") {
         smoke(&out)?;

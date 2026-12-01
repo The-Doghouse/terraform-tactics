@@ -36,6 +36,8 @@ tt-ui = { workspace = true }
 tt-audio = { workspace = true }
 gilrs = { workspace = true }
 web-time = { workspace = true }
+postcard = { workspace = true, features = ["use-std"] }
+serde = { workspace = true, features = ["std"] }
 
 # Online play (QUIC), the background host thread and the API are native only; the browser
 # build runs the same host inline (#373).
@@ -58,5 +60,11 @@ web-sys = { workspace = true, features = [
     "Location",
     "UrlSearchParams",
     "Window",
+    "Worker",
+    "WorkerOptions",
+    "WorkerType",
+    "MessageEvent",
+    "Event",
+    "Url",
 ] }
 

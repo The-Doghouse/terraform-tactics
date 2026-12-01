@@ -42,24 +42,44 @@ pub fn save_dir() -> Option<PathBuf> {
     return Some(data_dir().join("content"));
 }
 
+/// The embedded content plus extra files (`schemes/<id>.ron`, …) on top.
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn embedded_with(extra: &[(String, Vec<u8>)]) -> tt_content::load::MemSource<'static> {
+    let mut m: tt_content::load::MemSource = embedded::CONTENT.iter().copied().collect();
+    for (path, bytes) in extra {
+        m.insert(path, bytes.clone());
+    }
+    m
+}
+
+/// What the player saved from the editors under `dir`, as content paths.
+#[cfg(any(target_arch = "wasm32", test))]
+fn saved_under(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for sub in ["schemes", "maps"] {
+        for e in tt_ui::storage::list(&dir.join(sub)).unwrap_or_default() {
+            let (Some(name), Ok(bytes)) = (
+                e.path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                tt_ui::storage::read(&e.path),
+            ) else {
+                continue;
+            };
+            out.push((format!("{sub}/{name}"), bytes));
+        }
+    }
+    out
+}
+
+/// The browser player's saved schemes and maps (the AI worker can't read storage, #377).
+#[cfg(target_arch = "wasm32")]
+pub fn saved_files() -> Vec<(String, Vec<u8>)> {
+    save_dir().map(|d| saved_under(&d)).unwrap_or_default()
+}
+
 /// The embedded content plus what the player saved from the editors (browser).
 #[cfg(any(target_arch = "wasm32", test))]
 fn embedded_source(saved: Option<&Path>) -> tt_content::load::MemSource<'static> {
-    let mut m: tt_content::load::MemSource = embedded::CONTENT.iter().copied().collect();
-    if let Some(dir) = saved {
-        for sub in ["schemes", "maps"] {
-            for e in tt_ui::storage::list(&dir.join(sub)).unwrap_or_default() {
-                let (Some(name), Ok(bytes)) = (
-                    e.path.file_name().map(|n| n.to_string_lossy().into_owned()),
-                    tt_ui::storage::read(&e.path),
-                ) else {
-                    continue;
-                };
-                m.insert(&format!("{sub}/{name}"), bytes);
-            }
-        }
-    }
-    m
+    embedded_with(&saved.map(saved_under).unwrap_or_default())
 }
 
 /// Run `f` over the game's content files (`None` if there are none).

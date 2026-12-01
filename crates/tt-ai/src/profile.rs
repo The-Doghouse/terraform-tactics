@@ -4,7 +4,7 @@
 use tt_fixed::Fx;
 
 /// What a difficulty tier configures.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Profile {
     /// Tier, 1 (easiest) to 5.
     pub difficulty: u8,
@@ -76,7 +76,7 @@ impl Default for Profile {
 /// difficulty. [`Pacing::FAST`] (the default) is for soak runs, duels, fixtures and fast
 /// lobbies; [`Pacing::WATCHABLE`] is for matches people watch. Waits are input timing
 /// only: the decisions don't change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pacing {
     /// Ticks to sit in the Ready hand-over before starting the turn.
     pub ready: u32,
