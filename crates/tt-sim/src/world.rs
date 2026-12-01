@@ -142,7 +142,7 @@ impl Rules {
                 mode: match sd.mode {
                     M::WaterRise => Some(K::WaterRise),
                     M::HealthTo1 => Some(K::HealthTo1),
-                    M::Armageddon => Some(K::Armageddon),
+                    M::Doomsday => Some(K::Doomsday),
                     M::None => None,
                 },
                 trigger_turn: sd.trigger_turn,
@@ -155,7 +155,7 @@ impl Rules {
                     }),
                 rise: tt_content::fixed::decimal_to_fx(sd.water_rise_px_per_turn)
                     .unwrap_or(Fx::ZERO),
-                armageddon: content.effect_id("armageddon"),
+                doomsday: content.effect_id("doomsday"),
             };
         }
         r
@@ -824,5 +824,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x689bfa68d32ccd57a0f76bba1ce098e5;
+    const GOLDEN: u128 = 0xbad326deb842c634399ae54b62b19e44;
 }

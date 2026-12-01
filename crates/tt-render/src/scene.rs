@@ -317,7 +317,7 @@ pub enum AimHint {
 pub enum ToolHint {
     /// Jetpack.
     Jetpack,
-    /// Ninja rope.
+    /// Grappling rope.
     Rope,
     /// Bungee.
     Bungee,
@@ -2198,10 +2198,10 @@ mod tests {
         }
         for s in [
             "proj/grenade",
-            "proj/banana",
-            "proj/holy",
-            "proj/donkey",
-            "proj/letter",
+            "proj/turnip",
+            "proj/thunder",
+            "proj/anvil",
+            "proj/brick",
         ] {
             assert!(!faces_velocity(s), "{s}");
         }

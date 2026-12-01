@@ -342,7 +342,7 @@ const ROPE_SWING: [u32; 3] = [20, 40, 70];
 /// Most ticks one candidate swing is played for (fire, swing, release, fly and land).
 const ROPE_TICKS: u64 = 420;
 
-/// A ninja rope the team can use now.
+/// A grappling rope the team can use now.
 pub fn rope(world: &World, content: &Content, team: tt_proto::TeamId) -> Option<WeaponId> {
     tool(world, content, team, |l, _| {
         matches!(l, LaunchKind::Movement(MovementSpec::Rope { .. }))

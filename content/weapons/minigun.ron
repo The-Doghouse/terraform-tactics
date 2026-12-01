@@ -1,4 +1,4 @@
-// Twenty rounds with a wider spread than the uzi.
+// Twenty rounds with a wider spread than the smg.
 Weapon(
     id: "minigun",
     name: "Minigun",

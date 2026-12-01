@@ -81,7 +81,7 @@ pub fn description(strings: &crate::i18n::Strings, id: &str) -> String {
     }
 }
 
-/// Why `e` can't be selected now ("Holy Hand Grenade: locked for 3 more rounds"), if it
+/// Why `e` can't be selected now ("Thunder Grenade: locked for 3 more rounds"), if it
 /// can't (#253).
 pub fn refusal(e: &GridEntry) -> Option<String> {
     match (e.locked_rounds, e.ammo) {
@@ -607,23 +607,23 @@ mod tests {
 
     #[test]
     fn long_names_are_truncated() {
-        let w = HudBatch::text_width("Holy Hand Grenade", 15.0);
-        let f = fit("Holy Hand Grenade", w * 0.6, 15.0);
+        let w = HudBatch::text_width("Thunder Grenade", 15.0);
+        let f = fit("Thunder Grenade", w * 0.6, 15.0);
         assert!(f.ends_with('.') && HudBatch::text_width(&f, 15.0) <= w * 0.6);
-        assert_eq!(fit("Uzi", 1000.0, 15.0), "Uzi");
+        assert_eq!(fit("SMG", 1000.0, 15.0), "SMG");
     }
 
     #[test]
     fn long_names_wrap_and_the_header_names_the_highlighted_weapon_in_full() {
         let size = 15.0;
         let w = 160.0;
-        let lines = wrap2("Holy Hand Grenade", w, size);
+        let lines = wrap2("Thunder Grenade", w, size);
         assert!(lines.len() == 2, "{lines:?}");
         assert!(lines.iter().all(|l| HudBatch::text_width(l, size) <= w));
         assert!(!lines.concat().contains('.'), "two lines fit it: {lines:?}");
         assert_eq!(wrap2("Bazooka", w, size), ["Bazooka"]);
         let mut entries = set();
-        entries[0].name = "Holy Hand Grenade".into();
+        entries[0].name = "Thunder Grenade".into();
         let mut g = WeaponGrid::default();
         g.handle(UiAction::WeaponGrid, &entries, Some(WeaponId(0)));
         let mut b = HudBatch::default();
@@ -642,9 +642,6 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(
-            texts.contains(&"Holy Hand Grenade".to_string()),
-            "{texts:?}"
-        );
+        assert!(texts.contains(&"Thunder Grenade".to_string()), "{texts:?}");
     }
 }

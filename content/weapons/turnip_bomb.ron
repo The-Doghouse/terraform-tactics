@@ -1,9 +1,9 @@
 // The big cluster: a timed bouncer whose fragments are as strong as the bomb itself.
 Weapon(
-    id: "banana_bomb",
-    name: "Banana Bomb",
+    id: "turnip_bomb",
+    name: "Turnip Bomb",
     category: Projectile,
-    icon: "weapons/banana_bomb",
+    icon: "weapons/turnip_bomb",
     ammo: Limited(1),
     uses_per_turn: 1,
     ends_turn: true,
@@ -13,7 +13,7 @@ Weapon(
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
     fuse: Some(Fuse(seconds: 3.0, adjustable: true)),
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/banana",
+        sprite: "proj/turnip",
         mass: 1.0,
         drag: 0.002,
         wind_factor: 0.0,
@@ -25,7 +25,7 @@ Weapon(
             damage: 75, radius_px: 60, falloff: Linear, knockback: 1.4,
             terrain_radius_px: 56, shake: 0.9,
         )),
-        Cluster(ClusterSpec(spawn: "banana_fragment", count: 5, speed: 6.0, spread_deg: 40.0)),
+        Cluster(ClusterSpec(spawn: "turnip_fragment", count: 5, speed: 6.0, spread_deg: 40.0)),
     ],
     sounds: (fire: "fire/throw", impact: "explode/large"),
     tags: [Standard],

@@ -1,6 +1,6 @@
 # Terraform Tactics
 
-A turn-based artillery game in the spirit of *Worms Armageddon*. Teams of worms take turns
+A turn-based artillery game. Teams of worms take turns
 on destructible 2D terrain with a large arsenal, wind, crates, water, weather and vehicles.
 Every match is deterministic: it can be replayed exactly, and it plays the same way online.
 
@@ -154,7 +154,7 @@ fire afterwards. The weapon panel shows each tool's controls with your own keys:
 | Tool | How to use it |
 | --- | --- |
 | Jetpack | Space lights it, then Up thrusts and Left/Right steer. It stays lit when you land, so Up takes off again; Enter, or picking another weapon, switches it off. A fuel gauge shows under your worm. |
-| Ninja rope | Aim, then Space fires the rope. Left/Right swing, Up/Down climb, Enter lets go. |
+| Grappling rope | Aim, then Space fires the rope. Left/Right swing, Up/Down climb, Enter lets go. |
 | Bungee | Space arms it; it catches you when you jump or walk off a ledge. |
 | Parachute | Space opens it while you're falling. Left/Right drift, Enter closes it. |
 
@@ -276,7 +276,7 @@ you leave out keep their defaults. For example:
 Scheme(
     id: "my_rules",
     name: "My rules",
-    description: "Short turns, two-shot bananas, early sudden death.",
+    description: "Short turns, two-shot turnips, early sudden death.",
     match: (turn_time_s: 25.0, retreat_time_s: 2.0, worm_health: 150.0),
     physics: (wind_range: 0.5, gravity: 1.0),
     crates: (rate: 0.5, trap_chance: 0.05, vehicle_crate_chance: 0.2),
@@ -284,8 +284,8 @@ Scheme(
     sudden_death: (trigger_turn: 20, mode: HealthTo1, water_rise_px_per_turn: 30.0),
     misc: (worm_select: Manual, friendly_fire: false),
     weapons: {
-        "banana_bomb": (ammo: Limited(2), damage: 50.0),
-        "holy_hand_grenade": (ammo: Limited(1), delay_turns: 3),
+        "turnip_bomb": (ammo: Limited(2), damage: 50.0),
+        "thunder_grenade": (ammo: Limited(1), delay_turns: 3),
         "air_strike": (ammo: Limited(0), crate_probability: 0.1),
     },
 )
@@ -296,7 +296,7 @@ A few useful knobs:
   `retreat_time_s`, `ready_time_s` (hand-over before a turn), `turn_gap_s` (pause between
   turns, default 2 s), `round_time_limit_min`.
 - `sudden_death`: `trigger_turn` (0 means only the time limit triggers it), `mode`
-  (`WaterRise`, `HealthTo1`, `Armageddon` or `None`), `water_rise_px_per_turn`.
+  (`WaterRise`, `HealthTo1`, `Doomsday` or `None`), `water_rise_px_per_turn`.
 - `misc`: `artillery_mode`, `worm_select` (`Sequential`, `Random` or `Manual`),
   `friendly_fire`.
 - `vehicles`: `enabled`, `allowed_kinds`, `fuel_scale`, `persist_between_turns`, and
@@ -322,7 +322,7 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
         Fire: ["Space"],
         WalkLeft: ["ArrowLeft", "KeyA"],
     },
-    quick_slots: [Some("bazooka"), Some("grenade"), Some("ninja_rope")],
+    quick_slots: [Some("bazooka"), Some("grenade"), Some("grapple_rope")],
     audio: (master: 0.8, sfx: 1.0, voice: 0.6, music: 0.5, ambience: 0.4),
     // HUD text size, 1.0 to 2.0 (text never goes below 14 px anyway).
     hud_scale: 1.25,

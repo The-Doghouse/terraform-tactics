@@ -1,9 +1,9 @@
 // Heavy, barely bounces, and makes a very large hole. Fixed 3 s fuse.
 Weapon(
-    id: "holy_hand_grenade",
-    name: "Holy Hand Grenade",
+    id: "thunder_grenade",
+    name: "Thunder Grenade",
     category: Projectile,
-    icon: "weapons/holy_hand_grenade",
+    icon: "weapons/thunder_grenade",
     ammo: Limited(1),
     uses_per_turn: 1,
     ends_turn: true,
@@ -13,7 +13,7 @@ Weapon(
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
     fuse: Some(Fuse(seconds: 3.0, adjustable: false)),
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/holy",
+        sprite: "proj/thunder",
         mass: 2.0,
         drag: 0.002,
         wind_factor: 0.0,

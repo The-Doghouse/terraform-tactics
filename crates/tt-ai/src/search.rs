@@ -153,7 +153,7 @@ pub fn candidates_with(
                     }
                 }
             }
-            // Utility: only healing is understood (skip go is the fallback anyway).
+            // Utility: only healing is understood (pass turn is the fallback anyway).
             LaunchKind::Utility if w.effects.iter().any(|e| matches!(e, EffectSpec::Heal(_))) => {
                 out.push(Shot {
                     weapon: id,

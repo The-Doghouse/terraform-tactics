@@ -3,7 +3,7 @@ Weapon(
     id: "tank_mg",
     name: "Tank MG",
     category: Hitscan,
-    icon: "weapons/uzi",
+    icon: "weapons/smg",
     ammo: Infinite,
     uses_per_turn: 3,
     ends_turn: true,
@@ -15,6 +15,6 @@ Weapon(
             terrain_radius_px: 6, shake: 0.05,
         )),
     ],
-    sounds: (fire: "fire/uzi", impact: "hit/pellet"),
+    sounds: (fire: "fire/smg", impact: "hit/pellet"),
     tags: [VehicleOnly],
 )

@@ -506,12 +506,12 @@ mod tests {
         };
         // Infinite under the default scheme: a crate of one would hold nothing (#175).
         let normal = ids("intermediate");
-        for id in ["uzi", "mortar", "handgun", "fire_punch", "prod"] {
+        for id in ["smg", "mortar", "handgun", "uppercut", "nudge"] {
             assert!(!normal.iter().any(|x| x == id), "{id}");
         }
         // Shopper makes them crate-only (Limited(0)), so there they come in crates.
         let shop = ids("shopper");
-        assert!(shop.iter().any(|x| x == "uzi") && shop.iter().any(|x| x == "mortar"));
+        assert!(shop.iter().any(|x| x == "smg") && shop.iter().any(|x| x == "mortar"));
     }
 
     #[test]
@@ -525,7 +525,7 @@ mod tests {
             .iter()
             .map(|(id, _)| c.weapons.get(*id).expect("w").id.as_str())
             .collect();
-        assert!(ids.contains(&"banana_bomb") && !ids.contains(&"cluster_fragment"));
+        assert!(ids.contains(&"turnip_bomb") && !ids.contains(&"cluster_fragment"));
         assert!(
             !ids.contains(&"bazooka"),
             "crate_probability 0 is never in a crate"
@@ -533,7 +533,7 @@ mod tests {
         assert!(w.rules.crates.rate > Fx::ZERO && w.rules.crates.trap_blast.is_some());
         // An exclusion removes a weapon.
         let mut s = c.schemes["intermediate"].clone();
-        s.crates.exclusions.push("banana_bomb".into());
+        s.crates.exclusions.push("turnip_bomb".into());
         let c2 = base().for_match(&s, None).expect("scheme");
         let w2 = world(&c2);
         assert!(w2
@@ -541,7 +541,7 @@ mod tests {
             .crates
             .weights
             .iter()
-            .all(|(id, _)| c2.weapons.get(*id).expect("w").id != "banana_bomb"));
+            .all(|(id, _)| c2.weapons.get(*id).expect("w").id != "turnip_bomb"));
         // No scheme: no crates at all.
         assert_eq!(world(&base()).rules.crates.rate, Fx::ZERO);
     }
@@ -792,7 +792,7 @@ mod tests {
         });
         run(&mut w, &c, 20);
         let at = w.worms.get(worm).expect("w").pos;
-        let banana = c.weapons.id_of("banana_bomb").expect("b");
+        let banana = c.weapons.id_of("turnip_bomb").expect("b");
         let before = w.ammo(&c, TeamId(0), banana);
         let place = |w: &mut World, contents| {
             w.crates.insert(CratePickup {

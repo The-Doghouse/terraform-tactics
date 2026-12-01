@@ -9,7 +9,7 @@
 //!   `Dig` flies on through terrain, carving a tunnel, until it has dug `depth` px. `Cluster`
 //!   detonates, then scatters bomblets. `Pierce` runs the effects on each of `count` worms
 //!   it passes, then detonates on the next worm or on terrain. `Smash` runs the effects at
-//!   every contact and keeps falling (the concrete donkey) until `count` smashes.
+//!   every contact and keeps falling (the anvil drop) until `count` smashes.
 //! - **Homing**: a weapon with a `Homing` effect steers towards the target recorded at
 //!   launch (the turn's cursor), turning `strength` of its velocity per tick after
 //!   `delay_ticks`.

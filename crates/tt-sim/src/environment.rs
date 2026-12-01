@@ -19,7 +19,7 @@
 //! - **LowGravity**: worms and projectiles fall at `scale` × gravity.
 //! - **WaterRise**: the sea rises `px` over `ticks` (tsunami, nuclear test).
 //! - **MeteorShower**: every `intervalTicks`, a body of `weapon` falls from above a random
-//!   x (`ENVIRONMENT` stream): armageddon, meteor shower.
+//!   x (`ENVIRONMENT` stream): doomsday, meteor shower.
 //!
 //! - **AcidRain**: every `intervalTicks`, worms with open sky above take `damage`, and soil
 //!   or snow at the top of [`SURFACE_COLUMNS`] random columns dissolves (2 px).

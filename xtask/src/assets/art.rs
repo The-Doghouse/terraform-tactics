@@ -406,43 +406,60 @@ fn poly(pts: &'static [(f32, f32)]) -> impl Fn(f32, f32) -> f32 {
 /// Distinct shapes for the rest of the roster (#200): every family reads at a glance.
 /// Long things are drawn facing +x, because the renderer turns them along their velocity.
 fn more_projectiles(items: &mut Vec<Item>) {
-    // Banana: a yellow crescent with brown tips.
-    let banana = |w: u32, h: u32, s: f32| {
+    // Turnip: a white bulb blushing purple at the top, with a green leaf tuft and a root.
+    let turnip = |w: u32, h: u32, s: f32| {
         let mut c = Canvas::new(w, h);
-        let (cx, cy) = (w as f32 / 2.0, h as f32 * 0.05);
-        let band = move |x: f32, y: f32| {
-            circle(cx, cy, 8.2 * s)(x, y).max(-circle(cx, cy - 3.4 * s, 7.2 * s)(x, y))
-        };
-        c.shape(band, INK, 0.8 * s.max(0.7), move |x, y| {
-            mix(
-                hex(0xfff070),
-                hex(0xd8a818),
-                ((y - cy) / (8.0 * s)).clamp(0.0, 1.0) + (x - cx).abs() / (20.0 * s),
-            )
-        });
-        for d in [-1.0f32, 1.0] {
-            c.fill(circle(cx + d * 7.0 * s, cy + 3.2 * s, 1.1 * s), |_, _| {
-                hex(0x5a3a18)
-            });
+        let (cx, cy) = (w as f32 / 2.0, h as f32 * 0.58);
+        for d in [-1.0f32, 0.0, 1.0] {
+            c.fill(
+                capsule(
+                    cx + d * 1.6 * s,
+                    cy - 3.0 * s,
+                    cx + d * 3.2 * s,
+                    cy - 6.6 * s,
+                    0.9 * s,
+                ),
+                |_, _| hex(0x4aa83a),
+            );
         }
+        c.fill(
+            capsule(cx, cy + 3.0 * s, cx, cy + 5.4 * s, 0.6 * s),
+            |_, _| hex(0xd8ccb8),
+        );
+        c.shape(
+            circle(cx, cy, 4.2 * s),
+            INK,
+            0.8 * s.max(0.7),
+            move |_, y| {
+                mix(
+                    hex(0x9a3aa8),
+                    hex(0xf6f0ea),
+                    ((y - (cy - 4.0 * s)) / (6.0 * s)).clamp(0.0, 1.0),
+                )
+            },
+        );
         c
     };
-    items.push(item("proj/banana", banana(18, 12, 1.0), [9, 6]));
-    items.push(item("proj/banana_small", banana(11, 8, 0.6), [5, 4]));
+    items.push(item("proj/turnip", turnip(18, 16, 1.0), [9, 9]));
+    items.push(item("proj/turnip_small", turnip(11, 10, 0.6), [5, 6]));
 
-    // Holy hand grenade: a gold orb under a cross.
+    // Thunder grenade: a steel-blue orb with a yellow lightning band and a short fuse cap.
     let mut h = Canvas::new(16, 20);
     h.shape(circle(8.0, 13.0, 6.0), INK, 0.9, |x, y| {
-        mix(hex(0xfff2a0), hex(0xb88a18), ((x - 2.0) + (y - 7.0)) / 20.0)
+        mix(hex(0xa8c8ec), hex(0x2a4a7a), ((x - 2.0) + (y - 7.0)) / 20.0)
     });
-    h.fill(rbox(8.0, 13.0, 6.0, 0.9, 0.3), |_, _| hex(0x8a6010));
-    h.shape(rbox(8.0, 4.5, 1.0, 3.6, 0.3), INK, 0.7, |_, _| {
-        hex(0xf0c838)
+    for (a, b) in [
+        ((3.5, 12.2), (7.5, 10.8)),
+        ((7.5, 10.8), (8.6, 13.4)),
+        ((8.6, 13.4), (12.6, 11.8)),
+    ] {
+        h.fill(capsule(a.0, a.1, b.0, b.1, 0.9), |_, _| hex(0xffd83a));
+    }
+    h.shape(rbox(8.0, 6.0, 2.2, 1.6, 0.4), INK, 0.7, |_, _| {
+        hex(0x5a5e66)
     });
-    h.shape(rbox(8.0, 3.8, 2.8, 0.9, 0.3), INK, 0.7, |_, _| {
-        hex(0xf0c838)
-    });
-    items.push(item("proj/holy", h, [8, 13]));
+    h.fill(capsule(8.0, 4.4, 9.5, 1.6, 0.6), |_, _| hex(0xc89a5a));
+    items.push(item("proj/thunder", h, [8, 13]));
 
     // Acid flask: round green glass with a cork.
     let mut f = Canvas::new(14, 18);
@@ -471,7 +488,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     st.fill(circle(6.0, 5.0, 1.5), |_, _| [1.0, 1.0, 1.0, 0.55]);
     items.push(item("proj/sticky", st, [8, 7]));
 
-    // Dragon ball: a glowing fireball.
+    // Flame fist: a glowing fireball.
     let mut fb = Canvas::new(18, 18);
     fb.fill(circle(9.0, 9.0, 8.5), |x, y| {
         let d = ((x - 9.0).powi(2) + (y - 9.0).powi(2)).sqrt() / 8.5;
@@ -522,18 +539,16 @@ fn more_projectiles(items: &mut Vec<Item>) {
     }
     items.push(item("proj/arrow", ar, [12, 4]));
 
-    // Mail strike: an envelope with a red stamp.
+    // Brick strike: a red clay brick with mortar lines.
     let mut le = Canvas::new(16, 12);
-    le.shape(rbox(8.0, 6.0, 6.5, 4.5, 0.6), INK, 0.8, |_, _| {
-        hex(0xf6f2e6)
+    le.shape(rbox(8.0, 6.0, 6.5, 4.0, 0.6), INK, 0.8, |x, y| {
+        mix(hex(0xd8684a), hex(0x8a2e1e), (x + y) / 26.0)
     });
-    for d in [-1.0f32, 1.0] {
-        le.fill(capsule(8.0 + d * 6.0, 2.0, 8.0, 6.5, 0.45), |_, _| {
-            hex(0x8a8070)
-        });
+    le.fill(capsule(2.5, 6.0, 13.5, 6.0, 0.35), |_, _| hex(0xe8d8c0));
+    for (x, y) in [(6.0, 4.0), (10.0, 8.0)] {
+        le.fill(capsule(x, y - 1.6, x, y + 1.6, 0.35), |_, _| hex(0xe8d8c0));
     }
-    le.fill(rbox(12.2, 8.2, 1.5, 1.3, 0.2), |_, _| hex(0xd23a2a));
-    items.push(item("proj/letter", le, [8, 6]));
+    items.push(item("proj/brick", le, [8, 6]));
 
     // Mortar shell (faces +x): brass body, dark nose.
     let mut sh = Canvas::new(20, 10);
@@ -635,27 +650,25 @@ fn more_projectiles(items: &mut Vec<Item>) {
     }
     items.push(item("proj/meteor", me, [26, 16]));
 
-    // Concrete donkey: a big grey statue.
+    // Anvil drop: a huge iron anvil.
     let mut dk = Canvas::new(44, 36);
-    let donkey = |x: f32, y: f32| {
-        rbox(20.0, 16.0, 13.0, 6.5, 3.0)(x, y)
-            .min(rbox(35.0, 9.0, 4.5, 7.0, 2.0)(x, y)) // neck + head
-            .min(rbox(38.5, 6.0, 4.5, 3.2, 1.5)(x, y)) // muzzle
-            .min(capsule(33.5, 2.5, 32.0, -3.0, 1.3)(x, y)) // ears
-            .min(capsule(36.5, 2.0, 37.0, -3.0, 1.3)(x, y))
-            .min(capsule(11.0, 20.0, 11.0, 32.0, 2.4)(x, y)) // legs
-            .min(capsule(16.0, 20.0, 16.0, 32.0, 2.4)(x, y))
-            .min(capsule(25.0, 20.0, 25.0, 32.0, 2.4)(x, y))
-            .min(capsule(30.0, 20.0, 30.0, 32.0, 2.4)(x, y))
-            .min(capsule(7.5, 13.0, 3.0, 20.0, 1.2)(x, y)) // tail
-            .min(rbox(20.0, 34.0, 15.0, 1.6, 0.5)(x, y)) // plinth
+    let anvil = |x: f32, y: f32| {
+        rbox(18.0, 9.0, 14.0, 3.5, 1.0)(x, y) // face
+            .min(poly(&[(31.0, 5.5), (43.0, 8.5), (31.0, 12.5)])(x, y)) // horn
+            .min(rbox(21.0, 18.0, 5.0, 6.5, 1.0)(x, y)) // waist
+            .min(poly(&[
+                (13.0, 24.0),
+                (29.0, 24.0),
+                (34.0, 34.0),
+                (8.0, 34.0),
+            ])(x, y)) // foot
     };
-    dk.shape(donkey, INK, 1.0, |x, y| {
+    dk.shape(anvil, INK, 1.0, |x, y| {
         let n = hash(x as i32, y as i32, 91);
-        mix(hex(0xc8c8c0), hex(0x7a7a74), (y / 36.0) + n * 0.12)
+        mix(hex(0x8a9098), hex(0x2e3238), (y / 36.0) + n * 0.1)
     });
-    dk.fill(circle(37.0, 6.5, 0.9), |_, _| INK);
-    items.push(item("proj/donkey", dk, [22, 18]));
+    dk.fill(capsule(4.0, 7.2, 38.0, 8.4, 0.7), |_, _| hex(0xc8d0d8));
+    items.push(item("proj/anvil", dk, [22, 18]));
 }
 
 // ------------------------------------------------------------------------------ objects

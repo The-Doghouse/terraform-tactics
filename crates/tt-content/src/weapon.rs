@@ -181,7 +181,7 @@ pub enum LaunchKind<N> {
     /// Summon a creature or object. **Not simulated yet** (entities land with #33).
     Summon(SummonSpec),
     /// No launch: effects run on the worm itself, or at the cursor with `FreeCursor` aim
-    /// (health boost, skip go, teleport, girder).
+    /// (health boost, pass turn, teleport, girder).
     Utility,
     /// Board a vehicle. **Not simulated yet** (vehicles land with #55).
     VehicleEntry(VehicleEntrySpec),
@@ -189,7 +189,7 @@ pub enum LaunchKind<N> {
     /// as a shot: the worm keeps control and may still pick a weapon this turn.
     Movement(MovementSpec<N>),
     /// The worm sacrifices itself: it dies on the spot, and its body flies along the aim
-    /// as `projectile` at `speed`, going off on contact or after `rangePx` (kamikaze).
+    /// as `projectile` at `speed`, going off on contact or after `rangePx` (self-destruct).
     Dash(DashSpec<N>),
 }
 
@@ -292,7 +292,7 @@ pub struct AirStrikeSpec<N> {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all_fields = "camelCase")]
 pub enum MovementSpec<N> {
-    /// Ninja rope: shoot along the aim, swing with ←/→, climb with ↑/↓, release with Jump.
+    /// Grappling rope: shoot along the aim, swing with ←/→, climb with ↑/↓, release with Jump.
     #[serde(rename_all = "camelCase")]
     Rope {
         /// Longest rope, px.

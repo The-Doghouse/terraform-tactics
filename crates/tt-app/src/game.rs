@@ -4787,7 +4787,10 @@ pub(crate) mod tests {
         assert_eq!(host.world.checksum(), guest.world.checksum(), "same match");
         let mut sums: [std::collections::BTreeMap<u64, u128>; 2] = Default::default();
         let t0 = web_time::Instant::now();
-        while (host.world.tick < 900 || guest.world.tick < 900)
+        // At least 900 ticks and a second turn: how long the first turn takes depends on
+        // the map, which the content hash seeds.
+        while (host.world.tick < 900 || guest.world.tick < 900 || host.world.turn.turn_number < 2)
+            && host.world.tick < 6000
             && t0.elapsed() < std::time::Duration::from_secs(60)
         {
             for (k, g) in [&mut host, &mut guest].into_iter().enumerate() {

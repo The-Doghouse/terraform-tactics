@@ -1,7 +1,7 @@
 //! Sudden death (§4.3 `SuddenDeathCheck`, §14 `sudden_death`): after a set number of turns,
 //! or once the round time limit runs out, the match is forced towards an end.
 //!
-//! When it starts, `HealthTo1` drops every living worm to 1 HP, and `Armageddon` starts
+//! When it starts, `HealthTo1` drops every living worm to 1 HP, and `Doomsday` starts
 //! the meteor event on every following turn. In every mode the sea then rises
 //! `rise` px at each turn end, so a stalemate can't last forever. The HUD telegraphs it
 //! ([`turns_until`]) before it lands, as with environmental events.
@@ -20,7 +20,7 @@ pub enum SuddenDeathKind {
     /// Every worm drops to 1 HP.
     HealthTo1,
     /// Meteors fall every turn.
-    Armageddon,
+    Doomsday,
 }
 
 /// Sudden-death settings (state; from the scheme, off without one).
@@ -34,8 +34,8 @@ pub struct SuddenDeathRules {
     pub round_ticks: u64,
     /// Sea rise per turn once started, px.
     pub rise: Fx,
-    /// The meteor event `Armageddon` starts (`content/effects/armageddon.ron`).
-    pub armageddon: Option<u16>,
+    /// The meteor event `Doomsday` starts (`content/effects/doomsday.ron`).
+    pub doomsday: Option<u16>,
 }
 
 /// Turns until sudden death starts: `Some(0)` once it has, `None` if it never will or the
@@ -81,8 +81,8 @@ pub(crate) fn check_phase(world: &mut World) {
             }
         }
     }
-    if mode == SuddenDeathKind::Armageddon {
-        if let Some(event) = r.armageddon {
+    if mode == SuddenDeathKind::Doomsday {
+        if let Some(event) = r.doomsday {
             crate::environment::start_now(world, event);
         }
     }

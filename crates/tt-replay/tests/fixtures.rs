@@ -71,23 +71,23 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-mortar.ttrp", "mortar", 3),
         ("weapon-grenade.ttrp", "grenade", 3),
         ("weapon-cluster-bomb.ttrp", "cluster_bomb", 3),
-        ("weapon-banana-bomb.ttrp", "banana_bomb", 1),
-        ("weapon-holy-hand-grenade.ttrp", "holy_hand_grenade", 1),
+        ("weapon-turnip-bomb.ttrp", "turnip_bomb", 1),
+        ("weapon-thunder-grenade.ttrp", "thunder_grenade", 1),
         ("weapon-sticky-bomb.ttrp", "sticky_bomb", 3),
         ("weapon-shotgun.ttrp", "shotgun", 4),
         ("weapon-handgun.ttrp", "handgun", 4),
-        ("weapon-uzi.ttrp", "uzi", 3),
+        ("weapon-smg.ttrp", "smg", 3),
         ("weapon-minigun.ttrp", "minigun", 2),
         ("weapon-longbow.ttrp", "longbow", 3),
         ("weapon-railgun.ttrp", "railgun", 1),
-        ("weapon-fire-punch.ttrp", "fire_punch", 3),
-        ("weapon-dragon-ball.ttrp", "dragon_ball", 2),
+        ("weapon-uppercut.ttrp", "uppercut", 3),
+        ("weapon-flame-fist.ttrp", "flame_fist", 2),
         ("weapon-baseball-bat.ttrp", "baseball_bat", 1),
-        ("weapon-prod.ttrp", "prod", 3),
+        ("weapon-nudge.ttrp", "nudge", 3),
         ("weapon-dynamite.ttrp", "dynamite", 1),
         ("weapon-air-strike.ttrp", "air_strike", 1),
         ("weapon-carpet-bomb.ttrp", "carpet_bomb", 1),
-        ("weapon-mail-strike.ttrp", "mail_strike", 1),
+        ("weapon-brick-strike.ttrp", "brick_strike", 1),
         ("weapon-mine.ttrp", "mine", 1),
         ("weapon-proximity-charge.ttrp", "proximity_charge", 1),
         ("weapon-landmine-cluster.ttrp", "landmine_cluster", 1),
@@ -105,18 +105,18 @@ fn weapon_fixtures_fire_their_weapon() {
         ("weapon-blowtorch.ttrp", "blowtorch", 1),
         ("weapon-pneumatic-drill.ttrp", "pneumatic_drill", 1),
         ("weapon-teleport.ttrp", "teleport", 1),
-        ("weapon-kamikaze.ttrp", "kamikaze", 1),
-        ("weapon-ninja-rope.ttrp", "ninja_rope", 1),
+        ("weapon-self-destruct.ttrp", "self_destruct", 1),
+        ("weapon-grapple-rope.ttrp", "grapple_rope", 1),
         ("weapon-bungee.ttrp", "bungee", 1),
         ("weapon-jetpack.ttrp", "jetpack", 1),
         ("weapon-parachute.ttrp", "parachute", 1),
         ("weapon-low-gravity.ttrp", "low_gravity", 1),
         ("weapon-tsunami.ttrp", "tsunami", 1),
-        ("weapon-armageddon.ttrp", "armageddon", 1),
+        ("weapon-doomsday.ttrp", "doomsday", 1),
         ("weapon-meteor-shower.ttrp", "meteor_shower", 1),
         ("weapon-nuclear-test.ttrp", "nuclear_test", 1),
         ("weapon-earthquake-in-a-can.ttrp", "earthquake_in_a_can", 1),
-        ("weapon-concrete-donkey.ttrp", "concrete_donkey", 1),
+        ("weapon-anvil-drop.ttrp", "anvil_drop", 1),
     ] {
         let wid = content.weapons.id_of(weapon).expect(weapon);
         let (world, ev) = events_of(name);
@@ -146,7 +146,7 @@ fn weapon_fixtures_fire_their_weapon() {
         }
         // Weapons whose effects are not explosions (push, mines, heal, fire, ice).
         let no_blast = [
-            "prod",
+            "nudge",
             "health_boost",
             "flamethrower",
             "freeze_ray",
@@ -155,7 +155,7 @@ fn weapon_fixtures_fire_their_weapon() {
             "bridge_kit",
             "pneumatic_drill",
             "teleport",
-            "ninja_rope",
+            "grapple_rope",
             "bungee",
             "jetpack",
             "parachute",
@@ -184,7 +184,7 @@ fn weapon_fixtures_fire_their_weapon() {
         let fragment = match weapon {
             "mortar" => Some(("cluster_fragment", 6)),
             "cluster_bomb" => Some(("cluster_fragment", 5)),
-            "banana_bomb" => Some(("banana_fragment", 5)),
+            "turnip_bomb" => Some(("turnip_fragment", 5)),
             _ => None,
         };
         if let Some((f, per_burst)) = fragment {
@@ -238,8 +238,8 @@ fn full_match_is_won_by_eliminating_a_team() {
 #[test]
 fn scheme_fixtures_run_under_their_scheme() {
     let base = content();
-    // Pro: 30 s turns, drifting wind, banana bomb overridden to 50 damage and 5 fragments.
-    let replay = fixture("scheme-pro-banana.ttrp");
+    // Pro: 30 s turns, drifting wind, turnip bomb overridden to 50 damage and 5 fragments.
+    let replay = fixture("scheme-pro-turnip.ttrp");
     assert_eq!(
         replay.header.scheme.as_ref().map(|s| s.id.as_str()),
         Some("pro")
@@ -248,10 +248,10 @@ fn scheme_fixtures_run_under_their_scheme() {
     let world = tt_replay::initial_world(&replay.header, &mc);
     assert_eq!(world.rules.turn.turn_ticks, 30 * 60);
     assert!(world.rules.wind.drift > tt_proto::Fx::ZERO);
-    let banana = mc.weapons.id_of("banana_bomb").expect("banana");
+    let banana = mc.weapons.id_of("turnip_bomb").expect("banana");
     assert_eq!(
         banana,
-        base.weapons.id_of("banana_bomb").expect("b"),
+        base.weapons.id_of("turnip_bomb").expect("b"),
         "ids stable"
     );
     let damage = mc
@@ -265,14 +265,14 @@ fn scheme_fixtures_run_under_their_scheme() {
             _ => None,
         });
     assert_eq!(damage, Some(tt_proto::Fx::from_int(50)));
-    let (_, ev) = events_of("scheme-pro-banana.ttrp");
+    let (_, ev) = events_of("scheme-pro-turnip.ttrp");
     let fired = ev
         .iter()
         .filter(|e| matches!(e, SimEvent::Fired { weapon, .. } if *weapon == banana))
         .count();
-    // pro sets banana_bomb's damage, so it runs its own scaled copy of the fragment (#174):
+    // pro sets turnip_bomb's damage, so it runs its own scaled copy of the fragment (#174):
     // 60 × 50/75 = 40.
-    let frag = mc.weapons.id_of("~banana_bomb/banana_fragment").expect("f");
+    let frag = mc.weapons.id_of("~turnip_bomb/turnip_fragment").expect("f");
     let frag_damage = mc
         .weapons
         .get(frag)
@@ -306,7 +306,7 @@ fn scheme_fixtures_run_under_their_scheme() {
 #[test]
 fn a_tampered_scheme_is_refused() {
     let base = content();
-    let mut replay = fixture("scheme-pro-banana.ttrp");
+    let mut replay = fixture("scheme-pro-turnip.ttrp");
     if let Some(s) = &mut replay.header.scheme {
         s.rules.turn_time_s = 90.0; // a peer with different rules
     }

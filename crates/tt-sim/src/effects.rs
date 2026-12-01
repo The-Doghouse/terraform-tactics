@@ -1194,7 +1194,7 @@ mod tests {
     }
 
     #[test]
-    fn kamikaze_sacrifices_the_worm_and_blows_up_where_it_hits() {
+    fn self_destruct_sacrifices_the_worm_and_blows_up_where_it_hits() {
         let mut d = Duel::new(content(&[]));
         let (me, other) = (d.me(), d.other());
         let toward = if d.w.worms.get(me).expect("m").pos.x < d.w.worms.get(other).expect("o").pos.x
@@ -1205,7 +1205,7 @@ mod tests {
         };
         d.tick(toward, None);
         d.tick(Buttons::empty(), None);
-        d.select("kamikaze");
+        d.select("self_destruct");
         // Level: skims the flat ground towards the other worm, 200 px away.
         d.tick(Buttons::FIRE, None);
         assert!(
@@ -1228,10 +1228,10 @@ mod tests {
     }
 
     #[test]
-    fn kamikaze_goes_off_by_itself_after_its_range() {
+    fn self_destruct_goes_off_by_itself_after_its_range() {
         let mut d = Duel::new(content(&[]));
         let me = d.me();
-        d.select("kamikaze");
+        d.select("self_destruct");
         for _ in 0..90 {
             d.tick(Buttons::UP, None); // straight up, into the empty sky
         }
@@ -1334,10 +1334,10 @@ mod tests {
         assert_eq!(fired(&d, "jetpack"), 2, "nothing with 0 left");
     }
 
-    /// Pass the turn with skip go and wait for the next one to start.
+    /// Pass the turn with pass turn and wait for the next one to start.
     fn pass(d: &mut Duel) {
         let team = d.w.turn.team;
-        d.select("skip_go");
+        d.select("pass_turn");
         presses(d, 1, 1);
         for _ in 0..2000 {
             if d.w.turn.team != team && d.w.turn.phase == TurnPhase::Aim {
@@ -1427,7 +1427,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shield_never_saves_a_kamikaze_or_a_drowning_worm() {
+    fn a_shield_never_saves_a_self_destruct_or_a_drowning_worm() {
         let mut d = Duel::new(content(&[]));
         d.select("team_shield");
         presses(&mut d, 1, 5);
@@ -1443,7 +1443,7 @@ mod tests {
             by: Some(me),
         };
         worm::sacrifice(w, me, source, &mut ev);
-        assert!(!w.is_alive(), "a kamikaze gives all its health");
+        assert!(!w.is_alive(), "a self-destruct gives all its health");
     }
 
     #[test]
@@ -1476,7 +1476,7 @@ mod tests {
         let mut d = Duel::new(content(&[]));
         let team = d.w.turn.team.expect("team");
         // A parachute on the ground, and a rope aimed at open sky.
-        for id in ["parachute", "ninja_rope"] {
+        for id in ["parachute", "grapple_rope"] {
             let wid = d.c.weapons.id_of(id).expect(id);
             let before = d.w.ammo(&d.c, team, wid);
             d.select(id);
@@ -1532,7 +1532,7 @@ mod tests {
             }
         }
         d.w.terrain.finish_tick();
-        d.select("ninja_rope");
+        d.select("grapple_rope");
         for _ in 0..90 {
             d.tick(Buttons::UP, None); // aim straight up
         }
@@ -1592,7 +1592,7 @@ mod tests {
         ] {
             let mut d = Duel::new(content(&[]));
             d.w.turn.turn_number = 40;
-            d.select("mail_strike");
+            d.select("brick_strike");
             d.tick(Buttons::empty(), Some(Command::Target { at }));
             let t = d.w.turn.target.unwrap_or(at);
             let m = crate::firing::TARGET_MARGIN;
@@ -1604,9 +1604,9 @@ mod tests {
     }
 
     #[test]
-    fn skip_go_ends_the_turn_at_once_without_retreat() {
+    fn pass_turn_ends_the_turn_at_once_without_retreat() {
         let mut d = Duel::new(content(&[]));
-        d.select("skip_go");
+        d.select("pass_turn");
         let turn = d.w.turn.turn_number;
         d.tick(Buttons::FIRE, None);
         assert!(
@@ -1642,8 +1642,8 @@ mod tests {
     }
 
     #[test]
-    fn armageddon_rains_meteors_until_the_turn_ends() {
-        let mut d = use_super("armageddon");
+    fn doomsday_rains_meteors_until_the_turn_ends() {
+        let mut d = use_super("doomsday");
         d.tick(Buttons::FIRE, None);
         d.idle(240);
         let meteor = d.c.weapons.id_of("meteor").expect("m");
@@ -1668,7 +1668,7 @@ mod tests {
 
     #[test]
     fn flight_is_capped_even_if_something_keeps_it_busy() {
-        let mut d = use_super("armageddon");
+        let mut d = use_super("doomsday");
         d.select("bazooka");
         d.tick(Buttons::FIRE, None);
         d.idle(2);
@@ -1684,8 +1684,8 @@ mod tests {
     }
 
     #[test]
-    fn concrete_donkey_smashes_down_several_times() {
-        let mut d = use_super("concrete_donkey");
+    fn anvil_drop_smashes_down_several_times() {
+        let mut d = use_super("anvil_drop");
         d.tick(
             Buttons::empty(),
             Some(Command::Target {

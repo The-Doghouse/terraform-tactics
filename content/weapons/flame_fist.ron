@@ -1,9 +1,9 @@
 // A slow, straight fireball that flies until it hits something and knocks it flat.
 Weapon(
-    id: "dragon_ball",
-    name: "Dragon Ball",
+    id: "flame_fist",
+    name: "Flame Fist",
     category: Melee,
-    icon: "weapons/dragon_ball",
+    icon: "weapons/flame_fist",
     ammo: Limited(3),
     uses_per_turn: 1,
     ends_turn: true,
@@ -26,6 +26,6 @@ Weapon(
         )),
         Push(PushSpec(radius_px: 20, force: 3.0, falloff: None, directional: true)),
     ],
-    sounds: (fire: "melee/dragon_ball", impact: "hit/punch"),
+    sounds: (fire: "melee/flame_fist", impact: "hit/punch"),
     tags: [Standard, Fire],
 )

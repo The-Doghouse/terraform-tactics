@@ -10,8 +10,8 @@ Scheme(
     misc: (worm_select: Manual),
     weapons: {
         "bazooka": (ammo: Infinite, damage_scale: 1.0, radius_scale: 1.0),
-        "holy_hand_grenade": (ammo: Limited(1), delay_turns: 5, crate_probability: 0.02),
-        "banana_bomb": (ammo: Limited(2), damage: 50.0, cluster_count: 5),
+        "thunder_grenade": (ammo: Limited(1), delay_turns: 5, crate_probability: 0.02),
+        "turnip_bomb": (ammo: Limited(2), damage: 50.0, cluster_count: 5),
         "homing_missile": (ammo: Limited(1)),
         "minigun": (ammo: Limited(1)),
         "railgun": (ammo: Limited(0), crate_probability: 0.05),

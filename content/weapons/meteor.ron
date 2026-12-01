@@ -1,4 +1,4 @@
-// A falling rock (armageddon, meteor shower). Never selectable.
+// A falling rock (doomsday, meteor shower). Never selectable.
 Weapon(
     id: "meteor",
     name: "Meteor",
