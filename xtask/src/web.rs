@@ -145,13 +145,26 @@ fn build(root: &Path, out: &Path) -> Result<()> {
 
 /// The version of `name` in `Cargo.lock`.
 fn locked_version(root: &Path, name: &str) -> Result<String> {
-    let lock = std::fs::read_to_string(root.join("Cargo.lock"))?;
-    let needle = format!("name = \"{name}\"\nversion = \"");
-    let at = lock
-        .find(&needle)
-        .with_context(|| format!("{name} isn't in Cargo.lock"))?
-        + needle.len();
-    Ok(lock[at..].split('"').next().unwrap_or_default().to_string())
+    let path = root.join("Cargo.lock");
+    let lock = std::fs::read_to_string(&path).with_context(|| format!("{}", path.display()))?;
+    lock_entry_version(&lock, name).with_context(|| format!("{name} isn't in {}", path.display()))
+}
+
+/// The `version` of package `name` in lockfile text. Line by line, so CRLF checkouts and
+/// extra whitespace don't matter.
+fn lock_entry_version(lock: &str, name: &str) -> Option<String> {
+    let want = format!("name = \"{name}\"");
+    let mut lines = lock.lines().map(str::trim);
+    while let Some(l) = lines.next() {
+        if l == want {
+            return lines
+                .next()?
+                .strip_prefix("version = \"")?
+                .strip_suffix('"')
+                .map(str::to_owned);
+        }
+    }
+    None
 }
 
 /// Print the download sizes and enforce `web/budget.ron`.
@@ -349,6 +362,21 @@ mod tests {
         assert!(verdict(None).is_err());
         let e = verdict(Some("error?panic%3A%20boom%20%E2%9C%93")).unwrap_err();
         assert!(e.to_string().ends_with("panic: boom ✓"), "{e}");
+    }
+
+    #[test]
+    fn lockfile_versions_read_with_any_line_endings() {
+        let lf = "[[package]]\nname = \"wasm-bindgen-futures\"\nversion = \"0.4.1\"\n\n[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n";
+        assert_eq!(
+            lock_entry_version(lf, "wasm-bindgen").as_deref(),
+            Some("0.2.130")
+        );
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(
+            lock_entry_version(&crlf, "wasm-bindgen").as_deref(),
+            Some("0.2.130")
+        );
+        assert_eq!(lock_entry_version(lf, "nope"), None);
     }
 
     #[test]
