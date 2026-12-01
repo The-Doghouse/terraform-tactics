@@ -328,7 +328,7 @@ impl QuicEndpoint {
             inbox: in_rx,
             peers,
             local_addr: public,
-            lobby: Some(code(public)),
+            lobby: Some(code(crate::transport::advertised(public))),
             thread: Some(thread),
         })
     }

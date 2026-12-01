@@ -1446,8 +1446,15 @@ thin light rim.
     - Measured: the first tier-5 decision of a small match takes 360 ms on wasm and
       119 ms native.
   - `LobbyCode` is uninhabited on wasm: the browser can't use QUIC. It plays other
-    browsers over WebRTC instead (#401, below). Joining a native host over WebTransport is
-    #399.
+    browsers over WebRTC (#401, below), and joins native hosts over WebTransport (#399):
+    - `tt_net::wtweb::WtWebClient` (the `webtransport-web` feature) speaks
+      `tt_net::webtransport`'s wire through `js_sys::Reflect`, since web-sys keeps
+      WebTransport behind `--cfg=web_sys_unstable_apis`.
+    - It connects asynchronously. `game::BrowserNet::JoinHost` holds it until the host
+      has assigned an id, then `Pending::poll` starts the session client on it.
+    - `--join wt:…` (`?join=wt:…`, with `#` as `%23`) and the Join panel both take the
+      code.
+    - WebTransport needs a secure context: an `https://` or `localhost` page.
   - **Browser to browser (#401, ADR 0004):** a browser hosts others with no server at all.
     - **Codes:** players carry the signalling. The host's invite (`?join=tt1-…`, a link)
       goes to the joiner, and the joiner's reply comes back. `tt_net::rtccode::RtcCode`
@@ -1483,7 +1490,8 @@ thin light rim.
     and any net trouble with `data-tick` and `data-net`.
   - `--smoke` then runs two Chromes, one hosting the other over WebRTC (#401). They swap
     codes through the server's mailbox (`/__smoke/put/<key>?<value>`, `get/<key>`), and
-    both must step 600 ticks with no desync.
+    both must step 600 ticks with no desync. Last, two browsers join a native
+    `tt-server --listen` over WebTransport (#399) and must do the same.
   - `Game::set_viewport` handles a canvas that reports its size only after the match was
     built.
   - It isn't part of `cargo xtask ci`, since it needs `wasm-bindgen-cli`.
@@ -1850,8 +1858,11 @@ Implemented in `tt_server::authority` (#47).
     and print both codes (`HostCodes`). Hosts behind a relay get none.
   - **Ids:** both endpoints draw from one `tt_net::PeerIds` sequence, so slots fill in
     arrival order.
-  - **Joining:** `--join wt:…` (`NetMode::JoinWeb`) joins natively. The browser's
-    web-sys client is a follow-up (#399).
+  - **Joining:** `--join wt:…` (`NetMode::JoinWeb`) joins natively, and from the browser
+    with `tt_net::wtweb::WtWebClient` (#399, §11.1).
+  - **Addresses:** a host bound to `0.0.0.0` or `::` puts the machine's own address in its
+    QUIC and WebTransport codes (`tt_net::transport::advertised`, a UDP route lookup that
+    sends nothing).
 - **Browsers to browsers:** over WebRTC with copy-paste signalling and no server (#401,
   ADR 0004, §11.1).
 

@@ -16,6 +16,8 @@
 //!   are behind the default `quic` feature, which the browser build turns off (#368).
 //! - [`rtccode`]: copy-paste signalling codes for browser-to-browser play, and `webrtc`:
 //!   the browser's WebRTC data-channel [`Transport`] (wasm32, the `webrtc` feature, #401).
+//! - `wtweb`: the browser's WebTransport client, joining a native host (wasm32, the
+//!   `webtransport-web` feature, #399).
 //! - [`session`]: the session state machine before lockstep (§12.5), client side, and
 //!   [`manifest`]: per-item content hashes, so a content mismatch comes with a diff.
 //!
@@ -44,6 +46,8 @@ pub mod webrtc;
 pub mod webtransport;
 pub mod wire;
 pub mod wtcode;
+#[cfg(all(feature = "webtransport-web", target_arch = "wasm32"))]
+pub mod wtweb;
 
 pub use checksum::{ChecksumBook, Desync};
 pub use client::{ClientConfig, LockstepClient, LockstepSim, NetError, WorldSim};
@@ -65,3 +69,5 @@ pub use webrtc::RtcEndpoint;
 #[cfg(feature = "webtransport")]
 pub use webtransport::{WtEndpoint, WtError};
 pub use wtcode::WtLobbyCode;
+#[cfg(all(feature = "webtransport-web", target_arch = "wasm32"))]
+pub use wtweb::WtWebClient;

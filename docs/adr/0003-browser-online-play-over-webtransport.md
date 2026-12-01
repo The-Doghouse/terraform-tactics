@@ -42,8 +42,13 @@ makes a fresh certificate and its hash travels in the lobby code.
 
 ## Consequences
 
-- **Browser client:** the web-sys `WebTransport` client, the browser's Join screen, and an
-  end-to-end test in headless Chrome are a follow-up issue. They implement the wire above.
+- **Browser client (#399):** `tt_net::wtweb::WtWebClient` implements the wire above. It
+  drives the browser's `WebTransport` through `js_sys::Reflect`, because web-sys hides its
+  bindings behind an unstable cfg. `cargo xtask web --smoke` runs two headless Chromes
+  against a native `tt-server --listen`.
+- **Secure context:** browsers allow WebTransport only on `https://` pages or
+  `localhost`, so a LAN game needs the page on an HTTPS host. Browser-to-browser play over
+  WebRTC (ADR 0004) has no such limit.
 - **NAT:** a host behind NAT can't take browser players until the relay gains a
   WebTransport front, which is a later issue.
 - **Certificate lifetime:** a new certificate each time a host starts suits the 14-day

@@ -51,6 +51,8 @@ webtransport = ["dep:wtransport", "dep:tokio"]
 # Browser-to-browser play over WebRTC data channels (#401, ADR 0004). Compiled on wasm32
 # only; elsewhere the feature does nothing.
 webrtc = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+# The browser's WebTransport client, to join a native host (#399): wasm32 only.
+webtransport-web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys"]
 
 [dev-dependencies]
 tt-content = { workspace = true, features = ["std"] }

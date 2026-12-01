@@ -167,3 +167,47 @@ impl PeerIds {
         }
     }
 }
+
+/// The address to put in a lobby code for a host bound to `bound`. A host bound to every
+/// interface (`0.0.0.0` or `::`) can't be reached at that address, so the code names the
+/// one this machine would use to reach the internet: its LAN address at home. No packet
+/// is sent (connecting a UDP socket only picks a route). Anything else is kept.
+pub fn advertised(bound: std::net::SocketAddr) -> std::net::SocketAddr {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+    if !bound.ip().is_unspecified() {
+        return bound;
+    }
+    let (any, probe): (IpAddr, SocketAddr) = if bound.is_ipv4() {
+        (Ipv4Addr::UNSPECIFIED.into(), ([192, 0, 2, 1], 9).into())
+    } else {
+        (
+            Ipv6Addr::UNSPECIFIED.into(),
+            (Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 9).into(),
+        )
+    };
+    UdpSocket::bind((any, 0))
+        .and_then(|s| {
+            s.connect(probe)?;
+            s.local_addr()
+        })
+        .ok()
+        .filter(|a| !a.ip().is_unspecified() && !a.ip().is_loopback())
+        .map_or(bound, |a| SocketAddr::new(a.ip(), bound.port()))
+}
+
+#[cfg(test)]
+mod advertised_tests {
+    use super::advertised;
+
+    #[test]
+    fn specific_addresses_are_kept_and_wildcards_get_a_real_one() {
+        let lo: std::net::SocketAddr = "127.0.0.1:7777".parse().unwrap();
+        assert_eq!(advertised(lo), lo);
+        let any: std::net::SocketAddr = "0.0.0.0:7777".parse().unwrap();
+        let a = advertised(any);
+        assert_eq!(a.port(), 7777);
+        // On a machine with a route, it's that interface's address; with none, the
+        // wildcard stays (a code that is no worse than before).
+        assert!(a == any || !a.ip().is_unspecified());
+    }
+}
