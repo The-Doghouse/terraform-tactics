@@ -36,7 +36,7 @@ pub mod pattern {
     pub const CONCRETE: f32 = 9.0;
 }
 
-fn srgb(c: u32) -> [f32; 4] {
+pub(crate) fn srgb(c: u32) -> [f32; 4] {
     let ch = |s: u32| {
         let v = ((c >> s) & 0xFF) as f32 / 255.0;
         if v <= 0.04045 {

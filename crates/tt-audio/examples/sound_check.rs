@@ -1,5 +1,6 @@
 //! Audition the placeholder bank: `cargo run -p tt-audio --example sound_check`.
-//! Plays each explosion size, a shot, a pickup and one speech line, panned left to right.
+//! Plays each explosion size, a shot, a pickup and one speech line, panned left to right,
+//! then four seconds of every theme ambience bed.
 
 use std::time::Duration;
 use tt_audio::{AudioEngine, Context, Listener, SpeechBank, Volumes};
@@ -52,5 +53,10 @@ fn main() {
             r.iter().map(|r| (&r.cue, r.pan)).collect::<Vec<_>>()
         );
         std::thread::sleep(Duration::from_millis(900));
+    }
+    for bed in tt_audio::synth::AMBIENCE_BEDS {
+        println!("ambience: {bed}");
+        audio.set_ambience(&format!("ambience/{bed}"));
+        std::thread::sleep(Duration::from_secs(4));
     }
 }

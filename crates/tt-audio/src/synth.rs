@@ -235,21 +235,198 @@ pub fn power_up() -> Vec<f32> {
     )
 }
 
-/// A soft wind bed, seamlessly loopable (both ends fade to the same level).
+/// A soft wind bed, seamlessly loopable.
 pub fn wind_loop(seconds: f32, seed: u32) -> Vec<f32> {
+    let len = samples(seconds + LOOP_FADE_S);
+    let noise = lp_noise(len, 400.0, seed);
+    let bed = (0..len)
+        .map(|i| {
+            let t = i as f32 / len as f32;
+            noise[i] * (0.6 + 0.4 * (TAU * t).sin().abs())
+        })
+        .collect();
+    looped(normalize(bed, 0.3))
+}
+
+/// How much longer than its loop a bed is rendered: the tail is crossfaded into the head.
+const LOOP_FADE_S: f32 = 0.5;
+
+/// Length of every ambience bed's loop, s.
+pub const BED_S: f32 = 6.0;
+
+/// Make a bed rendered `LOOP_FADE_S` longer than its loop loop seamlessly: its tail is
+/// crossfaded (equal power) into its head, so the last sample runs straight into the first.
+fn looped(mut raw: Vec<f32>) -> Vec<f32> {
+    let fade = samples(LOOP_FADE_S).min(raw.len() / 2);
+    let n = raw.len() - fade;
+    for i in 0..fade {
+        let t = i as f32 / fade as f32 * std::f32::consts::FRAC_PI_2;
+        raw[i] = raw[i] * t.sin() + raw[n + i] * t.cos();
+    }
+    raw.truncate(n);
+    raw
+}
+
+/// Scale so the loudest sample is `peak`.
+fn normalize(mut v: Vec<f32>, peak: f32) -> Vec<f32> {
+    let m = v.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if m > 0.0 {
+        v.iter_mut().for_each(|s| *s *= peak / m);
+    }
+    v
+}
+
+/// `len` samples of one-pole low-passed noise (unscaled).
+fn lp_noise(len: usize, cutoff: f32, seed: u32) -> Vec<f32> {
     let mut n = Noise(seed | 1);
-    let len = samples(seconds);
-    let a = (-TAU * 400.0 / RATE as f32).exp();
+    let a = (-TAU * cutoff / RATE as f32).exp();
     let mut lp = 0.0f32;
     (0..len)
-        .map(|i| {
+        .map(|_| {
             lp = a * lp + (1.0 - a) * n.next();
-            let t = i as f32 / len as f32;
-            // Slow swell, identical at both ends.
-            let swell = 0.6 + 0.4 * (TAU * t).sin().abs();
-            lp * swell * 0.35
+            lp
         })
         .collect()
+}
+
+/// Add `s` into `out` starting at `at` seconds (clipped at the end).
+fn add_at(out: &mut [f32], at: f32, s: &[f32]) {
+    let start = samples(at);
+    for (o, v) in out.iter_mut().skip(start).zip(s) {
+        *o += v;
+    }
+}
+
+/// Mix `b` into `a` at relative level `gain` (both full length).
+fn layer(mut a: Vec<f32>, b: &[f32], gain: f32) -> Vec<f32> {
+    for (x, y) in a.iter_mut().zip(b) {
+        *x += y * gain;
+    }
+    a
+}
+
+/// The ambience beds the synth makes. Theme `ambience` cues name one as `ambience/<bed>`
+/// (§6.4); [`ambience`] renders it.
+pub const AMBIENCE_BEDS: &[&str] = &[
+    "wind", "blizzard", "meadow", "jungle", "rumble", "hum", "deep", "city",
+];
+
+/// A seamlessly looping ambience bed ([`BED_S`] long), or `None` for a name not in
+/// [`AMBIENCE_BEDS`]. Each is peak-normalized so beds sit at similar loudness.
+pub fn ambience(bed: &str) -> Option<Vec<f32>> {
+    let len = samples(BED_S + LOOP_FADE_S);
+    let secs = BED_S + LOOP_FADE_S;
+    // Events start after the head's crossfade window and before the loop's end, so the
+    // crossfade neither dims nor doubles one.
+    let mut times = Noise(0x5eed ^ bed.len() as u32);
+    let mut when = |n: usize| -> Vec<f32> {
+        let span = BED_S - LOOP_FADE_S - 0.6;
+        let mut v: Vec<f32> = (0..n)
+            .map(|k| LOOP_FADE_S + (k as f32 + 0.5 * (times.next() + 1.0)) * span / n as f32)
+            .collect();
+        v.sort_by(f32::total_cmp);
+        v
+    };
+    let swell = |period: f32, depth: f32| -> Vec<f32> {
+        (0..len)
+            .map(|i| {
+                let t = i as f32 / RATE as f32 / secs;
+                1.0 - depth + depth * (TAU * t * period).sin().abs()
+            })
+            .collect()
+    };
+    let shaped = |v: Vec<f32>, env: &[f32]| -> Vec<f32> {
+        v.into_iter().zip(env).map(|(s, e)| s * e).collect()
+    };
+    let bed = match bed {
+        "wind" => return Some(wind_loop(BED_S, 99)),
+        // Arctic: a hard, bright gale with fast gusts over a low roar.
+        "blizzard" => {
+            let gusts = swell(3.0, 0.7);
+            let hiss = shaped(normalize(lp_noise(len, 1800.0, 41), 1.0), &gusts);
+            normalize(
+                layer(hiss, &normalize(lp_noise(len, 250.0, 42), 1.0), 0.6),
+                0.4,
+            )
+        }
+        // Grassland: a light breeze and birdsong.
+        "meadow" => {
+            let mut out = normalize(lp_noise(len, 300.0, 43), 0.12);
+            let mut r = Noise(44);
+            for at in when(7) {
+                let f = 2900.0 + 900.0 * r.next();
+                let notes = 2 + (r.next().abs() * 3.0) as usize;
+                for k in 0..notes {
+                    let up = sweep(0.07, f, f * 1.25, 18.0, 0.09);
+                    add_at(&mut out, at + 0.09 * k as f32, &up);
+                }
+            }
+            normalize(out, 0.3)
+        }
+        // Jungle: dense insects pulsing over a humid hush, with distant calls.
+        "jungle" => {
+            let mut out = normalize(lp_noise(len, 500.0, 45), 0.12);
+            let mut phase = 0.0f32;
+            for (i, o) in out.iter_mut().enumerate() {
+                let t = i as f32 / RATE as f32;
+                phase += TAU * 4300.0 / RATE as f32;
+                let pulse = (TAU * 28.0 * t).sin().max(0.0).powi(4);
+                let swell = 0.5 + 0.5 * (TAU * t / secs).sin().abs();
+                *o += phase.sin() * pulse * swell * 0.05;
+            }
+            for at in when(3) {
+                add_at(&mut out, at, &sweep(0.22, 1400.0, 900.0, 6.0, 0.08));
+                add_at(&mut out, at + 0.3, &sweep(0.22, 1400.0, 900.0, 6.0, 0.06));
+            }
+            normalize(out, 0.3)
+        }
+        // Volcanic: a deep ground rumble with slow heaves and the odd distant thump.
+        "rumble" => {
+            let heave = swell(2.0, 0.5);
+            let mut out = shaped(normalize(lp_noise(len, 90.0, 46), 1.0), &heave);
+            for at in when(3) {
+                add_at(&mut out, at, &sweep(0.6, 55.0, 30.0, 5.0, 0.6));
+            }
+            normalize(out, 0.45)
+        }
+        // Alien: a beating drone with a faint rising shimmer.
+        "hum" => {
+            let mut out: Vec<f32> = (0..len)
+                .map(|i| {
+                    let t = i as f32 / RATE as f32;
+                    let w = |f: f32| (TAU * f * t).sin();
+                    w(110.0) + w(110.5) * 0.8 + w(165.0) * 0.4 + w(331.0) * 0.1
+                })
+                .collect();
+            for at in when(2) {
+                add_at(&mut out, at, &sweep(1.4, 700.0, 1600.0, 1.5, 0.25));
+            }
+            normalize(out, 0.25)
+        }
+        // Underwater: a muffled swell with bubbles rising.
+        "deep" => {
+            let mut out = shaped(normalize(lp_noise(len, 180.0, 47), 1.0), &swell(1.0, 0.4));
+            let mut r = Noise(48);
+            for at in when(14) {
+                let f = 600.0 + 250.0 * r.next();
+                add_at(&mut out, at, &sweep(0.06, f, f * 2.5, 35.0, 0.5));
+            }
+            normalize(out, 0.3)
+        }
+        // Urban: traffic hush over a low drone, and two distant horns.
+        "city" => {
+            let hush = normalize(lp_noise(len, 700.0, 49), 1.0);
+            let mut out = layer(hush, &normalize(lp_noise(len, 110.0, 50), 1.0), 0.8);
+            out = normalize(out, 1.0);
+            for at in when(2) {
+                add_at(&mut out, at, &sweep(0.35, 440.0, 440.0, 3.0, 0.12));
+                add_at(&mut out, at, &sweep(0.35, 554.0, 554.0, 3.0, 0.08));
+            }
+            normalize(out, 0.3)
+        }
+        _ => return None,
+    };
+    Some(looped(bed))
 }
 
 /// Gibberish speech: `syllables` vowel-ish blips around `pitch` Hz.
@@ -301,5 +478,33 @@ mod tests {
             explosion(3, 1).len() > explosion(0, 1).len(),
             "bigger booms last longer"
         );
+    }
+
+    #[test]
+    fn every_ambience_bed_loops_seamlessly_at_a_similar_level() {
+        let loop_len = samples(BED_S);
+        for bed in AMBIENCE_BEDS {
+            let s = ambience(bed).unwrap_or_else(|| panic!("{bed} has no bed"));
+            assert_eq!(s.len(), loop_len, "{bed}");
+            let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            assert!((0.2..=0.5).contains(&peak), "{bed}: peak {peak}");
+            let rms = (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
+            assert!(rms > 0.01, "{bed}: nearly silent ({rms})");
+            // The wrap is no bigger a jump than the bed's ordinary sample-to-sample steps.
+            let max_step = s
+                .windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max);
+            let wrap = (s[0] - s[s.len() - 1]).abs();
+            assert!(
+                wrap <= max_step * 1.01,
+                "{bed}: wrap {wrap} > step {max_step}"
+            );
+        }
+        assert!(
+            ambience("ambience/wind").is_none(),
+            "takes the bed, not the cue"
+        );
+        assert!(ambience("lounge").is_none());
     }
 }

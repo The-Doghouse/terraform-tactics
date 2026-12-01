@@ -558,8 +558,15 @@ graphics styles.
 - **Weather bias:** with `themeBias`, `Rules::apply_theme_bias` multiplies the scheme's
   event weights in `World::generate`.
 - **App:** `tt-app --map <type> --theme <id>` overrides the scheme's map section.
-- **Not yet wired:** `ambience` and `particleTint` are loaded and validated, but audio and
-  particles don't use them yet.
+- **Ambience (#364):** `ambience: "ambience/<bed>"` names one of `tt_audio::synth::
+  AMBIENCE_BEDS` (wind, blizzard, meadow, jungle, rumble, hum, deep, city), synthesized on
+  first use as seamless 6 s loops. `AudioEngine::set_ambience` cross-fades over 1.5 s, and
+  an unknown bed plays wind. A tt-app test requires every shipped theme to name its own bed.
+- **Particle tint (#364):** `scene::particle_tint` turns `particleTint` into linear RGB, and
+  `Renderer::set_particle_tint` applies it. Crater debris takes the tint, bounce dust is
+  half tint, and blast smoke 30%.
+- **In a match:** `tt-app`'s `dress` applies the background, tint and ambience at match
+  start, restart and replay.
 
 ---
 
@@ -2132,7 +2139,7 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
   to one line per team per frame. `Throttle` then gives each team's voice a 1.5 s cooldown
   (death and victory cut through), skips "hurt" for environment damage such as lava, and
   plays one earthquake rumble at a time. `AudioEngine` runs kira with four sub-track buses, a
-  looping wind ambience, and per-bus volumes from `settings.ron` (`audio`). It runs
+  looping ambience bed per theme (§6.4), and per-bus volumes from `settings.ron` (`audio`). It runs
   silent without an output device. Placeholder sounds are synthesized at startup
   (`synth`); cue names match `Weapon::sounds`, with family fallbacks
   (`tt_audio::resolve_cue`). A weapon's `hit/*` impact cue plays when it hurts a worm, once per
