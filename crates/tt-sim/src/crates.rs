@@ -30,7 +30,7 @@ use tt_content::weapon::{Ammo, LaunchKind, Tag};
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_mapgen::{ReachField, ReachRules};
-use tt_proto::{CrateContents, CrateId, IVec2, SimEvent, WeaponId};
+use tt_proto::{Boon, CrateContents, CrateId, IVec2, SimEvent, WeaponId};
 
 /// Crate collision radius, px.
 pub const RADIUS: Fx = Fx::from_int(7);
@@ -69,6 +69,12 @@ pub struct CrateRules {
     /// The call-ins a vehicle crate may hold, in id order: those whose vehicle the match
     /// allows (empty when vehicles are off).
     pub vehicle_calls: Vec<WeaponId>,
+    /// Chance a crate holds a utility boon (`crates.utilityChance`, #365).
+    pub utility_chance: Fx,
+    /// Chance a crate holds fuel (`crates.fuelChance`, #365).
+    pub fuel_chance: Fx,
+    /// The jetpack a fuel crate refills or gives, if the content has one.
+    pub jetpack: Option<WeaponId>,
 }
 
 impl CrateRules {
@@ -93,6 +99,20 @@ impl CrateRules {
             })
             .map(|(id, w)| (id, w.crate_probability))
             .collect()
+    }
+
+    /// The first jetpack weapon (a `Movement(Jetpack)` launch), for fuel crates.
+    pub fn jetpack(content: &Content) -> Option<WeaponId> {
+        content
+            .weapons
+            .iter()
+            .find(|(_, w)| {
+                matches!(
+                    w.launch,
+                    LaunchKind::Movement(tt_content::weapon::MovementSpec::Jetpack { .. })
+                )
+            })
+            .map(|(id, _)| id)
     }
 
     /// The call-in weapons the match can use: vehicles are enabled and the kind is in the
@@ -147,8 +167,18 @@ pub(crate) fn drop_phase(world: &mut World) {
     }
     let health_ok = rules.health > Fx::ZERO;
     let vehicles = rules.vehicle_chance > Fx::ZERO && !rules.vehicle_calls.is_empty();
+    // Utility and fuel are rolled only when the scheme asks for them, so schemes without
+    // them keep their crate draws (#365).
+    let fuel_ok = rules.jetpack.is_some() || !rules.vehicle_calls.is_empty();
     let contents = if rules.trap_blast.is_some() && rng.unit() < rules.trap_chance {
         CrateContents::Trap
+    } else if rules.utility_chance > Fx::ZERO && rng.unit() < rules.utility_chance {
+        CrateContents::Utility(match rng.below(2) {
+            0 => Boon::CrateSpy,
+            _ => Boon::ExtraTime,
+        })
+    } else if fuel_ok && rules.fuel_chance > Fx::ZERO && rng.unit() < rules.fuel_chance {
+        CrateContents::Fuel
     } else if vehicles && rng.unit() < rules.vehicle_chance {
         let n = rules.vehicle_calls.len() as u64;
         CrateContents::Weapon(rules.vehicle_calls[rng.below(n) as usize])
@@ -356,6 +386,76 @@ fn collect(
                 effects::run(world, content, &ctx, c.pos);
             }
         }
+        CrateContents::Utility(boon) => {
+            // Now, if it's this team's turn and it can still aim; else at its next turn.
+            let now = world.turn.team == Some(team)
+                && matches!(
+                    world.turn.phase,
+                    crate::turn::TurnPhase::Ready { .. }
+                        | crate::turn::TurnPhase::Aim
+                        | crate::turn::TurnPhase::Charge
+                );
+            if now {
+                grant(world, boon);
+            } else if let Some(t) = world.teams.get_mut(team.0 as usize) {
+                t.boons.push(boon);
+            }
+        }
+        CrateContents::Fuel => refuel(world, content, worm, team),
+    }
+}
+
+/// Apply a utility boon to the turn in progress (#365).
+pub(crate) fn grant(world: &mut World, boon: Boon) {
+    match boon {
+        Boon::CrateSpy => world.turn.crate_spy = true,
+        Boon::ExtraTime => {
+            world.turn.turn_ticks_left = world
+                .turn
+                .turn_ticks_left
+                .saturating_add(tt_proto::EXTRA_TIME_S * 60);
+        }
+    }
+}
+
+/// A fuel crate (#365): fill the fuel-burning vehicle the collector rides, else its lit
+/// jetpack, else give the team one jetpack.
+fn refuel(world: &mut World, content: &Content, worm: tt_proto::WormId, team: tt_proto::TeamId) {
+    if let Some(vid) = world.vehicle_of(worm).map(|(id, _)| id) {
+        let scale = world.rules.vehicles.fuel_scale;
+        if let Some(v) = world.vehicles.get_mut(vid) {
+            let full = content
+                .vehicles
+                .get(v.kind.0 as usize)
+                .map_or(0, |k| k.fuel_ticks);
+            if full > 0 {
+                v.fuel = Fx::from_int(full.min(i32::MAX as u32) as i32) * scale;
+                return;
+            }
+        }
+    }
+    let Some(jet) = world.rules.crates.jetpack else {
+        return;
+    };
+    let full = content.weapons.get(jet).and_then(|w| match &w.launch {
+        LaunchKind::Movement(tt_content::weapon::MovementSpec::Jetpack { fuel_ticks, .. }) => {
+            Some(*fuel_ticks)
+        }
+        _ => None,
+    });
+    if let (Some(full), Some(w)) = (full, world.worms.get_mut(worm)) {
+        if let crate::worm::Tool::Jetpack { fuel, .. } = &mut w.motion.tool {
+            *fuel = full;
+            return;
+        }
+    }
+    let _ = world.ammo(content, team, jet);
+    if let Some(Some(n)) = world
+        .teams
+        .get_mut(team.0 as usize)
+        .and_then(|t| t.ammo.get_mut(jet.0 as usize))
+    {
+        *n = n.saturating_add(1);
     }
 }
 
@@ -688,6 +788,7 @@ mod tests {
             surrendered: false,
             worms: alloc::vec![worm],
             ammo: Vec::new(),
+            boons: Vec::new(),
         });
         run(&mut w, &c, 20);
         let at = w.worms.get(worm).expect("w").pos;
@@ -717,6 +818,103 @@ mod tests {
         assert!(ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
         assert!(w.worms.get(worm).expect("w").health < Fx::from_int(125));
         assert!(w.crates.is_empty());
+    }
+
+    #[test]
+    fn utility_boons_apply_on_your_turn_or_wait_for_it_and_fuel_refills() {
+        // #365.
+        let c = base();
+        let mut w = world(&c);
+        let worm = w.spawn_worm(TeamId(0), IVec2::new(500, 299), Fx::from_int(100));
+        w.teams.push(crate::entities::Team {
+            id: TeamId(0),
+            palette_index: 0,
+            player: tt_proto::PlayerId(0),
+            next_worm: 0,
+            surrendered: false,
+            worms: alloc::vec![worm],
+            ammo: Vec::new(),
+            boons: Vec::new(),
+        });
+        w.rules.crates.jetpack = CrateRules::jetpack(&c);
+        run(&mut w, &c, 20);
+        let at = w.worms.get(worm).expect("w").pos;
+        let place = |w: &mut World, contents| {
+            w.crates.insert(CratePickup {
+                pos: at,
+                vel: Vec2Fx::ZERO,
+                resting: true,
+                parachute: false,
+                contents,
+            })
+        };
+        // Not this team's turn: saved for it.
+        place(&mut w, CrateContents::Utility(Boon::CrateSpy));
+        run(&mut w, &c, 1);
+        assert!(!w.turn.crate_spy);
+        assert_eq!(w.teams[0].boons, alloc::vec![Boon::CrateSpy]);
+        // Its turn, while aiming: at once.
+        w.turn.team = Some(TeamId(0));
+        w.turn.phase = crate::turn::TurnPhase::Aim;
+        w.turn.turn_ticks_left = 600;
+        place(&mut w, CrateContents::Utility(Boon::ExtraTime));
+        run(&mut w, &c, 1);
+        assert!(w.turn.turn_ticks_left > 600 + tt_proto::EXTRA_TIME_S * 60 - 5);
+        // Fuel without a jetpack lit or a vehicle: one jetpack.
+        let jet = c.weapons.id_of("jetpack").expect("jetpack");
+        assert_eq!(w.rules.crates.jetpack, Some(jet));
+        let before = w.ammo(&c, TeamId(0), jet);
+        place(&mut w, CrateContents::Fuel);
+        run(&mut w, &c, 1);
+        assert_eq!(w.ammo(&c, TeamId(0), jet), before.map(|n| n + 1));
+        // With one lit: a full tank. (Direct: a worm without control drops its jetpack.)
+        w.worms.get_mut(worm).expect("w").motion.tool = crate::worm::Tool::Jetpack {
+            fuel: 1,
+            thrust: Fx::ONE,
+        };
+        refuel(&mut w, &c, worm, TeamId(0));
+        let full = match &c.weapons.get(jet).expect("j").launch {
+            LaunchKind::Movement(tt_content::weapon::MovementSpec::Jetpack {
+                fuel_ticks, ..
+            }) => *fuel_ticks,
+            _ => unreachable!(),
+        };
+        match &w.worms.get(worm).expect("w").motion.tool {
+            crate::worm::Tool::Jetpack { fuel, .. } => assert_eq!(*fuel, full),
+            t => panic!("{t:?}"),
+        }
+    }
+
+    #[test]
+    fn utility_and_fuel_crates_drop_only_when_the_scheme_asks() {
+        let c = base().for_preset("intermediate").expect("scheme");
+        let mut w = world(&c);
+        assert!(w.rules.crates.utility_chance > Fx::ZERO && w.rules.crates.fuel_chance > Fx::ZERO);
+        w.rules.crates.rate = Fx::ONE;
+        w.rules.crates.trap_chance = Fx::ZERO;
+        let kinds = |w: &mut World| {
+            let mut out = Vec::new();
+            for _ in 0..40 {
+                w.crates = Default::default();
+                drop_phase(w);
+                w.rng.next_u64();
+                if let Some((_, k)) = w.crates.iter().next() {
+                    out.push(k.contents);
+                }
+            }
+            out
+        };
+        w.rules.crates.utility_chance = Fx::ONE;
+        assert!(kinds(&mut w)
+            .iter()
+            .all(|k| matches!(k, CrateContents::Utility(_))));
+        w.rules.crates.utility_chance = Fx::ZERO;
+        w.rules.crates.fuel_chance = Fx::ONE;
+        assert!(kinds(&mut w).iter().all(|k| *k == CrateContents::Fuel));
+        w.rules.crates.fuel_chance = Fx::ZERO;
+        assert!(kinds(&mut w)
+            .iter()
+            .all(|k| !matches!(k, CrateContents::Utility(_) | CrateContents::Fuel)));
     }
 
     #[test]

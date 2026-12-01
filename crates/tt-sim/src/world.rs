@@ -112,6 +112,11 @@ impl Rules {
             r.crates.vehicle_chance =
                 tt_content::fixed::decimal_to_fx(m.def.crates.vehicle_crate_chance)
                     .unwrap_or(Fx::ZERO);
+            r.crates.utility_chance =
+                tt_content::fixed::decimal_to_fx(m.def.crates.utility_chance).unwrap_or(Fx::ZERO);
+            r.crates.fuel_chance =
+                tt_content::fixed::decimal_to_fx(m.def.crates.fuel_chance).unwrap_or(Fx::ZERO);
+            r.crates.jetpack = crate::crates::CrateRules::jetpack(content);
             let v = &m.def.vehicles;
             r.vehicles.enabled = v.enabled;
             r.vehicles.persist = v.persist_between_turns;
@@ -649,6 +654,7 @@ mod tests {
                 surrendered: false,
                 worms: Vec::new(),
                 ammo: Vec::new(),
+                boons: Vec::new(),
             });
             for i in 0..4 {
                 w.worms.insert(Worm::new(
@@ -818,5 +824,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x3f29c64bc8d7ef490dcd8e007b4bf8ed;
+    const GOLDEN: u128 = 0x0cb9025cd0b449054b233971f191d802;
 }

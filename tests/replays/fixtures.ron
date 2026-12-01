@@ -3,7 +3,7 @@
 {
     "carve-demo-classic-hills": "--seed 7 --players 2 --ticks 900 --demo",
     "empty-sim-600": "--seed 1 --players 2 --ticks 600",
-    "hotseat-full-match": "--seed 6 --players 2 --ticks 60000 --bot",
+    "hotseat-full-match": "--seed 7 --players 2 --ticks 60000 --bot",
     "hotseat-match-3p": "--seed 11 --players 3 --ticks 3600 --match",
     "objects-match": "--seed 4 --players 2 --objects 60 --ticks 3600 --match --weapon bazooka",
     "scheme-blast-zone": "--seed 3 --players 2 --scheme blast_zone --ticks 9000 --match",

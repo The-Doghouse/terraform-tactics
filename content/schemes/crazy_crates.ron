@@ -2,7 +2,7 @@ Scheme(
     id: "crazy_crates",
     name: "Crazy Crates",
     description: "A crate every turn, lots of traps, and the big weapons are common.",
-    crates: (rate: 1.0, health_amount: 50.0, trap_chance: 0.25),
+    crates: (rate: 1.0, health_amount: 50.0, trap_chance: 0.25, utility_chance: 0.2, fuel_chance: 0.1),
     weapons: {
         "holy_hand_grenade": (crate_probability: 0.6, delay_turns: 0),
         "banana_bomb": (crate_probability: 0.6, delay_turns: 0),

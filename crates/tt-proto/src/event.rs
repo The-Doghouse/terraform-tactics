@@ -66,7 +66,24 @@ pub enum CrateContents {
     Health(u16),
     /// Explodes when collected.
     Trap,
+    /// A one-off boon (#365): now if collected by the team whose turn it is while it can
+    /// still aim, otherwise at that team's next turn.
+    Utility(Boon),
+    /// Refills the vehicle the collector rides or its lit jetpack, else one jetpack (#365).
+    Fuel,
 }
+
+/// What a utility crate grants (#365).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Boon {
+    /// Crate contents show for the rest of the turn (like the crate spy weapon).
+    CrateSpy,
+    /// [`EXTRA_TIME_S`] more seconds on the turn clock.
+    ExtraTime,
+}
+
+/// Seconds an `ExtraTime` boon adds to the turn clock.
+pub const EXTRA_TIME_S: u32 = 15;
 
 /// A presentation-relevant thing that happened during a tick.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -28,6 +28,8 @@ pub struct Team {
     pub worms: Vec<WormId>,
     /// Ammo per `WeaponId` (`None` = infinite). Sized on first use from content.
     pub ammo: Vec<Option<u32>>,
+    /// Utility crate boons saved for this team's next turn (#365).
+    pub boons: Vec<tt_proto::Boon>,
 }
 
 /// A worm (§4.4). Movement lives in [`crate::worm`].

@@ -237,6 +237,12 @@ pub struct Crates {
     /// Chance a crate holds a vehicle, `0..=1`.
     #[serde(alias = "vehicle_crate_chance")]
     pub vehicle_crate_chance: f64,
+    /// Chance a crate holds a utility boon (crate spy, extra time), `0..=1` (#365).
+    #[serde(alias = "utility_chance")]
+    pub utility_chance: f64,
+    /// Chance a crate holds fuel (vehicle or jetpack), `0..=1` (#365).
+    #[serde(alias = "fuel_chance")]
+    pub fuel_chance: f64,
     /// Weapon ids never found in crates.
     pub exclusions: Vec<String>,
 }
@@ -248,6 +254,8 @@ impl Default for Crates {
             health_amount: 25.0,
             trap_chance: 0.05,
             vehicle_crate_chance: 0.0,
+            utility_chance: 0.0,
+            fuel_chance: 0.0,
             exclusions: Vec::new(),
         }
     }
@@ -1010,6 +1018,8 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
         0.0,
         1.0,
     );
+    e.range("crates.utilityChance", c.utility_chance, 0.0, 1.0);
+    e.range("crates.fuelChance", c.fuel_chance, 0.0, 1.0);
     e.range("map.objectDensity", s.map.object_density, 0.0, 1.0);
     e.range("mines.fuseSeconds", s.mines.fuse_seconds, 0.0, 5.0);
     e.range("mines.dudChance", s.mines.dud_chance, 0.0, 1.0);

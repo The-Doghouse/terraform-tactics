@@ -150,7 +150,9 @@ fn init() -> Result<()> {
     Ok(())
 }
 
-/// Whether the bot fixture's match ends with a winner (its acceptance test).
+/// Whether the bot fixture's match ends with a winner by elimination (its acceptance test,
+/// `full_match_is_won_by_eliminating_a_team`): at the tick cap the bot surrenders the
+/// weakest team, and that doesn't count.
 fn bot_match_won(bytes: &[u8]) -> Result<bool> {
     let replay = tt_replay::read(bytes)?;
     let base = fixture_content()?;
@@ -160,10 +162,16 @@ fn bot_match_won(bytes: &[u8]) -> Result<bool> {
     for i in &replay.inputs {
         w.step(i, &content);
     }
-    Ok(matches!(
-        w.turn.phase,
-        tt_sim::turn::TurnPhase::MatchOver { winner: Some(_) }
-    ))
+    Ok(match w.turn.phase {
+        tt_sim::turn::TurnPhase::MatchOver {
+            winner: Some(winner),
+        } => w
+            .teams
+            .iter()
+            .filter(|t| t.id != winner)
+            .all(|t| !t.surrendered),
+        _ => false,
+    })
 }
 
 /// Regenerate every fixture in the manifest; re-bless (with `reason`) the others that record
