@@ -10,7 +10,9 @@
 //!
 //! `--serve [ADDR]` then serves the site (default `127.0.0.1:8000`). `--smoke` loads it in
 //! headless Chromium (if installed, on SwiftShader) three times: the menu, then 5 s of an
-//! AI match on WebGPU and on WebGL2. The page reports `/__smoke/ok`, or
+//! AI match on WebGPU and on WebGL2. Then two browsers play each other over WebRTC (#401),
+//! swapping their codes through the server's mailbox (`/__smoke/put/<key>?<value>`,
+//! `/__smoke/get/<key>`). The page reports `/__smoke/ok`, or
 //! `/__smoke/error?<message>`, and a run fails on an error or after 90 s without a report. `--skip-build` reuses
 //! the last build (for `--serve` and `--smoke`).
 
@@ -222,6 +224,7 @@ fn serve_on(
     listener: std::net::TcpListener,
     smoke: Option<std::sync::mpsc::Sender<String>>,
 ) -> Result<()> {
+    let mailbox = std::sync::Mutex::new(std::collections::BTreeMap::<String, String>::new());
     for stream in listener.incoming() {
         let Ok(mut s) = stream else { continue };
         let mut buf = [0u8; 4096];
@@ -233,7 +236,29 @@ fn serve_on(
             .and_then(|l| l.split_whitespace().nth(1))
             .unwrap_or("/");
         if let (Some(rest), Some(tx)) = (target.strip_prefix("/__smoke/"), &smoke) {
-            let _ = tx.send(rest.to_string());
+            // The two-browser test's mailbox (#401): `put/<key>?<value>`, `get/<key>`.
+            if let Some(put) = rest.strip_prefix("put/") {
+                let (key, value) = put.split_once('?').unwrap_or((put, ""));
+                if let Ok(mut m) = mailbox.lock() {
+                    m.insert(key.to_string(), percent_decode(value));
+                }
+            } else if let Some(key) = rest.strip_prefix("get/") {
+                let value = mailbox.lock().ok().and_then(|m| m.get(key).cloned());
+                let _ = match value {
+                    Some(v) => write!(
+                        s,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{v}",
+                        v.len()
+                    ),
+                    None => write!(
+                        s,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    ),
+                };
+                continue;
+            } else {
+                let _ = tx.send(rest.to_string());
+            }
             let _ = write!(
                 s,
                 "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -288,8 +313,59 @@ fn smoke(out: &Path) -> Result<()> {
         ("WebGPU match", "?ai=2&size=small#smoke-match"),
         ("WebGL2 match", "?webgl&ai=2&size=small#smoke-match"),
     ] {
-        let profile = std::env::temp_dir().join(format!("tt-web-smoke-{}", std::process::id()));
-        let mut child = Command::new(browser)
+        let mut b = Browser::open(browser, &format!("{base}{page}"), "one")?;
+        let got = rx.recv_timeout(std::time::Duration::from_secs(90));
+        b.close();
+        verdict(got.ok().as_deref()).with_context(|| format!("smoke: {what}"))?;
+        println!("web: smoke: {what} ok");
+    }
+    // Two browsers, one hosting the other over WebRTC with no server between them (#401).
+    // They swap codes through the server's mailbox, and both must report a match that
+    // keeps stepping with no desync.
+    let what = "two browsers over WebRTC";
+    let mut host = Browser::open(
+        browser,
+        &format!("{base}?webgl&host-browser&remote=1&ai=1&size=small#smoke-rtc-host"),
+        "host",
+    )?;
+    let mut join = Browser::open(browser, &format!("{base}?webgl#smoke-rtc-join"), "join")?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
+    let mut oks = Vec::new();
+    let result = loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let got = rx.recv_timeout(left).ok();
+        match verdict(got.as_deref()) {
+            Ok(()) => {
+                oks.push(percent_decode(
+                    got.as_deref()
+                        .and_then(|r| r.split_once('?'))
+                        .map_or("", |r| r.1),
+                ));
+                if oks.len() == 2 {
+                    break Ok(());
+                }
+            }
+            Err(e) => break Err(e),
+        }
+    };
+    host.close();
+    join.close();
+    result.with_context(|| format!("smoke: {what}"))?;
+    println!("web: smoke: {what} ok ({})", oks.join(", "));
+    Ok(())
+}
+
+/// A headless Chromium on SwiftShader, with its own profile.
+struct Browser {
+    child: std::process::Child,
+    profile: PathBuf,
+}
+
+impl Browser {
+    fn open(browser: &str, url: &str, name: &str) -> Result<Browser> {
+        let profile =
+            std::env::temp_dir().join(format!("tt-web-smoke-{}-{name}", std::process::id()));
+        let child = Command::new(browser)
             .args([
                 "--headless=new",
                 "--no-first-run",
@@ -297,25 +373,28 @@ fn smoke(out: &Path) -> Result<()> {
                 "--enable-unsafe-webgpu",
                 "--enable-unsafe-swiftshader",
                 "--enable-features=Vulkan,WebGPU",
+                // Plain LAN addresses in WebRTC candidates: two headless browsers can't
+                // resolve each other's mDNS names (#401).
+                "--disable-features=WebRtcHideLocalIpsWithMdns",
                 "--use-vulkan=swiftshader",
                 "--use-webgpu-adapter=swiftshader",
                 "--use-angle=swiftshader",
                 "--window-size=800,600",
             ])
             .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("{base}{page}"))
+            .arg(url)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .with_context(|| format!("running {browser}"))?;
-        let got = rx.recv_timeout(std::time::Duration::from_secs(90));
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = std::fs::remove_dir_all(&profile);
-        verdict(got.ok().as_deref()).with_context(|| format!("smoke: {what}"))?;
-        println!("web: smoke: {what} ok");
+        Ok(Browser { child, profile })
     }
-    Ok(())
+
+    fn close(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.profile);
+    }
 }
 
 /// Judge the page's report (`None`: it never sent one).

@@ -4312,6 +4312,7 @@ name = "tt-net"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "js-sys",
  "postcard",
  "quinn",
  "rcgen",
@@ -4323,6 +4324,9 @@ dependencies = [
  "tt-fixed",
  "tt-proto",
  "tt-sim",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wtransport",
 ]
 

@@ -14,6 +14,8 @@
 //! - [`checksum`]: per-tick checksum comparison and desync detection (§3.4).
 //! - `quic`: the network [`Transport`], and `relay`: a UDP relay for hosts behind NAT. Both
 //!   are behind the default `quic` feature, which the browser build turns off (#368).
+//! - [`rtccode`]: copy-paste signalling codes for browser-to-browser play, and `webrtc`:
+//!   the browser's WebRTC data-channel [`Transport`] (wasm32, the `webrtc` feature, #401).
 //! - [`session`]: the session state machine before lockstep (§12.5), client side, and
 //!   [`manifest`]: per-item content hashes, so a content mismatch comes with a diff.
 //!
@@ -33,8 +35,11 @@ pub mod memory;
 pub mod quic;
 #[cfg(feature = "quic")]
 pub mod relay;
+pub mod rtccode;
 pub mod session;
 pub mod transport;
+#[cfg(all(feature = "webrtc", target_arch = "wasm32"))]
+pub mod webrtc;
 #[cfg(feature = "webtransport")]
 pub mod webtransport;
 pub mod wire;
@@ -50,10 +55,13 @@ pub use memory::{memory_network, Delayed, Lossy, MemoryEndpoint, VirtualClock};
 pub use quic::{LobbyCode, QuicEndpoint, QuicError};
 #[cfg(feature = "quic")]
 pub use relay::Relay;
+pub use rtccode::RtcCode;
 pub use session::{Assigned, Phase, Reject, SessionClient, SessionEvent};
 pub use transport::{
     Channel, Mux, Packet, PeerId, PeerIds, Transport, TransportError, MAX_DATAGRAM,
 };
+#[cfg(all(feature = "webrtc", target_arch = "wasm32"))]
+pub use webrtc::RtcEndpoint;
 #[cfg(feature = "webtransport")]
 pub use webtransport::{WtEndpoint, WtError};
 pub use wtcode::WtLobbyCode;

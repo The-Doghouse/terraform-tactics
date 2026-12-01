@@ -202,3 +202,124 @@ impl PendingGpu {
         self.slot.borrow_mut().take()
     }
 }
+
+/// What the page's code panel shows (#401): the copy-paste half of WebRTC signalling,
+/// in HTML because the game's own text fields can't paste in a browser.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Panel {
+    /// What to do.
+    pub title: String,
+    /// A code or link to copy.
+    pub code: Option<String>,
+    /// A box to paste into, with this placeholder.
+    pub input: Option<String>,
+    /// The paste box's button.
+    pub button: String,
+    /// A problem with the last paste.
+    pub error: Option<String>,
+}
+
+thread_local! {
+    static PANEL: RefCell<Option<Panel>> = const { RefCell::new(None) };
+}
+
+/// Show `panel` on the page's `#tt-net` (or hide it). Only changes touch the page.
+pub fn code_panel(panel: Option<&Panel>) {
+    let changed = PANEL.with(|p| {
+        let mut p = p.borrow_mut();
+        let changed = p.as_ref() != panel;
+        *p = panel.cloned();
+        changed
+    });
+    if !changed {
+        return;
+    }
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let el = |id: &str| doc.get_element_by_id(id);
+    let show = |id: &str, on: bool| {
+        if let Some(h) = el(id).and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = h
+                .style()
+                .set_property("display", if on { "" } else { "none" });
+        }
+    };
+    let Some(p) = panel else {
+        show("tt-net", false);
+        return;
+    };
+    if let Some(e) = el("tt-net-title") {
+        e.set_text_content(Some(&p.title));
+    }
+    show("tt-net-code-row", p.code.is_some());
+    if let Some(e) =
+        el("tt-net-code").and_then(|e| e.dyn_into::<web_sys::HtmlTextAreaElement>().ok())
+    {
+        e.set_value(p.code.as_deref().unwrap_or(""));
+    }
+    show("tt-net-input-row", p.input.is_some());
+    if let Some(e) = el("tt-net-input").and_then(|e| e.dyn_into::<web_sys::HtmlInputElement>().ok())
+    {
+        e.set_placeholder(p.input.as_deref().unwrap_or(""));
+    }
+    if let Some(e) = el("tt-net-go") {
+        e.set_text_content(Some(&p.button));
+    }
+    if let Some(e) = el("tt-net-error") {
+        e.set_text_content(Some(p.error.as_deref().unwrap_or("")));
+    }
+    show("tt-net", true);
+}
+
+/// Text submitted in the code panel's paste box since the last call (the page sets
+/// `data-submit` on `#tt-net-input` when its button is pressed or Enter typed).
+pub fn take_panel_input() -> Option<String> {
+    let input = web_sys::window()?
+        .document()?
+        .get_element_by_id("tt-net-input")?
+        .dyn_into::<web_sys::HtmlInputElement>()
+        .ok()?;
+    let text = input.get_attribute("data-submit")?;
+    let _ = input.remove_attribute("data-submit");
+    input.set_value("");
+    Some(text).filter(|t| !t.trim().is_empty())
+}
+
+/// This page with `?join=<code>`: opening it joins the match.
+pub fn invite_link(code: &str) -> String {
+    let loc = web_sys::window().map(|w| w.location());
+    let base = loc
+        .and_then(|l| Some(format!("{}{}", l.origin().ok()?, l.pathname().ok()?)))
+        .unwrap_or_default();
+    format!("{base}?join={code}")
+}
+
+/// `<body data-tick="N" data-net="…">`: how far the match has stepped and any net
+/// trouble (a pause or a desync), for the page's smoke test (#401).
+pub fn match_state(tick: u64, net: Option<&str>) {
+    let Some(body) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.body())
+    else {
+        return;
+    };
+    let _ = body.set_attribute("data-tick", &tick.to_string());
+    match net {
+        Some(n) => {
+            let _ = body.set_attribute("data-net", n);
+        }
+        None => {
+            let _ = body.remove_attribute("data-net");
+        }
+    }
+}
+
+/// The page was opened as `localhost` (or a loopback address), so links to it only work
+/// on this machine.
+pub fn page_is_local() -> bool {
+    let host = web_sys::window()
+        .and_then(|w| w.location().hostname().ok())
+        .unwrap_or_default();
+    host == "localhost" || host.starts_with("127.") || host == "[::1]"
+}
