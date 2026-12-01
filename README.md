@@ -30,6 +30,25 @@ Esc goes back. Any match option on the command line (see below) skips the menu a
 that match straight away. Without `cargo xtask assets`
 the game still runs, but draws worms as coloured boxes.
 
+### Play in the browser
+
+The game also runs in a web page, on WebGPU (current Chrome, Edge or Safari, or Firefox
+141+). It plays local matches, hot-seat and against the AI. Online play isn't available
+there yet.
+
+```sh
+cargo install wasm-bindgen-cli --version 0.2.130 --locked   # once; must match Cargo.lock
+cargo xtask web --serve       # builds target/web/ and serves it on http://127.0.0.1:8000/
+```
+
+`target/web/` is a static site (`index.html`, `tt.js`, `tt_bg.wasm`) that any web server
+can host, under a sub-path too. Click the page once to start (browsers only allow sound after
+a click). Command-line match options become URL parameters: `?scheme=pro&ai=1&seed=3` is
+`--scheme pro --ai 1 --seed 3`. Settings, saved replays and the editors' saved schemes and
+maps are kept in the browser's storage for that site. With `binaryen` installed,
+`wasm-opt` makes the download smaller. `cargo xtask web --smoke` checks the build in
+headless Chromium, if you have it.
+
 ## How to play
 
 Each team takes turns. On your turn you control one worm:
