@@ -1364,6 +1364,21 @@ thin light rim.
   up off the window thread through the Lobby screen, so `--host` shows the code with a Copy
   button instead of freezing (#265). Release builds keep a plain window title. Esc in a match
   pauses. Q then saves the replay and returns to the menu (#258).
+- **Browser (#373):** `tt-app` builds for `wasm32-unknown-unknown` (`cargo xtask ci` runs
+  clippy on it). `src/web.rs` is the glue:
+  - `main` hands the app to winit's web loop (`spawn_app`), on the page's `#tt-canvas` (or
+    an appended canvas) sized to the page.
+  - The GPU starts asynchronously (`PendingGpu`, `Gpu::new_async`).
+  - Errors and panics go to the console and to `#tt-error`. `#tt-loading` is hidden once
+    the menu is up.
+  - The query string stands in for flags: `?scheme=pro&ai=1&seed=3` reads as
+    `--scheme pro --ai 1 --seed 3`.
+  - With no threads, `background` jobs (match setup, loading a replay) run after the next
+    frame, so the lobby screen shows first. The host is always inline (`HostMode::Background`
+    falls back to it). AI turns plan on the main thread under `WEB_THINK_MS` (60 ms); a Web
+    Worker is #377.
+  - `LobbyCode` is uninhabited on wasm, so online modes can't be built there (#378).
+  - Clocks are `web_time`.
 - **Rendering:** egui goes through `egui-winit` and `egui-wgpu` into the surface. Texture
   deltas must be applied and then cleared, because egui asserts on unhandled ones.
 - **Map editor** (`tt_ui::map_editor`, #65):

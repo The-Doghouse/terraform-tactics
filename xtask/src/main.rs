@@ -506,6 +506,20 @@ fn ci() -> Result<()> {
             "wasm32-unknown-unknown",
         ],
     )?;
+    // The game itself, for the browser (#373).
+    run(
+        cargo,
+        &[
+            "clippy",
+            "-p",
+            "tt-app",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )?;
     verify_replays()?;
     gen_openapi(&["--check".into()])?;
     clients::run(&workspace_root(), &["--check".into()])?;
