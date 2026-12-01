@@ -16,15 +16,17 @@ mod files;
 mod game;
 mod gamepad;
 mod playback;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 use anyhow::{Context, Result};
 use game::{Game, HostMode, MatchConfig, NetMode};
 use glam::Vec2;
 use std::sync::Arc;
-use std::time::Instant;
 use tt_proto::MapSize;
 use tt_render::{Gpu, Renderer};
 use tt_ui::input::KeyName;
+use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -82,7 +84,16 @@ impl Args {
     }
 }
 
+/// The command line, or in the browser the page's query string as flags
+/// (`?scheme=pro&ai=1&seed=3` reads as `--scheme pro --ai 1 --seed 3`, #373).
 fn parse_args() -> Result<Args> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return parse_args_from(std::env::args().skip(1));
+    #[cfg(target_arch = "wasm32")]
+    return parse_args_from(web::query_args().into_iter());
+}
+
+fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
     let mut a = Args {
         headless: false,
         frames: 600,
@@ -104,7 +115,6 @@ fn parse_args() -> Result<Args> {
     let mut host_bind: Option<std::net::SocketAddr> = None;
     let mut remote = 1u8;
     let mut via_relay = false;
-    let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--headless" => a.headless = true,
@@ -126,10 +136,13 @@ fn parse_args() -> Result<Args> {
                 via_relay = true;
             }
             "--remote" => remote = it.next().context("--remote N")?.parse()?,
+            #[cfg(not(target_arch = "wasm32"))]
             "--join" => {
                 let code = it.next().context("--join LOBBY_CODE")?;
                 a.net = NetMode::Join(code.parse().map_err(|e| anyhow::anyhow!("{e}"))?);
             }
+            #[cfg(target_arch = "wasm32")]
+            "--join" => anyhow::bail!("--join: online play isn't available in the browser yet"),
             "--size" => {
                 a.size = match it
                     .next()
@@ -143,6 +156,7 @@ fn parse_args() -> Result<Args> {
                     s => anyhow::bail!("unknown size {s}"),
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             "-h" | "--help" => {
                 println!(
                     "terraform-tactics [--seed S] [--size small|medium|large|huge] [--teams 2-8] [--scheme ID]"
@@ -178,6 +192,7 @@ fn parse_args() -> Result<Args> {
     Ok(a)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<()> {
     let args = parse_args()?;
     if args.headless {
@@ -190,8 +205,31 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// The browser entry point (`wasm-bindgen` calls `main`). winit's web event loop returns at
+/// once and drives the app from the page's animation frames (#373).
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use winit::platform::web::EventLoopExtWebSys;
+    web::install_panic_hook();
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => return web::fatal(&format!("{e:#}")),
+    };
+    let event_loop = match EventLoop::new() {
+        Ok(el) => el,
+        Err(e) => return web::fatal(&format!("event loop: {e}")),
+    };
+    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.spawn_app(App {
+        args,
+        state: None,
+        pending: None,
+    });
+}
+
 // ----------------------------------------------------------------------------- headless
 
+#[cfg(not(target_arch = "wasm32"))]
 fn headless(args: &Args) -> Result<()> {
     use tt_render::capture::{render_png, CAPTURE_FORMAT};
     let gpu = Gpu::new_headless()?;
@@ -322,6 +360,9 @@ struct MenuUi {
 struct App {
     args: Args,
     state: Option<State>,
+    /// The browser's window, waiting for its GPU (the init is async there, #373).
+    #[cfg(target_arch = "wasm32")]
+    pending: Option<web::PendingGpu>,
 }
 
 /// What the menu can offer, from the loaded content.
@@ -369,7 +410,10 @@ fn config_from(
             remote: *remote,
             via_relay: *via_relay,
         },
+        #[cfg(not(target_arch = "wasm32"))]
         Net::Join { code } => NetMode::Join(code.parse().map_err(|e| format!("{e}"))?),
+        #[cfg(target_arch = "wasm32")]
+        Net::Join { .. } => return Err("online play isn't available in the browser yet".into()),
     };
     let mut cfg = args.match_config();
     cfg.seed = setup.seed;
@@ -384,12 +428,22 @@ fn config_from(
     Ok(cfg)
 }
 
+/// Run `job` off the window thread natively. The browser has no threads, so there it runs
+/// after the next frame is drawn (the lobby screen shows first, then the frame that runs it
+/// waits on map generation, #373).
+fn background(job: impl FnOnce() + Send + 'static) {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(job);
+    #[cfg(target_arch = "wasm32")]
+    web::defer(Box::new(job));
+}
+
 /// Set a match up on a worker thread: generating a map takes a moment, and hosting or
 /// joining waits on other players. The lobby screen shows meanwhile.
 fn start_match(cfg: MatchConfig, viewport: Vec2) -> std::sync::mpsc::Receiver<Starting> {
     let (tx, rx) = std::sync::mpsc::channel();
     let code_tx = tx.clone();
-    std::thread::spawn(move || {
+    background(move || {
         let made = Game::new_with(&cfg, viewport, move |code| {
             let _ = code_tx.send(Starting::Code(code.to_string()));
         })
@@ -403,7 +457,7 @@ fn start_match(cfg: MatchConfig, viewport: Vec2) -> std::sync::mpsc::Receiver<St
 /// Load a saved replay on a worker thread (#362), like a match being set up.
 fn start_replay(path: std::path::PathBuf, viewport: Vec2) -> std::sync::mpsc::Receiver<Starting> {
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    background(move || {
         let made = Game::from_replay(&path, viewport)
             .map(Box::new)
             .map_err(|e| format!("{}: {e:#}", path.display()));
@@ -452,12 +506,32 @@ fn begin(st: &mut State, game: Game) {
 }
 
 impl App {
-    fn init(&mut self, el: &ActiveEventLoop) -> Result<State> {
-        let attrs = Window::default_attributes()
-            .with_title("Terraform Tactics")
-            .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 900.0));
+    fn create_window(el: &ActiveEventLoop) -> Result<Arc<Window>> {
+        let attrs = Window::default_attributes().with_title("Terraform Tactics");
+        #[cfg(not(target_arch = "wasm32"))]
+        let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(1600.0, 900.0));
+        #[cfg(target_arch = "wasm32")]
+        let attrs = web::window_attributes(attrs);
         let window = Arc::new(el.create_window(attrs)?);
+        #[cfg(target_arch = "wasm32")]
+        web::fit_canvas(&window);
+        Ok(window)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn init(&mut self, el: &ActiveEventLoop) -> Result<State> {
+        let window = Self::create_window(el)?;
         let (gpu, surface) = Gpu::new(|inst| inst.create_surface(window.clone()).ok())?;
+        self.finish_init(window, gpu, surface)
+    }
+
+    /// Everything after the GPU: surface, renderer, menus, audio.
+    fn finish_init(
+        &mut self,
+        window: Arc<Window>,
+        gpu: Gpu,
+        surface: Option<wgpu::Surface<'static>>,
+    ) -> Result<State> {
         let surface = surface.context("could not create a window surface")?;
         let size = window.inner_size();
         let mut config = surface
@@ -545,6 +619,30 @@ impl App {
             st.mode = Mode::Starting(start_match(cfg, vp));
         }
         Ok(st)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    /// Finish starting up once the browser's GPU is ready.
+    fn poll_gpu(&mut self) {
+        let Some(ready) = self.pending.as_ref().and_then(web::PendingGpu::take) else {
+            return;
+        };
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        let result = ready
+            .map_err(anyhow::Error::from)
+            .and_then(|(gpu, surface)| self.finish_init(pending.window, gpu, surface));
+        match result {
+            Ok(st) => {
+                st.window.request_redraw();
+                self.state = Some(st);
+                web::loaded();
+            }
+            Err(e) => web::fatal(&format!("{e:#}")),
+        }
     }
 }
 
@@ -647,6 +745,10 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     }
     // Every delta is applied above; egui asserts none is dropped unhandled.
     out.textures_delta.clear();
+    // The browser's stand-in for worker threads: a job queued last frame runs now, after
+    // this frame (the lobby screen) is on screen.
+    #[cfg(target_arch = "wasm32")]
+    web::run_deferred();
     use tt_ui::menu::{MenuAction, Net};
     match action {
         Some(MenuAction::Start(setup)) => match config_from(&setup, args) {
@@ -754,6 +856,7 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
         if self.state.is_none() {
             match self.init(el) {
                 Ok(s) => self.state = Some(s),
@@ -763,9 +866,18 @@ impl ApplicationHandler for App {
                 }
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        if self.state.is_none() && self.pending.is_none() {
+            match Self::create_window(el) {
+                Ok(w) => self.pending = Some(web::PendingGpu::start(w)),
+                Err(e) => web::fatal(&format!("startup failed: {e:#}")),
+            }
+        }
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        #[cfg(target_arch = "wasm32")]
+        self.poll_gpu();
         let Some(st) = self.state.as_mut() else {
             return;
         };
@@ -1031,6 +1143,8 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+        #[cfg(target_arch = "wasm32")]
+        self.poll_gpu();
         if let Some(st) = &self.state {
             st.window.request_redraw();
         }

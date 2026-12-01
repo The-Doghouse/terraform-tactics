@@ -15,17 +15,22 @@ pub(crate) use crate::files::{data_dir, load_content, load_teams};
 use glam::Vec2;
 use std::path::PathBuf;
 use tt_net::session::{decode_setup, encode_setup};
+#[cfg(not(target_arch = "wasm32"))]
+pub use tt_net::LobbyCode;
 use tt_net::{
-    LobbyCode, LockstepClient, LockstepSim, Manifest, Mux, PeerId, QuicEndpoint, SessionClient,
-    SessionEvent, Transport,
+    LockstepClient, LockstepSim, Manifest, PeerId, SessionClient, SessionEvent, Transport,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use tt_net::{Mux, QuicEndpoint};
 use tt_proto::{
     Command, IVec2, MapParams, MapSize, MapTypeId, PlayerId, TeamId, ThemeId, TickInput,
 };
 use tt_render::camera::{Camera, CameraController};
 use tt_render::scene::{Echo, SceneSnapshot};
 use tt_replay::{PlayerInfo, ReplayHeader, ReplayWriter};
-use tt_server::{AuthorityConfig, HostHandle, Session, SessionConfig};
+#[cfg(not(target_arch = "wasm32"))]
+use tt_server::HostHandle;
+use tt_server::{AuthorityConfig, Session, SessionConfig};
 use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
 use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
@@ -33,10 +38,27 @@ use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
 /// The game's link to its host: in-memory for host-and-play, QUIC for a joined match.
 type Link = Box<dyn Transport + Send>;
 
+/// No lobby codes in the browser: it can't speak QUIC, so it can't host or join (#378).
+/// Uninhabited, so `NetMode::Join` can't be built there.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LobbyCode {}
+
+#[cfg(target_arch = "wasm32")]
+impl std::fmt::Display for LobbyCode {
+    fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {}
+    }
+}
+
 /// Fixed sim step in seconds.
 pub const STEP_S: f64 = 1.0 / TICKS_PER_SECOND as f64;
 /// Never simulate more than this many ticks per frame (spiral-of-death guard).
 const MAX_STEPS_PER_FRAME: u32 = 8;
+/// The browser plans AI turns on the main thread, so each plan gets at most this long
+/// (§9.4's `ai.think_ms` still applies when it's shorter).
+#[cfg(target_arch = "wasm32")]
+const WEB_THINK_MS: u64 = 60;
 /// Crater radius for a click (bazooka-sized).
 pub const CLICK_RADIUS: u16 = 44;
 
@@ -239,7 +261,7 @@ impl Game {
         };
         let n = pb.due(dt, 8 * MAX_STEPS_PER_FRAME);
         for _ in 0..n {
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             if !pb.step(&mut self.world, &self.content) {
                 break;
             }
@@ -451,6 +473,7 @@ pub enum NetMode {
         via_relay: bool,
     },
     /// Join the match hosted at this lobby code; the host decides the match.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Join(LobbyCode),
 }
 
@@ -458,7 +481,8 @@ pub enum NetMode {
 /// who calls its `poll` differs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HostMode {
-    /// On a tokio runtime in a background thread, on wall time (the windowed game).
+    /// On a tokio runtime in a background thread, on wall time (the windowed game). The
+    /// browser has no threads, so there it runs inline.
     #[default]
     Background,
     /// Pumped from [`Game::update`] on the game's own clock: frame-exact and thread-free
@@ -470,9 +494,11 @@ pub enum HostMode {
 enum Host {
     /// Held for its `Drop`, which stops the host thread with the game.
     #[allow(dead_code)]
+    #[cfg(not(target_arch = "wasm32"))]
     Background(HostHandle<Session<Link>>),
     Inline(Box<Session<Link>>),
     /// Someone else hosts (a joined match): nothing to run here.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Remote,
 }
 
@@ -623,7 +649,7 @@ pub struct Game {
     /// Display names from team content (#259): `(team names, worm id → name)`.
     names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
     host: Host,
-    started: std::time::Instant,
+    started: web_time::Instant,
     desync_reported: bool,
     /// Where this peer's desync dump went (shown in the net status, #265).
     pub desync_dump: Option<PathBuf>,
@@ -656,18 +682,25 @@ impl Game {
         // The match content: the scheme's rules and weapon overrides, resolved once (§7.4).
         let base = load_content()?;
         if let NetMode::Join(code) = &cfg.net {
+            #[cfg(target_arch = "wasm32")]
+            match *code {}
             // The host decides the match: connect, take its setup, and play our slots.
+            #[cfg(not(target_arch = "wasm32"))]
             let link = QuicEndpoint::connect(code, std::time::Duration::from_secs(10))?;
+            #[cfg(not(target_arch = "wasm32"))]
             let joining = SessionClient::new(
                 Box::new(link) as Link,
                 PeerId(0),
                 "remote",
                 Manifest::of(&base),
             );
-            println!("joined {code}; waiting for the host to start");
-            let (header, content, world, client) =
-                join(None, joining, &base, std::time::Duration::from_secs(600))?;
-            return Game::assemble(cfg, viewport, header, content, world, client, Host::Remote);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                println!("joined {code}; waiting for the host to start");
+                let (header, content, world, client) =
+                    join(None, joining, &base, std::time::Duration::from_secs(600))?;
+                return Game::assemble(cfg, viewport, header, content, world, client, Host::Remote);
+            }
         }
         let content = base
             .for_preset(&cfg.scheme)
@@ -736,6 +769,12 @@ impl Game {
             anyhow::bail!("in-memory transport");
         };
         let host_link: Link = match &cfg.net {
+            #[cfg(target_arch = "wasm32")]
+            NetMode::Host { .. } if remote > 0 => {
+                let _ = on_code;
+                anyhow::bail!("online play isn't available in the browser yet")
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             NetMode::Host {
                 bind, via_relay, ..
             } if remote > 0 => {
@@ -778,7 +817,11 @@ impl Game {
             anyhow::bail!("match setup failed (map too small for {teams} teams?)");
         }
         let host = match cfg.host {
+            #[cfg(not(target_arch = "wasm32"))]
             HostMode::Background => Host::Background(tt_server::spawn(session, 0)?),
+            // No threads in the browser: the same host, pumped from `update` (#373).
+            #[cfg(target_arch = "wasm32")]
+            HostMode::Background => Host::Inline(Box::new(session)),
             HostMode::Inline => Host::Inline(Box::new(session)),
         };
         Game::assemble(cfg, viewport, header, content, world, client, host)
@@ -886,7 +929,7 @@ impl Game {
             sound_state: (None, None, false),
             map_view: None,
             host,
-            started: std::time::Instant::now(),
+            started: web_time::Instant::now(),
             desync_reported: false,
             desync_dump: None,
             pause_seen: None,
@@ -900,7 +943,9 @@ impl Game {
     /// accumulated time for an inline one (so tests are frame-exact).
     fn now_ms(&self) -> u64 {
         match self.host {
-            Host::Background(_) | Host::Remote => self.started.elapsed().as_millis() as u64,
+            #[cfg(not(target_arch = "wasm32"))]
+            Host::Background(_) => self.started.elapsed().as_millis() as u64,
+            Host::Remote => self.started.elapsed().as_millis() as u64,
             Host::Inline(_) => (self.time * 1000.0) as u64,
         }
     }
@@ -1009,14 +1054,22 @@ impl Game {
                     .map_or(400, |s| s.def.ai.think_ms.max(1) as u64);
                 if let Some(ai) = self.ai[k].1.take() {
                     let (world, content) = (self.world.clone(), self.content.clone());
+                    // No threads in the browser: plan here, on a short deadline so the frame
+                    // only hitches briefly (a Web Worker is #377).
+                    #[cfg(target_arch = "wasm32")]
+                    let think_ms = think_ms.min(WEB_THINK_MS);
                     let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
-                        let start = std::time::Instant::now();
+                    let plan = move || {
+                        let start = web_time::Instant::now();
                         let deadline = std::time::Duration::from_millis(think_ms);
                         let mut ai = ai.with_deadline(move || start.elapsed() > deadline);
                         ai.prepare(&world, &content, p, players);
                         let _ = tx.send(ai);
-                    });
+                    };
+                    #[cfg(not(target_arch = "wasm32"))]
+                    std::thread::spawn(plan);
+                    #[cfg(target_arch = "wasm32")]
+                    plan();
                     self.thinking = Some((k, rx));
                 }
                 continue;
@@ -1071,7 +1124,7 @@ impl Game {
             }
             self.accumulator -= STEP_S;
             self.feed_local_input();
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             let mut sim = RecordingSim {
                 world: &mut self.world,
                 content: &self.content,
@@ -1814,8 +1867,8 @@ impl Game {
             tick: d.tick,
             values: d.values.clone(),
         };
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let secs = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |t| t.as_secs());
         let dir = write_dump(
             &self.desync_dir,
@@ -1863,7 +1916,7 @@ impl Game {
     fn session_phase(&self) -> Option<tt_net::Phase> {
         match &self.host {
             Host::Inline(s) => Some(s.phase()),
-            Host::Background(_) | Host::Remote => None,
+            _ => None,
         }
     }
 
@@ -2487,7 +2540,7 @@ fn join(
     wait: std::time::Duration,
 ) -> anyhow::Result<(ReplayHeader, Content, World, LockstepClient<Link>)> {
     let mut built = None;
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let mut rounds = 0u32;
     loop {
         rounds += 1;
@@ -3888,7 +3941,7 @@ mod tests {
         assert_eq!(guest.client.slots(), [PlayerId(1)]);
         assert_eq!(host.world.checksum(), guest.world.checksum(), "same match");
         let mut sums: [std::collections::BTreeMap<u64, u128>; 2] = Default::default();
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         while (host.world.tick < 900 || guest.world.tick < 900)
             && t0.elapsed() < std::time::Duration::from_secs(60)
         {
@@ -4180,11 +4233,11 @@ mod tests {
         let mut c = cfg(false);
         c.host = HostMode::Background;
         let mut g = Game::new(&c, Vec2::new(1280.0, 720.0)).unwrap();
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let mut last = start;
         while start.elapsed() < std::time::Duration::from_millis(1500) {
             std::thread::sleep(std::time::Duration::from_millis(4));
-            let now = std::time::Instant::now();
+            let now = web_time::Instant::now();
             g.update(now.duration_since(last).as_secs_f64());
             last = now;
         }
