@@ -900,8 +900,17 @@ cellular automaton:
   (#346), so the next turn never starts under a falling crate. Crates knocked loose
   mid-turn never hold Settle. The app plays `ui/crate`, shows "Crate incoming!" and
   follows the crate down. Matches without a scheme drop no crates. A falling
-  crate hangs under a striped `crate/parachute` canopy, which sways with it (#72). Still to
-  do: utility/fuel/vehicle-only crates and crate pings (§11.2).
+  crate hangs under a striped `crate/parachute` canopy, which sways with it (#72).
+- **Utility and fuel crates (#365):** `crates.utilityChance` and `crates.fuelChance` are
+  rolled after the trap, and only when non-zero, so schemes without them keep their crate
+  draws. `intermediate` uses 0.1 and 0.05, and `crazy_crates` 0.2 and 0.1.
+  - A **utility** crate holds a `Boon`: crate spy or extra time (`EXTRA_TIME_S`, 15 s). It
+    applies now if the collector's team is playing and can still aim; otherwise
+    `Team::boons` saves it for that team's next Deploy (`crates::grant`).
+  - A **fuel** crate fills the fuel-burning vehicle the collector rides, else its lit
+    jetpack, else gives the team one jetpack (`CrateRules::jetpack`).
+  - Both use the `crate/utility` sprite. The HUD floats "+Crate Spy", "+15 s" or "+Fuel",
+    and crate spy labels them.
 
 ### 9.2 Vehicles
 
@@ -2075,7 +2084,8 @@ match:    teams(2..8), worms_per_team(1..8), worm_health, team_health_pool,
           turn_time_s, retreat_time_s, ready_time_s, turn_gap_s, round_time_limit_min, hot_seat
 sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Armageddon|None), water_rise_px_per_turn
 physics:  gravity, wind_range, wind_drift, fall_damage_scale, max_step_px, friction_scale
-crates:   rate, health_amount, weapon_weighting, trap_chance, vehicle_crate_chance
+crates:   rate, health_amount, weapon_weighting, trap_chance, vehicle_crate_chance,
+          utility_chance, fuel_chance
 map:      type, theme, size(Small|Medium|Large|Huge|Custom{w,h}), cavern, object_density, seed
 env:      enabled, events_per_match, earliest_turn, weights, theme_bias
 ai:       count, difficulty_per_slot, think_ms, takeover_on_drop

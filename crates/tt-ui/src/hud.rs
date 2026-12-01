@@ -523,6 +523,15 @@ impl HudState {
                     CrateContents::Weapon(w) => (*worm, format!("+{}", weapon_name(*w)), WHITE),
                     CrateContents::Health(hp) => (*worm, format!("+{hp}"), HEAL),
                     CrateContents::Trap => (*worm, "Trap!".to_owned(), [1.0, 0.35, 0.3, 1.0]),
+                    CrateContents::Utility(b) => (
+                        *worm,
+                        format!(
+                            "+{}",
+                            tt_render::scene::boon_label(*b).trim_start_matches('+')
+                        ),
+                        [0.75, 0.95, 1.0, 1.0],
+                    ),
+                    CrateContents::Fuel => (*worm, "+Fuel".to_owned(), [1.0, 0.85, 0.4, 1.0]),
                 },
                 SimEvent::Healed { worm, amount } if *amount > 0 => {
                     (*worm, format!("+{amount}"), HEAL)

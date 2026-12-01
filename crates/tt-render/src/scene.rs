@@ -623,6 +623,9 @@ impl SceneSnapshot {
                     use tt_content::weapon::Category;
                     let sprite = match c.contents {
                         tt_proto::CrateContents::Health(_) => "crate/health",
+                        tt_proto::CrateContents::Utility(_) | tt_proto::CrateContents::Fuel => {
+                            "crate/utility"
+                        }
                         tt_proto::CrateContents::Weapon(w)
                             if content.weapons.get(w).is_some_and(|w| {
                                 matches!(w.category, Category::Utility | Category::Movement)
@@ -639,6 +642,8 @@ impl SceneSnapshot {
                             .map_or_else(|| "Weapon".to_string(), |w| w.name.clone()),
                         tt_proto::CrateContents::Health(hp) => format!("+{hp} HP"),
                         tt_proto::CrateContents::Trap => "Trap!".to_string(),
+                        tt_proto::CrateContents::Utility(b) => boon_label(b),
+                        tt_proto::CrateContents::Fuel => "Fuel".to_string(),
                     });
                     CrateSnap {
                         id,
@@ -963,6 +968,14 @@ pub struct SceneState {
     /// The theme's dust and debris colour, linear RGB (§6.4);
     /// [`crate::Renderer::set_particle_tint`] sets it.
     pub particle_tint: [f32; 3],
+}
+
+/// How a utility crate's boon reads on the HUD (#365).
+pub fn boon_label(b: tt_proto::Boon) -> String {
+    match b {
+        tt_proto::Boon::CrateSpy => "Crate Spy".to_string(),
+        tt_proto::Boon::ExtraTime => format!("+{} s", tt_proto::EXTRA_TIME_S),
+    }
 }
 
 /// Dust and debris colour without a theme: a mid soil brown (linear RGB).

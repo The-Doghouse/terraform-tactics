@@ -272,6 +272,7 @@ impl World {
                 surrendered: false,
                 worms: Vec::new(),
                 ammo: Vec::new(),
+                boons: Vec::new(),
             });
         }
         // Interleave so no team gets a cluster of adjacent points.
@@ -659,6 +660,10 @@ impl World {
         self.turn.low_gravity = None;
         self.turn.crate_spy = false;
         self.turn.instant_uses.clear();
+        // Utility crate boons saved for this team's turn (#365).
+        for boon in core::mem::take(&mut self.teams[team.0 as usize].boons) {
+            crate::crates::grant(self, boon);
+        }
         self.wind.roll(&self.rules.wind);
         self.give_control();
         self.events.push(SimEvent::TurnStarted { team, worm });
