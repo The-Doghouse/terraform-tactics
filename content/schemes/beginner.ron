@@ -1,8 +1,8 @@
 Scheme(
     id: "beginner",
     name: "Beginner",
-    description: "Long turns, gentle wind, tough worms and plenty of health crates.",
-    match: (turn_time_s: 60.0, retreat_time_s: 5.0, worm_health: 150.0, turn_gap_s: 3.0),
+    description: "Long turns, gentle wind, tough moles and plenty of health crates.",
+    match: (turn_time_s: 60.0, retreat_time_s: 5.0, mole_health: 150.0, turn_gap_s: 3.0),
     physics: (wind_range: 0.3, fall_damage_scale: 0.5),
     crates: (rate: 0.5, health_amount: 50.0, trap_chance: 0.0),
     sudden_death: (trigger_turn: 60),

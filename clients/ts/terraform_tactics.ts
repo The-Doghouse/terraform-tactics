@@ -426,7 +426,7 @@ export class Client {
   }
 
   /**  (`POST /maps/generate`) */
-  async generateMap(json: unknown, query: { teams?: number; worms_per_team?: number } = {}, idempotencyKey?: string): Promise<MapInfo> {
+  async generateMap(json: unknown, query: { teams?: number; moles_per_team?: number } = {}, idempotencyKey?: string): Promise<MapInfo> {
     return this.request("POST", `/maps/generate`, { query, json, idempotencyKey });
   }
 
@@ -646,7 +646,7 @@ export class Client {
   }
 
   /**  (`POST /maps/validate`) */
-  async validateMap(json: unknown, query: { teams?: number; worms_per_team?: number } = {}, idempotencyKey?: string): Promise<MapVerdict> {
+  async validateMap(json: unknown, query: { teams?: number; moles_per_team?: number } = {}, idempotencyKey?: string): Promise<MapVerdict> {
     return this.request("POST", `/maps/validate`, { query, json, idempotencyKey });
   }
 

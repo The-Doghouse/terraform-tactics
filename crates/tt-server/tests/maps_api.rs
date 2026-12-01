@@ -232,7 +232,7 @@ async fn import_a_mask_then_play_it() {
     };
     let (s, _, b) = send(
         &app,
-        post_json("/maps/generate?teams=2&worms_per_team=2", &p),
+        post_json("/maps/generate?teams=2&moles_per_team=2", &p),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));

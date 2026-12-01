@@ -96,13 +96,17 @@ impl Default for Scheme {
 pub struct MatchRules {
     /// Teams in a match, `2..=8`.
     pub teams: u8,
-    /// Worms per team, `1..=8`.
-    #[serde(alias = "worms_per_team")]
-    pub worms_per_team: u8,
-    /// Starting health per worm, HP.
-    #[serde(alias = "worm_health")]
-    pub worm_health: f64,
-    /// Share this much HP across the team instead of `wormHealth` each (`None` = off).
+    /// Moles per team, `1..=8`. Schemes from before #403 say `wormsPerTeam`.
+    #[serde(
+        alias = "moles_per_team",
+        alias = "worms_per_team",
+        alias = "wormsPerTeam"
+    )]
+    pub moles_per_team: u8,
+    /// Starting health per mole, HP (`wormHealth` before #403).
+    #[serde(alias = "mole_health", alias = "worm_health", alias = "wormHealth")]
+    pub mole_health: f64,
+    /// Share this much HP across the team instead of `moleHealth` each (`None` = off).
     #[serde(alias = "team_health_pool")]
     pub team_health_pool: Option<f64>,
     /// Aiming time per turn, seconds.
@@ -131,8 +135,8 @@ impl Default for MatchRules {
     fn default() -> Self {
         MatchRules {
             teams: 2,
-            worms_per_team: 4,
-            worm_health: 100.0,
+            moles_per_team: 4,
+            mole_health: 100.0,
             team_health_pool: None,
             turn_time_s: 45.0,
             retreat_time_s: 3.0,
@@ -455,12 +459,16 @@ pub struct Misc {
     /// Worms cannot move; only aim and fire.
     #[serde(alias = "artillery_mode")]
     pub artillery_mode: bool,
-    /// Worm selection.
-    #[serde(alias = "worm_select")]
-    pub worm_select: WormSelect,
-    /// Teams place their worms before the first turn.
-    #[serde(alias = "place_worms_manually")]
-    pub place_worms_manually: bool,
+    /// Which mole plays next (`wormSelect` before #403).
+    #[serde(alias = "mole_select", alias = "worm_select", alias = "wormSelect")]
+    pub mole_select: WormSelect,
+    /// Teams place their moles before the first turn.
+    #[serde(
+        alias = "place_moles_manually",
+        alias = "place_worms_manually",
+        alias = "placeWormsManually"
+    )]
+    pub place_moles_manually: bool,
     /// Weapons hurt your own team.
     #[serde(alias = "friendly_fire")]
     pub friendly_fire: bool,
@@ -484,8 +492,8 @@ impl Default for Misc {
     fn default() -> Self {
         Misc {
             artillery_mode: false,
-            worm_select: WormSelect::Sequential,
-            place_worms_manually: false,
+            mole_select: WormSelect::Sequential,
+            place_moles_manually: false,
             friendly_fire: true,
             donor_cards: false,
             anti_sink: false,
@@ -852,10 +860,10 @@ impl Scheme {
         let mut r = Report::default();
         let id = &self.id;
         let out = SchemeRules {
-            worms_per_team: self.rules.worms_per_team,
+            worms_per_team: self.rules.moles_per_team,
             worm_health: fx(
-                &format!("{id}.match.wormHealth"),
-                self.rules.worm_health,
+                &format!("{id}.match.moleHealth"),
+                self.rules.mole_health,
                 &mut r,
             ),
             turn_ticks: ticks(
@@ -981,8 +989,8 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
     }
     let m = &s.rules;
     e.range("match.teams", m.teams as f64, 2.0, 8.0);
-    e.range("match.wormsPerTeam", m.worms_per_team as f64, 1.0, 8.0);
-    e.range("match.wormHealth", m.worm_health, 1.0, 10_000.0);
+    e.range("match.molesPerTeam", m.moles_per_team as f64, 1.0, 8.0);
+    e.range("match.moleHealth", m.mole_health, 1.0, 10_000.0);
     if let Some(p) = m.team_health_pool {
         e.range("match.teamHealthPool", p, 1.0, 80_000.0);
     }

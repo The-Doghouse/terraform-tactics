@@ -130,7 +130,7 @@ impl Rules {
             let misc = &m.def.misc;
             r.artillery = misc.artillery_mode;
             r.no_friendly_fire = !misc.friendly_fire;
-            r.worm_select = match misc.worm_select {
+            r.worm_select = match misc.mole_select {
                 tt_content::scheme::WormSelect::Sequential => WormSelect::Sequential,
                 tt_content::scheme::WormSelect::Random => WormSelect::Random,
                 tt_content::scheme::WormSelect::Manual => WormSelect::Manual,
@@ -824,5 +824,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xbad326deb842c634399ae54b62b19e44;
+    const GOLDEN: u128 = 0xc0a58dc530bd8ecb680cc155a06c948f;
 }

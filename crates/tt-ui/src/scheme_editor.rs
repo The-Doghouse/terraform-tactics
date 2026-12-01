@@ -63,7 +63,7 @@ pub fn choices(path: &str, content: &Content) -> Option<Vec<String>> {
     let s = |v: &[&str]| Some(v.iter().map(|x| (*x).to_owned()).collect());
     match (path, leaf) {
         ("suddenDeath.mode", _) => s(&["WaterRise", "HealthTo1", "Doomsday", "None"]),
-        ("misc.wormSelect", _) => s(&["Sequential", "Random", "Manual"]),
+        ("misc.moleSelect", _) => s(&["Sequential", "Random", "Manual"]),
         ("map.size", _) => s(&["small", "medium", "large", "huge"]),
         ("map.theme", _) => Some(content.themes.keys().cloned().collect()),
         ("map.mapType", _) => {

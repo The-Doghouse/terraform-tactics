@@ -326,9 +326,9 @@ class Client:
         """ (`GET /replays/{id}/download`)"""
         return self._request("GET", f"/replays/{urllib.parse.quote(id, safe='')}/download", binary=True)
 
-    def generate_map(self, body: Any, *, teams: Any = None, worms_per_team: Any = None, idempotency_key: Optional[str] = None) -> MapInfo:
+    def generate_map(self, body: Any, *, teams: Any = None, moles_per_team: Any = None, idempotency_key: Optional[str] = None) -> MapInfo:
         """ (`POST /maps/generate`)"""
-        return self._request("POST", f"/maps/generate", query={"teams": teams, "worms_per_team": worms_per_team}, json_body=body, idempotency_key=idempotency_key)
+        return self._request("POST", f"/maps/generate", query={"teams": teams, "moles_per_team": moles_per_team}, json_body=body, idempotency_key=idempotency_key)
 
     def get_effects(self, id: str) -> Item:
         """ (`GET /effects/{id}`)"""
@@ -502,9 +502,9 @@ class Client:
         """ (`POST /effects/validate`)"""
         return self._request("POST", f"/effects/validate", json_body=body, idempotency_key=idempotency_key)
 
-    def validate_map(self, body: Any, *, teams: Any = None, worms_per_team: Any = None, idempotency_key: Optional[str] = None) -> MapVerdict:
+    def validate_map(self, body: Any, *, teams: Any = None, moles_per_team: Any = None, idempotency_key: Optional[str] = None) -> MapVerdict:
         """ (`POST /maps/validate`)"""
-        return self._request("POST", f"/maps/validate", query={"teams": teams, "worms_per_team": worms_per_team}, json_body=body, idempotency_key=idempotency_key)
+        return self._request("POST", f"/maps/validate", query={"teams": teams, "moles_per_team": moles_per_team}, json_body=body, idempotency_key=idempotency_key)
 
     def validate_schemes(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
         """ (`POST /schemes/validate`)"""
