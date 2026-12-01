@@ -4,7 +4,8 @@
 //!
 //! `size` is `small|medium|large|huge`; `key=value` sets a custom parameter (integers as
 //! `peakCount=6`, fixed-point as thousandths: `roughness=800m` → 0.8), plus the special keys
-//! `water=<thousandths>` and `cavern=1`. Spawn points are drawn as red ticks.
+//! `water=<thousandths>`, `cavern=1`, `objects=<thousandths>` (object density, which also
+//! sets how much scenery is stamped) and `theme=<id>`. Spawn points are drawn as red ticks.
 
 use std::collections::BTreeMap;
 use tt_fixed::Fx;
@@ -28,8 +29,13 @@ fn main() {
     };
     let mut custom = BTreeMap::new();
     let (mut water, mut cavern) = (Fx::from_ratio(1, 10), false);
+    let (mut objects, mut theme) = (Fx::ZERO, "grassland".to_string());
     for kv in args.iter().skip(4) {
         let (k, v) = kv.split_once('=').expect("key=value");
+        if k == "theme" {
+            theme = v.to_string();
+            continue;
+        }
         let val = if let Some(milli) = v.strip_suffix('m') {
             ParamValue::Fx(Fx::from_ratio(milli.parse().expect("number"), 1000))
         } else {
@@ -38,6 +44,7 @@ fn main() {
         match (k, val) {
             ("water", ParamValue::Int(n)) => water = Fx::from_ratio(n, 1000),
             ("cavern", ParamValue::Int(n)) => cavern = n != 0,
+            ("objects", ParamValue::Int(n)) => objects = Fx::from_ratio(n, 1000),
             (k, val) => {
                 custom.insert(k.to_string(), val);
             }
@@ -45,12 +52,12 @@ fn main() {
     }
     let params = MapParams {
         map_type: MapTypeId(map_type),
-        theme: ThemeId("grassland".into()),
+        theme: ThemeId(theme),
         size,
         seed,
         water_level: water,
         cavern,
-        object_density: Fx::ZERO,
+        object_density: objects,
         bridges: 0,
         custom,
     };
@@ -74,6 +81,10 @@ fn main() {
                 m::AIR => [150, 190, 230],
                 m::SOIL => [120, 85, 50],
                 m::ROCK => [90, 90, 95],
+                m::ICE => [190, 225, 245],
+                m::SNOW => [245, 248, 252],
+                m::GIRDER => [170, 60, 40],
+                m::CONCRETE => [175, 170, 160],
                 _ => [255, 0, 255],
             };
             let i = ((y as u32 * w + x as u32) * 3) as usize;
@@ -93,13 +104,14 @@ fn main() {
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&px).unwrap();
     println!(
-        "{out}: {}×{} {} attempts={} solid={} spawns={} hash={:032x} in {dt:?}",
+        "{out}: {}×{} {} attempts={} solid={} spawns={} props={} hash={:032x} in {dt:?}",
         w,
         h,
         map.stats.map_type.0,
         map.stats.attempts,
         map.stats.solid_fraction,
         map.spawn_points.len(),
+        map.scenery.len(),
         t.state_hash()
     );
 }
