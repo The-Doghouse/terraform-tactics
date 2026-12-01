@@ -2129,6 +2129,24 @@ impl Game {
         }
     }
 
+    /// Dust and debris colour for this match's theme (§6.4), linear RGB; the default soil
+    /// brown if the theme is not loaded.
+    pub fn particle_tint(&self) -> [f32; 3] {
+        self.content.themes.get(&self.map.theme.0).map_or(
+            tt_render::scene::DEFAULT_PARTICLE_TINT,
+            tt_render::scene::particle_tint,
+        )
+    }
+
+    /// The ambience cue for this match's theme (§6.4), e.g. `ambience/meadow`; the wind bed
+    /// if the theme is not loaded.
+    pub fn ambience(&self) -> &str {
+        self.content
+            .themes
+            .get(&self.map.theme.0)
+            .map_or("ambience/wind", |t| t.ambience.as_str())
+    }
+
     /// Terrain palette for this match's theme (§6.4), grassland if it is not loaded.
     pub fn palette(&self) -> tt_render::terrain::TerrainPalette {
         match self.content.themes.get(&self.map.theme.0) {
@@ -3653,6 +3671,35 @@ pub(crate) mod tests {
         assert_eq!(calls.len(), 6, "every kind is allowed");
         let t = calls.iter().find(|e| e.weapon == tank).expect("tank");
         assert_eq!(t.ammo, Some(1));
+    }
+
+    #[test]
+    fn every_theme_has_an_ambience_bed_and_a_particle_tint() {
+        // #364: theme presentation reaches audio and particles.
+        let content = crate::files::load_content().unwrap();
+        assert_eq!(content.themes.len(), 8);
+        for (id, t) in &content.themes {
+            assert!(
+                tt_audio::ambience_bed(&t.ambience).is_some(),
+                "{id}: no bed for {}",
+                t.ambience
+            );
+            assert!(t.particle_tint.rgb().is_some(), "{id}");
+        }
+        let beds: std::collections::BTreeSet<_> = content
+            .themes
+            .values()
+            .filter_map(|t| tt_audio::ambience_bed(&t.ambience))
+            .collect();
+        assert_eq!(beds.len(), 8, "every theme sounds different");
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        assert_eq!(g.ambience(), "ambience/meadow");
+        g.map.theme.0 = "arctic".into();
+        assert_eq!(g.ambience(), "ambience/blizzard");
+        assert!(g.particle_tint()[2] > 0.8, "snowy debris");
+        g.map.theme.0 = "nowhere".into();
+        assert_eq!(g.ambience(), "ambience/wind");
+        assert_eq!(g.particle_tint(), tt_render::scene::DEFAULT_PARTICLE_TINT);
     }
 
     #[test]

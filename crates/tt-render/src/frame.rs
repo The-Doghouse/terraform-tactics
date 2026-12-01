@@ -586,6 +586,12 @@ impl Renderer {
         self.scene.state.style = style; // team colours follow the style (#125)
     }
 
+    /// Colour dust and debris particles for a theme (§6.4), linear RGB; see
+    /// [`crate::scene::particle_tint`]. Presentation only, kept until changed.
+    pub fn set_particle_tint(&mut self, rgb: [f32; 3]) {
+        self.scene.state.particle_tint = rgb;
+    }
+
     /// The current graphics style.
     pub fn style(&self) -> crate::style::GraphicsStyle {
         self.style

@@ -179,6 +179,21 @@ pub struct AudioEngine {
     started: web_time::Instant,
     /// The charging whine while it plays (#261).
     charge: Option<kira::sound::static_sound::StaticSoundHandle>,
+    /// The theme's ambience bed (one of [`synth::AMBIENCE_BEDS`]) and its loop while it plays.
+    ambience: &'static str,
+    ambience_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
+    /// Beds rendered so far (synthesized on first use).
+    beds: BTreeMap<&'static str, StaticSoundData>,
+}
+
+/// How long one ambience bed fades into the next when the theme changes.
+const AMBIENCE_FADE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The bed a theme's `ambience` cue (`ambience/<bed>`, §6.4) plays, or `None` if the synth
+/// has no such bed.
+pub fn ambience_bed(cue: &str) -> Option<&'static str> {
+    let bed = cue.strip_prefix("ambience/")?;
+    synth::AMBIENCE_BEDS.iter().copied().find(|b| *b == bed)
 }
 
 fn bus_index(b: Bus) -> usize {
@@ -222,7 +237,51 @@ impl AudioEngine {
             throttle: Throttle::default(),
             started: web_time::Instant::now(),
             charge: None,
+            ambience: "wind",
+            ambience_loop: None,
+            beds: BTreeMap::new(),
         }
+    }
+
+    /// The ambience bed playing (or that will play once the output opens).
+    pub fn ambience(&self) -> &'static str {
+        self.ambience
+    }
+
+    /// Switch the ambience bed to a theme's `ambience` cue (§6.4), fading the old bed out
+    /// and the new one in. An unknown cue plays the wind bed; the same bed again does
+    /// nothing.
+    pub fn set_ambience(&mut self, cue: &str) {
+        let bed = ambience_bed(cue).unwrap_or("wind");
+        if bed == self.ambience && (self.ambience_loop.is_some() || self.live.is_none()) {
+            return;
+        }
+        self.ambience = bed;
+        if let Some(mut old) = self.ambience_loop.take() {
+            old.stop(Tween {
+                duration: AMBIENCE_FADE,
+                ..Tween::default()
+            });
+        }
+        self.play_ambience(Some(AMBIENCE_FADE));
+    }
+
+    /// Start the current bed looping on the ambience bus (with an optional fade-in).
+    fn play_ambience(&mut self, fade: Option<std::time::Duration>) {
+        let Some(l) = &mut self.live else { return };
+        let bed = self.ambience;
+        let sound = self
+            .beds
+            .entry(bed)
+            .or_insert_with(|| data(synth::ambience(bed).unwrap_or_default()));
+        let mut s = sound.loop_region(..);
+        if let Some(d) = fade {
+            s = s.fade_in_tween(Tween {
+                duration: d,
+                ..Tween::default()
+            });
+        }
+        self.ambience_loop = l.buses[bus_index(Bus::Ambience)].play(s).ok();
     }
 
     /// Open the default output and start the ambience bed, if it isn't open yet. Returns
@@ -242,11 +301,7 @@ impl AudioEngine {
                 })
             });
         self.set_volumes(self.volumes);
-        if let Some(l) = &mut self.live {
-            let mut wind = data(synth::wind_loop(6.0, 99));
-            wind.settings = StaticSoundSettings::new().loop_region(..);
-            let _ = l.buses[bus_index(Bus::Ambience)].play(wind);
-        }
+        self.play_ambience(None);
         self.live.is_some()
     }
 
@@ -400,6 +455,19 @@ mod tests {
         ] {
             assert!(b.contains_key(resolve_cue(cue)), "{cue}");
         }
+    }
+
+    #[test]
+    fn theme_cues_name_beds_and_a_silent_engine_tracks_the_choice() {
+        assert_eq!(ambience_bed("ambience/meadow"), Some("meadow"));
+        assert_eq!(ambience_bed("meadow"), None, "needs the ambience/ prefix");
+        assert_eq!(ambience_bed("ambience/lounge"), None);
+        let mut e = AudioEngine::without_output(Vec::new(), Volumes::default());
+        assert_eq!(e.ambience(), "wind");
+        e.set_ambience("ambience/rumble");
+        assert_eq!(e.ambience(), "rumble");
+        e.set_ambience("ambience/lounge");
+        assert_eq!(e.ambience(), "wind", "unknown beds fall back to wind");
     }
 
     #[test]

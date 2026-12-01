@@ -252,6 +252,7 @@ fn headless(args: &Args) -> Result<()> {
         None => Game::new(&args.match_config(), vp)?,
     };
     renderer.set_background(&game.background());
+    renderer.set_particle_tint(game.particle_tint());
     renderer.set_palette(&gpu, &game.palette());
     files::load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());
@@ -515,11 +516,19 @@ fn replay_list() -> Vec<(String, std::path::PathBuf)> {
         .collect()
 }
 
+/// The theme's presentation (§6.4): sky and parallax, dust and debris colour, and the
+/// ambience bed. The terrain palette goes with the terrain itself (`set_terrain`).
+fn dress(renderer: &mut Renderer, audio: &mut AudioEngine, game: &Game) {
+    renderer.set_background(&game.background());
+    renderer.set_particle_tint(game.particle_tint());
+    audio.set_ambience(game.ambience());
+}
+
 /// Hand a freshly set-up match to the renderer and play it.
 fn begin(st: &mut State, mut game: Game) {
     // The window may have changed size while the match was set up.
     game.set_viewport(Vec2::new(st.config.width as f32, st.config.height as f32));
-    st.renderer.set_background(&game.background());
+    dress(&mut st.renderer, &mut st.audio, &game);
     st.renderer
         .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
     st.mode = Mode::Playing(Box::new(game));
@@ -1130,7 +1139,7 @@ impl ApplicationHandler for App {
                     match Game::new(&cfg, vp) {
                         Ok(g) => {
                             **game = g;
-                            st.renderer.set_background(&game.background());
+                            dress(&mut st.renderer, &mut st.audio, game);
                             st.renderer
                                 .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
                         }

@@ -945,6 +945,31 @@ pub struct SceneState {
     blasts: Vec<(Vec2, f32, f32)>,
     /// The graphics style (team colours follow it); [`crate::Renderer::set_style`] sets it.
     pub style: GraphicsStyle,
+    /// The theme's dust and debris colour, linear RGB (§6.4);
+    /// [`crate::Renderer::set_particle_tint`] sets it.
+    pub particle_tint: [f32; 3],
+}
+
+/// Dust and debris colour without a theme: a mid soil brown (linear RGB).
+pub const DEFAULT_PARTICLE_TINT: [f32; 3] = [0.42, 0.28, 0.16];
+
+/// A theme's `particleTint` (§6.4) as linear RGB, or [`DEFAULT_PARTICLE_TINT`] if the
+/// colour doesn't parse.
+pub fn particle_tint(t: &tt_content::theme::Theme) -> [f32; 3] {
+    t.particle_tint.rgb().map_or(DEFAULT_PARTICLE_TINT, |c| {
+        let [r, g, b, _] = crate::terrain::srgb(c);
+        [r, g, b]
+    })
+}
+
+/// `a` moved fraction `k` of the way to `b`, with alpha `alpha`.
+fn mix_rgb(a: [f32; 3], b: [f32; 3], k: f32, alpha: f32) -> [f32; 4] {
+    [
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k,
+        alpha,
+    ]
 }
 
 /// How long the `fx/blast` flipbook plays, s (6 frames of 55 ms).
@@ -963,6 +988,7 @@ impl Default for SceneState {
             time: 0.0,
             spins: BTreeMap::new(),
             blasts: Vec::new(),
+            particle_tint: DEFAULT_PARTICLE_TINT,
             style: GraphicsStyle::Classic,
         }
     }
@@ -1019,6 +1045,8 @@ impl SceneState {
                     }
                     self.blasts.push((p, r, 0.0));
                     let n = (r / 2.0) as u32;
+                    // Smoke picks up some of the ground's colour (the theme tint).
+                    let smoke = mix_rgb([0.55, 0.52, 0.5], self.particle_tint, 0.3, 0.85);
                     self.burst(
                         Smoke,
                         p,
@@ -1026,7 +1054,7 @@ impl SceneState {
                         (20.0, 90.0),
                         (0.8, 1.8),
                         (14.0, 26.0),
-                        [0.55, 0.52, 0.5, 0.85],
+                        smoke,
                         Vec2::new(0.0, -20.0),
                     );
                     self.burst(
@@ -1053,6 +1081,7 @@ impl SceneState {
                 SimEvent::TerrainCarved { center, radius } => {
                     let p = Vec2::new(center.x as f32, center.y as f32);
                     let n = (*radius as u32 / 3).min(40);
+                    let [r, g, b] = self.particle_tint;
                     self.burst(
                         Debris,
                         p,
@@ -1060,11 +1089,12 @@ impl SceneState {
                         (80.0, 240.0),
                         (0.8, 1.6),
                         (3.0, 6.0),
-                        [0.42, 0.28, 0.16, 1.0],
+                        [r, g, b, 1.0],
                         Vec2::new(0.0, -120.0),
                     );
                 }
                 SimEvent::Bounced { pos, .. } => {
+                    let dust = mix_rgb(self.particle_tint, [0.7, 0.65, 0.55], 0.5, 0.5);
                     self.burst(
                         Smoke,
                         v2(*pos),
@@ -1072,7 +1102,7 @@ impl SceneState {
                         (5.0, 25.0),
                         (0.3, 0.6),
                         (5.0, 8.0),
-                        [0.7, 0.65, 0.55, 0.5],
+                        dust,
                         Vec2::ZERO,
                     );
                 }
@@ -2287,6 +2317,37 @@ mod tests {
         };
         s.on_events(&vec![blast; 40]);
         assert_eq!(s.blasts.len(), MAX_BLASTS, "capped");
+    }
+
+    #[test]
+    fn debris_and_dust_take_the_theme_tint() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let (content, _) = tt_content::load::load_dir(&root).expect("content");
+        let arctic = particle_tint(&content.themes["arctic"]);
+        let volcanic = particle_tint(&content.themes["volcanic"]);
+        assert!(
+            arctic[2] > 0.8 && volcanic[0] < 0.2,
+            "{arctic:?} {volcanic:?}"
+        );
+        let carve = SimEvent::TerrainCarved {
+            center: tt_proto::IVec2 { x: 50, y: 50 },
+            radius: 30,
+        };
+        let colors = |tint| {
+            let mut s = SceneState {
+                particle_tint: tint,
+                ..SceneState::default()
+            };
+            s.on_events(std::slice::from_ref(&carve));
+            s.spawns.iter().map(|p| p.color).collect::<Vec<_>>()
+        };
+        let (snow, ash) = (colors(arctic), colors(volcanic));
+        assert!(!snow.is_empty());
+        assert!(
+            snow.iter().all(|c| c[..3] == arctic[..]),
+            "debris is the tint"
+        );
+        assert!(ash.iter().all(|c| c[..3] == volcanic[..]));
     }
 
     #[test]
