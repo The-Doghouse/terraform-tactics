@@ -1571,6 +1571,10 @@ presentation-only prediction.
     pressed.
   - The dismissal is saved as `settings.ron` `seen_controls`. Tests use default settings
     and never write the file.
+  - **Layout (#389):** `controls::card_layout` measures the text. It tries two columns,
+    then one, at sizes down to 14 px with tighter lines, wrapping long labels. If nothing
+    fits (e.g. 800 × 360) the rows go on pages, flipped with PgDn/PgUp (`Game::help_page`),
+    and other keys still close the card. A test checks for no overlap from 640 × 360 to 1440p.
   - **Tutorial (#68):** `tt_ui::tutorial` runs once the card is closed, as the first-turn
     tips:
     - walk, aim, the weapon grid, fire, retreat, then the wind (timed);

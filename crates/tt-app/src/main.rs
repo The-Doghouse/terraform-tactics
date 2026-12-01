@@ -1304,52 +1304,24 @@ fn net_overlay(game: &mut Game, batch: &mut tt_render::hud::HudBatch, viewport: 
     batch.text_centered(&text, viewport.x / 2.0, y, size, [1.0, 1.0, 1.0, 1.0]);
 }
 
-/// The controls card (#266): every action and its keys, from the player's bindings.
-fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+/// The controls card (#266): every action and its keys, from the player's bindings, laid out
+/// to fit the window (#389).
+fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, _viewport: Vec2) {
+    use tt_ui::controls::CardRole;
     if !game.help {
         return;
     }
-    let rows = tt_ui::controls::controls_card(&game.input.settings.bindings);
-    let u = ui_unit(game, viewport);
-    let size = (16.0 * u).max(14.0);
-    let line = size * 1.45;
-    let half = rows.len().div_ceil(2);
-    let col_w = 560.0 * u;
-    let h = half as f32 * line + size * 4.0;
-    let x0 = viewport.x / 2.0 - col_w;
-    let y0 = (viewport.y - h) / 2.0;
-    batch.panel(
-        Vec2::new(x0 - 20.0 * u, y0 - 16.0 * u),
-        Vec2::new(col_w * 2.0 + 40.0 * u, h + 32.0 * u),
-        [0.04, 0.05, 0.07, 0.92],
-    );
-    batch.text_centered(
-        "CONTROLS",
-        viewport.x / 2.0,
-        y0,
-        size * 1.4,
-        [1.0, 1.0, 1.0, 1.0],
-    );
-    for (i, (what, keys)) in rows.iter().enumerate() {
-        let (col, row) = (i / half, i % half);
-        let x = x0 + col as f32 * col_w;
-        let y = y0 + size * 2.6 + row as f32 * line;
-        batch.text(what, Vec2::new(x, y), size, [0.82, 0.85, 0.9, 1.0]);
-        let kw = tt_render::hud::HudBatch::text_width(keys, size);
-        batch.text(
-            keys,
-            Vec2::new(x + col_w - 30.0 * u - kw, y),
-            size,
-            [1.0, 0.75, 0.3, 1.0],
-        );
+    let card = game.help_layout();
+    batch.panel(card.panel.0, card.panel.1, [0.04, 0.05, 0.07, 0.92]);
+    for t in &card.texts {
+        let color = match t.role {
+            CardRole::Title => [1.0, 1.0, 1.0, 1.0],
+            CardRole::Label => [0.82, 0.85, 0.9, 1.0],
+            CardRole::Keys => [1.0, 0.75, 0.3, 1.0],
+            CardRole::Footer => [0.7, 0.72, 0.78, 1.0],
+        };
+        batch.text(&t.text, t.pos, t.size, color);
     }
-    batch.text_centered(
-        "Any key closes this. H opens it again.",
-        viewport.x / 2.0,
-        y0 + h - size * 1.2,
-        size,
-        [0.7, 0.72, 0.78, 1.0],
-    );
 }
 
 /// The current tutorial tip (#68), lower centre on a plate.
