@@ -1,6 +1,6 @@
-// A team (CLAUDE.md §13.2): its name and worm names. Presentation only.
+// A team (CLAUDE.md §13.2): its name and mole names. Presentation only.
 TeamDef(
     id: "knights",
     name: "Knights",
-    worm_names: ["Percy", "Gawain", "Tristan", "Bors", "Elaine", "Lionel", "Kay", "Enid"],
+    mole_names: ["Percy", "Gawain", "Tristan", "Bors", "Elaine", "Lionel", "Kay", "Enid"],
 )

@@ -34,7 +34,8 @@ fn lit(light: Rgba, dark: Rgba, x0: f32, x1: f32) -> impl Fn(f32, f32) -> Rgba {
 
 // ------------------------------------------------------------------------------ worms
 
-/// Pose parameters for one worm frame (32 × 32, facing right, feet at the bottom).
+/// Pose parameters for one unit frame (32 × 32, facing right, feet at the bottom). The
+/// atlas still calls the frames `worm/…`; the art is a mole (#403).
 #[derive(Clone, Copy)]
 struct Pose {
     bob: f32,     // body top offset, px (+ = lower)
@@ -55,49 +56,86 @@ enum Eyes {
     Cross,
 }
 
-fn worm(p: Pose) -> Canvas {
+/// A mole (#403), facing right: a plump body of dark velvet fur, a pink snout and nose,
+/// a big pink digging paw in front, a pink foot and a stubby tail. The pose bends and
+/// squashes it the way it did the worm, so every frame keeps its meaning.
+fn mole(p: Pose) -> Canvas {
     let mut c = Canvas::new(32, 32);
-    let (light, dark) = (hex(0xc8e07a), hex(0x6f9a3a));
-    let base = (15.0, 25.5);
-    let top_y = 12.0 + p.bob - p.stretch;
+    let (light, dark) = (hex(0x8e7a6e), hex(0x3e302a));
+    let (pink, pink_dark) = (hex(0xf2a6a6), hex(0xc86a72));
+    let base = (14.0, 24.5);
+    let top_y = 14.0 + p.bob - p.stretch;
     let head = (base.0 + (base.1 - top_y) * p.lean.sin(), top_y);
-    let body = capsule(base.0, base.1, head.0, head.1, 5.5);
-    let tail = capsule(base.0, 27.0, base.0 + 8.0 + p.tail, 28.0, 3.0);
-    let both = move |x: f32, y: f32| body(x, y).min(tail(x, y));
-    c.shape(both, INK, 1.2, lit(light, dark, 9.0, 24.0));
-    // Belly highlight.
-    c.fill(
-        capsule(base.0 - 2.0, base.1 - 1.0, head.0 - 2.0, head.1 + 4.0, 1.4),
-        |_, _| [1.0, 1.0, 0.85, 0.35],
+    // Tail first, behind the body; `tail` swings it.
+    c.shape(
+        capsule(
+            base.0 - 5.0,
+            base.1 + 1.5,
+            base.0 - 9.0 - 0.6 * p.tail,
+            base.1 - 0.5,
+            1.1,
+        ),
+        INK,
+        0.8,
+        |_, _| pink,
     );
-    // Eyes (facing right).
-    for ex in [head.0 - 1.0, head.0 + 3.2] {
-        let ey = head.1 - 0.5;
+    let body = capsule(base.0, base.1, head.0, head.1, 7.0);
+    c.shape(body, INK, 1.2, lit(light, dark, 6.0, 24.0));
+    // Velvet sheen along the back.
+    c.fill(
+        capsule(base.0 - 4.0, base.1 - 2.0, head.0 - 3.5, head.1 + 2.0, 1.3),
+        |_, _| [1.0, 0.95, 0.9, 0.22],
+    );
+    // Feet.
+    c.shape(ellipse(base.0 + 2.5, 30.0, 2.6, 1.4), INK, 0.8, |_, _| pink);
+    // Snout and nose, forward of the head.
+    let (sx, sy) = (head.0 + 7.0, head.1 + 1.6);
+    c.shape(
+        capsule(head.0 + 3.5, head.1 + 1.0, sx, sy, 1.7),
+        INK,
+        0.8,
+        lit(pink, pink_dark, head.0 + 3.0, sx + 2.0),
+    );
+    c.shape(circle(sx + 1.4, sy - 0.2, 1.4), INK, 0.6, |_, _| {
+        hex(0xd2505e)
+    });
+    // Front digging paw with three claws.
+    let (px, py) = (base.0 + 5.8 + 0.3 * p.stretch, base.1 - 1.0);
+    c.shape(ellipse(px, py, 2.9, 2.2), INK, 0.8, |_, _| pink);
+    for k in [-1.0f32, 0.0, 1.0] {
+        c.fill(
+            capsule(px + 2.0, py + k * 1.1, px + 3.6, py + k * 1.5, 0.45),
+            |_, _| hex(0xf6f0e6),
+        );
+    }
+    // Eyes above the snout, big enough to survive the 8-bit style's 2 × 2 blocks.
+    for ex in [head.0 - 0.2, head.0 + 3.8] {
+        let ey = head.1 - 2.0;
         match p.eyes {
-            Eyes::Blink => c.fill(capsule(ex - 1.8, ey, ex + 1.8, ey, 0.6), |_, _| INK),
+            Eyes::Blink => c.fill(capsule(ex - 1.3, ey, ex + 1.3, ey, 0.55), |_, _| INK),
             Eyes::Squint => {
-                c.fill(capsule(ex - 1.8, ey - 1.0, ex + 1.2, ey, 0.55), |_, _| INK);
-                c.fill(capsule(ex - 1.8, ey + 1.0, ex + 1.2, ey, 0.55), |_, _| INK);
+                c.fill(capsule(ex - 1.3, ey - 0.8, ex + 1.0, ey, 0.5), |_, _| INK);
+                c.fill(capsule(ex - 1.3, ey + 0.8, ex + 1.0, ey, 0.5), |_, _| INK);
             }
             Eyes::Cross => {
                 c.fill(
-                    capsule(ex - 1.5, ey - 1.5, ex + 1.5, ey + 1.5, 0.5),
+                    capsule(ex - 1.2, ey - 1.2, ex + 1.2, ey + 1.2, 0.45),
                     |_, _| INK,
                 );
                 c.fill(
-                    capsule(ex - 1.5, ey + 1.5, ex + 1.5, ey - 1.5, 0.5),
+                    capsule(ex - 1.2, ey + 1.2, ex + 1.2, ey - 1.2, 0.45),
                     |_, _| INK,
                 );
             }
             Eyes::Open => {
-                c.shape(circle(ex, ey, 2.3), INK, 0.7, |_, _| hex(0xffffff));
-                c.fill(circle(ex + 0.9, ey + 0.2, 1.0), |_, _| INK);
+                c.shape(circle(ex, ey, 2.2), INK, 0.7, |_, _| hex(0xffffff));
+                c.fill(circle(ex + 0.8, ey + 0.2, 1.0), |_, _| INK);
             }
         }
     }
     if p.mouth {
         c.shape(
-            ellipse(head.0 + 1.8, head.1 + 3.4, 1.3, 1.6),
+            ellipse(head.0 + 4.6, head.1 + 4.0, 1.1, 1.3),
             INK,
             0.5,
             |_, _| hex(0x5a1a1a),
@@ -116,7 +154,7 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
         mouth: false,
         lean: 0.0,
     };
-    let mut add = |name: String, pose: Pose| items.push(item(&name, worm(pose), feet));
+    let mut add = |name: String, pose: Pose| items.push(item(&name, mole(pose), feet));
     add("worm/idle/0".into(), rest);
     add(
         "worm/idle/1".into(),

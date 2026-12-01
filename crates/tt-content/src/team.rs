@@ -5,7 +5,7 @@
 //! TeamDef(
 //!     id: "pirate",
 //!     name: "Pirates",
-//!     worm_names: ["Bones", "Gully", "Patch", "Salty", "Hook", "Bilge", "Rum", "Squawk"],
+//!     mole_names: ["Bones", "Gully", "Patch", "Salty", "Hook", "Bilge", "Rum", "Squawk"],
 //! )
 //! ```
 //!
@@ -33,9 +33,9 @@ pub struct TeamDef {
     pub id: String,
     /// Display name.
     pub name: String,
-    /// Worm names, in the order worms are named.
-    #[serde(alias = "worm_names")]
-    pub worm_names: Vec<String>,
+    /// Mole names, in the order moles are named (`wormNames` before #403).
+    #[serde(alias = "mole_names", alias = "worm_names", alias = "wormNames")]
+    pub mole_names: Vec<String>,
 }
 
 /// Validate one team.
@@ -58,23 +58,23 @@ pub fn validate_team(t: &TeamDef) -> Report {
     if t.name.trim().is_empty() || t.name.chars().count() > MAX_NAME * 2 {
         err("name", format!("must be 1 to {} characters", MAX_NAME * 2));
     }
-    if t.worm_names.len() < MAX_WORMS {
+    if t.mole_names.len() < MAX_WORMS {
         err(
             "wormNames",
             format!(
                 "needs at least {MAX_WORMS} names (one per worm), has {}",
-                t.worm_names.len()
+                t.mole_names.len()
             ),
         );
     }
-    for (i, n) in t.worm_names.iter().enumerate() {
+    for (i, n) in t.mole_names.iter().enumerate() {
         if n.trim().is_empty() || n.chars().count() > MAX_NAME {
             err(
                 &format!("wormNames[{i}]"),
                 format!("must be 1 to {MAX_NAME} characters"),
             );
         }
-        if t.worm_names[..i].contains(n) {
+        if t.mole_names[..i].contains(n) {
             err(&format!("wormNames[{i}]"), format!("{n:?} is used twice"));
         }
     }
@@ -90,7 +90,7 @@ mod tests {
         TeamDef {
             id: "pirate".into(),
             name: "Pirates".into(),
-            worm_names: ["A", "B", "C", "D", "E", "F", "G", "H"]
+            mole_names: ["A", "B", "C", "D", "E", "F", "G", "H"]
                 .iter()
                 .map(|s| (*s).into())
                 .collect(),
@@ -101,8 +101,8 @@ mod tests {
     fn validation() {
         assert!(validate_team(&team()).ok);
         let mut t = team();
-        t.worm_names[3] = "A".into();
-        t.worm_names.pop();
+        t.mole_names[3] = "A".into();
+        t.mole_names.pop();
         t.id = "Bad Id".into();
         let r = validate_team(&t);
         assert_eq!(r.errors.len(), 3, "{r:?}");

@@ -1,6 +1,6 @@
 # Terraform Tactics
 
-A turn-based artillery game. Teams of worms take turns
+A turn-based artillery game. Teams of moles take turns
 on destructible 2D terrain with a large arsenal, wind, crates, water, weather and vehicles.
 Every match is deterministic: it can be replayed exactly, and it plays the same way online.
 
@@ -28,7 +28,7 @@ preset, and saves it as a new preset. **Settings** has the volumes and lists the
 menus work from the keyboard: Tab moves between controls, Enter or Space picks one, and
 Esc goes back. Any match option on the command line (see below) skips the menu and starts
 that match straight away. Without `cargo xtask assets`
-the game still runs, but draws worms as coloured boxes.
+the game still runs, but draws moles as coloured boxes.
 
 ### Play in the browser
 
@@ -52,10 +52,10 @@ headless Chromium, if you have it.
 
 ## How to play
 
-Each team takes turns. On your turn you control one worm:
+Each team takes turns. On your turn you control one mole:
 
 1. **Move.** Walk (← →), jump (Enter) or backflip (Enter twice), climbing small steps. Falling
-   too far hurts, and **water drowns**: the sea along the bottom of the map kills any worm
+   too far hurts, and **water drowns**: the sea along the bottom of the map kills any mole
    that falls or walks into it.
 2. **Pick a weapon.** Use Tab for the weapon grid, 1–9 for a category, or F1–F3 for quick
    slots (bazooka, grenade, shotgun). Q and E cycle within a category.
@@ -70,7 +70,7 @@ Each team takes turns. On your turn you control one worm:
 Air strikes, teleports, girders and other **targeted weapons** use a cursor. Move it with
 **Ctrl + arrows** (Shift for fine steps) or the mouse, then confirm with Space or a left
 click. Homing weapons take their target when you release Ctrl. The cursor follows the mouse,
-and **Ctrl + Tab** jumps it to the next enemy worm. A girder or bridge shows its footprint
+and **Ctrl + Tab** jumps it to the next enemy mole. A girder or bridge shows its footprint
 (green fits, red is blocked), and a strike shows where each bomb will drop.
 
 **Crates** parachute in between turns, and the next turn waits until they land. Walk into one to collect it: a weapon, health, or
@@ -78,8 +78,8 @@ sometimes a trap. **Mines** and **oil barrels** go off when disturbed. **Environ
 events** are announced on the banner at the top a turn or more before they arrive: rain,
 earthquakes, acid rain, snow, fog, sandstorms, tides and eruptions.
 
-**Winning:** the last team with living worms wins. Long matches go into **sudden death**,
-announced on the banner. The sea then rises every turn (in some schemes every worm also drops
+**Winning:** the last team with living moles wins. Long matches go into **sudden death**,
+announced on the banner. The sea then rises every turn (in some schemes every mole also drops
 to 1 HP, or meteors fall) until someone wins.
 
 When a match ends you see each team's damage, kills, turns and best shot. Enter starts a new match (a fresh press, a second after the result shows), R replays the same seed, and Esc goes to the main menu. The replay is saved either way.
@@ -103,7 +103,7 @@ names:
 | Weapon grid | `PadNorth` |
 | Previous / next weapon (next also enters a vehicle) | `PadLeftTrigger` / `PadRightTrigger` |
 | Target cursor (hold, with the stick) | `PadWest` |
-| Centre on your worm | `PadSelect` |
+| Centre on your mole | `PadSelect` |
 | Pause (Start is Esc and South is Enter on the overlays) | `PadStart` |
 
 | Action | Default keys |
@@ -124,8 +124,8 @@ names:
 | Confirm a target | left click, or `Space` |
 | Enter / exit a vehicle | `KeyE` |
 | Vehicle controls when riding | `KeyW`, `KeyA`, `KeyS`, `KeyD` |
-| Centre the camera on your worm | `KeyZ` |
-| Pick another worm (schemes with manual worm select) | `KeyX` |
+| Centre the camera on your mole | `KeyZ` |
+| Pick another mole (schemes with manual mole select) | `KeyX` |
 | Toggle the trajectory hint (schemes with `misc.trajectoryHint`, e.g. beginner) | `KeyC` |
 | Pause: then Esc resumes, Q twice quits to the menu (the replay is saved), R twice restarts, S twice surrenders on your turn, O turns the first-turn tips off | `Escape` |
 | Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
@@ -153,7 +153,7 @@ fire afterwards. The weapon panel shows each tool's controls with your own keys:
 
 | Tool | How to use it |
 | --- | --- |
-| Jetpack | Space lights it, then Up thrusts and Left/Right steer. It stays lit when you land, so Up takes off again; Enter, or picking another weapon, switches it off. A fuel gauge shows under your worm. |
+| Jetpack | Space lights it, then Up thrusts and Left/Right steer. It stays lit when you land, so Up takes off again; Enter, or picking another weapon, switches it off. A fuel gauge shows under your mole. |
 | Grappling rope | Aim, then Space fires the rope. Left/Right swing, Up/Down climb, Enter lets go. |
 | Bungee | Space arms it; it catches you when you jump or walk off a ledge. |
 | Parachute | Space opens it while you're falling. Left/Right drift, Enter closes it. |
@@ -251,20 +251,20 @@ cargo run -p tt-mapgen --example preview -- map.png cavern 7 medium
 ## Schemes
 
 A scheme is a full rule set: turn timers, health, wind, gravity, crates, mines, weather,
-sudden death, worm selection, vehicles, and per-weapon ammo and damage. The presets are in
+sudden death, mole selection, vehicles, and per-weapon ammo and damage. The presets are in
 `content/schemes/`:
 
 | Scheme | In short |
 | --- | --- |
-| `beginner` | Long turns, gentle wind, tough worms and plenty of health crates. |
-| `intermediate` | Standard rules: 45 s turns, full wind, 100 HP worms, one tank call-in from round 4. (Default.) |
-| `pro` | 30 s turns, drifting wind, scarce power weapons, few crates; you pick your worm (X). |
+| `beginner` | Long turns, gentle wind, tough moles and plenty of health crates. |
+| `intermediate` | Standard rules: 45 s turns, full wind, 100 HP moles, one tank call-in from round 4. (Default.) |
+| `pro` | 30 s turns, drifting wind, scarce power weapons, few crates; you pick your mole (X). |
 | `shopper` | Start with the basics; every other weapon comes from a crate every turn. |
 | `crazy_crates` | A crate every turn, lots of traps, and the big weapons are common. |
-| `artillery` | Worms cannot move: aim, fire, hope. No movement weapons, no fall damage. |
+| `artillery` | Moles cannot move: aim, fire, hope. No movement weapons, no fall damage. |
 | `darkside` | Low gravity, no wind, floating arenas over a long drop. |
 | `vehicles_only` | Fight from tanks and helicopters; crates bring more vehicles. |
-| `survivor` | One tough worm per team, four teams, no health crates, early sudden death. |
+| `survivor` | One tough mole per team, four teams, no health crates, early sudden death. |
 | `blast_zone` | Bigger explosions, harder falls and the weather turns hostile. |
 
 ### Writing your own
@@ -277,12 +277,12 @@ Scheme(
     id: "my_rules",
     name: "My rules",
     description: "Short turns, two-shot turnips, early sudden death.",
-    match: (turn_time_s: 25.0, retreat_time_s: 2.0, worm_health: 150.0),
+    match: (turn_time_s: 25.0, retreat_time_s: 2.0, mole_health: 150.0),
     physics: (wind_range: 0.5, gravity: 1.0),
     crates: (rate: 0.5, trap_chance: 0.05, vehicle_crate_chance: 0.2),
     vehicles: (enabled: true, overrides: { "tank": (health: 200.0, speed: 1.0) }),
     sudden_death: (trigger_turn: 20, mode: HealthTo1, water_rise_px_per_turn: 30.0),
-    misc: (worm_select: Manual, friendly_fire: false),
+    misc: (mole_select: Manual, friendly_fire: false),
     weapons: {
         "turnip_bomb": (ammo: Limited(2), damage: 50.0),
         "thunder_grenade": (ammo: Limited(1), delay_turns: 3),
@@ -292,12 +292,12 @@ Scheme(
 ```
 
 A few useful knobs:
-- `match`: `teams`, `worms_per_team`, `worm_health`, `team_health_pool`, `turn_time_s`,
+- `match`: `teams`, `moles_per_team`, `mole_health`, `team_health_pool`, `turn_time_s`,
   `retreat_time_s`, `ready_time_s` (hand-over before a turn), `turn_gap_s` (pause between
   turns, default 2 s), `round_time_limit_min`.
 - `sudden_death`: `trigger_turn` (0 means only the time limit triggers it), `mode`
   (`WaterRise`, `HealthTo1`, `Doomsday` or `None`), `water_rise_px_per_turn`.
-- `misc`: `artillery_mode`, `worm_select` (`Sequential`, `Random` or `Manual`),
+- `misc`: `artillery_mode`, `mole_select` (`Sequential`, `Random` or `Manual`),
   `friendly_fire`.
 - `vehicles`: `enabled`, `allowed_kinds`, `fuel_scale`, `persist_between_turns`, and
   `overrides` per vehicle (`health`, `damage_scale`, `fuel_ticks`, `speed`, and `jump` for

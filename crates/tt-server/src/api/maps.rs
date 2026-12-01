@@ -134,8 +134,9 @@ pub struct MapVerdict {
 pub struct MatchSize {
     /// Teams the map must seat (default 4).
     pub teams: Option<u32>,
-    /// Worms per team (default 4).
-    pub worms_per_team: Option<u32>,
+    /// Moles per team (default 4). `worms_per_team` is still read.
+    #[serde(alias = "worms_per_team")]
+    pub moles_per_team: Option<u32>,
 }
 
 /// Preview size.
@@ -199,7 +200,7 @@ async fn run(
     };
     let req = Requirements::for_match(
         size.teams.unwrap_or(4).clamp(1, 8),
-        size.worms_per_team.unwrap_or(4).clamp(1, 8),
+        size.moles_per_team.unwrap_or(4).clamp(1, 8),
     );
     let id = map_id(&params, hash);
     let out = tokio::task::spawn_blocking(move || {

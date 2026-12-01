@@ -268,7 +268,7 @@ impl MapEditor {
             Ok(m) => {
                 let solid = (fx_f(m.stats.solid_fraction) * 100.0).round();
                 self.verdict = Some(Ok(format!(
-                    "Playable: {} spawn points for {} worms, {solid}% solid",
+                    "Playable: {} spawn points for {} moles, {solid}% solid",
                     m.spawn_points.len(),
                     teams * worms
                 )));

@@ -3,7 +3,7 @@
 Scheme(
     id: "intermediate",
     name: "Intermediate",
-    description: "Standard rules: 45 s turns, full wind, 100 HP worms. One tank call-in from round 4; crates sometimes bring vehicles.",
+    description: "Standard rules: 45 s turns, full wind, 100 HP moles. One tank call-in from round 4; crates sometimes bring vehicles.",
     crates: (vehicle_crate_chance: 0.15, utility_chance: 0.1, fuel_chance: 0.05),
     vehicles: (enabled: true),
     weapons: {

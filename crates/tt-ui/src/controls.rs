@@ -60,13 +60,13 @@ pub fn controls_card(b: &Bindings) -> Vec<(&'static str, String)> {
                 one(VehicleRight)
             ),
         ),
-        ("Centre on your worm", one(CenterCamera)),
+        ("Centre on your mole", one(CenterCamera)),
         (
             "Zoom in / out",
             format!("{} / {}", one(ZoomIn), one(ZoomOut)),
         ),
         ("Whole-map view", one(MapView)),
-        ("Pick your worm (manual select)", one(CycleOwnWorms)),
+        ("Pick your mole (manual select)", one(CycleOwnWorms)),
         ("Trajectory hint (some schemes)", one(ToggleTrajectory)),
         ("Chat", one(Chat)),
         ("Bookmark the replay", one(Bookmark)),

@@ -269,14 +269,14 @@ async fn schemas_and_teams() {
         assert!(v["properties"]["id"].is_object(), "{kind}: {v}");
     }
     let (_, v, _) = api.send("GET", "/teams/pirate", None).await;
-    assert_eq!(v["def"]["wormNames"].as_array().expect("names").len(), 8);
+    assert_eq!(v["def"]["moleNames"].as_array().expect("names").len(), 8);
     // Too few names: refused with the validator's report.
-    let short = json!({ "id": "samurai", "name": "Samurai", "wormNames": ["Kage", "Ryu"] });
+    let short = json!({ "id": "samurai", "name": "Samurai", "moleNames": ["Kage", "Ryu"] });
     let (s, v, _) = api.send("POST", "/teams", Some(short)).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
     // A full team persists beside its (future) speech bank and loads back.
     let names: Vec<String> = (1..=8).map(|i| format!("Samurai {i}")).collect();
-    let team = json!({ "id": "samurai", "name": "Samurai", "wormNames": names });
+    let team = json!({ "id": "samurai", "name": "Samurai", "moleNames": names });
     let h0 = api.hash();
     let (s, v, _) = api.send("POST", "/teams?persist=true", Some(team)).await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -284,7 +284,7 @@ async fn schemas_and_teams() {
     let loaded = tt_content::load::read_teams(&dir).expect("teams");
     assert!(loaded
         .iter()
-        .any(|t| t.id == "samurai" && t.worm_names.len() == 8));
+        .any(|t| t.id == "samurai" && t.mole_names.len() == 8));
     assert_eq!(
         api.hash(),
         h0,

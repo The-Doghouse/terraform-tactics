@@ -2090,7 +2090,7 @@ Implemented in `tt_server::api` (#58), the skeleton: conventions plus `GET /heal
     `schema(value_type = Option<f64>)`.
   - **Test:** a checker validates every shipped item against its schema.
   - **Teams:** `tt_content::team::TeamDef` in `content/teams/<id>/team.ron`, beside the
-    speech bank. It holds the name and at least 8 unique worm names. Teams are
+    speech bank. It holds the name and at least 8 unique mole names (`moleNames`). Teams are
     presentation, so they're not in the content hash. `/teams` CRUD persists to that path.
   - **In a match (#259):** team `i` takes the `i`th team, voiced teams first (the order audio
     deals speech banks), and each worm the next name on its list. `Game::label` puts the names
@@ -2153,7 +2153,7 @@ its Host and Join screens use WebRTC codes (#401).
 `Scheme` fields (non-exhaustive, all exposed in UI and API):
 
 ```
-match:    teams(2..8), worms_per_team(1..8), worm_health, team_health_pool,
+match:    teams(2..8), moles_per_team(1..8), mole_health, team_health_pool,
           turn_time_s, retreat_time_s, ready_time_s, turn_gap_s, round_time_limit_min, hot_seat
 sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Doomsday|None), water_rise_px_per_turn
 physics:  gravity, wind_range, wind_drift, fall_damage_scale, max_step_px, friction_scale
@@ -2165,7 +2165,7 @@ ai:       count, difficulty_per_slot, think_ms, takeover_on_drop
 weapons:  per-weapon overrides (§7.4)
 vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns, overrides{kind: health,
           damage_scale, fuel_ticks, speed, jump}
-misc:     artillery_mode, worm_select(Random|Sequential|Manual), place_worms_manually,
+misc:     artillery_mode, mole_select(Random|Sequential|Manual), place_moles_manually,
           friendly_fire, donor_cards, anti_sink, blood, replay_auto_save
 ```
 
@@ -2187,11 +2187,11 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
   report no ammo.
 - **`friendlyFire: false`:** a weapon fired by one worm doesn't hurt its teammates. The
   shooter still takes its own blast, and knockback still applies.
-- **`wormSelect`:** `Sequential`, `Random` (the `WORM_SELECT` stream), or `Manual`. Under
+- **`moleSelect`:** `Sequential`, `Random` (the `WORM_SELECT` stream), or `Manual`. Under
   `Manual`, `Command::SelectWorm` (X in the app) switches to a living teammate until the
   worm moves or fires.
 - **`teamHealthPool`:** split evenly across the team's worms at setup, rounded down,
-  replacing `wormHealth` (`Rules::team_health_pool`). See `docs/adr/0002-schemes-and-match-content.md`.
+  replacing `moleHealth` (`Rules::team_health_pool`). See `docs/adr/0002-schemes-and-match-content.md`.
 
 ---
 
@@ -2601,6 +2601,10 @@ concurrent agents cannot see each other's un-merged work.
 - **Turn** — one team's playable period; many ticks.
 - **Settle** — the post-fire period where the sim waits for everything to stop moving.
 - **Behaviour node** — a composable data-described weapon/effect primitive.
+- **Mole** — the player unit (#403). Players see moles; the code still says worm (`Worm`,
+  `WormId`, `tt_sim::worm`, the `worm/…` sprite frames). Content and API fields use the
+  new word (`molesPerTeam`, `moleHealth`, `moleSelect`, `moleNames`), and the old
+  `worm…` spellings still load as aliases.
 - **Checksum** — the per-tick state hash used for desync detection and replay verification.
 - **Host-and-play** — one process running both the authoritative server and a local client.
 - **Content hash** — hash of all loaded content; must match across peers to start a match.

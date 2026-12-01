@@ -776,9 +776,9 @@
             }
           },
           {
-            "name": "worms_per_team",
+            "name": "moles_per_team",
             "in": "query",
-            "description": "Worms per team (default 4).",
+            "description": "Moles per team (default 4). `worms_per_team` is still read.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -948,9 +948,9 @@
             }
           },
           {
-            "name": "worms_per_team",
+            "name": "moles_per_team",
             "in": "query",
-            "description": "Worms per team (default 4).",
+            "description": "Moles per team (default 4). `worms_per_team` is still read.",
             "required": false,
             "schema": {
               "type": "integer",

@@ -212,7 +212,7 @@ fn kill_line(
         let i = cur.worms.iter().position(|w| w.id == id)?;
         Some((worm_label(cur, i), team_label(cur, cur.worms[i].palette)))
     };
-    let (who, team) = name(worm).unwrap_or((String::from("A worm"), String::from("?")));
+    let (who, team) = name(worm).unwrap_or((String::from("A mole"), String::from("?")));
     let how = match source {
         D::Weapon { by: Some(k), .. } if *k == worm => {
             String::from("was caught in their own blast")

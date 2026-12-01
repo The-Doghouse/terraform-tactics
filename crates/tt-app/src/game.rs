@@ -2695,7 +2695,7 @@ impl Game {
             self.input.set_grid_open(self.grid.open);
         }
         for a in &actions {
-            // X under `wormSelect: Manual`: switch to the next living teammate before moving.
+            // X under `moleSelect: Manual`: switch to the next living teammate before moving.
             if *a == UiAction::CycleOwnWorms
                 && self.world.rules.worm_select == tt_sim::WormSelect::Manual
                 && self.world.turn.phase == TurnPhase::Aim
@@ -3359,8 +3359,8 @@ pub(crate) fn team_names(
             continue;
         };
         let base = d
-            .worm_names
-            .get(*k % d.worm_names.len().max(1))
+            .mole_names
+            .get(*k % d.mole_names.len().max(1))
             .cloned()
             .unwrap_or_default();
         let name = match t / defs.len() {
@@ -4007,7 +4007,11 @@ pub(crate) mod tests {
         let start = g.time;
         while matches!(g.world.turn.phase, TurnPhase::Interlude { .. }) {
             g.update(STEP_S);
-            if matches!(g.world.turn.phase, TurnPhase::Interlude { .. }) {
+            // The outcome holds the camera, until a crate still parachuting down takes it
+            // (#347): whether one falls depends on the map's seed.
+            if matches!(g.world.turn.phase, TurnPhase::Interlude { .. })
+                && g.falling_crate().is_none()
+            {
                 assert_eq!(g.camera.target, Some(blast), "at {:.2} s", g.time - start);
             }
         }

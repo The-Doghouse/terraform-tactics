@@ -1098,6 +1098,11 @@ mod tests {
         let c = content();
         let mut w = game(&c);
         let me = w.active.expect("a").worm;
+        // Start well inside the map, whichever spawn the turn order gave this worm.
+        if let Some(wm) = w.worms.get_mut(me) {
+            wm.pos.x = Fx::from_int(200);
+            wm.motion.facing = crate::worm::Facing::Right;
+        }
         let x = w.worms.get(me).expect("w").pos.x.floor_int() as i32;
         // A rock wall too tall to climb, just ahead.
         for wx in x + 30..x + 70 {
