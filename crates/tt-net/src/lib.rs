@@ -35,7 +35,10 @@ pub mod quic;
 pub mod relay;
 pub mod session;
 pub mod transport;
+#[cfg(feature = "webtransport")]
+pub mod webtransport;
 pub mod wire;
+pub mod wtcode;
 
 pub use checksum::{ChecksumBook, Desync};
 pub use client::{ClientConfig, LockstepClient, LockstepSim, NetError, WorldSim};
@@ -48,4 +51,9 @@ pub use quic::{LobbyCode, QuicEndpoint, QuicError};
 #[cfg(feature = "quic")]
 pub use relay::Relay;
 pub use session::{Assigned, Phase, Reject, SessionClient, SessionEvent};
-pub use transport::{Channel, Mux, Packet, PeerId, Transport, TransportError, MAX_DATAGRAM};
+pub use transport::{
+    Channel, Mux, Packet, PeerId, PeerIds, Transport, TransportError, MAX_DATAGRAM,
+};
+#[cfg(feature = "webtransport")]
+pub use webtransport::{WtEndpoint, WtError};
+pub use wtcode::WtLobbyCode;

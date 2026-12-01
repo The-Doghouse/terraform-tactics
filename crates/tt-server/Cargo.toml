@@ -33,7 +33,7 @@ png = { workspace = true, optional = true }
 default = ["net", "api"]
 # Threads, tokio and QUIC: `spawn` (the background host loop), lobbies' QUIC hosts.
 # Off for the browser build, which keeps the authority and session (pumped inline, #368).
-net = ["dep:tokio", "tt-net/quic"]
+net = ["dep:tokio", "tt-net/quic", "tt-net/webtransport"]
 # The HTTP content and lobby service (§13).
 api = [
     "net",

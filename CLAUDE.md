@@ -1445,7 +1445,9 @@ thin light rim.
       (60 ms).
     - Measured: the first tier-5 decision of a small match takes 360 ms on wasm and
       119 ms native.
-  - `LobbyCode` is uninhabited on wasm, so online modes can't be built there (#378).
+  - `LobbyCode` is uninhabited on wasm, so online modes can't be built there yet. The
+    host side of browser joining (WebTransport) shipped with #378. The web-sys client is
+    its follow-up.
   - Clocks are `web_time`.
 - **Packaging (#374):** `cargo xtask web [--serve [ADDR]] [--smoke] [--skip-build]` builds
   every style's atlases and `tt-app` (the `web` profile: release at `opt-level = "s"`). It
@@ -1811,6 +1813,20 @@ Implemented in `tt_server::authority` (#47).
     forgets anyone silent for 30 s.
   - Relayed lobby codes are `relay:<relay addr>#<fingerprint>`, and `connect` handles both
     kinds.
+- **WebTransport for browsers (#378, ADR 0003):** `tt_net::webtransport::WtEndpoint`, on
+  `wtransport`, behind the default `webtransport` feature.
+  - **Codes:** a fresh 14-day ECDSA P-256 certificate per host, pinned by hash
+    (`serverCertificateHashes`). `tt_net::wtcode::WtLobbyCode` is `wt:<addr>#<sha256 hex>`
+    and has no network dependencies, so the web build can use it.
+  - **Wire:** a star with an id handshake. One bidirectional stream carries `u32`-length
+    frames, each with a channel tag (`TAG_RELIABLE`/`TAG_UNRELIABLE`). Datagrams carry
+    unreliable messages that fit, and bigger ones go on the stream tagged unreliable.
+  - **Hosting:** the app's `--host` and `tt-server --listen` open it on the QUIC port + 1
+    and print both codes (`HostCodes`). Hosts behind a relay get none.
+  - **Ids:** both endpoints draw from one `tt_net::PeerIds` sequence, so slots fill in
+    arrival order.
+  - **Joining:** `--join wt:…` (`NetMode::JoinWeb`) joins natively. The browser's
+    web-sys client is a follow-up.
 
 ### 12.4 Local prediction (presentation only)
 

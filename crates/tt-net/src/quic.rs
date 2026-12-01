@@ -18,7 +18,7 @@
 //!   one. Each endpoint runs `quinn` on its own current-thread tokio runtime in a background
 //!   thread and talks to it over channels. Dropping the endpoint shuts it down.
 
-use crate::transport::{check_size, Channel, Packet, PeerId, Transport, TransportError};
+use crate::transport::{check_size, Channel, Packet, PeerId, PeerIds, Transport, TransportError};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
@@ -247,17 +247,23 @@ impl QuicEndpoint {
     /// [`QuicEndpoint::host`], numbering remote peers from `first_id` (host-and-play keeps
     /// the low ids for its in-memory local client, see [`crate::Mux`]).
     pub fn host_from(bind: SocketAddr, first_id: u16) -> Result<QuicEndpoint, QuicError> {
-        Self::host_with(Via::Direct(bind), first_id)
+        Self::host_with(Via::Direct(bind), PeerIds::starting_at(first_id))
+    }
+
+    /// [`QuicEndpoint::host`], taking remote peers' ids from `ids`, which other host
+    /// endpoints may share (a WebTransport endpoint for browsers, #378).
+    pub fn host_shared(bind: SocketAddr, ids: PeerIds) -> Result<QuicEndpoint, QuicError> {
+        Self::host_with(Via::Direct(bind), ids)
     }
 
     /// Host through the relay at `relay` (#50): register a lobby there and take clients
     /// through it. Numbers remote peers from `first_id`, like [`QuicEndpoint::host_from`].
     /// The lobby code names the relay.
     pub fn host_via_relay(relay: SocketAddr, first_id: u16) -> Result<QuicEndpoint, QuicError> {
-        Self::host_with(Via::Relay(relay), first_id)
+        Self::host_with(Via::Relay(relay), PeerIds::starting_at(first_id))
     }
 
-    fn host_with(via: Via, first_id: u16) -> Result<QuicEndpoint, QuicError> {
+    fn host_with(via: Via, ids: PeerIds) -> Result<QuicEndpoint, QuicError> {
         let setup = |e: &dyn fmt::Display| QuicError::Setup(e.to_string());
         let cert = rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_string()])
             .map_err(|e| setup(&e))?;
@@ -309,7 +315,7 @@ impl QuicEndpoint {
                         Via::Relay(relay) => Ok(relay),
                     };
                     let _ = ready_tx.send(addr.map_err(|e| QuicError::Setup(e.to_string())));
-                    host_loop(endpoint, out_rx, in_tx, peers2, first_id.max(1)).await;
+                    host_loop(endpoint, out_rx, in_tx, peers2, ids).await;
                 });
             })
             .map_err(|e| setup(&e))?;
@@ -538,17 +544,15 @@ async fn host_loop(
     mut out: amsc::UnboundedReceiver<Out>,
     inbox: mpsc::Sender<Packet>,
     peers: Arc<Mutex<Vec<PeerId>>>,
-    first_id: u16,
+    ids: PeerIds,
 ) {
     let (joined_tx, mut joined_rx) = amsc::unbounded_channel::<(PeerId, Link)>();
     let mut links: BTreeMap<PeerId, Link> = BTreeMap::new();
-    let mut next_id = first_id;
     loop {
         tokio::select! {
             incoming = endpoint.accept() => {
                 let Some(incoming) = incoming else { break };
-                let id = PeerId(next_id);
-                next_id = next_id.saturating_add(1);
+                let id = ids.next();
                 let inbox = inbox.clone();
                 let joined = joined_tx.clone();
                 tokio::spawn(async move {
