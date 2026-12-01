@@ -33,7 +33,7 @@ pub struct Decision {
 pub enum ToolMove {
     /// Fly a jetpack to a better spot, then plan a shot from there.
     Jetpack(Vec<Step>),
-    /// Swing on the ninja rope to a better spot, then plan a shot from there (#273).
+    /// Swing on the grappling rope to a better spot, then plan a shot from there (#273).
     Rope(Vec<Step>),
     /// Teleport to a spot with a shot for next turn (ends the turn).
     Teleport(Vec<Step>),

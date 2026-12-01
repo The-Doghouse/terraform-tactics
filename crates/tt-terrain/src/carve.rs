@@ -45,7 +45,7 @@ impl AffectedRegion {
 pub enum PaintMode {
     /// Only air (snow accumulation, girders that must not eat terrain).
     OnlyAir,
-    /// Air and destructible materials (bridges, concrete donkey rubble).
+    /// Air and destructible materials (bridges, anvil drop rubble).
     ReplaceDestructible,
     /// Everything, including indestructible (mapgen/editor only).
     Any,

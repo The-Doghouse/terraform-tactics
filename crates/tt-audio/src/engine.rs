@@ -152,7 +152,7 @@ pub fn resolve_cue(cue: &str) -> &'static str {
         c if c.starts_with("explode/") => "explode/medium",
         "fire/mortar" | "air/plane" => "fire/rocket",
         "fire/rope" | "fire/jet" | "place/chute" | "place/bungee" => "move/whoosh",
-        "hit/bat" | "hit/prod" => "hit/punch",
+        "hit/bat" | "hit/nudge" => "hit/punch",
         c if c.starts_with("hit/") => "hit/bullet",
         c if c.starts_with("place/") || c.starts_with("melee/") => "fire/throw",
         _ => "fire/generic",

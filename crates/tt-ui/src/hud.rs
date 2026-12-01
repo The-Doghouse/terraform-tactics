@@ -1950,14 +1950,14 @@ mod tests {
             h.weapon_lines(&strike, None, true),
             ["Air Strike", "Ctrl+Arrows move target, F confirms"]
         );
-        let uzi = TurnSnap {
+        let smg = TurnSnap {
             weapon: Some("Shotgun".into()),
             shots_left: Some(2),
             hint: AimHint::Tap,
             ..TurnSnap::default()
         };
         assert_eq!(
-            h.weapon_lines(&uzi, None, true),
+            h.weapon_lines(&smg, None, true),
             ["Shotgun", "SHOTS LEFT 2", "F to fire"]
         );
 

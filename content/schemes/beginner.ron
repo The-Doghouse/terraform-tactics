@@ -8,8 +8,8 @@ Scheme(
     sudden_death: (trigger_turn: 60),
     misc: (trajectory_hint: true),
     weapons: {
-        "holy_hand_grenade": (ammo: Limited(2), delay_turns: 0),
-        "banana_bomb": (ammo: Limited(2), delay_turns: 0),
+        "thunder_grenade": (ammo: Limited(2), delay_turns: 0),
+        "turnip_bomb": (ammo: Limited(2), delay_turns: 0),
         "air_strike": (delay_turns: 0),
     },
 )

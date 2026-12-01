@@ -360,7 +360,7 @@ pub fn fired(world: &mut World, more_shots: bool) {
     }
 }
 
-/// The turn ends without a shot to watch (a weapon that does nothing, e.g. skip go): like
+/// The turn ends without a shot to watch (a weapon that does nothing, e.g. pass turn): like
 /// `Command::SkipTurn`, no Flight and no retreat.
 pub(crate) fn pass(world: &mut World) {
     world.turn.worm_committed = true;
@@ -979,7 +979,7 @@ mod tests {
         assert_eq!(now.pos.x, x0.x, "no walking");
         assert!(now.pos.y >= x0.y, "no jumping");
         let team = w.turn.team.expect("team");
-        let rope = c.weapons.id_of("ninja_rope").expect("rope");
+        let rope = c.weapons.id_of("grapple_rope").expect("rope");
         let bazooka = c.weapons.id_of("bazooka").expect("bazooka");
         assert!(!w.weapon_status(&c, team, rope).expect("s").usable());
         assert!(w.weapon_status(&c, team, bazooka).expect("s").usable());

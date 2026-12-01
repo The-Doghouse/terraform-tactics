@@ -1,9 +1,9 @@
 // A concrete statue dropped on the cursor: it smashes its way down, exploding five times.
 Weapon(
-    id: "concrete_donkey",
-    name: "Concrete Donkey",
+    id: "anvil_drop",
+    name: "Anvil Drop",
     category: Super,
-    icon: "weapons/concrete_donkey",
+    icon: "weapons/anvil_drop",
     ammo: Limited(1),
     uses_per_turn: 1,
     ends_turn: true,
@@ -12,7 +12,7 @@ Weapon(
     aim: FreeCursor,
     launch: AirStrike(AirStrikeSpec(
         projectile: ProjectileSpec(
-            sprite: "proj/donkey",
+            sprite: "proj/anvil",
             mass: 10.0,
             drag: 0.0,
             wind_factor: 0.0,

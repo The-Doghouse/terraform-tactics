@@ -19,7 +19,7 @@
 //!     at each hit. A ray passes through up to `pierce` worms, hitting each.
 //!   - `Melee` runs the effects `reachPx` along the aim, with the attacker immune.
 //!   - `Utility` runs the effects on the worm itself (or at the target for `FreeCursor`).
-//!   - `Dash` kills the firing worm and launches its body along the aim (kamikaze).
+//!   - `Dash` kills the firing worm and launches its body along the aim (self-destruct).
 //!   - `Summon` and `VehicleEntry` are stubs: the shot is spent, nothing happens yet.
 //!
 //!   Effects run through [`crate::effects::run`].
@@ -530,7 +530,7 @@ fn fire(
     // `endsTurn: false` doesn't mean unlimited shots (#170).
     let more = !weapon.ends_turn || (world.turn.shots < weapon.uses_per_turn && ammo_left);
     if !more && weapon.effects.is_empty() && matches!(weapon.launch, LaunchKind::Utility) {
-        // Nothing to watch and nothing to retreat from (skip go): the turn ends now (#178).
+        // Nothing to watch and nothing to retreat from (pass turn): the turn ends now (#178).
         turn::pass(world);
         return;
     }
@@ -901,11 +901,11 @@ mod tests {
 
     #[test]
     fn bullet_bursts_hurt_but_do_not_one_shot() {
-        // #176: a minigun burst killed a 100 HP worm at 40 px, and the uzi took 50; the
+        // #176: a minigun burst killed a 100 HP worm at 40 px, and the smg took 50; the
         // stacked knockback hit the 12 px/tick speed cap.
         let c = content();
         let cap = 12;
-        for (weapon, close_max) in [("minigun", 55), ("uzi", 35), ("shotgun", 25)] {
+        for (weapon, close_max) in [("minigun", 55), ("smg", 35), ("shotgun", 25)] {
             let row: std::vec::Vec<(i32, i64, i64)> = [40, 100, 200, 400]
                 .into_iter()
                 .map(|gap| {
@@ -930,7 +930,7 @@ mod tests {
         // #177: the ray started at the muzzle, 9 px out, so a target whose disk lay behind it
         // took nothing from the shotgun.
         let c = content();
-        for weapon in ["shotgun", "handgun", "fire_punch", "baseball_bat"] {
+        for weapon in ["shotgun", "handgun", "uppercut", "baseball_bat"] {
             for gap in [0, 2, 3, 6, 9] {
                 let dmg = point_blank(&c, weapon, gap);
                 assert!(dmg > Fx::ZERO, "{weapon} at {gap} px: no damage");

@@ -1,9 +1,9 @@
 // One burst of ten rounds with a wide spread.
 Weapon(
-    id: "uzi",
-    name: "Uzi",
+    id: "smg",
+    name: "SMG",
     category: Hitscan,
-    icon: "weapons/uzi",
+    icon: "weapons/smg",
     ammo: Infinite,
     uses_per_turn: 1,
     ends_turn: true,
@@ -16,6 +16,6 @@ Weapon(
             terrain_radius_px: 6, shake: 0.1,
         )),
     ],
-    sounds: (fire: "fire/uzi", impact: "hit/bullet"),
+    sounds: (fire: "fire/smg", impact: "hit/bullet"),
     tags: [Standard],
 )

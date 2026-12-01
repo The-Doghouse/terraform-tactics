@@ -14,6 +14,6 @@ Scheme(
         "grenade": (damage_scale: 1.25, radius_scale: 1.4),
         "cluster_bomb": (damage_scale: 1.25, radius_scale: 1.4),
         "dynamite": (damage_scale: 1.25, radius_scale: 1.4),
-        "holy_hand_grenade": (radius_scale: 1.3),
+        "thunder_grenade": (radius_scale: 1.3),
     },
 )

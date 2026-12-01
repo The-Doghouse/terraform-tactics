@@ -95,7 +95,7 @@ pub enum MovementMode {
     /// Ballistic: falling, jumping, knocked back.
     #[default]
     Air,
-    /// On a ninja rope or bungee cord ([`Tool::Rope`]).
+    /// On a grappling rope or bungee cord ([`Tool::Rope`]).
     Rope,
     /// Flying a jetpack ([`Tool::Jetpack`]).
     Jetpack,
@@ -428,7 +428,7 @@ pub fn damage(
     hurt(worm, id, amount, source, events);
 }
 
-/// The worm gives its life (kamikaze): all of its health, whatever shields it.
+/// The worm gives its life (self-destruct): all of its health, whatever shields it.
 pub fn sacrifice(
     worm: &mut crate::entities::Worm,
     id: WormId,

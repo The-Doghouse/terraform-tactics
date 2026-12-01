@@ -211,7 +211,7 @@ pub fn twang() -> Vec<f32> {
     )
 }
 
-/// A dull body blow (punch, bat, prod).
+/// A dull body blow (punch, bat, nudge).
 pub fn thud(seed: u32) -> Vec<f32> {
     mix(
         sweep(0.16, 160.0, 60.0, 22.0, 0.7),

@@ -1,6 +1,6 @@
 # AGENTS.md — Project **Terraform Tactics** (working title)
 
-A turn-based artillery game in the lineage of *Worms Armageddon* / *Worms: World Party*:
+A turn-based artillery game in the classic tradition of the genre:
 deformable 2D terrain, a huge weapon roster, teams of walking critters, wind, crates,
 vehicles, and a scheme editor deep enough to be a second game.
 
@@ -277,14 +277,14 @@ EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Interlude �
   one team of 4 per header player.
 - Sudden death is `tt_sim::sudden_death`. It starts at the `SuddenDeathCheck` after
   `trigger_turn` turns, or after `round_time_limit_min` minutes of match ticks.
-  - `HealthTo1` drops every worm to 1 HP. `Armageddon` starts the `armageddon` event each turn.
+  - `HealthTo1` drops every worm to 1 HP. `Doomsday` starts the `doomsday` event each turn.
   - In every mode the sea then rises `water_rise_px_per_turn` px per turn, so matches end.
   - It is telegraphed on the event banner three turns ahead. Matches without a scheme
     have none.
 
 ### 4.4 Worm physics
 
-Worms are not rigid bodies; they are a bespoke character controller, because Worms-like
+Worms are not rigid bodies; they are a bespoke character controller, because artillery-game
 movement is a specific, tuned feel:
 
 - Walking: step-up to `scheme.max_step_px` (default 7), slide down slopes up to a max angle,
@@ -388,7 +388,7 @@ pub struct Terrain {
   drop instantly, lowest first. In-flight debris is part of `Terrain::state_hash`.
   Generators for intentionally floating terrain (`floating_platforms`, `sky_arena`) must
   anchor it (e.g. an indestructible core), or carving near it will drop it.
-- Deposition (girders, concrete-donkey rubble, bridge weapons) uses `paint_mask`.
+- Deposition (girders, anvil-drop rubble, bridge weapons) uses `paint_mask`.
 - All destruction is integer-exact; the GPU never writes back to terrain state.
 
 ### 5.3 Collision queries
@@ -626,7 +626,7 @@ or `SetAim`. Charge weapons go Aim → Charge on the FIRE press and fire on rele
 charge (power = min + (max − min) × held/charge_ticks, exact). Fixed-power weapons fire on
 the press. Hitscan rays use the `WEAPON_SPREAD` stream. Ammo is per team, and
 `uses_per_turn`/`ends_turn` decide between Aim and Retreat after Settle. A Utility weapon with no
-effects (skip go) ends the turn at once, with no Flight or Retreat.
+effects (pass turn) ends the turn at once, with no Flight or Retreat.
 - **Every use is checked (#170):** shots, tools and call-ins need ammo, and shots also need
   `turn.shots < uses_per_turn`, so `endsTurn: false` keeps the worm in control without
   giving unlimited shots.
@@ -635,7 +635,7 @@ effects (skip go) ends the turn at once, with no Flight or Retreat.
   worm overlapping the shooter is hit. Melee already reached it.
 - **Bullet bursts (#176):** every ray resolves in one tick, so per-ray damage is low.
   - Minigun: 20 rays × 2 HP, 6°, knockback 0.1, so about 40 HP point blank.
-  - Uzi: 10 rays × 3 HP, 6°, knockback 0.12, so about 30 HP.
+  - SMG: 10 rays × 3 HP, 6°, knockback 0.12, so about 30 HP.
   - The test `bullet_bursts_hurt_but_do_not_one_shot` pins the bounds and the knockback
     staying under the speed cap.
 - **A beam doesn't hit the worm it comes out of (#171):** the owner is skipped when the beam
@@ -654,7 +654,7 @@ effects (skip go) ends the turn at once, with no Flight or Retreat.
   - **Team shield:** `Shield { factor, turns }` sets `Worm::shield_factor`/`shield_turns`
     on every living worm of the user's team (`SimEvent::Shielded`). `worm::damage` scales
     weapon, fall and environment damage by it, but not drowning, sudden death or poison.
-    A kamikaze uses `worm::sacrifice`, so a shield can't save it. It counts down at the
+    A self-destruct uses `worm::sacrifice`, so a shield can't save it. It counts down at the
     team's own Deploy and drops as the `turns`-th starts. Shielded worms show a pale
     `fx/shield` bubble, and the HUD floats "Shielded" and "Shield down". Fixtures:
 `new-replay --match --weapon <id>` (`tests/replays/weapon-*.ttrp`).
@@ -687,38 +687,38 @@ warning and do nothing until their issues land. How to add a node:
 
 Grouped by family — ship at least two per family in Phase 3:
 
-- **Ballistic:** bazooka, homing missile, mortar, grenade, cluster bomb, banana bomb,
-  holy hand grenade, sticky bomb.
-- **Hitscan/precision:** shotgun, handgun, uzi, minigun, longbow, railgun.
-- **Melee/push:** fire punch, dragon ball, baseball bat, prod, kamikaze.
+- **Ballistic:** bazooka, homing missile, mortar, grenade, cluster bomb, turnip bomb,
+  thunder grenade, sticky bomb.
+- **Hitscan/precision:** shotgun, handgun, smg, minigun, longbow, railgun.
+- **Melee/push:** uppercut, flame fist, baseball bat, nudge, self-destruct.
 - **Placed:** dynamite, mine, landmine cluster, proximity charge.
-- **Air:** air strike, napalm strike, mine strike, carpet bomb, mail strike.
-- **Terrain tools:** girder, bridge kit, drill, blowtorch, pneumatic drill, concrete donkey
+- **Air:** air strike, napalm strike, mine strike, carpet bomb, brick strike.
+- **Terrain tools:** girder, bridge kit, drill, blowtorch, pneumatic drill, anvil drop
   (super), earthquake-in-a-can.
 - **Movement:** rope, bungee, parachute, jetpack, teleport, low-gravity.
-- **Utility:** skip go, surrender, crate spy, health boost, team shield.
+- **Utility:** pass turn, surrender, crate spy, health boost, team shield.
 - **Elemental (theme-linked):** flamethrower, freeze ray, acid flask, lightning rod,
   lava bomb.
-- **Supers:** concrete donkey, armageddon, nuclear test, meteor shower, tsunami.
+- **Supers:** anvil drop, doomsday, nuclear test, meteor shower, tsunami.
 
-Shipped so far: the ballistic and hitscan/precision families, plus melee (fire punch,
-dragon ball, baseball bat, prod), dynamite, and air/carpet/mail strikes
+Shipped so far: the ballistic and hitscan/precision families, plus melee (uppercut,
+flame fist, baseball bat, nudge), dynamite, and air/carpet/brick strikes
 (`content/weapons/`). Each has a `tests/replays/weapon-<id>.ttrp` fixture. Mine weapons
 shipped with #33. Crate spy and team shield shipped with #363 (see "Instant utilities"
-below). Utility and elemental weapons shipped with #31: skip go, health
+below). Utility and elemental weapons shipped with #31: pass turn, health
 boost, flamethrower, freeze ray, acid flask, lightning rod, lava bomb and napalm strike.
 Terrain tools and teleport shipped with #30: girder and bridge kit (`TerrainPaint` bars
 at the cursor), drill missile (`Dig`), blowtorch (`Drill` plus `Beam`), pneumatic drill
-(`Drill { down: true }`) and teleport. Movement tools (ninja rope, bungee, jetpack, parachute, low gravity) shipped with
+(`Drill { down: true }`) and teleport. Movement tools (grappling rope, bungee, jetpack, parachute, low gravity) shipped with
 #112. Placed charges, and any fused charge at rest, don't hold Flight (`Projectile::placed`,
 #141): the shooter retreats while the fuse burns, and the final Settle waits for the
-blast. Kamikaze shipped with #102 (`LaunchKind::Dash`: the worm dies, and its body flies as
+blast. Self-Destruct shipped with #102 (`LaunchKind::Dash`: the worm dies, and its body flies as
 the projectile, fused to its range). The supers shipped with #110:
 - **Tsunami** and **nuclear test** use `WaterRise`. The nuke also poisons everyone.
-- **Armageddon** and **meteor shower** use `MeteorShower`, which drops `meteor` bodies.
+- **Doomsday** and **meteor shower** use `MeteorShower`, which drops `meteor` bodies.
   Meteors are `Projectile::weather`: they never hold Flight or Settle. Flight is also capped
   at 60 s (`FLIGHT_CAP_TICKS`), like Settle.
-- **Concrete donkey** is an air-dropped body with the `Smash { count }` impact, which goes
+- **Anvil drop** is an air-dropped body with the `Smash { count }` impact, which goes
   off at each contact and keeps falling.
 - **Earthquake-in-a-can** starts an earthquake.
 
@@ -741,8 +741,8 @@ Every numeric field above is overridable per scheme:
 // content/schemes/pro.ron (excerpt)
 weapon_overrides: {
     "bazooka": (ammo: Infinite, damage_scale: 1.0, radius_scale: 1.0),
-    "holy_hand_grenade": (ammo: Limited(1), delay_turns: 5, crate_probability: 0.02),
-    "banana_bomb": (ammo: Limited(2), damage: 50, cluster_count: 5),
+    "thunder_grenade": (ammo: Limited(1), delay_turns: 5, crate_probability: 0.02),
+    "turnip_bomb": (ammo: Limited(2), damage: 50, cluster_count: 5),
 },
 ```
 
@@ -754,7 +754,7 @@ Implemented in `tt_content::scheme::apply_layers`.
 - **Fragments and blasts follow their parent (#174).** A weapon's `damageScale`,
   `radiusScale` and absolute `damage` reach the weapons it runs (`Cluster` effects and
   impacts, `SpawnEntity` blasts), recursively. An absolute `damage` is passed on as the
-  ratio it changed the parent's first explosion by, so `banana_bomb: (damage: 50)` takes each
+  ratio it changed the parent's first explosion by, so `turnip_bomb: (damage: 50)` takes each
   fragment from 60 to 40.
 - **Children can be shared** (`cluster_fragment`, and `mine_blast` for every mine), so the
   parent gets a private copy, `~<parent>/<child>`. `~` sorts last, so shipped `WeaponId`s
@@ -1101,7 +1101,7 @@ material, so blasts carve them like any ground. They fill only air.
 - **#142 additions:**
   - **Fuse choice:** adjustable fuses are tried at 1, 2, 3 and 5 s. The filter detonates
     at the fuse or first impact, whichever comes first.
-  - **Healing** when hurt, and **Dash** (kamikaze, where the forward model counts the
+  - **Healing** when hurt, and **Dash** (self-destruct, where the forward model counts the
     suicide).
   - **Retreat:** walk away from a live charge within 160 px. The forward model plays
     through Retreat until charges resolve.
@@ -1211,8 +1211,8 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
   `SimEvent`s through the presentation RNG, and a compute pass integrates them. The sprite
   atlas is `assets/generated/sprites.*`, with a built-in fallback that draws tinted boxes.
   Each projectile family has its own procedural sprite (`xtask/src/assets/art.rs`):
-  - banana, holy grenade, flask, sticky bomb, fireball, lava bomb, arrow, envelope, shell,
-    air and napalm bombs, drill, canister, a 40 × 32 meteor and a 44 × 36 concrete donkey.
+  - turnip, thunder grenade, flask, sticky bomb, fireball, lava bomb, arrow, brick, shell,
+    air and napalm bombs, drill, canister, a 40 × 32 meteor and a 44 × 36 anvil drop.
   - A sprite's pixel size is its size in the world.
   - Pointed ones (`faces_velocity`) fly nose first; the rest spin.
   - `trail: Some("fire" | "spark")` leaves burning sparks instead of smoke.
@@ -1520,7 +1520,7 @@ thin light rim.
 | Chat / emotes | bottom-left, per-match | T opens a line, Enter sends, Esc cancels; lines fade after 12 s (#288) |
 | Net status | "Waiting for peer 2... (dropping in 24 s)" (amber), "Desync at tick N - match halted. Dump saved to …" (red), under the team bar; online, "PING 84 ms  DELAY 3  BEHIND 0" bottom right (#366) | only when relevant (`Game::net_status`, #265). The readout (`Game::net_stats`) shows RTT, input delay and host frames waiting to be stepped, amber over 150 ms or 10 ticks behind; `settings.ron` `net_stats: false` hides it |
 | Active-worm marker + turn banner | team-coloured arrow over the controlled worm while it can act; "TEAM 2 - Boris (AI)" for 1.5 s on turn start, with (AI)/(remote) when it isn't yours | `HudState::announce_turn`, `ActiveSnap::can_act` (#250) |
-| Damage numbers + event text | floating "-23", "+Banana Bomb", "Frozen 2 turns" | damage numbers rise 40 px over 1.2 s, hits within 0.3 s merge, hurt worms keep their plate in flight for 2 s (`HudState::on_events`/`float_text`, #249); crate contents, heals, "Poisoned", "Frozen N turns" and "Dud!" float the same way, stacked per worm (#252) |
+| Damage numbers + event text | floating "-23", "+Turnip Bomb", "Frozen 2 turns" | damage numbers rise 40 px over 1.2 s, hits within 0.3 s merge, hurt worms keep their plate in flight for 2 s (`HudState::on_events`/`float_text`, #249); crate contents, heals, "Poisoned", "Frozen N turns" and "Dud!" float the same way, stacked per worm (#252) |
 | Kill feed | "Boris (Team 2) drowned", "... was killed by Ada" | bottom-left under the chat, 4 s, last 3 lines with the team glyph; a smoke puff covers the gravestone swap (#252) |
 | End-of-match screen | winner banner, a table of damage dealt, kills, turns and best single turn per team (`Game::stats`, tallied from `Damaged`/`Died`: shooter's team, enemies only), the camera framing the survivors | Enter: next seed · R: rematch (same seed) · Esc: menu (#264) |
 | Pause / quit overlay | Esc: resume · Q Q: quit · R R: restart · S S: surrender (own turn) · the second press within 3 s, with a "Press Q again" prompt (#345) | a local match stops stepping while paused; online it plays on. At the end, Enter needs a fresh press 1 s after the result (`Game::overlay_key`, #258) |
@@ -2144,7 +2144,7 @@ its Host and Join screens use WebRTC codes (#401).
 ```
 match:    teams(2..8), worms_per_team(1..8), worm_health, team_health_pool,
           turn_time_s, retreat_time_s, ready_time_s, turn_gap_s, round_time_limit_min, hot_seat
-sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Armageddon|None), water_rise_px_per_turn
+sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Doomsday|None), water_rise_px_per_turn
 physics:  gravity, wind_range, wind_drift, fall_damage_scale, max_step_px, friction_scale
 crates:   rate, health_amount, weapon_weighting, trap_chance, vehicle_crate_chance,
           utility_chance, fuel_chance

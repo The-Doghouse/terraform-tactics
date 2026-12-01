@@ -1,10 +1,10 @@
 // Shoot a rope along your aim: ←/→ swing, ↑/↓ climb, Jump lets go. You can still fire a
 // weapon afterwards this turn.
 Weapon(
-    id: "ninja_rope",
-    name: "Ninja Rope",
+    id: "grapple_rope",
+    name: "Grappling Rope",
     category: Movement,
-    icon: "weapons/ninja_rope",
+    icon: "weapons/grapple_rope",
     ammo: Infinite,
     uses_per_turn: 1,
     ends_turn: false,

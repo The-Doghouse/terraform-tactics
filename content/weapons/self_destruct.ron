@@ -1,9 +1,9 @@
 // The ultimate sacrifice: fly along your aim and blow up whatever you hit (or after 300 px).
 Weapon(
-    id: "kamikaze",
-    name: "Kamikaze",
+    id: "self_destruct",
+    name: "Self-Destruct",
     category: Melee,
-    icon: "weapons/kamikaze",
+    icon: "weapons/self_destruct",
     ammo: Limited(1),
     uses_per_turn: 1,
     ends_turn: true,
@@ -28,6 +28,6 @@ Weapon(
             terrain_radius_px: 44, shake: 0.8,
         )),
     ],
-    sounds: (fire: "melee/kamikaze", impact: "explode/large"),
+    sounds: (fire: "melee/self_destruct", impact: "explode/large"),
     tags: [Standard],
 )

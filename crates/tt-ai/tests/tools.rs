@@ -192,7 +192,7 @@ fn cliff_with_overhang() -> Terrain {
 
 #[test]
 fn a_rope_swing_is_found_with_the_forward_model_and_lands_on_the_cliff() {
-    // #273: the same trip as the jetpack's, on the ninja rope.
+    // #273: the same trip as the jetpack's, on the grappling rope.
     let c = content();
     let (w, me) = duel(
         &c,

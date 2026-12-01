@@ -1,9 +1,9 @@
 // A gentle nudge: no damage, just enough to tip someone off a ledge.
 Weapon(
-    id: "prod",
-    name: "Prod",
+    id: "nudge",
+    name: "Nudge",
     category: Melee,
-    icon: "weapons/prod",
+    icon: "weapons/nudge",
     ammo: Infinite,
     uses_per_turn: 1,
     ends_turn: true,
@@ -13,6 +13,6 @@ Weapon(
     effects: [
         Push(PushSpec(radius_px: 10, force: 0.6, falloff: None, directional: true)),
     ],
-    sounds: (fire: "melee/prod", impact: "hit/prod"),
+    sounds: (fire: "melee/nudge", impact: "hit/nudge"),
     tags: [Standard],
 )

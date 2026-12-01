@@ -153,8 +153,9 @@ pub enum SuddenDeathMode {
     WaterRise,
     /// Every worm drops to 1 HP.
     HealthTo1,
-    /// Meteors fall every turn.
-    Armageddon,
+    /// Meteors fall every turn. Schemes saved before the rename say `Armageddon`.
+    #[serde(alias = "Armageddon")]
+    Doomsday,
     /// No sudden death.
     None,
 }

@@ -1,2 +1,0 @@
-// Meteors every fifth of a second for the rest of the turn.
-EnvEvent(id: "armageddon", name: "Armageddon!", kind: MeteorShower(weapon: "meteor", interval_ticks: 12, turns: 1))

@@ -1,14 +1,14 @@
-// Fragment of the banana bomb. Never selectable.
+// Fragment of the turnip bomb. Never selectable.
 Weapon(
-    id: "banana_fragment",
-    name: "Banana Fragment",
+    id: "turnip_fragment",
+    name: "Turnip Fragment",
     category: Projectile,
     ammo: Limited(0),
     uses_per_turn: 1,
     ends_turn: true,
     aim: None,
     launch: Projectile(ProjectileSpec(
-        sprite: "proj/banana_small",
+        sprite: "proj/turnip_small",
         mass: 0.8,
         drag: 0.002,
         wind_factor: 0.0,

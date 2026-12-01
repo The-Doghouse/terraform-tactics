@@ -498,17 +498,17 @@ Weapon(
             "mortar",
             "grenade",
             "cluster_bomb",
-            "banana_bomb",
-            "holy_hand_grenade",
+            "turnip_bomb",
+            "thunder_grenade",
             "sticky_bomb",
             "shotgun",
             "handgun",
-            "uzi",
+            "smg",
             "minigun",
             "longbow",
             "railgun",
             "cluster_fragment",
-            "banana_fragment",
+            "turnip_fragment",
         ] {
             assert!(content.weapons.id_of(id).is_some(), "{id} missing");
         }

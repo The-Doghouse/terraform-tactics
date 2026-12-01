@@ -1,9 +1,9 @@
 // Light letters that float down on the wind: aim upwind.
 Weapon(
-    id: "mail_strike",
-    name: "Mail Strike",
+    id: "brick_strike",
+    name: "Brick Strike",
     category: Air,
-    icon: "weapons/mail_strike",
+    icon: "weapons/brick_strike",
     ammo: Limited(1),
     uses_per_turn: 1,
     ends_turn: true,
@@ -12,7 +12,7 @@ Weapon(
     aim: FreeCursor,
     launch: AirStrike(AirStrikeSpec(
         projectile: ProjectileSpec(
-            sprite: "proj/letter",
+            sprite: "proj/brick",
             mass: 0.3,
             drag: 0.02,
             wind_factor: 2.5,

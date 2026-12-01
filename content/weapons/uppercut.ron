@@ -1,9 +1,9 @@
 // An uppercut at arm's length: burns a little terrain and throws the target up and away.
 Weapon(
-    id: "fire_punch",
-    name: "Fire Punch",
+    id: "uppercut",
+    name: "Uppercut",
     category: Melee,
-    icon: "weapons/fire_punch",
+    icon: "weapons/uppercut",
     ammo: Infinite,
     uses_per_turn: 1,
     ends_turn: true,
@@ -17,6 +17,6 @@ Weapon(
         )),
         Push(PushSpec(radius_px: 12, force: 2.6, falloff: None)),
     ],
-    sounds: (fire: "melee/fire_punch", impact: "hit/punch"),
+    sounds: (fire: "melee/uppercut", impact: "hit/punch"),
     tags: [Standard, Fire],
 )

@@ -53,14 +53,14 @@ fn layer(entries: &[(&str, WeaponOverride)]) -> OverrideLayer {
 
 #[test]
 fn an_absolute_damage_scales_the_fragments_by_the_same_ratio() {
-    // pro: `banana_bomb: (damage: 50.0)` lowers the parent from 75; each fragment did 60.
+    // pro: `turnip_bomb: (damage: 50.0)` lowers the parent from 75; each fragment did 60.
     let c = base();
     let (parent, frag) = (
-        boom(def(&c.defs, "banana_bomb")),
-        boom(def(&c.defs, "banana_fragment")),
+        boom(def(&c.defs, "turnip_bomb")),
+        boom(def(&c.defs, "turnip_fragment")),
     );
     let l = layer(&[(
-        "banana_bomb",
+        "turnip_bomb",
         WeaponOverride {
             damage: Some(50.0),
             ..Default::default()
@@ -68,13 +68,13 @@ fn an_absolute_damage_scales_the_fragments_by_the_same_ratio() {
     )]);
     let (defs, r) = apply_layers(&c.defs, &[("pro", &l)]);
     assert!(r.ok, "{r:?}");
-    let bomb = def(&defs, "banana_bomb");
-    assert_eq!(children(bomb), ["~banana_bomb/banana_fragment"]);
-    let copy = boom(def(&defs, "~banana_bomb/banana_fragment"));
+    let bomb = def(&defs, "turnip_bomb");
+    assert_eq!(children(bomb), ["~turnip_bomb/turnip_fragment"]);
+    let copy = boom(def(&defs, "~turnip_bomb/turnip_fragment"));
     assert_eq!(copy.0, frag.0 * 50.0 / parent.0);
     assert_eq!(copy.1, frag.1, "radius untouched");
     assert_eq!(
-        boom(def(&defs, "banana_fragment")),
+        boom(def(&defs, "turnip_fragment")),
         frag,
         "the shared one is untouched"
     );
@@ -181,7 +181,7 @@ fn presets_resolve_and_shipped_weapon_ids_do_not_move() {
             );
         }
     }
-    // pro's banana_bomb now runs its private, weaker fragments.
+    // pro's turnip_bomb now runs its private, weaker fragments.
     let pro = c.for_preset("pro").expect("pro");
-    assert!(pro.weapons.id_of("~banana_bomb/banana_fragment").is_some());
+    assert!(pro.weapons.id_of("~turnip_bomb/turnip_fragment").is_some());
 }

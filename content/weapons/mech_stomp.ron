@@ -4,7 +4,7 @@ Weapon(
     id: "mech_stomp",
     name: "Stomp",
     category: Melee,
-    icon: "weapons/fire_punch",
+    icon: "weapons/uppercut",
     ammo: Infinite,
     uses_per_turn: 1,
     ends_turn: true,
@@ -16,6 +16,6 @@ Weapon(
             terrain_radius_px: 18, shake: 0.5,
         )),
     ],
-    sounds: (fire: "melee/fire_punch", impact: "explode/small"),
+    sounds: (fire: "melee/uppercut", impact: "explode/small"),
     tags: [VehicleOnly],
 )
