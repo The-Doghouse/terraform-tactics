@@ -13,8 +13,9 @@
 use crate::input::{Action, AudioSettings, Bindings, KeyName, Settings};
 use egui::{Color32, FontId, RichText, TextStyle};
 
-/// Whether this build can host or join online matches (not in the browser yet, #378).
-pub const ONLINE: bool = !cfg!(target_arch = "wasm32");
+/// The browser build, which hosts and joins other browsers over WebRTC (#401): hosting needs no address, and codes are pasted into the page's
+/// panel rather than egui (which can't paste there).
+pub const BROWSER: bool = cfg!(target_arch = "wasm32");
 
 /// Map sizes offered.
 pub const SIZES: [&str; 4] = ["small", "medium", "large", "huge"];
@@ -263,6 +264,13 @@ impl Menu {
         };
     }
 
+    /// Change the lobby screen's status line.
+    pub fn set_lobby_status(&mut self, s: String) {
+        if let Screen::Lobby { status, .. } = &mut self.screen {
+            *status = s;
+        }
+    }
+
     /// The lobby code to show, once the host has one.
     pub fn set_lobby_code(&mut self, c: String) {
         if let Screen::Lobby { code, .. } = &mut self.screen {
@@ -415,11 +423,10 @@ impl Menu {
                 t("menu-settings"),
                 t("menu-quit"),
             );
-            // Browsers can't speak QUIC; online play from the web is #378.
-            if ONLINE && ui.add_sized(w, egui::Button::new(host)).clicked() {
+            if ui.add_sized(w, egui::Button::new(host)).clicked() {
                 self.screen = Screen::Host;
             }
-            if ONLINE && ui.add_sized(w, egui::Button::new(join)).clicked() {
+            if ui.add_sized(w, egui::Button::new(join)).clicked() {
                 self.screen = Screen::Join;
             }
             let editable = self.content.is_some();
@@ -581,7 +588,8 @@ impl Menu {
                     }
                 }
                 ui.end_row();
-                if hosting {
+                // A browser host invites players with codes: no address to set (#401).
+                if hosting && !BROWSER {
                     ui.label(if self.host_relay {
                         "Relay address"
                     } else {
@@ -592,6 +600,8 @@ impl Menu {
                     ui.label("");
                     ui.checkbox(&mut self.host_relay, "Through a relay (behind a router)");
                     ui.end_row();
+                }
+                if hosting {
                     ui.label("Remote teams (the last ones)");
                     let max = s.teams.saturating_sub(1).max(1);
                     self.host_remote = self.host_remote.clamp(1, max);
@@ -625,7 +635,11 @@ impl Menu {
         ui.vertical_centered(|ui| {
             ui.label(RichText::new("Join a match").strong());
             ui.add_space(8.0);
-            ui.label("Paste the lobby code the host shared:");
+            ui.label(if BROWSER {
+                "Paste the invite in the box below the menu, or open the invite link."
+            } else {
+                "Paste the lobby code the host shared:"
+            });
             let edit = ui.add(egui::TextEdit::singleline(&mut self.join_code).desired_width(560.0));
             if ui.memory(|m| m.focused().is_none()) {
                 edit.request_focus();

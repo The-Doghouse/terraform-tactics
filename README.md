@@ -34,7 +34,8 @@ the game still runs, but draws worms as coloured boxes.
 
 The game also runs in a web page, on WebGPU (current Chrome, Edge or Safari, or Firefox
 141+), or on WebGL2 in browsers without it (with no particle effects). It plays local
-matches, hot-seat and against the AI. Online play isn't available there yet.
+matches, hot-seat and against the AI, and online against other browsers with no server at
+all (see [Two browsers, no server](#two-browsers-no-server)).
 
 ```sh
 cargo install wasm-bindgen-cli --version 0.2.130 --locked   # once; must match Cargo.lock
@@ -179,7 +180,8 @@ cargo run --release -p tt-app -- [options]      # the binary is called terraform
 | `--host ADDR:PORT` | Host an online match (see [Online play](#online-play)). |
 | `--host-via-relay ADDR:PORT` | Host an online match through a relay, for when you can't open a port (see [Online play](#online-play)). |
 | `--remote N` | With `--host` or `--host-via-relay`: the last N teams join over the network. Default 1. |
-| `--join CODE` | Join an online match with the host's lobby code (a `wt:` code joins over WebTransport). |
+| `--join CODE` | Join an online match with the host's lobby code (a `wt:` code joins over WebTransport). In the browser (`?join=…`), join another browser's match with its invite. |
+| `--host-browser` | Browser build only (`?host-browser&remote=1`): host other browsers over WebRTC (see [Two browsers, no server](#two-browsers-no-server)). |
 | `--replay FILE` | Watch a saved match (see Replays). |
 | `--no-vsync` | Uncapped frame rate. |
 | `--webgl` | Browser build only (`?webgl`): use WebGL2 even where WebGPU works. |
@@ -395,6 +397,27 @@ Hosts also open a **browser endpoint** (WebTransport) on the next port up, and p
 second code for it, `wt:address:port#hash`. The browser build's join screen will take it
 (#378 follow-up). Native players can join with it too: `--join 'wt:…'`. Open both UDP
 ports (7777 and 7778 above). Hosts behind a relay don't get a browser endpoint.
+
+### Two browsers, no server
+
+Two players with nothing but a browser can play each other directly over WebRTC: nothing
+runs but the web page, which can come from any static host (`cargo xtask web --serve
+0.0.0.0:8000` on your LAN works, and plain `http://` is fine).
+
+1. **The host** picks **Host online** on the menu, sets up the match and presses Host. The
+   page shows an **invite link**. Press Copy and send it to your friend (chat, email,
+   anything).
+2. **The friend** opens the link (or pastes it under **Join online**). Their page shows a
+   **reply code**. They copy it and send it back.
+3. **The host** pastes the reply into the box and presses Connect. The match starts.
+
+If you opened the page as `localhost`, the link points at your friend's own machine: they
+open the game at your computer's network address (`http://192.168.x.y:8000/`) and paste
+the link under **Join online** instead. With more than one remote team, the host invites
+players one at a time. On one network the
+browsers find each other directly. Across the internet they use a public STUN server to
+get through routers, which works for most home connections but not every one. The host's
+tab runs the match, so keep it open and in front. (Details: `docs/adr/0004`.)
 
 Anyone who `--join`s after the match has started watches as a spectator: the game catches
 up from the start and then follows live. The host chooses the map, the scheme and the seed. A joining player can let the AI play

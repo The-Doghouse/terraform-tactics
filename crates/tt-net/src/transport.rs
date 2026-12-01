@@ -153,12 +153,17 @@ impl PeerIds {
     /// The next id (saturating at `u16::MAX`).
     pub fn next(&self) -> PeerId {
         use std::sync::atomic::Ordering;
-        let id = self
-            .0
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                Some(n.saturating_add(1))
-            })
-            .unwrap_or(u16::MAX);
-        PeerId(id)
+        let mut cur = self.0.load(Ordering::SeqCst);
+        loop {
+            match self.0.compare_exchange(
+                cur,
+                cur.saturating_add(1),
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => return PeerId(cur),
+                Err(v) => cur = v,
+            }
+        }
     }
 }

@@ -21,6 +21,20 @@
     overflow: auto; margin: 0; padding: 12px; background: #3a1d1d; color: #ffb3b3;
     border: 1px solid #a04040; border-radius: 6px; white-space: pre-wrap; z-index: 2; }
   #tt-start { display: none; cursor: pointer; z-index: 1; background: rgba(23, 27, 36, 0.85); }
+  /* The code panel (#401): copy-paste signalling for browser-to-browser play. */
+  #tt-net { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    width: min(760px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px;
+    background: #1e2531; border: 1px solid #3a4558; border-radius: 8px; z-index: 3;
+    display: flex; flex-direction: column; gap: 10px; }
+  #tt-net .row { display: flex; gap: 8px; }
+  #tt-net textarea, #tt-net input { flex: 1; min-width: 0; box-sizing: border-box;
+    background: #10141b; color: #e6e6e6; border: 1px solid #343e50; border-radius: 6px;
+    padding: 8px; font: 14px ui-monospace, monospace; }
+  #tt-net textarea { resize: none; height: 4.6em; word-break: break-all; }
+  #tt-net button { background: #2a3342; color: #ffa03c; border: 1px solid #ffa03c;
+    border-radius: 6px; padding: 0 16px; font: 16px system-ui, sans-serif; cursor: pointer; }
+  #tt-net-error { color: #ff7a6a; }
+  #tt-net-error:empty { display: none; }
   #tt-start span { padding: 12px 24px; border: 1px solid #ffa03c; border-radius: 6px;
     color: #ffa03c; }
 </style>
@@ -35,12 +49,54 @@
 <!-- Browsers start sound only after a gesture: the first click also focuses the game. -->
 <div id="tt-start" class="box"><span>Click to play</span></div>
 <pre id="tt-error"></pre>
+<!-- Shown by the game while two browsers connect (#401): a code to copy, a box to paste
+     the other side's code into. The game reads a submitted code from `data-submit`. -->
+<div id="tt-net" style="display: none">
+  <div id="tt-net-title"></div>
+  <div id="tt-net-code-row" class="row">
+    <textarea id="tt-net-code" readonly spellcheck="false"></textarea>
+    <button id="tt-net-copy">Copy</button>
+  </div>
+  <div id="tt-net-input-row" class="row">
+    <input id="tt-net-input" autocomplete="off" spellcheck="false">
+    <button id="tt-net-go">Connect</button>
+  </div>
+  <div id="tt-net-error"></div>
+</div>
 <script type="module">
   import init from './tt.js';
+  // The code panel's buttons (#401).
+  {
+    const code = document.getElementById('tt-net-code');
+    const input = document.getElementById('tt-net-input');
+    const copy = document.getElementById('tt-net-copy');
+    copy.addEventListener('click', async () => {
+      code.select();
+      try {
+        await navigator.clipboard.writeText(code.value);
+      } catch {
+        document.execCommand('copy'); // Plain http (a LAN address) has no clipboard API.
+      }
+      copy.textContent = 'Copied';
+      setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+    });
+    code.addEventListener('focus', () => code.select());
+    const submit = () => { input.dataset.submit = input.value; };
+    document.getElementById('tt-net-go').addEventListener('click', submit);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submit();
+      e.stopPropagation();
+    });
+  }
   // `#smoke` (cargo xtask web --smoke): report the first error, or success, to the server.
   // Success is the menu up, or with `#smoke-match` a match playing for 5 s.
   const smoke = location.hash.startsWith('#smoke');
-  const wantMatch = location.hash === '#smoke-match';
+  // `#smoke-rtc-host` / `#smoke-rtc-join`: two browsers play each other over WebRTC
+  // (#401), swapping their codes through the smoke server's mailbox as players would by
+  // hand. Success is a match that keeps stepping for 10 s with no desync.
+  const rtc = location.hash.startsWith('#smoke-rtc-') ? location.hash.slice(11) : null;
+  const wantMatch = location.hash === '#smoke-match' || rtc !== null;
+  const minTicks = rtc ? 600 : 0;
   let playingSince = 0;
   let reported = false;
   const report = (kind, msg = '') => {
@@ -54,9 +110,36 @@
       const up = document.getElementById('tt-loading').style.display === 'none';
       if (err) report('error', err);
       else if (up && !wantMatch) report('ok');
+      else if (document.body.dataset.net?.includes('esync')) report('error', document.body.dataset.net);
       else if (document.body.dataset.tt === 'playing') {
         playingSince ||= performance.now();
-        if (performance.now() - playingSince > 5000) report('ok');
+        const ticks = Number(document.body.dataset.tick || 0);
+        if (performance.now() - playingSince > 5000 && ticks >= minTicks) report('ok', `tick ${ticks}`);
+      }
+    }, 250);
+  }
+  if (rtc) {
+    const mail = async (key) => {
+      const r = await fetch(`__smoke/get/${key}`).catch(() => null);
+      return r && r.ok ? r.text() : null;
+    };
+    const put = (key, v) => fetch(`__smoke/put/${key}?${encodeURIComponent(v)}`).catch(() => {});
+    const code = () => document.getElementById('tt-net-code').value;
+    const input = document.getElementById('tt-net-input');
+    let sent = false;
+    let given = false;
+    setInterval(async () => {
+      if (rtc === 'host') {
+        if (!sent && code()) { sent = true; put('invite', code()); }
+        const reply = !given && (await mail('reply'));
+        if (reply) { given = true; input.dataset.submit = reply; }
+      } else if (!location.search.includes('join=')) {
+        const invite = await mail('invite');
+        // Open the invite link, as the friend would.
+        if (invite) location.replace(invite.replace(/^[^?]*/, location.pathname) + '&ai=1' + location.hash);
+      } else if (!sent && code()) {
+        sent = true;
+        put('reply', code());
       }
     }, 250);
   }

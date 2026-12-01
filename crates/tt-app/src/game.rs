@@ -17,11 +17,12 @@ use std::path::PathBuf;
 use tt_net::session::{decode_setup, encode_setup};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tt_net::LobbyCode;
+use tt_net::Mux;
+#[cfg(not(target_arch = "wasm32"))]
+use tt_net::QuicEndpoint;
 use tt_net::{
     LockstepClient, LockstepSim, Manifest, PeerId, SessionClient, SessionEvent, Transport,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use tt_net::{Mux, QuicEndpoint};
 use tt_proto::{
     Command, IVec2, MapParams, MapSize, MapTypeId, PlayerId, TeamId, ThemeId, TickInput,
 };
@@ -36,7 +37,11 @@ use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
 use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
 
 /// The game's link to its host: in-memory for host-and-play, QUIC for a joined match.
+#[cfg(not(target_arch = "wasm32"))]
 type Link = Box<dyn Transport + Send>;
+/// The browser's WebRTC transport holds JS handles, which aren't `Send` (#401).
+#[cfg(target_arch = "wasm32")]
+type Link = Box<dyn Transport>;
 
 /// No lobby codes in the browser: it can't speak QUIC, so it can't host or join (#378).
 /// Uninhabited, so `NetMode::Join` can't be built there.
@@ -541,19 +546,41 @@ pub enum NetMode {
     /// in, which native players can use too.
     #[cfg(not(target_arch = "wasm32"))]
     JoinWeb(tt_net::WtLobbyCode),
+    /// Join a browser's match with its WebRTC invite (`tt1-…`, #401): browser only.
+    #[cfg(target_arch = "wasm32")]
+    JoinRtc(tt_net::RtcCode),
 }
 
 impl NetMode {
-    /// `--join CODE`: a `wt:` code joins over WebTransport, anything else over QUIC.
+    /// `--join CODE`: a `wt:` code joins over WebTransport, anything else over QUIC. A
+    /// browser's invite (`tt1-…`) can only be answered from a browser (#401).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn join(code: &str) -> Result<NetMode, String> {
-        if code.trim().starts_with("wt:") {
+        if code.trim().starts_with(tt_net::rtccode::PREFIX) || code.contains("join=") {
+            Err("that's a browser invite: open it in a browser".into())
+        } else if code.trim().starts_with("wt:") {
             code.parse()
                 .map(NetMode::JoinWeb)
                 .map_err(|e| format!("{e}"))
         } else {
             code.parse().map(NetMode::Join).map_err(|e| format!("{e}"))
         }
+    }
+
+    /// `--join CODE` in the browser: another browser's invite (#401). Native lobby codes
+    /// need QUIC, which browsers can't speak.
+    #[cfg(target_arch = "wasm32")]
+    pub fn join(code: &str) -> Result<NetMode, String> {
+        if code.trim().starts_with("wt:") {
+            return Err(
+                "joining a native host from the browser isn't supported yet (#399): \
+                        ask the host for a browser invite"
+                    .into(),
+            );
+        }
+        code.parse()
+            .map(NetMode::JoinRtc)
+            .map_err(|e: tt_net::rtccode::BadCode| e.to_string())
     }
 }
 
@@ -748,6 +775,11 @@ pub struct Game {
     names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
     host: Host,
     started: web_time::Instant,
+    /// The session clock when the match started (the handshake's wall time), so the
+    /// netcode's clock never runs backwards.
+    clock_base: u64,
+    /// An inline host on wall time (the browser, which can't run a background host).
+    wall_clock: bool,
     desync_reported: bool,
     /// Where this peer's desync dump went (shown in the net status, #265).
     pub desync_dump: Option<PathBuf>,
@@ -771,18 +803,52 @@ impl Game {
     }
 
     /// [`Game::new`], telling `on_code` the lobby code to share when hosting remote players
-    /// (before waiting for them to join).
+    /// (before waiting for them to join). Blocks until the match starts; the browser polls
+    /// [`Game::prepare`] instead, since it can't wait (#401).
     pub fn new_with(
         cfg: &MatchConfig,
         viewport: Vec2,
         on_code: impl FnOnce(HostCodes),
     ) -> anyhow::Result<Game> {
+        let mut pending = Game::prepare(cfg, viewport, on_code)?;
+        loop {
+            if let Some(g) = pending.poll()? {
+                return Ok(g);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if pending.waits() {
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+        }
+    }
+
+    /// Everything that doesn't wait on other players: the content, the map, the host and
+    /// the local client. [`Pending::poll`] runs the session handshake (§12.5) from there.
+    pub fn prepare(
+        cfg: &MatchConfig,
+        viewport: Vec2,
+        on_code: impl FnOnce(HostCodes),
+    ) -> anyhow::Result<Pending> {
         // The match content: the scheme's rules and weapon overrides, resolved once (§7.4).
         let base = load_content()?;
         #[cfg(target_arch = "wasm32")]
         if let NetMode::Join(code) = &cfg.net {
             match *code {}
         }
+        let pending = |session, client, wait, teams, base| Pending {
+            cfg: cfg.clone(),
+            viewport,
+            base,
+            session,
+            client: Some(client),
+            built: None,
+            t0: web_time::Instant::now(),
+            wait,
+            rounds: 0,
+            teams,
+            #[cfg(target_arch = "wasm32")]
+            browser: None,
+        };
         // The host decides the match: connect, take its setup, and play our slots.
         #[cfg(not(target_arch = "wasm32"))]
         let joined: Option<(Link, String)> = match &cfg.net {
@@ -805,12 +871,24 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some((link, code)) = joined {
             let joining = SessionClient::new(link, PeerId(0), "remote", Manifest::of(&base));
-            {
-                println!("joined {code}; waiting for the host to start");
-                let (header, content, world, client) =
-                    join(None, joining, &base, std::time::Duration::from_secs(600))?;
-                return Game::assemble(cfg, viewport, header, content, world, client, Host::Remote);
-            }
+            println!("joined {code}; waiting for the host to start");
+            return Ok(pending(None, joining, JOIN_WAIT, None, base));
+        }
+        // A browser joins another browser over WebRTC (#401): the link opens as the
+        // player's reply code is made, and the host's frames arrive over it.
+        #[cfg(target_arch = "wasm32")]
+        if let NetMode::JoinRtc(invite) = &cfg.net {
+            let rtc = std::rc::Rc::new(std::cell::RefCell::new(
+                tt_net::RtcEndpoint::join(invite).map_err(|e| anyhow::anyhow!("{e}"))?,
+            ));
+            let link: Link = Box::new(SharedRtc(rtc.clone()));
+            let joining = SessionClient::new(link, PeerId(0), "remote", Manifest::of(&base));
+            let mut p = pending(None, joining, JOIN_WAIT, None, base);
+            p.browser = Some(BrowserNet::Join {
+                rtc,
+                status: "Making your reply code".into(),
+            });
+            return Ok(p);
         }
         let content = base
             .for_preset(&cfg.scheme)
@@ -878,11 +956,26 @@ impl Game {
         let (Some(host_ep), Some(client_ep)) = (eps.next(), eps.next()) else {
             anyhow::bail!("in-memory transport");
         };
+        #[cfg(target_arch = "wasm32")]
+        let mut browser = None;
         let host_link: Link = match &cfg.net {
+            // The browser hosts other browsers over WebRTC (#401): one invite per remote
+            // player, answered by the reply code they send back.
             #[cfg(target_arch = "wasm32")]
             NetMode::Host { .. } if remote > 0 => {
                 let _ = on_code;
-                anyhow::bail!("online play isn't available in the browser yet")
+                let rtc = std::rc::Rc::new(std::cell::RefCell::new(tt_net::RtcEndpoint::host()));
+                browser = Some(BrowserNet::Host {
+                    rtc: rtc.clone(),
+                    peers: (0..remote).map(|i| PeerId(2 + i as u16)).collect(),
+                    next: 0,
+                    error: None,
+                    status: String::new(),
+                });
+                Box::new(Mux {
+                    a: host_ep,
+                    b: SharedRtc(rtc),
+                })
             }
             #[cfg(not(target_arch = "wasm32"))]
             NetMode::Host {
@@ -940,7 +1033,7 @@ impl Game {
             _ => Box::new(host_ep),
         };
         let manifest = Manifest::of(&base);
-        let mut session = Session::new(
+        let session = Session::new(
             host_link,
             SessionConfig {
                 authority: AuthorityConfig::new(players, peers),
@@ -954,34 +1047,27 @@ impl Game {
         let joining = SessionClient::new(Box::new(client_ep) as Link, PeerId(0), "local", manifest);
         let wait = if remote > 0 {
             println!("waiting for {remote} remote player(s)");
-            std::time::Duration::from_secs(600)
+            JOIN_WAIT
         } else {
             std::time::Duration::ZERO
         };
-        let (header, content, world, client) = join(Some(&mut session), joining, &base, wait)?;
-        if world.teams.len() != teams as usize {
-            anyhow::bail!("match setup failed (map too small for {teams} teams?)");
+        #[allow(unused_mut)]
+        let mut p = pending(Some(session), joining, wait, Some(teams), base);
+        #[cfg(target_arch = "wasm32")]
+        {
+            p.browser = browser;
         }
-        let host = match cfg.host {
-            #[cfg(not(target_arch = "wasm32"))]
-            HostMode::Background => Host::Background(tt_server::spawn(session, 0)?),
-            // No threads in the browser: the same host, pumped from `update` (#373).
-            #[cfg(target_arch = "wasm32")]
-            HostMode::Background => Host::Inline(Box::new(session)),
-            HostMode::Inline => Host::Inline(Box::new(session)),
-        };
-        Game::assemble(cfg, viewport, header, content, world, client, host)
+        Ok(p)
     }
 
     /// Everything after the session: camera, recorder, AI players for this client's slots.
     fn assemble(
         cfg: &MatchConfig,
         viewport: Vec2,
-        header: ReplayHeader,
-        content: Content,
-        world: World,
+        (header, content, world): (ReplayHeader, Content, World),
         client: LockstepClient<Link>,
         host: Host,
+        clock_ms: u64,
     ) -> anyhow::Result<Game> {
         let seed = header.seed;
         let map = header
@@ -1081,6 +1167,8 @@ impl Game {
             map_view: None,
             host,
             started: web_time::Instant::now(),
+            clock_base: clock_ms,
+            wall_clock: cfg.host == HostMode::Background,
             desync_reported: false,
             desync_dump: None,
             pause_seen: None,
@@ -1098,9 +1186,12 @@ impl Game {
     fn now_ms(&self) -> u64 {
         match self.host {
             #[cfg(not(target_arch = "wasm32"))]
-            Host::Background(_) => self.started.elapsed().as_millis() as u64,
-            Host::Remote => self.started.elapsed().as_millis() as u64,
-            Host::Inline(_) => (self.time * 1000.0) as u64,
+            Host::Background(_) => self.clock_base + self.started.elapsed().as_millis() as u64,
+            Host::Remote => self.clock_base + self.started.elapsed().as_millis() as u64,
+            Host::Inline(_) if self.wall_clock => {
+                self.clock_base + self.started.elapsed().as_millis() as u64
+            }
+            Host::Inline(_) => self.clock_base + (self.time * 1000.0) as u64,
         }
     }
 
@@ -2868,63 +2959,305 @@ impl Game {
     }
 }
 
-/// Run a local client's session handshake against an inline host (§12.5): content
-/// handshake, then build the world from the host's setup (MapGenSync), countdown, start.
-/// Returns the setup, the match content, the world at tick 0 and the lockstep client.
-/// Run the session handshake until this client starts: `session` is ours when we host
-/// (pumped here), `None` when joining someone else's. With a zero `wait` everything is local
-/// and instant; otherwise wait up to `wait` on wall time (remote players joining).
-fn join(
-    mut session: Option<&mut Session<Link>>,
-    mut c: SessionClient<Link>,
-    base: &Content,
+/// How long hosting waits for its players, and joining for the host to start.
+const JOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// A match waiting on its session handshake (§12.5): for remote players to join, or for
+/// the host to start. [`Pending::poll`] advances it without blocking, so the browser can
+/// call it once a frame (#401); [`Game::new_with`] loops on it.
+pub struct Pending {
+    cfg: MatchConfig,
+    viewport: Vec2,
+    base: Content,
+    /// The host, when this machine hosts.
+    session: Option<Session<Link>>,
+    /// This machine's client (taken when the match starts).
+    client: Option<SessionClient<Link>>,
+    /// The match built from the host's setup.
+    built: Option<(ReplayHeader, Content, World)>,
+    t0: web_time::Instant,
+    /// Zero: a local match (no waiting, a bounded number of rounds).
     wait: std::time::Duration,
-) -> anyhow::Result<(ReplayHeader, Content, World, LockstepClient<Link>)> {
-    let mut built = None;
-    let t0 = web_time::Instant::now();
-    let mut rounds = 0u32;
-    loop {
-        rounds += 1;
-        if wait.is_zero() && rounds > 64 || !wait.is_zero() && t0.elapsed() > wait {
-            break;
+    rounds: u32,
+    /// Hosting: the team count the world must have.
+    teams: Option<u8>,
+    /// The browser's WebRTC signalling (#401).
+    #[cfg(target_arch = "wasm32")]
+    browser: Option<BrowserNet>,
+}
+
+impl Pending {
+    /// Whether it waits on other players (else it is done in a few polls).
+    pub fn waits(&self) -> bool {
+        !self.wait.is_zero()
+    }
+
+    /// What it is waiting for, for the lobby screen (the browser's WebRTC steps).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn status(&self) -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(b) = &self.browser {
+            return Some(b.status());
         }
-        if let Some(s) = session.as_deref_mut() {
-            let now = if wait.is_zero() {
-                0
-            } else {
-                t0.elapsed().as_millis() as u64
-            };
+        None
+    }
+
+    /// One round of the handshake: the game once the host has started the match.
+    pub fn poll(&mut self) -> anyhow::Result<Option<Game>> {
+        self.rounds += 1;
+        if !self.waits() && self.rounds > 64 || self.waits() && self.t0.elapsed() > self.wait {
+            match &self.session {
+                Some(s) => anyhow::bail!("session handshake stalled ({:?})", s.phase()),
+                None => anyhow::bail!("the host didn't start the match"),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(b) = &mut self.browser {
+            b.poll()?;
+        }
+        let now = self.now_ms();
+        if let Some(s) = self.session.as_mut() {
             s.poll(now);
         }
+        let Some(c) = self.client.as_mut() else {
+            anyhow::bail!("the match already started");
+        };
         while let Some(e) = c.poll()? {
             match e {
                 SessionEvent::Setup(a) => {
                     let header: ReplayHeader = decode_setup(&a.setup)?;
-                    let content = tt_replay::match_content(&header, base)?;
+                    let content = tt_replay::match_content(&header, &self.base)?;
                     let world = tt_replay::initial_world(&header, &content);
                     c.map_ready(world.checksum())?;
-                    built = Some((header, content, world));
+                    self.built = Some((header, content, world));
                 }
                 SessionEvent::Countdown { .. } => {}
-                SessionEvent::Start => {
-                    let Some((header, content, world)) = built else {
-                        anyhow::bail!("session started before the setup");
-                    };
-                    let Ok(client) = c.into_lockstep(|_| {}) else {
-                        anyhow::bail!("session not started");
-                    };
-                    return Ok((header, content, world, client));
-                }
+                SessionEvent::Start => return self.start().map(Some),
                 SessionEvent::Rejected(r) => anyhow::bail!("the host rejected this client: {r}"),
             }
         }
-        if !wait.is_zero() {
-            std::thread::sleep(std::time::Duration::from_millis(4));
+        Ok(None)
+    }
+
+    /// The session clock: 0 throughout a local handshake, wall time when waiting.
+    fn now_ms(&self) -> u64 {
+        if self.waits() {
+            self.t0.elapsed().as_millis() as u64
+        } else {
+            0
         }
     }
-    match session {
-        Some(s) => anyhow::bail!("session handshake stalled ({:?})", s.phase()),
-        None => anyhow::bail!("the host didn't start the match"),
+
+    fn start(&mut self) -> anyhow::Result<Game> {
+        let (Some((header, content, world)), Some(c)) = (self.built.take(), self.client.take())
+        else {
+            anyhow::bail!("session started before the setup");
+        };
+        let Ok(client) = c.into_lockstep(|_| {}) else {
+            anyhow::bail!("session not started");
+        };
+        let clock = self.now_ms();
+        #[cfg(target_arch = "wasm32")]
+        if let Some(b) = self.browser.take() {
+            b.done();
+        }
+        let Some(session) = self.session.take() else {
+            return Game::assemble(
+                &self.cfg,
+                self.viewport,
+                (header, content, world),
+                client,
+                Host::Remote,
+                clock,
+            );
+        };
+        if let Some(teams) = self.teams {
+            if world.teams.len() != teams as usize {
+                anyhow::bail!("match setup failed (map too small for {teams} teams?)");
+            }
+        }
+        let host = match self.cfg.host {
+            #[cfg(not(target_arch = "wasm32"))]
+            HostMode::Background => Host::Background(tt_server::spawn(session, clock)?),
+            // No threads in the browser: the same host, pumped from `update` (#373).
+            #[cfg(target_arch = "wasm32")]
+            HostMode::Background => Host::Inline(Box::new(session)),
+            HostMode::Inline => Host::Inline(Box::new(session)),
+        };
+        Game::assemble(
+            &self.cfg,
+            self.viewport,
+            (header, content, world),
+            client,
+            host,
+            clock,
+        )
+    }
+}
+
+/// The browser's WebRTC endpoint, shared between the transport the session owns and the
+/// signalling that adds links to it (#401).
+#[cfg(target_arch = "wasm32")]
+struct SharedRtc(std::rc::Rc<std::cell::RefCell<tt_net::RtcEndpoint>>);
+
+#[cfg(target_arch = "wasm32")]
+impl Transport for SharedRtc {
+    fn local_id(&self) -> PeerId {
+        self.0.borrow().local_id()
+    }
+    fn send(
+        &mut self,
+        to: PeerId,
+        channel: tt_net::Channel,
+        bytes: &[u8],
+    ) -> Result<(), tt_net::TransportError> {
+        self.0.borrow_mut().send(to, channel, bytes)
+    }
+    fn recv(&mut self) -> Option<tt_net::Packet> {
+        self.0.borrow_mut().recv()
+    }
+}
+
+/// The browser's half of copy-paste signalling (#401), shown on the page's code panel
+/// (`web::code_panel`).
+#[cfg(target_arch = "wasm32")]
+enum BrowserNet {
+    /// Hosting: invite `peers` one at a time.
+    Host {
+        rtc: std::rc::Rc<std::cell::RefCell<tt_net::RtcEndpoint>>,
+        peers: Vec<PeerId>,
+        /// The peer being invited (`peers.len()` once all are connected).
+        next: usize,
+        /// The last pasted reply's problem.
+        error: Option<String>,
+        status: String,
+    },
+    /// Joining: hand the reply back, then wait for the link.
+    Join {
+        rtc: std::rc::Rc<std::cell::RefCell<tt_net::RtcEndpoint>>,
+        status: String,
+    },
+}
+
+#[cfg(target_arch = "wasm32")]
+impl BrowserNet {
+    fn status(&self) -> String {
+        match self {
+            BrowserNet::Host { status, .. } | BrowserNet::Join { status, .. } => status.clone(),
+        }
+    }
+
+    /// Advance the signalling and update the page's code panel.
+    fn poll(&mut self) -> anyhow::Result<()> {
+        use crate::web::{code_panel, take_panel_input, Panel};
+        match self {
+            BrowserNet::Host {
+                rtc,
+                peers,
+                next,
+                error,
+                status,
+            } => {
+                let Some(&peer) = peers.get(*next) else {
+                    code_panel(None);
+                    *status = "Everyone's connected: starting".into();
+                    return Ok(());
+                };
+                let (ordinal, total) = (*next + 1, peers.len());
+                let mut ep = rtc.borrow_mut();
+                if !ep.peers().contains(&peer) {
+                    ep.invite(peer).map_err(|e| anyhow::anyhow!("{e}"))?;
+                }
+                if ep.connected(peer) {
+                    *next += 1;
+                    *error = None;
+                    return Ok(());
+                }
+                if let Some(e) = ep.failed(peer) {
+                    // A fresh invite: the old one can't be answered again.
+                    *error = Some(format!("{e}. Send them this new invite."));
+                    ep.invite(peer).map_err(|e| anyhow::anyhow!("{e}"))?;
+                }
+                let code = match ep.invite_code(peer) {
+                    None => {
+                        *status = "Making an invite".into();
+                        return Ok(());
+                    }
+                    Some(Err(e)) => anyhow::bail!("couldn't make an invite: {e}"),
+                    Some(Ok(c)) => c,
+                };
+                if let Some(text) = take_panel_input() {
+                    match text.parse::<tt_net::RtcCode>() {
+                        Ok(reply) => match ep.accept(&reply) {
+                            Ok(()) => *error = None,
+                            Err(e) => *error = Some(e),
+                        },
+                        Err(e) => *error = Some(e.to_string()),
+                    }
+                }
+                *status = if total > 1 {
+                    format!("Inviting player {ordinal} of {total}")
+                } else {
+                    "Inviting a player".into()
+                };
+                // A link to localhost opens the friend's own machine: they open the game
+                // at this machine's address and paste the link under Join instead.
+                let local = if crate::web::page_is_local() {
+                    " This page is on localhost, so your friend opens the game at this \
+                     computer's network address and pastes the link under Join."
+                } else {
+                    ""
+                };
+                code_panel(Some(&Panel {
+                    title: format!(
+                        "Send this invite link to your friend{}. They open it (or paste it \
+                         under Join), then send you back a reply code.{local}",
+                        if total > 1 {
+                            format!(" (player {ordinal} of {total})")
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    code: Some(crate::web::invite_link(&code.to_string())),
+                    input: Some("Paste their reply code here".into()),
+                    button: "Connect".into(),
+                    error: error.clone(),
+                }));
+            }
+            BrowserNet::Join { rtc, status } => {
+                let ep = rtc.borrow();
+                if let Some(e) = ep.failed(PeerId(0)) {
+                    anyhow::bail!("the connection to the host failed: {e}");
+                }
+                if ep.connected(PeerId(0)) {
+                    code_panel(None);
+                    *status = "Connected: waiting for the host to start".into();
+                    return Ok(());
+                }
+                match ep.reply_code() {
+                    None => *status = "Making your reply code".into(),
+                    Some(Err(e)) => anyhow::bail!("couldn't make a reply: {e}"),
+                    Some(Ok(code)) => {
+                        *status = "Waiting for the host to connect".into();
+                        code_panel(Some(&Panel {
+                            title: "Send this reply code back to the host, who pastes it \
+                                    and connects."
+                                .into(),
+                            code: Some(code.to_string()),
+                            input: None,
+                            button: String::new(),
+                            error: None,
+                        }));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The match started: the panel goes away.
+    fn done(self) {
+        crate::web::code_panel(None);
     }
 }
 

@@ -1445,9 +1445,30 @@ thin light rim.
       (60 ms).
     - Measured: the first tier-5 decision of a small match takes 360 ms on wasm and
       119 ms native.
-  - `LobbyCode` is uninhabited on wasm, so online modes can't be built there yet. The
-    host side of browser joining (WebTransport) shipped with #378. The web-sys client is
-    its follow-up.
+  - `LobbyCode` is uninhabited on wasm: the browser can't use QUIC. It plays other
+    browsers over WebRTC instead (#401, below). Joining a native host over WebTransport is
+    #399.
+  - **Browser to browser (#401, ADR 0004):** a browser hosts others with no server at all.
+    - **Codes:** players carry the signalling. The host's invite (`?join=tt1-…`, a link)
+      goes to the joiner, and the joiner's reply comes back. `tt_net::rtccode::RtcCode`
+      keeps only the ICE credentials, the SHA-256 fingerprint, the DTLS role, up to 8 UDP
+      candidates and the joiner's peer id, and rebuilds the SDP from one data-channel
+      template (`to_sdp`). It is about 150 characters, pure Rust, and tested natively.
+    - **Transport:** `tt_net::webrtc::RtcEndpoint` (wasm32, the `webrtc` feature). Each
+      connection has two negotiated data channels: id 0 reliable (16 KiB pieces, each led
+      by a "more" byte) and id 1 unordered with no retransmits. Codes are made without
+      trickle: once gathering completes, or 2.5 s after the first candidate. A public STUN
+      server adds a reflexive candidate. On a LAN, mDNS host candidates connect.
+    - **Setup without blocking:** `Game::prepare` returns a `game::Pending`, and
+      `Pending::poll` runs one round of the session handshake. Native `Game::new_with`
+      loops on it, and the browser polls it once a frame (`poll_pending`). The browser's
+      signalling is `game::BrowserNet`: the host invites remote peers one at a time.
+    - **The page's panel:** egui can't paste in a browser, so codes go through `#tt-net`
+      in `web/index.html` (`web::code_panel`, `web::take_panel_input`, which reads
+      `data-submit`). The browser's Host screen has no address fields (`menu::BROWSER`).
+    - **Flags:** `?host-browser&remote=1` hosts, and `?join=tt1-…` joins.
+    - **Rematch:** a rematch of an online match goes back to the menu, since the browser
+      can't wait for players mid-frame.
   - Clocks are `web_time`.
 - **Packaging (#374):** `cargo xtask web [--serve [ADDR]] [--smoke] [--skip-build]` builds
   every style's atlases and `tt-app` (the `web` profile: release at `opt-level = "s"`). It
@@ -1458,7 +1479,11 @@ thin light rim.
     gzipped without wasm-opt.
   - `--smoke` runs headless Chromium on SwiftShader three times: the menu, then 5 s of an
     AI match on WebGPU and on WebGL2. The page reports success or its error back to xtask's
-    server. The game marks a running match with `<body data-tt="playing">`.
+    server. The game marks a running match with `<body data-tt="playing">`, and its tick
+    and any net trouble with `data-tick` and `data-net`.
+  - `--smoke` then runs two Chromes, one hosting the other over WebRTC (#401). They swap
+    codes through the server's mailbox (`/__smoke/put/<key>?<value>`, `get/<key>`), and
+    both must step 600 ticks with no desync.
   - `Game::set_viewport` handles a canvas that reports its size only after the match was
     built.
   - It isn't part of `cargo xtask ci`, since it needs `wasm-bindgen-cli`.
@@ -1826,7 +1851,9 @@ Implemented in `tt_server::authority` (#47).
   - **Ids:** both endpoints draw from one `tt_net::PeerIds` sequence, so slots fill in
     arrival order.
   - **Joining:** `--join wt:…` (`NetMode::JoinWeb`) joins natively. The browser's
-    web-sys client is a follow-up.
+    web-sys client is a follow-up (#399).
+- **Browsers to browsers:** over WebRTC with copy-paste signalling and no server (#401,
+  ADR 0004, §11.1).
 
 ### 12.4 Local prediction (presentation only)
 
@@ -2109,8 +2136,8 @@ the embedded hash to `content/`). The player's files go through `tt_ui::storage`
 under `~/.terraform-tactics/` natively, and `localStorage` keys in the browser (text as is,
 binary as base64, the oldest file in a directory evicted when full). That covers
 `settings.ron`, replays and bookmarks, and the editors' saved schemes and maps, which
-the browser loads as content next to the embedded set. The browser menu hides Host/Join
-(`menu::ONLINE`) and Quit.
+the browser loads as content next to the embedded set. The browser menu hides Quit, and
+its Host and Join screens use WebRTC codes (#401).
 
 `Scheme` fields (non-exhaustive, all exposed in UI and API):
 

@@ -142,13 +142,13 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
                 via_relay = true;
             }
             "--remote" => remote = it.next().context("--remote N")?.parse()?,
-            #[cfg(not(target_arch = "wasm32"))]
             "--join" => {
                 let code = it.next().context("--join LOBBY_CODE")?;
                 a.net = NetMode::join(&code).map_err(|e| anyhow::anyhow!("{e}"))?;
             }
+            // The browser hosts other browsers over WebRTC (`?host-browser&remote=1`, #401).
             #[cfg(target_arch = "wasm32")]
-            "--join" => anyhow::bail!("--join: online play isn't available in the browser yet"),
+            "--host-browser" => host_bind = Some(([0, 0, 0, 0], 0).into()),
             "--size" => {
                 a.size = match it
                     .next()
@@ -359,7 +359,11 @@ enum Mode {
 /// Messages from the thread setting a match up.
 enum Starting {
     /// The lobby code to share (hosting).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Code(String),
+    /// What the setup is waiting for, when it changes (the browser's WebRTC steps, #401).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Status(String),
     /// The match, or why it couldn't start.
     Done(std::result::Result<Box<Game>, String>),
 }
@@ -419,16 +423,17 @@ fn config_from(
             remote,
             via_relay,
         } => NetMode::Host {
-            bind: bind
-                .parse()
-                .map_err(|_| format!("{bind:?} isn't an ADDR:PORT"))?,
+            // The browser hosts over WebRTC and has no address to bind (#401).
+            bind: if cfg!(target_arch = "wasm32") {
+                ([0, 0, 0, 0], 0).into()
+            } else {
+                bind.parse()
+                    .map_err(|_| format!("{bind:?} isn't an ADDR:PORT"))?
+            },
             remote: *remote,
             via_relay: *via_relay,
         },
-        #[cfg(not(target_arch = "wasm32"))]
         Net::Join { code } => NetMode::join(code)?,
-        #[cfg(target_arch = "wasm32")]
-        Net::Join { .. } => return Err("online play isn't available in the browser yet".into()),
     };
     let mut cfg = args.match_config();
     cfg.seed = setup.seed;
@@ -460,6 +465,7 @@ fn background(job: impl FnOnce() + 'static) {
 
 /// Set a match up on a worker thread: generating a map takes a moment, and hosting or
 /// joining waits on other players. The lobby screen shows meanwhile.
+#[cfg(not(target_arch = "wasm32"))]
 fn start_match(cfg: MatchConfig, viewport: Vec2) -> std::sync::mpsc::Receiver<Starting> {
     let (tx, rx) = std::sync::mpsc::channel();
     let code_tx = tx.clone();
@@ -472,6 +478,50 @@ fn start_match(cfg: MatchConfig, viewport: Vec2) -> std::sync::mpsc::Receiver<St
         let _ = tx.send(Starting::Done(made));
     });
     rx
+}
+
+/// The browser's [`start_match`]: it can't block, so a match waiting on players is polled
+/// once a frame (#401), saying what it waits for on the lobby screen.
+#[cfg(target_arch = "wasm32")]
+fn start_match(cfg: MatchConfig, viewport: Vec2) -> std::sync::mpsc::Receiver<Starting> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    background(move || match Game::prepare(&cfg, viewport, |_| {}) {
+        Ok(p) => poll_pending(p, tx),
+        Err(e) => {
+            let _ = tx.send(Starting::Done(Err(format!("{e:#}"))));
+        }
+    });
+    rx
+}
+
+/// Poll a match being set up until it starts or fails; while it waits on players, once
+/// a frame. It stops when the lobby screen is left (the receiver is gone).
+#[cfg(target_arch = "wasm32")]
+fn poll_pending(mut p: game::Pending, tx: std::sync::mpsc::Sender<Starting>) {
+    loop {
+        let r = p.poll();
+        let done = match r {
+            Ok(None) => None,
+            Ok(Some(g)) => Some(Ok(Box::new(g))),
+            Err(e) => Some(Err(format!("{e:#}"))),
+        };
+        if let Some(made) = done {
+            web::code_panel(None);
+            let _ = tx.send(Starting::Done(made));
+            return;
+        }
+        if p.waits() {
+            if tx
+                .send(Starting::Status(p.status().unwrap_or_default()))
+                .is_err()
+            {
+                web::code_panel(None);
+                return;
+            }
+            web::defer(Box::new(move || poll_pending(p, tx)));
+            return;
+        }
+    }
 }
 
 /// Load a saved replay on a worker thread (#362), like a match being set up.
@@ -649,6 +699,8 @@ impl App {
                 NetMode::Host { .. } => "Waiting for players",
                 #[cfg(not(target_arch = "wasm32"))]
                 NetMode::JoinWeb(_) => "Joining",
+                #[cfg(target_arch = "wasm32")]
+                NetMode::JoinRtc(_) => "Joining",
                 NetMode::Join(_) => "Joining",
             });
             st.match_cfg = Some(cfg.clone());
@@ -701,6 +753,8 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     for m in msgs {
         match m {
             Starting::Code(c) => st.ui.menu.set_lobby_code(c),
+            Starting::Status(s) if !s.is_empty() => st.ui.menu.set_lobby_status(s),
+            Starting::Status(_) => {}
             Starting::Done(Ok(game)) => {
                 begin(st, *game);
                 return;
@@ -715,6 +769,28 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     let mut action = None;
     let menu = &mut st.ui.menu;
     let mut out = st.ui.ctx.run_ui(raw, |ui| action = menu.show(ui));
+    // The browser can't paste into the menu's text fields, so the Join screen takes the
+    // invite in the page's code panel (#401).
+    #[cfg(target_arch = "wasm32")]
+    if matches!(st.mode, Mode::Menu) {
+        if st.ui.menu.screen == tt_ui::menu::Screen::Join {
+            web::code_panel(Some(&web::Panel {
+                title: "Paste the invite your friend sent you (or just open their invite link)."
+                    .into(),
+                code: None,
+                input: Some("tt1-…".into()),
+                button: "Join".into(),
+                error: None,
+            }));
+            if let Some(code) = web::take_panel_input() {
+                let mut setup = st.ui.menu.setup.clone();
+                setup.net = tt_ui::menu::Net::Join { code };
+                action = Some(tt_ui::menu::MenuAction::Start(setup));
+            }
+        } else {
+            web::code_panel(None);
+        }
+    }
     st.ui
         .state
         .handle_platform_output(&st.window, out.platform_output);
@@ -1126,6 +1202,24 @@ impl ApplicationHandler for App {
                     st.window.set_title("Terraform Tactics");
                     return;
                 }
+                // The browser can't wait on other players in the middle of a frame (#401):
+                // a rematch of an online match starts from the menu, with a new invite.
+                #[cfg(target_arch = "wasm32")]
+                if matches!(
+                    request,
+                    Some(game::Request::Restart | game::Request::NewMatch)
+                ) && st
+                    .match_cfg
+                    .as_ref()
+                    .is_some_and(|c| c.net != NetMode::Local)
+                {
+                    quit(game);
+                    st.mode = Mode::Menu;
+                    st.ui.menu.screen = tt_ui::menu::Screen::Main;
+                    st.ui.menu.note =
+                        Some("For a rematch, host again and send a new invite.".into());
+                    return;
+                }
                 // Restart (same seed), or after the match a new one with the next seed.
                 if let Some(r @ (game::Request::Restart | game::Request::NewMatch)) = request {
                     quit(game);
@@ -1150,6 +1244,9 @@ impl ApplicationHandler for App {
                 }
                 game.update_cursor(dt as f32);
                 let stats = game.update(dt);
+                // For the page (and its smoke test): the tick and any net trouble.
+                #[cfg(target_arch = "wasm32")]
+                web::match_state(game.world.tick, game.net_status().as_deref());
                 st.audio
                     .on_events(&game.frame_events, &game.listener(), game.audio_context());
                 for cue in game.ui_sounds.drain(..) {
