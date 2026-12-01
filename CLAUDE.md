@@ -2123,6 +2123,10 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
   `tt-proto`. Speech banks are `content/teams/{classic,pirate,robot}/speech.ron`,
   assigned to teams round-robin and spoken as babble until recorded clips exist.
   Audition with `cargo run -p tt-audio --example sound_check`.
+  In the browser (#371), kira plays through cpal's Web Audio backend (kira turns on its
+  `wasm-bindgen` feature). Browsers start an `AudioContext` only after a user gesture, so
+  `AudioEngine::without_output` synthesizes the bank at startup (about 33 ms on wasm) and
+  `start_output` opens the output on the first key or click the window gets.
   Interface cues are synthesized too (#261). `Game::ui_audio` queues them and
   `AudioEngine::play_ui` plays them:
   - `ui/turn` at each turn start, and `ui/tick` as each of the last 5 seconds begins.

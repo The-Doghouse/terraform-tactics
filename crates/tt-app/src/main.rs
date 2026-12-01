@@ -329,6 +329,9 @@ struct State {
     audio: AudioEngine,
     /// Gamepads (#67).
     pads: gamepad::Pads,
+    /// The browser's output was asked for (on the first key or click, #371).
+    #[cfg(target_arch = "wasm32")]
+    audio_started: bool,
 }
 
 /// What the window shows.
@@ -598,6 +601,8 @@ impl App {
             stat_sim: 0.0,
             audio: new_audio(&game_settings_audio()),
             pads: gamepad::Pads::new(),
+            #[cfg(target_arch = "wasm32")]
+            audio_started: false,
         };
         // Match flags on the command line skip the menu (scripts, tests, old habits).
         // It's set up off the window thread like a menu start, so hosting shows the lobby
@@ -881,6 +886,23 @@ impl ApplicationHandler for App {
         let Some(st) = self.state.as_mut() else {
             return;
         };
+        // Browsers allow sound from inside a key or click handler, which this is (#371).
+        #[cfg(target_arch = "wasm32")]
+        if !st.audio_started
+            && matches!(
+                &event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput {
+                        state: ElementState::Pressed,
+                        ..
+                    }
+            )
+        {
+            st.audio_started = true;
+            if !st.audio.start_output() {
+                web_sys::console::warn_1(&"audio: no output, running silent".into());
+            }
+        }
         // Common to every mode.
         match &event {
             WindowEvent::CloseRequested => {
@@ -1530,11 +1552,17 @@ fn game_settings_audio() -> Volumes {
 /// The audio engine with the shipped team speech banks.
 fn new_audio(volumes: &Volumes) -> AudioEngine {
     let speech = files::speech_banks();
-    let engine = AudioEngine::new(speech, *volumes);
-    if !engine.is_live() {
-        eprintln!("audio: no output device, running silent");
+    // The browser starts sound on the player's first key or click (#371).
+    #[cfg(target_arch = "wasm32")]
+    return AudioEngine::without_output(speech, *volumes);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let engine = AudioEngine::new(speech, *volumes);
+        if !engine.is_live() {
+            eprintln!("audio: no output device, running silent");
+        }
+        engine
     }
-    engine
 }
 
 #[cfg(test)]

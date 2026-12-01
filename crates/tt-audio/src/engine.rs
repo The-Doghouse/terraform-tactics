@@ -193,16 +193,15 @@ fn bus_index(b: Bus) -> usize {
 impl AudioEngine {
     /// Open the default output (silent if there is none) and start the ambience bed.
     pub fn new(speech: Vec<SpeechBank>, volumes: Volumes) -> AudioEngine {
-        let live = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
-            .ok()
-            .and_then(|mut manager| {
-                let mut mk = || manager.add_sub_track(TrackBuilder::new()).ok();
-                let buses = [mk()?, mk()?, mk()?, mk()?];
-                Some(Live {
-                    _manager: manager,
-                    buses,
-                })
-            });
+        let mut e = Self::without_output(speech, volumes);
+        e.start_output();
+        e
+    }
+
+    /// Everything but the output: the cue bank and voices are synthesized, and nothing
+    /// plays until [`AudioEngine::start_output`]. Browsers only let a page start sound after
+    /// the player clicks or presses a key, so the web build opens the output then (#371).
+    pub fn without_output(speech: Vec<SpeechBank>, volumes: Volumes) -> AudioEngine {
         let mut voice = BTreeMap::new();
         for (bi, b) in speech.iter().enumerate() {
             for (cue, lines) in &b.lines {
@@ -213,8 +212,8 @@ impl AudioEngine {
                 }
             }
         }
-        let mut e = AudioEngine {
-            live,
+        AudioEngine {
+            live: None,
             bank: bank(),
             speech,
             voice,
@@ -223,14 +222,32 @@ impl AudioEngine {
             throttle: Throttle::default(),
             started: web_time::Instant::now(),
             charge: None,
-        };
-        e.set_volumes(volumes);
-        if let Some(l) = &mut e.live {
+        }
+    }
+
+    /// Open the default output and start the ambience bed, if it isn't open yet. Returns
+    /// whether sound is playing (`false`: no output device, so the engine stays silent).
+    pub fn start_output(&mut self) -> bool {
+        if self.live.is_some() {
+            return true;
+        }
+        self.live = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
+            .ok()
+            .and_then(|mut manager| {
+                let mut mk = || manager.add_sub_track(TrackBuilder::new()).ok();
+                let buses = [mk()?, mk()?, mk()?, mk()?];
+                Some(Live {
+                    _manager: manager,
+                    buses,
+                })
+            });
+        self.set_volumes(self.volumes);
+        if let Some(l) = &mut self.live {
             let mut wind = data(synth::wind_loop(6.0, 99));
             wind.settings = StaticSoundSettings::new().loop_region(..);
             let _ = l.buses[bus_index(Bus::Ambience)].play(wind);
         }
-        e
+        self.live.is_some()
     }
 
     /// Whether an output device is playing.
