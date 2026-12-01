@@ -1033,8 +1033,27 @@ and rest, get flung by blasts, and stop projectiles and rays. Going off runs a *
 weapon** (`mine_blast`, `barrel_blast`: `Fragment` content). The `SpawnEntity` effect
 places objects, which is how the mine, proximity charge, landmine cluster and mine strike
 weapons work. Mapgen's `object_points` (`object_density`) drops nearby spawn points, so
-no worm starts beside a mine. `World::generate` places 7:3 mines to barrels. Scenery is
-not done yet.
+no worm starts beside a mine. `World::generate` places 7:3 mines to barrels.
+
+Scenery (#367) is `tt_mapgen::scenery`, run by the pipeline after object placement
+(`GeneratedMap::scenery`). Props are stamped into the terrain as ordinary destructible
+material, so blasts carve them like any ground. They fill only air.
+- **Props by theme** (`Prop::for_theme`):
+  - grassland and jungle: girder signposts and rock boulders;
+  - desert: cacti and boulders;
+  - arctic: ice spires and snowmen;
+  - volcanic and underwater: rock spires and boulders;
+  - urban: concrete junk crates and ruined walls;
+  - alien: ice crystals and rock spires.
+- **Count:** `object_density × width / 80`, about one per 270 px at the default 0.3.
+  Density 0 means none, and imported maps never get any.
+- **Where:** only on surfaces open to the sky, so never in caves or tunnels, and at least
+  32 px from object points. Like objects, each prop removes the spawn points within 24 px,
+  but is skipped if that would leave too few.
+- **Size:** at most 22 px tall and ±7 px wide, so a worm can always jump over one and
+  reachability holds.
+- **Preview:** `cargo run -p tt-mapgen --example preview -- out.png classic_hills 3 small
+  objects=300 theme=urban`.
 
 ### 9.4 AI players (`tt-ai`)
 

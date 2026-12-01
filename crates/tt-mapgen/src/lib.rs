@@ -57,6 +57,7 @@ pub mod multi_island;
 pub mod noise;
 mod params;
 pub mod reach;
+pub mod scenery;
 pub mod sky_arena;
 mod spawn;
 pub mod tunnels;
@@ -66,6 +67,7 @@ pub use classic_hills::ClassicHills;
 pub use error::{MapGenError, Rejection};
 pub use params::{ParamDef, ParamKind, ParamSchema, ResolvedParams};
 pub use reach::{ReachField, ReachRules};
+pub use scenery::{place_scenery, Prop};
 pub use spawn::{object_points, solve_spawn_points, SpawnRules, OBJECT_SPAWN_CLEARANCE};
 
 use alloc::boxed::Box;
@@ -276,6 +278,9 @@ pub struct GeneratedMap {
     /// Where to put map objects (mines, barrels), by `object_density`. Spawn points near
     /// them have already been removed; see [`object_points`].
     pub object_points: Vec<IVec2>,
+    /// Bases of the scenery props already stamped into `terrain` (#367); see
+    /// [`place_scenery`]. Imported maps get none.
+    pub scenery: Vec<IVec2>,
     /// Measurements.
     pub stats: MapStats,
 }
@@ -394,25 +399,43 @@ pub fn generate_map_with(
     gen.check(&ctx)?;
     let mut made = 0;
     let min_spawns = req.min_spawn_points as usize;
-    let done = |(terrain, mut spawn_points, solid_fraction): (Terrain, Vec<IVec2>, Fx),
+    let done = |(mut terrain, mut spawn_points, solid_fraction): (Terrain, Vec<IVec2>, Fx),
                 id: &str,
                 made,
-                fell_back| GeneratedMap {
-        object_points: object_points(
+                fell_back| {
+        let object_points = object_points(
             &terrain,
             &mut spawn_points,
             params.object_density,
             params.seed,
             min_spawns,
-        ),
-        terrain,
-        spawn_points,
-        stats: MapStats {
-            map_type: MapTypeId(String::from(id)),
-            fell_back,
-            attempts: made,
-            solid_fraction,
-        },
+        );
+        // Imported maps are exactly what their author drew.
+        let scenery = if id == imported::ID {
+            Vec::new()
+        } else {
+            place_scenery(
+                &mut terrain,
+                &params.theme.0,
+                params.object_density,
+                params.seed,
+                &mut spawn_points,
+                &object_points,
+                min_spawns,
+            )
+        };
+        GeneratedMap {
+            object_points,
+            scenery,
+            terrain,
+            spawn_points,
+            stats: MapStats {
+                map_type: MapTypeId(String::from(id)),
+                fell_back,
+                attempts: made,
+                solid_fraction,
+            },
+        }
     };
     let mut last = match attempts(gen, &ctx, req, &mut made) {
         Ok(m) => return Ok(done(m, gen.id(), made, false)),
