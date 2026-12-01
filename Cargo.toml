@@ -46,6 +46,7 @@ glam       = { version = "0.34", features = ["bytemuck"] }
 bytemuck   = { version = "1.25", features = ["derive"] }
 pollster   = "1.0"
 png        = "0.18"
+flate2     = "1"
 rayon      = "1.11"
 winit      = "0.30"
 egui       = { version = "0.37", features = ["default_fonts"] }
@@ -97,3 +98,10 @@ inherits = "release"
 lto = "thin"
 codegen-units = 16
 debug = true
+
+# The browser build (`cargo xtask web`, #374): release, sized for download.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+debug = false
+strip = "debuginfo"

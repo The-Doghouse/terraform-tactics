@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terraform Tactics</title>
+<!-- The browser build's page (#374). `cargo xtask web` copies it next to the wasm-bindgen
+     output (tt.js, tt_bg.wasm). Every URL is relative, so it works under a sub-path such
+     as GitHub Pages' /<repo>/. Query parameters are game flags: ?scheme=pro&ai=1&seed=3. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #171b24; color: #e6e6e6;
+    font: 16px system-ui, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  .box { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 14px; text-align: center; padding: 16px; }
+  #tt-loading h1 { margin: 0; color: #ffa03c; font-weight: 400; letter-spacing: 0.04em; }
+  #tt-bar { width: min(320px, 80vw); height: 6px; background: #2b3343; border-radius: 3px;
+    overflow: hidden; }
+  #tt-bar > div { width: 0; height: 100%; background: #ffa03c; transition: width 0.2s; }
+  #tt-error { display: none; position: fixed; inset: auto 16px 16px 16px; max-height: 50vh;
+    overflow: auto; margin: 0; padding: 12px; background: #3a1d1d; color: #ffb3b3;
+    border: 1px solid #a04040; border-radius: 6px; white-space: pre-wrap; z-index: 2; }
+  #tt-start { display: none; cursor: pointer; z-index: 1; background: rgba(23, 27, 36, 0.85); }
+  #tt-start span { padding: 12px 24px; border: 1px solid #ffa03c; border-radius: 6px;
+    color: #ffa03c; }
+</style>
+</head>
+<body>
+<canvas id="tt-canvas" tabindex="0"></canvas>
+<div id="tt-loading" class="box">
+  <h1>TERRAFORM TACTICS</h1>
+  <div id="tt-bar"><div></div></div>
+  <div id="tt-status">Loading…</div>
+</div>
+<!-- Browsers start sound only after a gesture: the first click also focuses the game. -->
+<div id="tt-start" class="box"><span>Click to play</span></div>
+<pre id="tt-error"></pre>
+<script type="module">
+  import init from './tt.js';
+  // `#smoke` (cargo xtask web --smoke): report menu-up or the first error to the server.
+  const smoke = location.hash === '#smoke';
+  let reported = false;
+  const report = (kind, msg = '') => {
+    if (!smoke || reported) return;
+    reported = true;
+    fetch(`__smoke/${kind}?${encodeURIComponent(msg)}`).catch(() => {});
+  };
+  if (smoke) {
+    setInterval(() => {
+      const err = document.getElementById('tt-error').textContent;
+      if (err) report('error', err);
+      else if (document.getElementById('tt-loading').style.display === 'none') report('ok');
+    }, 250);
+  }
+  const error = (msg) => {
+    const e = document.getElementById('tt-error');
+    e.textContent = msg;
+    e.style.display = 'block';
+    document.getElementById('tt-loading').style.display = 'none';
+  };
+  if (!('gpu' in navigator)) {
+    error("This browser doesn't support WebGPU, which the game needs.\n" +
+      'Try a current Chrome, Edge or Safari, or Firefox 141+.');
+  } else {
+    const bar = document.querySelector('#tt-bar > div');
+    const status = document.getElementById('tt-status');
+    try {
+      // Fetch with progress, then hand the bytes to wasm-bindgen.
+      const res = await fetch(new URL('tt_bg.wasm', import.meta.url));
+      if (!res.ok) throw new Error(`tt_bg.wasm: HTTP ${res.status}`);
+      const total = Number(res.headers.get('content-length')) || 0;
+      const reader = res.body.getReader();
+      const chunks = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        if (total) bar.style.width = `${Math.min(100, (100 * got) / total)}%`;
+      }
+      status.textContent = 'Starting…';
+      bar.style.width = '100%';
+      const bytes = new Uint8Array(got);
+      let at = 0;
+      for (const c of chunks) { bytes.set(c, at); at += c.length; }
+      await init({ module_or_path: bytes });
+      const start = document.getElementById('tt-start');
+      start.style.display = 'flex';
+      start.addEventListener('click', () => {
+        start.style.display = 'none';
+        document.getElementById('tt-canvas').focus();
+      }, { once: true });
+    } catch (e) {
+      error(`The game failed to start: ${e}`);
+    }
+  }
+</script>
+</body>
+</html>

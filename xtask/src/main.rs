@@ -10,6 +10,7 @@ mod clients;
 mod duel;
 mod fixtures;
 mod sweep;
+mod web;
 
 /// Allowed internal dependency edges, mirroring the CLAUDE.md §2 diagram.
 /// Any `tt-*` dependency not listed here is a violation.
@@ -177,6 +178,7 @@ fn main() -> Result<()> {
         Some("ai-duel") => duel::run(&args[1..]),
         Some("gen-openapi") => gen_openapi(&args[1..]),
         Some("gen-clients") => clients::run(&workspace_root(), &args[1..]),
+        Some("web") => web::run(&workspace_root(), &args[1..]),
         _ => {
             eprintln!("usage: cargo xtask <command>");
             eprintln!(
@@ -211,6 +213,10 @@ fn main() -> Result<()> {
             eprintln!("  mapgen-sweep [--seeds N] [--sizes small,…] [--types a,b]");
             eprintln!(
                 "                             every map type × size × seed must validate (§6.3)"
+            );
+            eprintln!("  web [--serve [ADDR]] [--smoke] [--skip-build] [--out DIR]");
+            eprintln!(
+                "                             the browser build as a static site in target/web (#374)"
             );
             eprintln!("  assets [--out DIR] [--check]");
             eprintln!(

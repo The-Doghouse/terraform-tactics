@@ -91,6 +91,7 @@ terraform-tactics/
 │   ├── weapons/ · vehicles/ · schemes/ · maps/ · effects/ · teams/ · themes/
 ├── assets/                     # textures, atlases, audio, fonts (git-lfs); placeholders: `cargo xtask assets`
 ├── xtask/                      # build tooling, codegen, asset pipeline, fuzz drivers
+├── web/                        # the browser build's page and download budget (#374)
 └── docs/                       # ADRs, openapi.json (generated), protocol spec
 ```
 
@@ -1379,6 +1380,16 @@ thin light rim.
     Worker is #377.
   - `LobbyCode` is uninhabited on wasm, so online modes can't be built there (#378).
   - Clocks are `web_time`.
+- **Packaging (#374):** `cargo xtask web [--serve [ADDR]] [--smoke] [--skip-build]` builds
+  every style's atlases and `tt-app` (the `web` profile: release at `opt-level = "s"`). It
+  runs `wasm-bindgen --target web` at the version `Cargo.lock` pins, and `wasm-opt -Oz`
+  if installed. `web/index.html` goes beside them in `target/web/`. It has a progress bar,
+  a WebGPU check, a "Click to play" gesture for audio, and only relative URLs.
+  - It fails if the gzipped `.wasm` is over `web/budget.ron`. The first build was 3.6 MB
+    gzipped without wasm-opt.
+  - `--smoke` loads `index.html#smoke` in headless Chromium on SwiftShader's WebGPU. The
+    page reports menu-up or its error back to xtask's server.
+  - It isn't part of `cargo xtask ci`, since it needs `wasm-bindgen-cli`.
 - **Rendering:** egui goes through `egui-winit` and `egui-wgpu` into the surface. Texture
   deltas must be applied and then cleared, because egui asserts on unhandled ones.
 - **Map editor** (`tt_ui::map_editor`, #65):
