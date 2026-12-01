@@ -59,6 +59,7 @@ rustls     = { version = "0.23", default-features = false, features = ["ring", "
 rcgen      = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 sha2       = "0.10"
 bytes      = "1"
+wtransport = { version = "0.7", default-features = false, features = ["self-signed", "ring"] }
 ron        = "0.12"
 kira       = { version = "0.12", default-features = false, features = ["cpal"] }
 axum       = { version = "0.8", features = ["multipart"] }

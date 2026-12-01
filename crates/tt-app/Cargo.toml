@@ -42,7 +42,7 @@ serde = { workspace = true, features = ["std"] }
 # Online play (QUIC), the background host thread and the API are native only; the browser
 # build runs the same host inline (#373).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tt-net = { workspace = true, features = ["quic"] }
+tt-net = { workspace = true, features = ["quic", "webtransport"] }
 tt-server = { workspace = true, features = ["net", "api"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

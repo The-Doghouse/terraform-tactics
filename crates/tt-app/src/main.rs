@@ -145,7 +145,7 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
             #[cfg(not(target_arch = "wasm32"))]
             "--join" => {
                 let code = it.next().context("--join LOBBY_CODE")?;
-                a.net = NetMode::Join(code.parse().map_err(|e| anyhow::anyhow!("{e}"))?);
+                a.net = NetMode::join(&code).map_err(|e| anyhow::anyhow!("{e}"))?;
             }
             #[cfg(target_arch = "wasm32")]
             "--join" => anyhow::bail!("--join: online play isn't available in the browser yet"),
@@ -426,7 +426,7 @@ fn config_from(
             via_relay: *via_relay,
         },
         #[cfg(not(target_arch = "wasm32"))]
-        Net::Join { code } => NetMode::Join(code.parse().map_err(|e| format!("{e}"))?),
+        Net::Join { code } => NetMode::join(code)?,
         #[cfg(target_arch = "wasm32")]
         Net::Join { .. } => return Err("online play isn't available in the browser yet".into()),
     };
@@ -647,6 +647,8 @@ impl App {
             st.ui.menu.lobby(match cfg.net {
                 NetMode::Local => "Building the map",
                 NetMode::Host { .. } => "Waiting for players",
+                #[cfg(not(target_arch = "wasm32"))]
+                NetMode::JoinWeb(_) => "Joining",
                 NetMode::Join(_) => "Joining",
             });
             st.match_cfg = Some(cfg.clone());

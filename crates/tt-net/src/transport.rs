@@ -135,3 +135,30 @@ impl<A: Transport, B: Transport> Transport for Mux<A, B> {
         self.a.recv().or_else(|| self.b.recv())
     }
 }
+
+/// Peer ids handed out in connection order, shared by every host endpoint (QUIC and
+/// WebTransport, #378), so the authority's slots fill in the order players arrive,
+/// whichever transport they come over.
+#[derive(Clone, Debug)]
+pub struct PeerIds(std::sync::Arc<std::sync::atomic::AtomicU16>);
+
+impl PeerIds {
+    /// Start at `first` (at least 1; the host is 0).
+    pub fn starting_at(first: u16) -> PeerIds {
+        PeerIds(std::sync::Arc::new(std::sync::atomic::AtomicU16::new(
+            first.max(1),
+        )))
+    }
+
+    /// The next id (saturating at `u16::MAX`).
+    pub fn next(&self) -> PeerId {
+        use std::sync::atomic::Ordering;
+        let id = self
+            .0
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                Some(n.saturating_add(1))
+            })
+            .unwrap_or(u16::MAX);
+        PeerId(id)
+    }
+}

@@ -51,6 +51,33 @@ impl std::fmt::Display for LobbyCode {
     }
 }
 
+/// The codes a host shares (#378): the native QUIC one, and the WebTransport one for
+/// browsers when that endpoint opened. Displayed as the native code, then a
+/// `Browsers: wt:…` line.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct HostCodes {
+    /// For `terraform-tactics --join`.
+    pub native: LobbyCode,
+    /// For the browser build.
+    pub browser: Option<tt_net::WtLobbyCode>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::fmt::Display for HostCodes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.native)?;
+        if let Some(b) = &self.browser {
+            write!(f, "\nBrowsers: {b}")?;
+        }
+        Ok(())
+    }
+}
+
+/// No hosting in the browser (#378): uninhabited there.
+#[cfg(target_arch = "wasm32")]
+pub type HostCodes = LobbyCode;
+
 /// Fixed sim step in seconds.
 pub const STEP_S: f64 = 1.0 / TICKS_PER_SECOND as f64;
 /// Never simulate more than this many ticks per frame (spiral-of-death guard).
@@ -510,6 +537,24 @@ pub enum NetMode {
     /// Join the match hosted at this lobby code; the host decides the match.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Join(LobbyCode),
+    /// Join over WebTransport with a host's browser code (`wt:…`, #378): the browser's way
+    /// in, which native players can use too.
+    #[cfg(not(target_arch = "wasm32"))]
+    JoinWeb(tt_net::WtLobbyCode),
+}
+
+impl NetMode {
+    /// `--join CODE`: a `wt:` code joins over WebTransport, anything else over QUIC.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn join(code: &str) -> Result<NetMode, String> {
+        if code.trim().starts_with("wt:") {
+            code.parse()
+                .map(NetMode::JoinWeb)
+                .map_err(|e| format!("{e}"))
+        } else {
+            code.parse().map(NetMode::Join).map_err(|e| format!("{e}"))
+        }
+    }
 }
 
 /// Where the authority runs (§12.2). Either way it is the same `tt_server::Authority`; only
@@ -730,24 +775,36 @@ impl Game {
     pub fn new_with(
         cfg: &MatchConfig,
         viewport: Vec2,
-        on_code: impl FnOnce(LobbyCode),
+        on_code: impl FnOnce(HostCodes),
     ) -> anyhow::Result<Game> {
         // The match content: the scheme's rules and weapon overrides, resolved once (§7.4).
         let base = load_content()?;
+        #[cfg(target_arch = "wasm32")]
         if let NetMode::Join(code) = &cfg.net {
-            #[cfg(target_arch = "wasm32")]
             match *code {}
-            // The host decides the match: connect, take its setup, and play our slots.
-            #[cfg(not(target_arch = "wasm32"))]
-            let link = QuicEndpoint::connect(code, std::time::Duration::from_secs(10))?;
-            #[cfg(not(target_arch = "wasm32"))]
-            let joining = SessionClient::new(
-                Box::new(link) as Link,
-                PeerId(0),
-                "remote",
-                Manifest::of(&base),
-            );
-            #[cfg(not(target_arch = "wasm32"))]
+        }
+        // The host decides the match: connect, take its setup, and play our slots.
+        #[cfg(not(target_arch = "wasm32"))]
+        let joined: Option<(Link, String)> = match &cfg.net {
+            NetMode::Join(code) => Some((
+                Box::new(QuicEndpoint::connect(
+                    code,
+                    std::time::Duration::from_secs(10),
+                )?),
+                code.to_string(),
+            )),
+            NetMode::JoinWeb(code) => Some((
+                Box::new(tt_net::WtEndpoint::connect(
+                    code,
+                    std::time::Duration::from_secs(10),
+                )?),
+                code.to_string(),
+            )),
+            _ => None,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((link, code)) = joined {
+            let joining = SessionClient::new(link, PeerId(0), "remote", Manifest::of(&base));
             {
                 println!("joined {code}; waiting for the host to start");
                 let (header, content, world, client) =
@@ -831,18 +888,54 @@ impl Game {
             NetMode::Host {
                 bind, via_relay, ..
             } if remote > 0 => {
+                // QUIC and WebTransport draw from one id sequence, so remote slots fill in
+                // arrival order whichever way players come (#378).
+                let ids = tt_net::PeerIds::starting_at(2);
                 let quic = if *via_relay {
                     QuicEndpoint::host_via_relay(*bind, 2)?
                 } else {
-                    QuicEndpoint::host_from(*bind, 2)?
+                    QuicEndpoint::host_shared(*bind, ids.clone())?
                 };
-                if let Some(code) = quic.lobby_code() {
-                    on_code(code);
+                // Browsers join over WebTransport on the next port (they can't use the UDP
+                // relay). Hosting goes on without it if it can't open.
+                let web = if *via_relay {
+                    None
+                } else {
+                    let port = if bind.port() == 0 {
+                        0
+                    } else {
+                        bind.port().wrapping_add(1)
+                    };
+                    match tt_net::WtEndpoint::host_shared(
+                        std::net::SocketAddr::new(bind.ip(), port),
+                        ids,
+                    ) {
+                        Ok(w) => Some(w),
+                        Err(e) => {
+                            eprintln!("hosting: no browser endpoint ({e})");
+                            None
+                        }
+                    }
+                };
+                if let Some(native) = quic.lobby_code() {
+                    on_code(HostCodes {
+                        native,
+                        browser: web.as_ref().and_then(|w| w.lobby_code()),
+                    });
                 }
-                Box::new(Mux {
-                    a: host_ep,
-                    b: quic,
-                })
+                match web {
+                    Some(web) => Box::new(Mux {
+                        a: Mux {
+                            a: host_ep,
+                            b: quic,
+                        },
+                        b: web,
+                    }),
+                    None => Box::new(Mux {
+                        a: host_ep,
+                        b: quic,
+                    }),
+                }
             }
             _ => Box::new(host_ep),
         };
@@ -4237,19 +4330,25 @@ pub(crate) mod tests {
     #[test]
     fn a_remote_player_joins_over_quic_and_both_sides_agree() {
         // #231: host-and-play with the second team joining over QUIC on loopback.
-        remote_match(None);
+        remote_match(None, false);
     }
 
     #[test]
     fn a_remote_player_joins_through_a_relay_and_both_sides_agree() {
         // #50: the same, with the host registered at a relay.
         let relay = tt_net::Relay::spawn("127.0.0.1:0".parse().unwrap()).expect("relay");
-        remote_match(Some(relay.local_addr()));
+        remote_match(Some(relay.local_addr()), false);
+    }
+
+    #[test]
+    fn a_player_joins_over_webtransport_and_both_sides_agree() {
+        // #378: the browser's way in, driven by the native WebTransport client.
+        remote_match(None, true);
     }
 
     /// Host one team and have a second `Game` join for the other; both teams are AI, so
     /// turns pass by themselves.
-    fn remote_match(relay: Option<std::net::SocketAddr>) {
+    fn remote_match(relay: Option<std::net::SocketAddr>, web: bool) {
         let mut host_cfg = cfg(false);
         host_cfg.ai_teams = 1;
         host_cfg.net = NetMode::Host {
@@ -4263,12 +4362,20 @@ pub(crate) mod tests {
                 tx.send(code).unwrap();
             })
         });
-        let code = rx
+        let codes = rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("lobby code");
+        assert_eq!(
+            codes.browser.is_some(),
+            relay.is_none(),
+            "browsers can't use the relay"
+        );
         let mut join_cfg = cfg(false);
         join_cfg.ai_teams = 1;
-        join_cfg.net = NetMode::Join(code);
+        join_cfg.net = match (web, codes.browser) {
+            (true, Some(b)) => NetMode::JoinWeb(b),
+            _ => NetMode::Join(codes.native),
+        };
         let mut guest = Game::new(&join_cfg, Vec2::new(1280.0, 720.0)).expect("join");
         let mut host = host.join().unwrap().expect("host");
         assert_eq!(host.client.slots(), [PlayerId(0)]);

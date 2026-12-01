@@ -179,7 +179,7 @@ cargo run --release -p tt-app -- [options]      # the binary is called terraform
 | `--host ADDR:PORT` | Host an online match (see [Online play](#online-play)). |
 | `--host-via-relay ADDR:PORT` | Host an online match through a relay, for when you can't open a port (see [Online play](#online-play)). |
 | `--remote N` | With `--host` or `--host-via-relay`: the last N teams join over the network. Default 1. |
-| `--join CODE` | Join an online match with the host's lobby code. |
+| `--join CODE` | Join an online match with the host's lobby code (a `wt:` code joins over WebTransport). |
 | `--replay FILE` | Watch a saved match (see Replays). |
 | `--no-vsync` | Uncapped frame rate. |
 | `--webgl` | Browser build only (`?webgl`): use WebGL2 even where WebGPU works. |
@@ -390,6 +390,11 @@ cargo run --release -p tt-app -- --join '203.0.113.7:7777#9f86d0…'
 # A dedicated host for four remote players (no local player)
 cargo run --release -p tt-server -- --listen 0.0.0.0:7777 --teams 4 --scheme pro
 ```
+
+Hosts also open a **browser endpoint** (WebTransport) on the next port up, and print a
+second code for it, `wt:address:port#hash`. The browser build's join screen will take it
+(#378 follow-up). Native players can join with it too: `--join 'wt:…'`. Open both UDP
+ports (7777 and 7778 above). Hosts behind a relay don't get a browser endpoint.
 
 Anyone who `--join`s after the match has started watches as a spectator: the game catches
 up from the start and then follows live. The host chooses the map, the scheme and the seed. A joining player can let the AI play

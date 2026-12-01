@@ -377,12 +377,26 @@ fn listen(
             live = now;
         }
     };
-    use tt_net::{Manifest, PeerId, Phase, QuicEndpoint};
+    use tt_net::{Manifest, PeerId, PeerIds, Phase, QuicEndpoint, Transport, WtEndpoint};
     use tt_proto::PlayerId;
     use tt_server::{AuthorityConfig, Session, SessionConfig};
-    let ep = match how {
-        Listen::Direct(bind) => QuicEndpoint::host(bind)?,
-        Listen::Relay(relay) => QuicEndpoint::host_via_relay(relay, 1)?,
+    // QUIC and WebTransport (browsers, #378) share one id sequence: slots fill in arrival
+    // order whichever way players come. Browsers can't use the UDP relay.
+    let ids = PeerIds::starting_at(1);
+    let (ep, web) = match how {
+        Listen::Direct(bind) => {
+            let port = if bind.port() == 0 {
+                0
+            } else {
+                bind.port().wrapping_add(1)
+            };
+            let web =
+                WtEndpoint::host_shared(std::net::SocketAddr::new(bind.ip(), port), ids.clone())
+                    .map_err(|e| eprintln!("no browser endpoint: {e}"))
+                    .ok();
+            (QuicEndpoint::host_shared(bind, ids)?, web)
+        }
+        Listen::Relay(relay) => (QuicEndpoint::host_via_relay(relay, 1)?, None),
     };
     let code = ep.lobby_code().context("lobby code")?;
     let teams = header.players.len();
@@ -392,6 +406,13 @@ fn listen(
         println!("listening on {}", ep.local_addr());
     }
     println!("players join with:  terraform-tactics --join {code}");
+    if let Some(w) = web.as_ref().and_then(|w| w.lobby_code()) {
+        println!("browsers join with: {w}");
+    }
+    let ep: Box<dyn Transport + Send> = match web {
+        Some(web) => Box::new(tt_net::Mux { a: ep, b: web }),
+        None => Box::new(ep),
+    };
     let peers = (0..teams)
         .map(|t| (PeerId(t as u16 + 1), vec![PlayerId(t as u8)]))
         .collect();
