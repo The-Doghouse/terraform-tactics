@@ -12,7 +12,7 @@ use tt_sim::turn::TurnPhase;
 use tt_sim::World;
 
 /// What the last decision looked at (for tests, logs and tuning).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Decision {
     /// The shot chosen, before error was applied.
     pub chosen: Shot,
@@ -41,11 +41,16 @@ pub enum ToolMove {
 
 /// An AI-controlled player. Feed it the world every tick; it answers with that player's
 /// input. Deterministic for a given seed, world and profile.
+///
+/// Serializable (all but its deadline), so a browser can plan in a worker and hand the
+/// player back (#377).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AiPlayer {
     /// Difficulty settings.
     pub profile: Profile,
     rng: Pcg64,
     exec: Option<Executor>,
+    #[serde(skip)]
     deadline: Option<Box<dyn FnMut() -> bool + Send>>,
     /// The most recent decision.
     pub last: Option<Decision>,

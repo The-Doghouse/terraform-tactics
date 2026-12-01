@@ -509,3 +509,52 @@ fn watchable_pacing_gives_people_time_to_follow_the_turn() {
         fast.1.len()
     );
 }
+
+/// #377: an AI handed to a browser worker as bytes, planned there and handed back, plays
+/// exactly as one that never left. Here: serialize mid-match (with a plan in hand) and
+/// compare every input for the next stretch of turns, then plan on the copy.
+#[test]
+fn a_serialized_ai_plays_exactly_like_the_original() {
+    let c = content();
+    let mut w = world(&c, 7);
+    let mut a = AiPlayer::new(Profile::for_difficulty(5), 3);
+    let mut b: Option<AiPlayer> = None;
+    let mut planned_copy = false;
+    while w.tick < 6_000 && !matches!(w.turn.phase, TurnPhase::MatchOver { .. }) {
+        let mut input = TickInput::empty(w.tick, 2);
+        // Plan the copy the way the worker would: prepare on a deserialized player.
+        if let Some(bb) = b.as_mut() {
+            if !planned_copy && bb.needs_plan(&w, PlayerId(0)) {
+                let bytes = postcard::to_allocvec(&*bb).expect("ser");
+                let mut moved: AiPlayer = postcard::from_bytes(&bytes).expect("de");
+                moved.prepare(&w, &c, PlayerId(0), 2);
+                *bb = moved;
+                planned_copy = true;
+            }
+        }
+        let ia = a.input(&w, &c, PlayerId(0), 2);
+        if let Some(bb) = b.as_mut() {
+            assert_eq!(bb.input(&w, &c, PlayerId(0), 2), ia, "tick {}", w.tick);
+        }
+        input.players[0] = ia;
+        input.players[1] = a_idle(&w);
+        w.step(&input, &c);
+        w.events.drain().for_each(drop);
+        if b.is_none() && w.tick == 400 {
+            let bytes = postcard::to_allocvec(&a).expect("serialize");
+            b = Some(postcard::from_bytes(&bytes).expect("deserialize"));
+        }
+    }
+    assert!(
+        b.is_some() && planned_copy,
+        "the copy planned at least once"
+    );
+}
+
+fn a_idle(w: &World) -> tt_proto::PlayerInput {
+    let mut p = tt_proto::PlayerInput::EMPTY;
+    if w.turn.team == Some(TeamId(1)) && matches!(w.turn.phase, TurnPhase::Aim) {
+        p.command = Some(tt_proto::Command::SkipTurn);
+    }
+    p
+}

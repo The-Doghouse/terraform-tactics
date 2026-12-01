@@ -12,6 +12,8 @@
 //! and writes a PNG (for machines without a display, and for CI smoke tests).
 #![forbid(unsafe_code)]
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod ai_worker;
 mod files;
 mod game;
 mod gamepad;
@@ -215,6 +217,11 @@ fn main() -> Result<()> {
 fn main() {
     use winit::platform::web::EventLoopExtWebSys;
     web::install_panic_hook();
+    // In the AI worker (`ai-worker.js`, #377) there is no window: the module only serves
+    // `tt_ai_worker`.
+    if web_sys::window().is_none() {
+        return;
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => return web::fatal(&format!("{e:#}")),
@@ -438,10 +445,15 @@ fn config_from(
 /// Run `job` off the window thread natively. The browser has no threads, so there it runs
 /// after the next frame is drawn (the lobby screen shows first, then the frame that runs it
 /// waits on map generation, #373).
+#[cfg(not(target_arch = "wasm32"))]
 fn background(job: impl FnOnce() + Send + 'static) {
-    #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(job);
-    #[cfg(target_arch = "wasm32")]
+}
+
+/// The browser's [`background`]: the same thread, so the job needn't be `Send` (a `Game`
+/// holds its AI worker's JS handle, #377).
+#[cfg(target_arch = "wasm32")]
+fn background(job: impl FnOnce() + 'static) {
     web::defer(Box::new(job));
 }
 

@@ -4051,6 +4051,8 @@ dependencies = [
 name = "tt-ai"
 version = "0.1.0"
 dependencies = [
+ "postcard",
+ "serde",
  "tt-content",
  "tt-fixed",
  "tt-mapgen",
@@ -4074,7 +4076,9 @@ dependencies = [
  "js-sys",
  "log",
  "png",
+ "postcard",
  "ron",
+ "serde",
  "tt-ai",
  "tt-audio",
  "tt-content",

@@ -46,15 +46,17 @@ fn args_from_query(search: &str) -> Vec<String> {
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| fatal(&format!("panic: {info}"))));
     if log::set_logger(&ConsoleLog).is_ok() {
-        log::set_max_level(log::LevelFilter::Warn);
+        log::set_max_level(log::LevelFilter::Info);
     }
 }
 
 struct ConsoleLog;
 
 impl log::Log for ConsoleLog {
+    /// Warnings and errors from everyone; the game's own info lines too.
     fn enabled(&self, m: &log::Metadata<'_>) -> bool {
         m.level() <= log::Level::Warn
+            || m.level() <= log::Level::Info && m.target().starts_with("terraform_tactics")
     }
     fn log(&self, r: &log::Record<'_>) {
         if !self.enabled(r.metadata()) {
@@ -63,7 +65,8 @@ impl log::Log for ConsoleLog {
         let msg = format!("{}: {}", r.target(), r.args()).into();
         match r.level() {
             log::Level::Error => web_sys::console::error_1(&msg),
-            _ => web_sys::console::warn_1(&msg),
+            log::Level::Warn => web_sys::console::warn_1(&msg),
+            _ => web_sys::console::log_1(&msg),
         }
     }
     fn flush(&self) {}

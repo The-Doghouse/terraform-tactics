@@ -5,7 +5,7 @@ use tt_proto::{AimAngle, Buttons, Command, IVec2, PlayerInput, WeaponId};
 use tt_sim::World;
 
 /// One way to take the turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Shot {
     /// Weapon to use.
     pub weapon: WeaponId,
@@ -22,7 +22,7 @@ pub struct Shot {
 }
 
 /// One input step of a plan.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Step {
     /// Do nothing for this many ticks (reaction time).
     Wait(u32),
@@ -66,7 +66,7 @@ impl Shot {
 }
 
 /// Runs a list of steps, one [`PlayerInput`] per tick.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Executor {
     steps: std::collections::VecDeque<Step>,
     /// Ticks into the current step.

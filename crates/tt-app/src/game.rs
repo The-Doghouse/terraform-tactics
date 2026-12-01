@@ -508,6 +508,8 @@ struct RecordingSim<'a> {
     world: &'a mut World,
     content: &'a Content,
     recorder: &'a mut Option<ReplayWriter<Vec<u8>>>,
+    /// The AI worker's input log (#377).
+    log: &'a mut Option<Vec<TickInput>>,
 }
 
 impl LockstepSim for RecordingSim<'_> {
@@ -520,12 +522,20 @@ impl LockstepSim for RecordingSim<'_> {
                 *self.recorder = None; // in-memory; cannot really fail
             }
         }
+        if let Some(log) = self.log.as_mut() {
+            log.push(input.clone());
+        }
         self.world.step(input, self.content);
     }
     fn checksum(&self) -> u128 {
         self.world.checksum()
     }
 }
+
+/// A plan the browser's AI worker owes (#377): where the planned player goes, and the
+/// player as sent, to plan on the page instead if the worker fails.
+#[cfg(target_arch = "wasm32")]
+type OwedPlan = (std::sync::mpsc::Sender<tt_ai::AiPlayer>, Vec<u8>);
 
 /// The establishing shot's length, seconds (#260).
 const ESTABLISH_S: f64 = 1.0;
@@ -578,6 +588,12 @@ pub struct Game {
     ai: Vec<(tt_proto::PlayerId, Option<tt_ai::AiPlayer>)>,
     /// The AI planning on a worker thread: its index in `ai`, and where it comes back.
     thinking: Option<(usize, std::sync::mpsc::Receiver<tt_ai::AiPlayer>)>,
+    /// Inputs stepped since the AI worker last synced (#377); `None` without a worker.
+    pub(crate) worker_log: Option<Vec<TickInput>>,
+    /// The browser's AI worker, and the plan it owes: where to send the player, and the
+    /// player as sent (to plan here instead if the worker fails).
+    #[cfg(target_arch = "wasm32")]
+    ai_worker: Option<(crate::ai_worker::AiWorker, Option<OwedPlan>)>,
     /// The local lockstep client, owning every player slot.
     client: LockstepClient<Link>,
     /// Chat lines received, oldest first: `(who, text, game time)` (§11.2).
@@ -874,7 +890,8 @@ impl Game {
         let audio_ctx = audio_context_for(&content, &world);
         let settings = load_settings();
         let strings = tt_ui::i18n::Strings::new(&settings.language);
-        Ok(Game {
+        #[allow(unused_mut)]
+        let mut g = Game {
             header,
             recorder: Some(recorder),
             saved_replay: None,
@@ -896,6 +913,9 @@ impl Game {
             time: 0.0,
             ai,
             thinking: None,
+            worker_log: None,
+            #[cfg(target_arch = "wasm32")]
+            ai_worker: None,
             client,
             chat: std::collections::VecDeque::new(),
             typing: None,
@@ -936,7 +956,10 @@ impl Game {
             camera_turn: (0, None),
             focus: None,
             fit_zoom_from: None,
-        })
+        };
+        #[cfg(target_arch = "wasm32")]
+        g.start_ai_worker();
+        Ok(g)
     }
 
     /// The clock the netcode runs on: wall time for a background host, the game's own
@@ -1053,12 +1076,21 @@ impl Game {
                     .as_ref()
                     .map_or(400, |s| s.def.ai.think_ms.max(1) as u64);
                 if let Some(ai) = self.ai[k].1.take() {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    // The browser plans in a Web Worker when it has one (#377).
+                    #[cfg(target_arch = "wasm32")]
+                    let ai = match self.plan_in_worker(ai, p, players, think_ms, tx.clone()) {
+                        Ok(()) => {
+                            self.thinking = Some((k, rx));
+                            continue;
+                        }
+                        Err(ai) => *ai,
+                    };
                     let (world, content) = (self.world.clone(), self.content.clone());
-                    // No threads in the browser: plan here, on a short deadline so the frame
-                    // only hitches briefly (a Web Worker is #377).
+                    // Without a worker, the browser plans here, on a short deadline so the
+                    // frame only hitches briefly.
                     #[cfg(target_arch = "wasm32")]
                     let think_ms = think_ms.min(WEB_THINK_MS);
-                    let (tx, rx) = std::sync::mpsc::channel();
                     let plan = move || {
                         let start = web_time::Instant::now();
                         let deadline = std::time::Duration::from_millis(think_ms);
@@ -1129,6 +1161,7 @@ impl Game {
                 world: &mut self.world,
                 content: &self.content,
                 recorder: &mut self.recorder,
+                log: &mut self.worker_log,
             };
             if let Err(e) = self.client.step(&mut sim) {
                 eprintln!("net: {e}");
@@ -1961,8 +1994,111 @@ impl Game {
         Ok(Some(path))
     }
 
+    /// Start the browser's AI worker when this client plays AI slots (#377).
+    #[cfg(target_arch = "wasm32")]
+    fn start_ai_worker(&mut self) {
+        if self.ai.is_empty() {
+            return;
+        }
+        let init = crate::ai_worker::ToWorker::Init {
+            header: tt_net::session::encode_setup(&self.header),
+            saved: crate::files::saved_files(),
+            content_hash: self.content.hash,
+        };
+        if let Some(w) = crate::ai_worker::AiWorker::start(&init) {
+            self.ai_worker = Some((w, None));
+            self.worker_log = Some(Vec::new());
+        }
+    }
+
+    /// Hand `ai` to the worker to plan; it comes back through `tx`. `Err` gives it back
+    /// when there's no worker (or the message couldn't be sent).
+    #[cfg(target_arch = "wasm32")]
+    fn plan_in_worker(
+        &mut self,
+        ai: tt_ai::AiPlayer,
+        player: tt_proto::PlayerId,
+        players: usize,
+        think_ms: u64,
+        tx: std::sync::mpsc::Sender<tt_ai::AiPlayer>,
+    ) -> Result<(), Box<tt_ai::AiPlayer>> {
+        let Some((w, job)) = self.ai_worker.as_mut() else {
+            return Err(Box::new(ai));
+        };
+        let Ok(bytes) = postcard::to_allocvec(&ai) else {
+            return Err(Box::new(ai));
+        };
+        let msg = crate::ai_worker::ToWorker::Plan {
+            inputs: self.worker_log.replace(Vec::new()).unwrap_or_default(),
+            checksum: self.world.checksum(),
+            ai: bytes.clone(),
+            player,
+            players,
+            think_ms: think_ms.min(crate::ai_worker::WORKER_THINK_MS),
+        };
+        if !w.send(&msg) {
+            self.ai_worker = None;
+            self.worker_log = None;
+            return Err(Box::new(ai));
+        }
+        *job = Some((tx, bytes));
+        Ok(())
+    }
+
+    /// Replies from the AI worker. A failure retires it: the plan it owed is made here,
+    /// and later ones too.
+    #[cfg(target_arch = "wasm32")]
+    fn poll_worker(&mut self) {
+        use crate::ai_worker::FromWorker;
+        let Some((w, job)) = self.ai_worker.as_mut() else {
+            return;
+        };
+        while let Some(reply) = w.try_recv() {
+            match reply {
+                FromWorker::Ready => {}
+                FromWorker::Planned { ai, ms } => {
+                    let Some((tx, _)) = job.take() else { continue };
+                    log::info!("ai: planned in the worker in {ms:.0} ms");
+                    match postcard::from_bytes::<tt_ai::AiPlayer>(&ai) {
+                        Ok(ai) => {
+                            let _ = tx.send(ai);
+                        }
+                        Err(e) => {
+                            // Dropping `tx` replaces the AI (see `poll_thinking`).
+                            web_sys::console::warn_1(&format!("ai worker: {e}").into());
+                        }
+                    }
+                }
+                FromWorker::Failed(e) => {
+                    web_sys::console::warn_1(
+                        &format!("ai worker: {e}; planning on the page instead").into(),
+                    );
+                    let owed = job.take();
+                    self.ai_worker = None;
+                    self.worker_log = None;
+                    if let Some((tx, bytes)) = owed {
+                        if let Ok(ai) = postcard::from_bytes::<tt_ai::AiPlayer>(&bytes) {
+                            let start = web_time::Instant::now();
+                            let deadline = std::time::Duration::from_millis(WEB_THINK_MS);
+                            let mut ai = ai.with_deadline(move || start.elapsed() > deadline);
+                            let players = self.world.teams.len();
+                            if let Some((k, _)) = &self.thinking {
+                                let p = self.ai[*k].0;
+                                ai.prepare(&self.world, &self.content, p, players);
+                            }
+                            let _ = tx.send(ai);
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
     /// Take back an AI that finished planning on its worker thread.
     fn poll_thinking(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        self.poll_worker();
         let Some((k, rx)) = &self.thinking else {
             return;
         };
@@ -2674,11 +2810,11 @@ fn load_settings() -> Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tt_ui::input::KeyName;
 
-    fn cfg(debug_carve: bool) -> MatchConfig {
+    pub(crate) fn cfg(debug_carve: bool) -> MatchConfig {
         MatchConfig {
             seed: 3,
             size: MapSize::Small,
