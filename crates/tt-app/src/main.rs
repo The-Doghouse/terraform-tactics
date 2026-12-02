@@ -351,6 +351,22 @@ struct State {
     backdrop: Backdrop,
     /// The title card before the menu (#422), while it plays.
     splash: Option<splash::Splash>,
+    /// The menus' hover and click sounds (#424).
+    menu_sounds: tt_ui::menu::MenuSounds,
+    /// Fades (#424): a match fades in from black from `entered`; leaving it (or restarting)
+    /// fades to black first, then does the `leaving` request; the menu fades in from
+    /// `menu_from`.
+    entered: Instant,
+    leaving: Option<(game::Request, Instant)>,
+    menu_from: Option<Instant>,
+}
+
+/// How long the fades to and from black take, s (#424).
+const FADE_S: f32 = 0.4;
+
+/// How far a fade that started at `at` has got, 0 to 1.
+fn faded(at: Instant) -> f32 {
+    (at.elapsed().as_secs_f32() / FADE_S).min(1.0)
 }
 
 /// The menus' backdrop (#412): being built off the window thread, or ready to draw.
@@ -670,6 +686,7 @@ fn begin(st: &mut State, mut game: Game) {
         .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
     st.mode = Mode::Playing(Box::new(game));
     st.last = Instant::now();
+    st.entered = st.last;
     #[cfg(target_arch = "wasm32")]
     web::playing();
 }
@@ -772,7 +789,15 @@ impl App {
             audio_started: false,
             backdrop: start_backdrop(backdrop_vp),
             splash: None,
+            menu_sounds: Default::default(),
+            entered: Instant::now(),
+            leaving: None,
+            menu_from: None,
         };
+        // A different first loading tip each launch (#424).
+        st.ui.menu.tip = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as usize);
         // The title card (#422): not before a command-line match or replay, nor when the
         // player turned it off.
         let skip = tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
@@ -893,6 +918,7 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     let mut action = None;
     let menu = &mut st.ui.menu;
     let splash = st.splash.as_ref();
+    let fade = st.menu_from.map(faded);
     let mut out = st.ui.ctx.run_ui(raw, |ui| {
         if let Some(sp) = splash {
             // The menu fades in under the card; it takes no input until the card is gone.
@@ -903,7 +929,28 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
         if let Some(sp) = splash {
             sp.draw(ui.ctx());
         }
+        // Back from a match: the menu fades in from black (#424).
+        if let Some(k) = fade {
+            ui.ctx()
+                .layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::unique("menu-fade"),
+                ))
+                .rect_filled(
+                    ui.ctx().content_rect(),
+                    0.0,
+                    egui::Color32::from_black_alpha((255.0 * (1.0 - k)) as u8),
+                );
+        }
     });
+    if st.splash.is_none() {
+        for cue in st.menu_sounds.frame(&st.ui.ctx, &out.platform_output) {
+            st.audio.play_ui(cue);
+        }
+    }
+    if st.menu_from.is_some_and(|at| faded(at) >= 1.0) {
+        st.menu_from = None;
+    }
     // The browser can't paste into the menu's text fields, so the Join screen takes the
     // invite in the page's code panel (#401).
     #[cfg(target_arch = "wasm32")]
@@ -1335,7 +1382,20 @@ impl ApplicationHandler for App {
                         game.typing = Some(String::new());
                     }
                 }
-                let request = game.request.take();
+                // Leaving or restarting fades to black first (#424).
+                if let Some(r) = game.request.take() {
+                    st.leaving.get_or_insert((r, Instant::now()));
+                }
+                let mut request = None;
+                if let Some((r, at)) = st.leaving {
+                    if faded(at) >= 1.0 {
+                        request = Some(r);
+                        st.leaving = None;
+                    }
+                }
+                if request.is_some() {
+                    st.menu_from = Some(Instant::now());
+                }
                 if request == Some(game::Request::Quit) {
                     let watched = game.playback.is_some();
                     quit(game);
@@ -1382,6 +1442,7 @@ impl ApplicationHandler for App {
                     match Game::new(&cfg, vp) {
                         Ok(g) => {
                             **game = g;
+                            st.entered = Instant::now();
                             dress(&mut st.renderer, &mut st.audio, game);
                             st.renderer
                                 .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
@@ -1405,6 +1466,9 @@ impl ApplicationHandler for App {
                         .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
                 }
                 st.renderer.sync_terrain(&st.gpu, &game.world.terrain);
+                game.veil = st
+                    .leaving
+                    .map_or(1.0 - faded(st.entered), |(_, at)| faded(at));
                 prepare_scene(&mut st.renderer, game);
                 match st.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame)
@@ -2024,6 +2088,10 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     toast_overlay(game, &mut batch, vp);
     celebrate(game, &mut batch, vp);
     end_screen(game, &mut batch, vp);
+    // The fade to and from black over everything (#424).
+    if game.veil > 0.0 {
+        batch.rect(Vec2::ZERO, vp, [0.0, 0.0, 0.0, game.veil.min(1.0)]);
+    }
     renderer.hud().prepare(&batch);
     game.hud.1 = batch;
 }

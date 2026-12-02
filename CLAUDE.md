@@ -1444,6 +1444,13 @@ thin light rim.
   skips to the fade. It never plays before a command-line match or replay, nor with
   `settings.ron` `skip_intro` (a Settings checkbox). The browser holds it until the page's
   "Click to play" (`<body data-tt-started>`), which also starts the sound.
+- **Transitions and sounds (#424):** a match fades in from black over `FADE_S` (0.4 s), and
+  quitting, restarting or a new match fade to black before they happen (`Game::veil`, drawn
+  over the HUD). The menu then fades in. `tt_ui::menu::MenuSounds` plays `ui/hover` when the
+  pointer enters something clickable or the keyboard focus moves, and `ui/click` on
+  activation, and the cursor is a hand over clickables. While a match is set up, the Lobby
+  card shows a spinner and one of `TIPS` loading tips (`tip-<n>` in the i18n tables), a
+  different one each time.
 - **Screens:** main, Play, Host online, Join online, Settings and Lobby. Settings has the
   volumes, HUD text size, language, "show the controls card again" and the controls list.
 - **Strings (#69):** `tt_ui::i18n::Strings` holds Fluent tables embedded from
