@@ -1543,6 +1543,7 @@ impl Game {
             ammo: st.ammo,
             locked_rounds: st.locked_rounds,
             description: String::new(),
+            icon: String::new(),
         })
     }
 
@@ -2847,6 +2848,7 @@ impl Game {
                     ammo: st.ammo,
                     locked_rounds: st.locked_rounds,
                     description: tt_ui::weapon_grid::description(&self.strings, &w.id),
+                    icon: w.icon.clone(),
                 })
             })
             .collect()

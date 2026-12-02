@@ -16,6 +16,7 @@
 mod art;
 mod canvas;
 mod font;
+mod icons;
 mod pack;
 
 use anyhow::{bail, Context, Result};
