@@ -103,6 +103,9 @@ pub struct HudState {
     keys: KeyHints,
     /// Fine aim is held: the angle readout shows a decimal (#256).
     pub fine_aim: bool,
+    /// The active worm isn't this machine's human's (an AI's or a remote player's turn):
+    /// the weapon panel names the weapon but gives no control hints (#411).
+    pub others_turn: bool,
     /// The graphics style of the last [`HudState::build`] (team colours follow it, #125).
     graphics: tt_render::style::GraphicsStyle,
 }
@@ -943,7 +946,7 @@ impl HudState {
 
         // --- Weapon / aim panel ---
         // Nothing picked yet: say how to pick, so Fire never silently does nothing (#251).
-        if cur.turn.weapon.is_none() && cur.active.is_some_and(|a| a.can_act) {
+        if cur.turn.weapon.is_none() && cur.active.is_some_and(|a| a.can_act) && !self.others_turn {
             let x = 20.0 * u;
             let y = vp.y - 96.0 * u;
             // A plain hyphen: the HUD font has no em dash.
@@ -958,7 +961,6 @@ impl HudState {
         }
         if cur.turn.weapon.is_some() {
             let x = 20.0 * u;
-            let y = vp.y - 96.0 * u;
             // Angle and power only mean something for angle-aimed and charged weapons; cursor
             // weapons aim with the target cursor instead.
             let aim = aim_deg
@@ -971,7 +973,15 @@ impl HudState {
                         .map(|w| w.aim_deg)
                 });
             let can_act = cur.active.is_some_and(|a| a.can_act);
-            let lines = self.weapon_lines(&cur.turn, aim, can_act);
+            let mut lines = self.weapon_lines(&cur.turn, aim, can_act);
+            // Someone else's turn: what they hold, not how to use it (#411).
+            if self.others_turn {
+                lines.truncate(1);
+            }
+            // Bottom-anchored, and never past the window's bottom edge (#411: short windows
+            // hit the 14 px text floor, so the panel outgrew its slot).
+            let panel_h = lines.len() as f32 * (small + 6.0 * u) + 30.0 * u;
+            let y = (vp.y - 96.0 * u).min(vp.y - 10.0 * u - panel_h + 8.0 * u);
             let w = lines
                 .iter()
                 .map(|l| HudBatch::text_width(l, small))
@@ -1614,6 +1624,58 @@ mod tests {
             b.items.first(),
             Some(HudItem::Rect { size, color, .. }) if *size == Vec2::new(1920.0, 1080.0) && color[3] == 0.5
         ));
+    }
+
+    #[test]
+    fn someone_elses_turn_gets_no_control_hints_and_the_panel_stays_on_screen() {
+        // #411: the local "Tab: weapons" and "Hold Fire" hints showed on the AI's turn, and
+        // a short window pushed the panel off its bottom edge.
+        let short = Vec2::new(1280.0, 577.0);
+        let cam = Camera::new(Vec2::ZERO, 1.0, short);
+        let run = |others: bool, s: &SceneSnapshot| {
+            let mut st = HudState {
+                others_turn: others,
+                ..HudState::default()
+            };
+            let mut b = HudBatch::default();
+            st.build(
+                &mut b,
+                s,
+                s,
+                1.0,
+                &cam,
+                Some(10.0),
+                0.0,
+                0.016,
+                HudStyle::default(),
+            );
+            b
+        };
+        let s = snap();
+        let mine = texts(&run(false, &s));
+        assert!(mine.iter().any(|t| t.starts_with("AIM")), "{mine:?}");
+        let theirs = texts(&run(true, &s));
+        assert!(theirs.iter().any(|t| t == "Bazooka"), "{theirs:?}");
+        assert!(!theirs
+            .iter()
+            .any(|t| t.contains("charge") || t.starts_with("AIM")));
+        let mut none = snap();
+        none.turn.weapon = None;
+        assert!(!texts(&run(true, &none))
+            .iter()
+            .any(|t| t.starts_with("No weapon")));
+        assert!(texts(&run(false, &none))
+            .iter()
+            .any(|t| t.starts_with("No weapon")));
+        // Every panel and text stays inside the window.
+        for i in &run(false, &s).items {
+            if let HudItem::Panel { min, size, .. } = i {
+                assert!(
+                    min.y + size.y <= short.y + 0.5,
+                    "panel past the bottom: {min} {size}"
+                );
+            }
+        }
     }
 
     fn build(s: &SceneSnapshot, cam: &Camera) -> HudBatch {

@@ -143,6 +143,27 @@ struct Layout {
 
 fn layout(entries: &[GridEntry], viewport: Vec2, scale: f32) -> Layout {
     let u = (viewport.y / 1080.0).max(0.5) * scale;
+    let l = layout_at(entries, viewport, u);
+    // Too big for the window (a wide row in a narrow window, #411): shrink to fit, a
+    // little short of the edges. Text keeps its 14 px floor.
+    let fit = (0.97 * viewport.x / l.w).min(0.94 * viewport.y / l.h);
+    if fit < 1.0 {
+        // Text doesn't shrink below 14 px, so the labels may not shrink in step: iterate.
+        let mut u2 = u * fit;
+        for _ in 0..4 {
+            let l2 = layout_at(entries, viewport, u2);
+            let f = (0.97 * viewport.x / l2.w).min(0.94 * viewport.y / l2.h);
+            if f >= 1.0 {
+                return l2;
+            }
+            u2 *= f;
+        }
+        return layout_at(entries, viewport, u2);
+    }
+    l
+}
+
+fn layout_at(entries: &[GridEntry], viewport: Vec2, u: f32) -> Layout {
     let grid = rows(entries);
     let shown: Vec<usize> = (0..grid.len()).filter(|&r| !grid[r].is_empty()).collect();
     let cols = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
@@ -537,6 +558,50 @@ mod tests {
         let first = s.iter().find(|e| e.usable()).map(|e| e.weapon);
         assert!(first.is_some());
         assert_eq!(g.handle(UiAction::NextWeapon, &s, None), first);
+    }
+
+    #[test]
+    fn a_full_roster_fits_every_window() {
+        // #411: the Super row is 11 wide, which ran off a 1600 px window.
+        let mut s = Vec::new();
+        let cats = [
+            (Category::Projectile, 8),
+            (Category::Hitscan, 6),
+            (Category::Melee, 5),
+            (Category::Placed, 4),
+            (Category::Air, 5),
+            (Category::TerrainTool, 6),
+            (Category::Movement, 6),
+            (Category::Utility, 4),
+            (Category::Elemental, 5),
+            (Category::Super, 11),
+        ];
+        for (cat, n) in cats {
+            for _ in 0..n {
+                s.push(e(s.len() as u16, cat, Some(2), 0));
+            }
+        }
+        for vp in [
+            Vec2::new(1920.0, 1080.0),
+            Vec2::new(1600.0, 900.0),
+            Vec2::new(1280.0, 720.0),
+            Vec2::new(1024.0, 768.0),
+        ] {
+            for scale in [1.0, 1.5] {
+                let l = layout(&s, vp, scale);
+                assert!(
+                    l.origin.x >= 0.0 && l.origin.y >= 0.0,
+                    "{vp} x{scale}: {:?}",
+                    l.origin
+                );
+                assert!(
+                    l.w <= vp.x && l.h <= vp.y,
+                    "{vp} x{scale}: {} x {}",
+                    l.w,
+                    l.h
+                );
+            }
+        }
     }
 
     #[test]
