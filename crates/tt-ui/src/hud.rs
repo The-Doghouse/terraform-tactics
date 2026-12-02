@@ -108,7 +108,13 @@ pub struct HudState {
     pub others_turn: bool,
     /// The graphics style of the last [`HudState::build`] (team colours follow it, #125).
     graphics: tt_render::style::GraphicsStyle,
+    /// How far nameplates have faded out for a shot in flight, 0 (shown) to 1 (#409): they
+    /// fade over [`PLATE_FADE_S`] instead of popping.
+    plates_hidden: f32,
 }
+
+/// How long nameplates take to fade out when a shot flies, and back in, s (#409).
+pub const PLATE_FADE_S: f32 = 0.2;
 
 /// Key names the HUD's control hints quote.
 #[derive(Clone, Debug)]
@@ -759,6 +765,12 @@ impl HudState {
         // once the sprite (about 4.8 radii tall) is 16 px, and are gone below 9 px.
         let worm_px = cur.worm_radius.max(1.0) * 4.8 * camera.zoom;
         let fade = ((worm_px - 9.0) / 7.0).clamp(0.0, 1.0);
+        let step = dt.max(0.0) / PLATE_FADE_S;
+        self.plates_hidden = if flying {
+            (self.plates_hidden + step).min(1.0)
+        } else {
+            (self.plates_hidden - step).max(0.0)
+        };
         let recently_hurt = |id: tt_proto::WormId| {
             self.hurt_at
                 .iter()
@@ -768,8 +780,14 @@ impl HudState {
             // Placed plates (min, max), so clustered worms' plates stack instead of overdrawing.
             let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
             for (i, w) in cur.worms.iter().enumerate() {
-                // While things fly only the plates of worms just hurt stay up (#249).
-                if w.mode == tt_sim::worm::MovementMode::Dead || (flying && !recently_hurt(w.id)) {
+                // While things fly only the plates of worms just hurt stay up (#249); the
+                // rest fade out and back in (#409).
+                let fade = if recently_hurt(w.id) {
+                    fade
+                } else {
+                    fade * (1.0 - self.plates_hidden)
+                };
+                if w.mode == tt_sim::worm::MovementMode::Dead || fade <= 0.0 {
                     continue;
                 }
                 let before = prev
@@ -1128,11 +1146,16 @@ impl HudState {
                 })
                 .unwrap_or(f.at);
             let t = age / FLOAT_SECONDS;
-            let size = (22.0 * u).max(MIN_TEXT);
+            // Eased (#409): it pops in a little large, rises fast then slows, and fades in
+            // and out instead of blinking.
+            let pop = 1.0 + 0.3 * (1.0 - (age / 0.15).min(1.0)).powi(2);
+            let base = (22.0 * u).max(MIN_TEXT);
+            let size = base * pop;
+            let rise = 1.0 - (1.0 - t).powi(3);
             let top = camera.world_to_screen(at - Vec2::new(0.0, cur.worm_radius * 3.8))
-                - Vec2::new(0.0, size * 3.6 + FLOAT_RISE * u * t)
-                + Vec2::new(0.0, f32::from(f.slot) * size * 1.15);
-            let a = ((1.0 - t) / 0.25).clamp(0.0, 1.0);
+                - Vec2::new(0.0, base * 3.6 + FLOAT_RISE * u * rise)
+                + Vec2::new(0.0, f32::from(f.slot) * base * 1.15 - (size - base) * 0.5);
+            let a = ((1.0 - t) / 0.25).clamp(0.0, 1.0) * (age / 0.08).min(1.0);
             let x = top.x - HudBatch::text_width(&f.text, size) / 2.0;
             let o = (1.5 * u).max(1.0);
             for d in [
@@ -1860,7 +1883,11 @@ mod tests {
         let early = y_of(&b, "-5").expect("drawn");
         let later = y_of(&ys(2.5, &mut h), "-5").expect("still drawn");
         assert!(later < early, "it rises: {early} -> {later}");
-        // A projectile flies: only the hurt worm keeps its plate.
+        // A projectile flies: only the hurt worm keeps its plate, once the others have faded
+        // out (#409).
+        for _ in 0..15 {
+            ys(1.75, &mut h);
+        }
         let names = texts(&ys(1.75, &mut h));
         assert!(
             names.iter().any(|t| t == NAMES[1]),

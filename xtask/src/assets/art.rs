@@ -144,6 +144,11 @@ fn mole(p: Pose) -> Canvas {
     c
 }
 
+/// Frames in the walk cycle (#409; the scene steps them by distance walked).
+const WALK_FRAMES: usize = 8;
+/// Frames from rest to a full breath (#409).
+const BREATH_FRAMES: usize = 6;
+
 fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
     let feet = [15, 31];
     let rest = Pose {
@@ -163,18 +168,42 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
             ..rest
         },
     );
-    for i in 0..4 {
-        let ph = i as f32 / 4.0 * TAU;
+    // Walk cycle (#409): eight frames, a bob, a tail swing and a body that stretches as
+    // the paw reaches forward.
+    for i in 0..WALK_FRAMES {
+        let ph = i as f32 / WALK_FRAMES as f32 * TAU;
         add(
             format!("worm/walk/{i}"),
             Pose {
                 bob: 1.5 * (1.0 - ph.cos()) * 0.5,
+                stretch: 0.8 * ph.sin().max(0.0),
                 tail: -2.5 * ph.sin(),
                 lean: 0.12 + 0.06 * ph.sin(),
                 ..rest
             },
         );
     }
+    // Idle (#409): a slow breath, from rest to full, and a blink. The scene picks the
+    // breath frame from a sine and blinks now and then.
+    for i in 0..BREATH_FRAMES {
+        let k = i as f32 / (BREATH_FRAMES - 1) as f32;
+        add(
+            format!("worm/breathe/{i}"),
+            Pose {
+                stretch: 1.0 * k,
+                bob: -0.3 * k,
+                tail: 0.6 * k,
+                ..rest
+            },
+        );
+    }
+    add(
+        "worm/blink".into(),
+        Pose {
+            eyes: Eyes::Blink,
+            ..rest
+        },
+    );
     add(
         "worm/jump".into(),
         Pose {
@@ -337,14 +366,9 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
             false,
         ),
     );
-    anims.insert(
-        "worm/walk".into(),
-        anim(
-            &["worm/walk/0", "worm/walk/1", "worm/walk/2", "worm/walk/3"],
-            90,
-            true,
-        ),
-    );
+    let walk: Vec<String> = (0..WALK_FRAMES).map(|i| format!("worm/walk/{i}")).collect();
+    let walk: Vec<&str> = walk.iter().map(String::as_str).collect();
+    anims.insert("worm/walk".into(), anim(&walk, 45, true));
 }
 
 // -------------------------------------------------------------------------- projectiles
@@ -1101,40 +1125,54 @@ fn effects(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
     });
     items.push(item("crate/parachute", c, [20, 35]));
 
-    // Explosion flipbook: a white-hot fireball that swells, cools to orange and red, and
-    // breaks into smoke, inside a fading shock ring. Drawn additively bright by the renderer.
-    const N: usize = 6;
+    // Explosion flipbook (#72, #409): a white flash, then a fireball that swells fast and
+    // slows (eased), cools to orange and red and breaks into smoke, inside a shock ring that
+    // races out and fades. Drawn additively bright by the renderer.
+    const N: usize = 10;
     let mut frames = Vec::new();
     for i in 0..N {
         let t = i as f32 / (N - 1) as f32;
+        // Ease out: most of the growth happens early, as a blast does.
+        let grow = 1.0 - (1.0 - t).powf(2.5);
         let mut c = Canvas::new(64, 64);
-        let ring_r = 10.0 + 20.0 * t;
-        let ring_a = (1.0 - t) * 0.8;
-        if ring_a > 0.05 {
-            let ring = move |x: f32, y: f32| (circle(32.0, 32.0, ring_r)(x, y)).abs() - 1.2;
+        let ring_r = 8.0 + 23.0 * grow;
+        let ring_a = (1.0 - t).powf(1.5) * 0.85;
+        if ring_a > 0.04 {
+            let width = 1.6 - 0.8 * t;
+            let ring = move |x: f32, y: f32| (circle(32.0, 32.0, ring_r)(x, y)).abs() - width;
             c.fill(ring, move |_, _| {
-                let mut k = hex(0xfff0c0);
+                let mut k = hex(0xfff4d0);
                 k[3] = ring_a;
                 k
             });
         }
-        let r = 9.0 + 17.0 * t.sqrt();
-        let core = mix(hex(0xfffff0), hex(0x6a5a50), t);
-        let edge = mix(hex(0xffa020), hex(0x3a302a), t);
-        let alpha = 1.0 - 0.55 * t * t;
-        // Lumpy outline once it starts to break up.
-        let lump = move |x: f32, y: f32| {
-            let a = (y - 32.0).atan2(x - 32.0);
-            let k = i as f32;
-            circle(32.0, 32.0, r)(x, y)
-                - t * (2.2 * (a * 7.0 + k).sin() + 1.3 * (a * 11.0 - 2.0 * k).sin())
-        };
-        c.fill(lump, move |x, y| {
-            let d = (((x - 32.0).powi(2) + (y - 32.0).powi(2)).sqrt() / r).clamp(0.0, 1.0);
-            let mut k = mix(core, edge, d * d);
-            k[3] = alpha;
-            k
-        });
+        if i == 0 {
+            // The flash: a white-hot disk, gone by the next frame.
+            c.fill(circle(32.0, 32.0, 13.0), |x, y| {
+                let d = (((x - 32.0).powi(2) + (y - 32.0).powi(2)).sqrt() / 13.0).min(1.0);
+                let mut k = hex(0xffffff);
+                k[3] = 1.0 - 0.4 * d * d;
+                k
+            });
+        } else {
+            let r = 9.0 + 17.0 * grow.sqrt();
+            let core = mix(hex(0xfffff0), hex(0x6a5a50), t);
+            let edge = mix(hex(0xffa020), hex(0x3a302a), t);
+            let alpha = 1.0 - 0.6 * t * t;
+            // Lumpy outline once it starts to break up.
+            let lump = move |x: f32, y: f32| {
+                let a = (y - 32.0).atan2(x - 32.0);
+                let k = i as f32 * 0.6;
+                circle(32.0, 32.0, r)(x, y)
+                    - t * (2.2 * (a * 7.0 + k).sin() + 1.3 * (a * 11.0 - 2.0 * k).sin())
+            };
+            c.fill(lump, move |x, y| {
+                let d = (((x - 32.0).powi(2) + (y - 32.0).powi(2)).sqrt() / r).clamp(0.0, 1.0);
+                let mut k = mix(core, edge, d * d);
+                k[3] = alpha;
+                k
+            });
+        }
         let name = format!("fx/blast/{i}");
         frames.push(name.clone());
         items.push(item(&name, c, [32, 32]));
@@ -1143,7 +1181,7 @@ fn effects(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
         "fx/blast".into(),
         Animation {
             frames,
-            frame_ms: 55,
+            frame_ms: 40,
             looping: false,
         },
     );
