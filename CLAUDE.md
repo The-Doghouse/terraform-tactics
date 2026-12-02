@@ -1595,7 +1595,8 @@ Utility         Z             centre camera on active worm
                 F5            quick-save replay bookmark
 ```
 
-Rebinding lives in `settings.ron`, with a conflict-detecting UI (#67):
+Rebinding lives in `settings.ron`, with a conflict-detecting UI (#67). Settings saved with the
+pre-#407 Jump and Fire defaults load with the new ones (#416):
 - In the Settings screen, click a key to replace it, + to add one, or x to remove it.
 - While it waits, the window loop sends raw key names (`Menu::capture_key`), so modifiers
   and pad buttons bind too. Esc cancels.

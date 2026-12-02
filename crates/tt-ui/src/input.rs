@@ -375,7 +375,28 @@ pub enum SettingsError {
 impl Settings {
     /// Parse `settings.ron` text. Missing fields take defaults.
     pub fn from_ron(src: &str) -> Result<Settings, SettingsError> {
-        Ok(ron::from_str(src)?)
+        let mut s: Settings = ron::from_str(src)?;
+        s.migrate();
+        Ok(s)
+    }
+
+    /// Bring settings saved by older versions up to date. The file stores every binding, so
+    /// a player who saved before #407 still had Space firing and Enter jumping. If those two
+    /// are exactly the old defaults, they become the new ones (#416); anything the player
+    /// chose is kept.
+    fn migrate(&mut self) {
+        let keys = |k: &[&str]| k.iter().map(|k| KeyName::from(*k)).collect::<Vec<_>>();
+        let m = &mut self.bindings.0;
+        let old_jump = keys(&["Enter", "NumpadEnter", "PadSouth"]);
+        let old_fire = keys(&["Space", "PadRightTrigger2"]);
+        if m.get(&Action::Jump) == Some(&old_jump) && m.get(&Action::Fire) == Some(&old_fire) {
+            let new = Bindings::default().0;
+            for a in [Action::Jump, Action::Fire] {
+                if let Some(k) = new.get(&a) {
+                    m.insert(a, k.clone());
+                }
+            }
+        }
     }
 
     /// Serialize as pretty RON.
@@ -1089,5 +1110,28 @@ mod tests {
         });
         assert_eq!(ui, [UiAction::Category(3)]);
         assert_eq!(m.next_tick().input.command, None, "no SetFuse (#159)");
+    }
+
+    #[test]
+    fn settings_saved_before_407_get_the_new_jump_and_fire_keys() {
+        let mut old = Settings::default();
+        let keys = |k: &[&str]| k.iter().map(|k| KeyName::from(*k)).collect::<Vec<_>>();
+        old.bindings
+            .0
+            .insert(Action::Jump, keys(&["Enter", "NumpadEnter", "PadSouth"]));
+        old.bindings
+            .0
+            .insert(Action::Fire, keys(&["Space", "PadRightTrigger2"]));
+        let back = Settings::from_ron(&old.to_ron().unwrap()).unwrap();
+        assert_eq!(back.bindings, Bindings::default());
+        // A player's own choice stays.
+        let mut mine = old.clone();
+        mine.bindings.0.insert(Action::Fire, keys(&["KeyF"]));
+        let back = Settings::from_ron(&mine.to_ron().unwrap()).unwrap();
+        assert_eq!(back.bindings.0[&Action::Fire], keys(&["KeyF"]));
+        assert_eq!(
+            back.bindings.0[&Action::Jump],
+            keys(&["Enter", "NumpadEnter", "PadSouth"])
+        );
     }
 }
