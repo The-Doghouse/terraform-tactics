@@ -24,6 +24,7 @@ pub mod atlas;
 pub mod background;
 pub mod camera;
 pub mod capture;
+mod font_metrics;
 mod frame;
 mod gpu;
 pub mod hud;

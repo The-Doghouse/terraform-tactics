@@ -198,15 +198,40 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             if check { "  (up to date)" } else { "" }
         );
     }
+    if style.is_none() {
+        // The HUD font's metrics are source, so text layout stays a pure function (#410).
+        let path = root.join(METRICS);
+        let src = font::metrics_source();
+        if check {
+            if std::fs::read_to_string(&path).unwrap_or_default() != src {
+                bail!("{} is stale: run `cargo xtask assets`", path.display());
+            }
+        } else {
+            std::fs::write(&path, src).with_context(|| path.display().to_string())?;
+        }
+    }
     if !check {
         println!("assets: wrote {}", out.display());
     }
     Ok(())
 }
 
+/// Where the font metrics go, from the repo root.
+const METRICS: &str = "crates/tt-render/src/font_metrics.rs";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn committed_font_metrics_are_current() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let disk = std::fs::read_to_string(root.join(METRICS)).unwrap_or_default();
+        assert!(
+            disk == font::metrics_source(),
+            "{METRICS} is stale: run `cargo xtask assets`"
+        );
+    }
 
     #[test]
     fn output_is_deterministic_and_roundtrips() {

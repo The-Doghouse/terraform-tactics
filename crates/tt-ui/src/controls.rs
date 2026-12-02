@@ -5,7 +5,7 @@
 use crate::hud::key_label;
 use crate::input::{Action, Bindings};
 use glam::Vec2;
-use tt_render::hud::{HudBatch, ADVANCE};
+use tt_render::hud::HudBatch;
 
 /// One card row per line: `(what it does, its keys)`. Actions without a key are left out;
 /// numbered families (`Digit1` … `Digit9`, `F1` … `F12`, fuse 1–5) are one row.
@@ -124,39 +124,40 @@ pub struct CardLayout {
 /// Gap kept between the card and the window edge, px.
 const EDGE: f32 = 8.0;
 
-/// Word-wrap `text` to at most `chars` characters a line (a long word is split).
-fn wrap(text: &str, chars: usize) -> Vec<String> {
-    let chars = chars.max(1);
+/// Word-wrap `text` so every line `fits` (a word too long for a line is split).
+fn wrap(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for word in text.split(' ') {
         let mut word = word.to_string();
-        while word.chars().count() > chars {
+        while !fits(&word) && word.chars().count() > 1 {
             if !cur.is_empty() {
                 lines.push(std::mem::take(&mut cur));
             }
-            let head: String = word.chars().take(chars).collect();
-            word = word.chars().skip(chars).collect();
+            // The longest head that fits, at least one character.
+            let n = (1..word.chars().count())
+                .rev()
+                .find(|&n| fits(&word.chars().take(n).collect::<String>()))
+                .unwrap_or(1);
+            let head: String = word.chars().take(n).collect();
+            word = word.chars().skip(n).collect();
             lines.push(head);
         }
-        let need = cur.chars().count() + usize::from(!cur.is_empty()) + word.chars().count();
-        if need > chars && !cur.is_empty() {
-            lines.push(std::mem::take(&mut cur));
+        let joined = if cur.is_empty() {
+            word.clone()
+        } else {
+            format!("{cur} {word}")
+        };
+        if fits(&joined) || cur.is_empty() {
+            cur = joined;
+        } else {
+            lines.push(std::mem::replace(&mut cur, word));
         }
-        if !cur.is_empty() {
-            cur.push(' ');
-        }
-        cur.push_str(&word);
     }
     if !cur.is_empty() || lines.is_empty() {
         lines.push(cur);
     }
     lines
-}
-
-/// How many monospace characters fit in `width` px at cap height `size`.
-fn chars_in(width: f32, size: f32) -> usize {
-    ((width / size + 1.0 / 7.0) / ADVANCE).floor().max(0.0) as usize
 }
 
 /// One way to lay the card out: a text size, line spacing and column count.
@@ -188,8 +189,8 @@ impl Trial {
         if label_w < HudBatch::text_width("Previous / next", size) {
             return None;
         }
-        let chars = chars_in(label_w, size);
-        let wrapped = rows.iter().map(|(w, _)| wrap(w, chars)).collect();
+        let fits = |s: &str| HudBatch::text_width(s, size) <= label_w + 0.01;
+        let wrapped = rows.iter().map(|(w, _)| wrap(w, fits)).collect();
         Some(Trial {
             size,
             line,
@@ -522,11 +523,12 @@ mod tests {
 
     #[test]
     fn wrapping_keeps_words_and_splits_long_ones() {
+        let n = |k: usize| move |s: &str| s.chars().count() <= k;
         assert_eq!(
-            wrap("Fine aim / careful step (hold)", 12),
+            wrap("Fine aim / careful step (hold)", n(12)),
             vec!["Fine aim /", "careful step", "(hold)"]
         );
-        assert_eq!(wrap("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
-        assert_eq!(wrap("", 4), vec![""]);
+        assert_eq!(wrap("abcdefghij", n(4)), vec!["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("", n(4)), vec![""]);
     }
 }
