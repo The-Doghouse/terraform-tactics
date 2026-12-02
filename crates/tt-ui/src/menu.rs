@@ -172,6 +172,22 @@ pub struct Menu {
     pub note: Option<String>,
     /// Saved replays, newest first: `(label, path)` (#362). The app fills it.
     replays: Vec<(String, std::path::PathBuf)>,
+    /// A live scene is drawn behind the menus (#412): the panel is see-through and the
+    /// screens sit on translucent cards. The app sets it each frame.
+    pub backdrop: bool,
+}
+
+/// The menus' card over the backdrop (#412): the window colour, mostly opaque so text keeps
+/// its contrast.
+const CARD: Color32 = Color32::from_rgba_premultiplied(0x1b, 0x21, 0x2c, 0xe0);
+
+/// The version line under the title.
+pub fn version_line() -> String {
+    format!(
+        "v{}  -  sim {}",
+        env!("CARGO_PKG_VERSION"),
+        tt_proto::SIM_VERSION
+    )
 }
 
 impl Menu {
@@ -194,6 +210,7 @@ impl Menu {
             map_editor: None,
             note: None,
             replays: Vec::new(),
+            backdrop: false,
         }
     }
 
@@ -329,14 +346,20 @@ impl Menu {
     pub fn show(&mut self, root: &mut egui::Ui) -> Option<MenuAction> {
         let mut action = None;
         let back = root.input(|i| i.key_pressed(egui::Key::Escape));
-        egui::CentralPanel::default().show(root, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(24.0);
-                ui.label(RichText::new("TERRAFORM TACTICS").heading().color(ACCENT));
-                ui.add_space(16.0);
-            });
+        // Over the backdrop the panel is see-through, except behind the map editor, which
+        // needs a plain field (#412).
+        let mut panel = egui::CentralPanel::default();
+        if self.backdrop && self.screen != Screen::MapEditor {
+            panel = panel.frame(egui::Frame::NONE.inner_margin(egui::Margin::same(16)));
+        }
+        let backdrop = self.backdrop;
+        if backdrop {
+            scrim(root);
+        }
+        panel.show(root, |ui| {
+            title(ui, self.screen == Screen::Main);
             if self.screen == Screen::Main {
-                self.main(ui, &mut action);
+                card(ui, backdrop, 300.0, |ui| self.main(ui, &mut action));
                 return;
             }
             if self.screen == Screen::MapEditor {
@@ -351,42 +374,27 @@ impl Menu {
                 return;
             }
             // Forms sit in a centred column, not against the window's edge.
-            let width = 760.0f32.min(ui.available_width());
-            let margin = ((ui.available_width() - width) / 2.0).max(0.0);
-            ui.horizontal_top(|ui| {
-                ui.add_space(margin);
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    match self.screen.clone() {
-                        Screen::Main | Screen::MapEditor => {}
-                        Screen::SchemeEditor => match self.editor.as_mut().and_then(|e| e.show(ui))
-                        {
-                            Some(crate::scheme_editor::EditorAction::Save(s)) => {
-                                action = Some(MenuAction::SaveScheme(s));
-                                self.screen = Screen::Main;
-                            }
-                            Some(crate::scheme_editor::EditorAction::Back) => {
-                                self.screen = Screen::Main
-                            }
-                            None => {}
-                        },
-                        Screen::Play | Screen::Host => self.setup_screen(ui, &mut action),
-                        Screen::Join => self.join(ui, &mut action),
-                        Screen::Settings => self.settings_screen(ui, &mut action),
-                        Screen::Replays => self.replays_screen(ui, &mut action),
-                        Screen::Lobby {
-                            status,
-                            code,
-                            error,
-                        } => Self::lobby_screen(
-                            ui,
-                            &status,
-                            code.as_deref(),
-                            error.as_deref(),
-                            &mut action,
-                        ),
+            card(ui, backdrop, 760.0, |ui| match self.screen.clone() {
+                Screen::Main | Screen::MapEditor => {}
+                Screen::SchemeEditor => match self.editor.as_mut().and_then(|e| e.show(ui)) {
+                    Some(crate::scheme_editor::EditorAction::Save(s)) => {
+                        action = Some(MenuAction::SaveScheme(s));
+                        self.screen = Screen::Main;
                     }
-                });
+                    Some(crate::scheme_editor::EditorAction::Back) => self.screen = Screen::Main,
+                    None => {}
+                },
+                Screen::Play | Screen::Host => self.setup_screen(ui, &mut action),
+                Screen::Join => self.join(ui, &mut action),
+                Screen::Settings => self.settings_screen(ui, &mut action),
+                Screen::Replays => self.replays_screen(ui, &mut action),
+                Screen::Lobby {
+                    status,
+                    code,
+                    error,
+                } => {
+                    Self::lobby_screen(ui, &status, code.as_deref(), error.as_deref(), &mut action)
+                }
             });
         });
         if back && action.is_none() {
@@ -851,6 +859,105 @@ impl Menu {
 
 /// The game's orange accent.
 pub const ACCENT: Color32 = Color32::from_rgb(0xff, 0xa0, 0x3c);
+
+/// Dim the backdrop a little, and more under the title, so the menus stay readable on any
+/// theme (#412).
+fn scrim(ui: &egui::Ui) {
+    let r = ui.max_rect();
+    let p = ui.painter();
+    p.rect_filled(r, 0.0, Color32::from_black_alpha(50));
+    let top = egui::Rect::from_min_max(r.min, egui::pos2(r.max.x, r.min.y + 190.0));
+    let mut mesh = egui::Mesh::default();
+    let (dark, clear) = (Color32::from_black_alpha(150), Color32::TRANSPARENT);
+    mesh.colored_vertex(top.left_top(), dark);
+    mesh.colored_vertex(top.right_top(), dark);
+    mesh.colored_vertex(top.right_bottom(), clear);
+    mesh.colored_vertex(top.left_bottom(), clear);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(mesh);
+}
+
+/// The logotype (#412): large, in the accent colour, over a soft dark shadow, with the
+/// version underneath on the main screen.
+fn title(ui: &mut egui::Ui, version: bool) {
+    let size = if version { 64.0 } else { 44.0 };
+    let font = FontId::proportional(size);
+    let h = size * 1.25;
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), h + 16.0),
+        egui::Sense::hover(),
+    );
+    let at = egui::pos2(rect.center().x, rect.top() + 16.0);
+    let p = ui.painter();
+    for (d, a) in [(4.0, 70u8), (2.5, 110), (1.5, 160)] {
+        p.text(
+            at + egui::vec2(d * 0.6, d),
+            egui::Align2::CENTER_TOP,
+            "TERRAFORM TACTICS",
+            font.clone(),
+            Color32::from_black_alpha(a),
+        );
+    }
+    p.text(
+        at,
+        egui::Align2::CENTER_TOP,
+        "TERRAFORM TACTICS",
+        font,
+        ACCENT,
+    );
+    if version {
+        ui.vertical_centered(|ui| {
+            ui.label(
+                RichText::new(version_line())
+                    .small()
+                    .color(Color32::from_gray(200)),
+            );
+        });
+    }
+    ui.add_space(12.0);
+}
+
+/// A screen's content in a centred column `width` wide: on a translucent card over the
+/// backdrop (#412), else as is.
+fn card<R>(
+    ui: &mut egui::Ui,
+    backdrop: bool,
+    width: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let pad = if backdrop { 20.0 } else { 0.0 };
+    let width = width.min(ui.available_width() - 2.0 * pad).max(100.0);
+    let margin = ((ui.available_width() - width - 2.0 * pad) / 2.0).max(0.0);
+    ui.horizontal_top(|ui| {
+        ui.add_space(margin);
+        let column = |ui: &mut egui::Ui| {
+            ui.vertical(|ui| {
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                add(ui)
+            })
+            .inner
+        };
+        if !backdrop {
+            return column(ui);
+        }
+        egui::Frame::new()
+            .fill(CARD)
+            .corner_radius(egui::CornerRadius::same(10))
+            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x3a, 0x45, 0x58)))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 6],
+                blur: 24,
+                spread: 0,
+                color: Color32::from_black_alpha(110),
+            })
+            .inner_margin(egui::Margin::same(pad as i8))
+            .show(ui, column)
+            .inner
+    })
+    .inner
+}
 
 /// The menus' look: dark slate panels, the orange accent, rounded widgets, and large
 /// text (§11.4: never under 14 px; menus use 18).
