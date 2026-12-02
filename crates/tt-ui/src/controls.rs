@@ -421,7 +421,7 @@ mod tests {
         };
         assert_eq!(
             get(&card, "Fire (hold to charge)").as_deref(),
-            Some("Space")
+            Some("Enter")
         );
         assert_eq!(
             get(&card, "Fuse seconds (timed weapons)").as_deref(),

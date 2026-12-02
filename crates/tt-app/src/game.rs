@@ -3716,10 +3716,10 @@ pub(crate) mod tests {
         );
         heard.clear();
         // Charge the bazooka: the whine starts and stops.
-        g.input.key_down("Space".into());
+        g.input.key_down("Enter".into());
         g.ui_actions();
         run(&mut g, 20, &mut heard);
-        g.input.key_up(&"Space".into());
+        g.input.key_up(&"Enter".into());
         g.ui_actions();
         run(&mut g, 20, &mut heard);
         let start = heard
@@ -4018,7 +4018,7 @@ pub(crate) mod tests {
         assert!(g.time - start > 1.0);
     }
 
-    /// What a human gets from selecting `weapon` and tapping Space once (#348): whether the
+    /// What a human gets from selecting `weapon` and tapping Fire (Enter) once (#348): whether the
     /// sim showed a `Fired`, and every toast seen along the way.
     fn tap(scheme: &str, weapon: tt_proto::WeaponId) -> (Game, bool, Vec<String>) {
         let mut g = Game::new(
@@ -4034,7 +4034,7 @@ pub(crate) mod tests {
         }
         let mut fired = false;
         let mut toasts = Vec::new();
-        // Only this weapon's `Fired` counts: after a refused pick, Space fires whatever was
+        // Only this weapon's `Fired` counts: after a refused pick, Enter fires whatever was
         // already selected.
         let watch = |g: &mut Game, toasts: &mut Vec<String>, fired: &mut bool| {
             *fired |= g
@@ -4054,11 +4054,11 @@ pub(crate) mod tests {
             g.update_cursor(STEP_S as f32);
             watch(&mut g, &mut toasts, &mut fired);
         }
-        g.input.key_down(KeyName::from("Space"));
+        g.input.key_down(KeyName::from("Enter"));
         g.ui_actions();
         g.update(STEP_S);
         watch(&mut g, &mut toasts, &mut fired);
-        g.input.key_up(&KeyName::from("Space"));
+        g.input.key_up(&KeyName::from("Enter"));
         g.ui_actions();
         for _ in 0..40 {
             g.update(STEP_S);
@@ -4406,7 +4406,7 @@ pub(crate) mod tests {
             g.update(STEP_S);
         }
         assert_eq!(g.world.turn.weapon, Some(chute));
-        key(&mut g, "Space", 2);
+        key(&mut g, "Enter", 2);
         for _ in 0..12 {
             g.update(STEP_S);
         }
@@ -4418,7 +4418,7 @@ pub(crate) mod tests {
         for _ in 0..10 {
             g.update(STEP_S);
         }
-        key(&mut g, "Space", 20);
+        key(&mut g, "Enter", 20);
         for _ in 0..10 {
             g.update(STEP_S);
         }
@@ -4561,7 +4561,7 @@ pub(crate) mod tests {
         assert!(ready(&g), "call_tank never unlocked");
         g.input.push_command(Command::SelectWeapon { weapon: tank });
         through_delay(&mut g);
-        key(&mut g, "Space", 1);
+        key(&mut g, "Enter", 1);
         for _ in 0..40 {
             g.update(STEP_S);
         }
@@ -4632,7 +4632,7 @@ pub(crate) mod tests {
         settle(&mut g);
         assert!(g.camera.manual, "nothing released it yet");
         key(&mut g, "F1", 1);
-        key(&mut g, "Space", 20);
+        key(&mut g, "Enter", 20);
         let mut fired = false;
         for _ in 0..10 {
             g.update(STEP_S);
@@ -4659,7 +4659,7 @@ pub(crate) mod tests {
         for _ in 0..10 {
             g.update(STEP_S);
         }
-        key(&mut g, "Space", 1);
+        key(&mut g, "Enter", 1);
         for _ in 0..120 {
             if matches!(g.world.turn.phase, TurnPhase::Retreat { .. }) {
                 break;
@@ -4833,7 +4833,7 @@ pub(crate) mod tests {
         assert!(first.is_some(), "a turn started");
         // Team A: select the bazooka (F1), charge and fire.
         key(&mut g, "F1", 1);
-        key(&mut g, "Space", 30);
+        key(&mut g, "Enter", 30);
         // Let the shot land, retreat run out, and the turn pass.
         for _ in 0..1200 {
             if g.world.turn.team != first {

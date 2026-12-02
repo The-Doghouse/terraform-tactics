@@ -54,21 +54,21 @@ headless Chromium, if you have it.
 
 Each team takes turns. On your turn you control one mole:
 
-1. **Move.** Walk (← →), jump (Enter) or backflip (Enter twice), climbing small steps. Falling
+1. **Move.** Walk (← →), jump (Space) or backflip (Space twice), climbing small steps. Falling
    too far hurts, and **water drowns**: the sea along the bottom of the map kills any mole
    that falls or walks into it.
 2. **Pick a weapon.** Use Tab for the weapon grid, 1–9 for a category, or F1–F3 for quick
    slots (bazooka, grenade, shotgun). Q and E cycle within a category.
 3. **Aim and fire.**
    - Aim with ↑ ↓ (hold Shift for fine steps).
-   - Charged weapons fill a power bar while you hold Space. Release to fire.
+   - Charged weapons fill a power bar while you hold Enter. Release to fire.
    - Timed weapons take a fuse of 1–5 s from the digit keys before you fire.
    - **Wind** (the bar at the bottom of the screen) pushes rockets, grenades and other
      wind-affected shots.
 4. **Retreat.** After most shots you get a few seconds to run before the turn ends.
 
 Air strikes, teleports, girders and other **targeted weapons** use a cursor. Move it with
-**Ctrl + arrows** (Shift for fine steps) or the mouse, then confirm with Space or a left
+**Ctrl + arrows** (Shift for fine steps) or the mouse, then confirm with Enter or a left
 click. Homing weapons take their target when you release Ctrl. The cursor follows the mouse,
 and **Ctrl + Tab** jumps it to the next enemy mole. A girder or bridge shows its footprint
 (green fits, red is blocked), and a strike shows where each bomb will drop.
@@ -111,17 +111,17 @@ names:
 | Walk left / right | `ArrowLeft` / `ArrowRight` |
 | Aim up / down | `ArrowUp` / `ArrowDown` |
 | Careful step, fine aim, fine cursor | `ShiftLeft`, `ShiftRight` |
-| Jump (twice quickly: backflip) | `Enter`, `NumpadEnter` |
+| Jump (twice quickly: backflip) | `Space` |
 | Back-jump | `Backspace` |
 | Weapon grid (arrows or the mouse move, Enter, Space or a click selects, Esc closes) | `Tab` |
 | Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |
 | Quick weapon slots | `F1` … `F12` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
 | Cycle weapon variant (vehicle weapons when riding) | `KeyR` |
-| Fire (hold to charge, release to fire) | `Space` |
+| Fire (hold to charge, release to fire) | `Enter`, `NumpadEnter` |
 | Fuse 1–5 s (with a timed weapon selected) | `Digit1` … `Digit5` |
 | Targeting cursor (with the arrows) | `ControlLeft`, `ControlRight` |
-| Confirm a target | left click, or `Space` |
+| Confirm a target | left click, or `Enter` |
 | Enter / exit a vehicle | `KeyE` |
 | Vehicle controls when riding | `KeyW`, `KeyA`, `KeyS`, `KeyD` |
 | Centre the camera on your mole | `KeyZ` |
@@ -142,9 +142,9 @@ Each one has its own weapons, cycled with R:
 | Vehicle | How it moves |
 | --- | --- |
 | Tank | Drives over ground and climbs small steps. |
-| Helicopter | Flies on fuel: W or Enter to climb, arrows or A/D to strafe. |
+| Helicopter | Flies on fuel: W or Space to climb, arrows or A/D to strafe. |
 | Hovercraft | Drives over land and rides the sea, and glides on ice and water. |
-| Mech | Walks over rough ground and jumps high (W or Enter). |
+| Mech | Walks over rough ground and jumps high (W or Space). |
 | Submarine | Launched into the nearest open sea. It moves freely under water (W up, S down) and fires torpedoes. You can't get out while submerged. |
 | Drill rig | Tunnels through any wall in its way, or straight down while S is held. Drilling uses fuel. |
 
@@ -153,10 +153,10 @@ fire afterwards. The weapon panel shows each tool's controls with your own keys:
 
 | Tool | How to use it |
 | --- | --- |
-| Jetpack | Space lights it, then Up thrusts and Left/Right steer. It stays lit when you land, so Up takes off again; Enter, or picking another weapon, switches it off. A fuel gauge shows under your mole. |
-| Grappling rope | Aim, then Space fires the rope. Left/Right swing, Up/Down climb, Enter lets go. |
-| Bungee | Space arms it; it catches you when you jump or walk off a ledge. |
-| Parachute | Space opens it while you're falling. Left/Right drift, Enter closes it. |
+| Jetpack | Enter lights it, then Up thrusts and Left/Right steer. It stays lit when you land, so Up takes off again; Space (jump), or picking another weapon, switches it off. A fuel gauge shows under your mole. |
+| Grappling rope | Aim, then Enter fires the rope. Left/Right swing, Up/Down climb, Space lets go. |
+| Bungee | Enter arms it; it catches you when you jump or walk off a ledge. |
+| Parachute | Enter opens it while you're falling. Left/Right drift, Space closes it. |
 
 The mouse wheel zooms, and dragging with the middle or right button pans; Z re-centres. With
 `--debug-carve`, a left click blows a crater.
@@ -318,8 +318,8 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
 ```ron
 (
     bindings: {
-        Jump: ["Enter", "KeyJ"],
-        Fire: ["Space"],
+        Jump: ["Space", "KeyJ"],
+        Fire: ["Enter"],
         WalkLeft: ["ArrowLeft", "KeyA"],
     },
     quick_slots: [Some("bazooka"), Some("grenade"), Some("grapple_rope")],

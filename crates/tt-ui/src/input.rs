@@ -10,7 +10,7 @@
 //! - **Targeting** (§11.4, keyboard-complete): when the selected weapon aims with a cursor
 //!   ([`CursorMode`]), holding `Cursor` (Ctrl) turns the arrow keys into cursor movement
 //!   (Shift: ¼ speed). The arrows then stop reaching the worm. A `FreeCursor` weapon fires
-//!   on `Fire` (Space) or `ConfirmTarget`, which sends `Command::Target`. A `Trajectory`
+//!   on `Fire` (Enter) or `ConfirmTarget`, which sends `Command::Target`. A `Trajectory`
 //!   weapon (homing) commits the target when Ctrl is released, then charges and fires as
 //!   usual. A mouse click ([`InputMapper::click_target`]) places and confirms in one step.
 //!   The cursor is presentation state; only the `Target` command reaches the sim.
@@ -193,7 +193,7 @@ impl Default for Bindings {
         bind(AimUp, &["ArrowUp", "PadDPadUp", "PadStickUp"]);
         bind(AimDown, &["ArrowDown", "PadDPadDown", "PadStickDown"]);
         bind(Fine, &["ShiftLeft", "ShiftRight", "PadLeftTrigger2"]);
-        bind(Jump, &["Enter", "NumpadEnter", "PadSouth"]);
+        bind(Jump, &["Space", "PadSouth"]);
         bind(BackJump, &["Backspace", "PadEast"]);
         bind(WeaponGrid, &["Tab", "PadNorth"]);
         for d in 1..=9u8 {
@@ -205,12 +205,13 @@ impl Default for Bindings {
         bind(PrevWeapon, &["KeyQ", "PadLeftTrigger"]);
         bind(NextWeapon, &["KeyE", "PadRightTrigger"]);
         bind(CycleVariant, &["KeyR"]);
-        bind(Fire, &["Space", "PadRightTrigger2"]);
+        // Space jumps and Enter fires (#407): jumping is the reflex, so it gets the big key.
+        bind(Fire, &["Enter", "NumpadEnter", "PadRightTrigger2"]);
         for s in 1..=5u8 {
             bind(Fuse(s), &[&format!("Digit{s}")]);
         }
         bind(Cursor, &["ControlLeft", "ControlRight", "PadWest"]);
-        bind(ConfirmTarget, &[]); // left click (mouse), or Space while targeting
+        bind(ConfirmTarget, &[]); // left click (mouse), or Fire (Enter) while targeting
         bind(ToggleVehicle, &["KeyE", "PadRightTrigger"]);
         bind(VehicleUp, &["KeyW"]);
         bind(VehicleDown, &["KeyS"]);
@@ -633,7 +634,7 @@ impl InputMapper {
                 }
             }
             match a {
-                // Confirming the cursor: Space fires a FreeCursor weapon at it.
+                // Confirming the cursor: Fire (Enter) fires a FreeCursor weapon at it.
                 Action::Fire | Action::ConfirmTarget
                     if ctx.cursor == CursorMode::Free && self.cursor.is_some() =>
                 {
@@ -766,8 +767,8 @@ mod tests {
         let b = Bindings::default();
         assert!(b.conflicts().is_empty(), "{:?}", b.conflicts());
         let find = |key: &str| b.actions_for(&k(key)).collect::<Vec<_>>();
-        assert_eq!(find("Space"), [Action::Fire]);
-        assert_eq!(find("Enter"), [Action::Jump]);
+        assert_eq!(find("Space"), [Action::Jump]);
+        assert_eq!(find("Enter"), [Action::Fire]);
         assert_eq!(find("Backspace"), [Action::BackJump]);
         assert!(find("Digit3").contains(&Action::Fuse(3)));
         assert!(find("Digit3").contains(&Action::Category(3)));
@@ -790,12 +791,12 @@ mod tests {
         let mut m = InputMapper::default();
         m.key_down(k("ArrowLeft"));
         m.key_down(k("ShiftLeft"));
-        m.key_down(k("Space"));
+        m.key_down(k("Enter"));
         assert_eq!(
             m.next_tick().input.buttons,
             Buttons::LEFT | Buttons::FINE | Buttons::FIRE
         );
-        m.key_up(&k("Space"));
+        m.key_up(&k("Enter"));
         assert_eq!(m.next_tick().input.buttons, Buttons::LEFT | Buttons::FINE);
         m.clear();
         assert!(m.next_tick().input.buttons.is_empty());
@@ -944,7 +945,7 @@ mod tests {
             m.key_up(&k.into());
         }
         assert!(target(&mut m).is_none(), "moving alone does not fire");
-        m.key_down("Space".into());
+        m.key_down("Enter".into());
         assert_eq!(m.take_ui_actions(&c), [UiAction::ConfirmTarget]);
         let x = (100.0 + CURSOR_SPEED * 0.5 + CURSOR_SPEED * 0.125).floor() as i32;
         assert_eq!(
@@ -957,7 +958,7 @@ mod tests {
     }
 
     #[test]
-    fn trajectory_commits_on_ctrl_release_and_space_still_fires() {
+    fn trajectory_commits_on_ctrl_release_and_fire_still_fires() {
         let mut m = InputMapper::default();
         let c = ctx(CursorMode::Trajectory);
         m.update_cursor(0.016, &c, [10.0, 10.0]);
@@ -974,7 +975,7 @@ mod tests {
         );
         m.update_cursor(0.016, &c, [0.0, 0.0]);
         assert!(target(&mut m).is_none(), "committed once");
-        m.key_down("Space".into());
+        m.key_down("Enter".into());
         assert!(m.take_ui_actions(&c).is_empty());
         assert!(
             m.held_buttons().contains(Buttons::FIRE),

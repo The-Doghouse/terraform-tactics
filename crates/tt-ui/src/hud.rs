@@ -110,7 +110,7 @@ pub struct HudState {
 /// Key names the HUD's control hints quote.
 #[derive(Clone, Debug)]
 pub struct KeyHints {
-    /// Fire ("Space").
+    /// Fire ("Enter").
     pub fire: String,
     /// The cursor modifier ("Ctrl").
     pub cursor: String,
@@ -124,21 +124,21 @@ pub struct KeyHints {
     pub left: String,
     /// Walk right / steer ("Right").
     pub right: String,
-    /// Jump / let go ("Enter").
+    /// Jump / let go ("Space").
     pub jump: String,
 }
 
 impl Default for KeyHints {
     fn default() -> Self {
         KeyHints {
-            fire: "Space".into(),
+            fire: "Enter".into(),
             cursor: "Ctrl".into(),
             fuse: "1-5".into(),
             up: "Up".into(),
             down: "Down".into(),
             left: "Left".into(),
             right: "Right".into(),
-            jump: "Enter".into(),
+            jump: "Space".into(),
         }
     }
 }
@@ -182,7 +182,7 @@ impl KeyHints {
                 .map_or_else(|| d.to_owned(), |k| key_label(&k.0))
         };
         KeyHints {
-            fire: first(Action::Fire, "Space"),
+            fire: first(Action::Fire, "Enter"),
             cursor: first(Action::Cursor, "Ctrl"),
             fuse: format!(
                 "{}-{}",
@@ -193,7 +193,7 @@ impl KeyHints {
             down: first(Action::AimDown, "Down"),
             left: first(Action::WalkLeft, "Left"),
             right: first(Action::WalkRight, "Right"),
-            jump: first(Action::Jump, "Enter"),
+            jump: first(Action::Jump, "Space"),
         }
     }
 }
@@ -942,7 +942,7 @@ impl HudState {
         }
 
         // --- Weapon / aim panel ---
-        // Nothing picked yet: say how to pick, so Space never silently does nothing (#251).
+        // Nothing picked yet: say how to pick, so Fire never silently does nothing (#251).
         if cur.turn.weapon.is_none() && cur.active.is_some_and(|a| a.can_act) {
             let x = 20.0 * u;
             let y = vp.y - 96.0 * u;
@@ -1985,7 +1985,7 @@ mod tests {
             [
                 "Jetpack x1",
                 "JETPACK ON",
-                "Up thrust, Left/Right steer, Enter switch off"
+                "Up thrust, Left/Right steer, Space switch off"
             ]
         );
     }

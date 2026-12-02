@@ -202,7 +202,7 @@ mod tests {
         );
         assert_eq!(
             t.text(&b, &mine()).as_deref(),
-            Some("Tip 4/6: Hold Space to charge, release to fire")
+            Some("Tip 4/6: Hold Enter to charge, release to fire")
         );
         t.update(
             &Observed {
