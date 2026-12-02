@@ -14,6 +14,7 @@
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod ai_worker;
+mod backdrop;
 mod files;
 mod game;
 mod gamepad;
@@ -344,6 +345,82 @@ struct State {
     /// The browser's output was asked for (on the first key or click, #371).
     #[cfg(target_arch = "wasm32")]
     audio_started: bool,
+    /// The live scene behind the menus (#412).
+    backdrop: Backdrop,
+}
+
+/// The menus' backdrop (#412): being built off the window thread, or ready to draw.
+enum Backdrop {
+    Building(std::sync::mpsc::Receiver<std::result::Result<Box<Game>, String>>),
+    Ready {
+        game: Box<Game>,
+        /// Its terrain and theme are what the renderer has (a match replaces them).
+        shown: bool,
+        clock: Instant,
+    },
+    /// It couldn't be built; the menus draw on a plain background.
+    Off,
+}
+
+/// Build the menus' backdrop in the background.
+fn start_backdrop(viewport: Vec2) -> Backdrop {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let seed = backdrop::fresh_seed();
+    background(move || {
+        let _ = tx.send(backdrop::build(seed, viewport).map(Box::new));
+    });
+    Backdrop::Building(rx)
+}
+
+/// Advance the backdrop and prepare its scene; `true` when there is one to draw.
+fn prepare_backdrop(st: &mut State) -> bool {
+    if let Backdrop::Building(rx) = &st.backdrop {
+        match rx.try_recv() {
+            Ok(Ok(game)) => {
+                st.backdrop = Backdrop::Ready {
+                    game,
+                    shown: false,
+                    clock: Instant::now(),
+                }
+            }
+            Ok(Err(e)) => {
+                eprintln!("menu backdrop: {e}");
+                st.backdrop = Backdrop::Off;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => st.backdrop = Backdrop::Off,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+    let Backdrop::Ready { game, shown, clock } = &mut st.backdrop else {
+        return false;
+    };
+    let dt = clock.elapsed().as_secs_f64().min(0.1);
+    *clock = Instant::now();
+    game.set_viewport(Vec2::new(st.config.width as f32, st.config.height as f32));
+    if !*shown {
+        st.renderer
+            .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
+        st.renderer.set_background(&game.background());
+        st.renderer.set_particle_tint(game.particle_tint());
+        st.audio.set_ambience(game.ambience());
+        *shown = true;
+    }
+    game.idle(dt);
+    let lava = if game.has_lava() {
+        let view = game.camera.render_camera().visible_rect(64.0);
+        tt_render::lighting::lava_lights(&game.world.terrain, (view.0, view.1), 24)
+    } else {
+        Vec::new()
+    };
+    st.renderer.lighting().set_steady(lava);
+    let (prev, cur) = &game.snapshots;
+    st.renderer
+        .scene()
+        .prepare(prev, cur, game.alpha(), game.echo(), game.time());
+    st.renderer
+        .hud()
+        .prepare(&tt_render::hud::HudBatch::default());
+    true
 }
 
 /// What the window shows.
@@ -578,6 +655,10 @@ fn dress(renderer: &mut Renderer, audio: &mut AudioEngine, game: &Game) {
 
 /// Hand a freshly set-up match to the renderer and play it.
 fn begin(st: &mut State, mut game: Game) {
+    // The match replaces the backdrop's terrain and theme (#412).
+    if let Backdrop::Ready { shown, .. } = &mut st.backdrop {
+        *shown = false;
+    }
     // The window may have changed size while the match was set up.
     game.set_viewport(Vec2::new(st.config.width as f32, st.config.height as f32));
     dress(&mut st.renderer, &mut st.audio, &game);
@@ -665,6 +746,7 @@ impl App {
             },
             ctx,
         };
+        let backdrop_vp = Vec2::new(config.width as f32, config.height as f32);
         let mut st = State {
             window,
             gpu,
@@ -684,6 +766,7 @@ impl App {
             pads: gamepad::Pads::new(),
             #[cfg(target_arch = "wasm32")]
             audio_started: false,
+            backdrop: start_backdrop(backdrop_vp),
         };
         // Match flags on the command line skip the menu (scripts, tests, old habits).
         // It's set up off the window thread like a menu start, so hosting shows the lobby
@@ -769,6 +852,8 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
             }
         }
     }
+    let backdrop = prepare_backdrop(st);
+    st.ui.menu.backdrop = backdrop;
     let raw = st.ui.state.take_egui_input(&st.window);
     let mut action = None;
     let menu = &mut st.ui.menu;
@@ -817,6 +902,9 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
         wgpu::CurrentSurfaceTexture::Success(frame)
         | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
             let view = frame.texture.create_view(&Default::default());
+            if let (true, Backdrop::Ready { game, .. }) = (backdrop, &st.backdrop) {
+                st.renderer.render(&st.gpu, &view, &game.frame_params());
+            }
             let mut enc = st
                 .gpu
                 .device
@@ -838,7 +926,12 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            // Over the backdrop when there is one (#412).
+                            load: if backdrop {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                            },
                             store: wgpu::StoreOp::Store,
                         },
                     })],

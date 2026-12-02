@@ -1427,6 +1427,15 @@ zoom.
 Menus are implemented in `tt_ui::menu` (#63): egui 0.37 with `default_fonts`, styled by
 `menu::apply_style`. It uses the HUD panels' skin (#333): rounded windows and widgets with a
 thin light rim.
+- **Backdrop (#412):** behind the menus, `tt-app`'s `backdrop` builds a small local match
+  in a theme and map type picked from the clock (built off the window thread like a match),
+  and `Game::idle` runs its clock without stepping: moles breathe and blink, the sea moves
+  and the camera drifts across the map over 90 s. The game's renderer draws it, and egui
+  draws over it. With `Menu::backdrop` set, the panel is see-through over a light scrim,
+  each screen sits on a translucent card (`menu::card`), and the title is a large
+  logotype with a shadow and the version line (`menu::version_line`). The menus play
+  `music/menu` and the backdrop theme's ambience. A match replaces the renderer's terrain,
+  so the backdrop re-uploads its own on the way back.
 - **Screens:** main, Play, Host online, Join online, Settings and Lobby. Settings has the
   volumes, HUD text size, language, "show the controls card again" and the controls list.
 - **Strings (#69):** `tt_ui::i18n::Strings` holds Fluent tables embedded from

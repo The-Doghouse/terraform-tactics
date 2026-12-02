@@ -1973,6 +1973,38 @@ impl Game {
         }
     }
 
+    /// Advance a match that is only being looked at (the menu's backdrop, #412): the clock
+    /// runs, so moles breathe and blink and the sea moves, and the camera drifts slowly
+    /// across the map. Nothing steps and no input goes anywhere.
+    pub fn idle(&mut self, dt: f64) {
+        self.time += dt;
+        self.last_dt = dt as f32;
+        self.accumulator = 0.0;
+        self.frame_events.clear();
+        if self.snapshots.1.worms.is_empty() {
+            if self.names.0.is_empty() {
+                self.names = team_names(&self.world, &load_teams());
+            }
+            let mut s = SceneSnapshot::capture(&self.world, &self.content);
+            self.label(&mut s);
+            self.snapshots = (s.clone(), s);
+        }
+        let t = &self.world.terrain;
+        let (w, h) = (t.width() as f32, t.height() as f32);
+        let vp = self.camera.camera.viewport;
+        // Most of the map's height on screen, panning to and fro over about 90 s.
+        let zoom = (vp.y / (h * 0.85)).max(self.whole_map_zoom());
+        self.camera.target_zoom = zoom;
+        self.camera.zoom_limits.0 = self.camera.zoom_limits.0.min(zoom);
+        let half = vp.x / (2.0 * zoom);
+        let swing = (w * 0.5 - half).max(0.0);
+        let phase = (self.time as f32) * std::f32::consts::TAU / 90.0;
+        self.camera.target = Some(Vec2::new(w * 0.5 - swing * phase.cos(), h * 0.45));
+        self.camera.target_velocity = Vec2::ZERO;
+        self.camera.manual = false;
+        self.camera.update(dt as f32);
+    }
+
     /// The zoom that shows the whole map in the current viewport.
     pub fn whole_map_zoom(&self) -> f32 {
         let t = &self.world.terrain;
