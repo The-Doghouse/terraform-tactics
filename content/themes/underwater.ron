@@ -21,6 +21,7 @@ Theme(
     },
     outline: "#02101a",
     ambience: "ambience/deep",
+    music: "music/underwater",
     particle_tint: "#9fd8ff",
     weather: {"tide": 3.0, "low_gravity": 2.0, "rain": 0.0, "snow": 0.0, "sandstorm": 0.0, "fog": 0.0},
 )

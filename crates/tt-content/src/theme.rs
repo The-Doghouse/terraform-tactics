@@ -83,6 +83,9 @@ pub struct Theme {
     pub outline: Color,
     /// Looping ambience cue (`tt-audio`).
     pub ambience: String,
+    /// Music track cue, `music/<track>` (`tt_audio::music`, #408). Empty plays none.
+    #[serde(default)]
+    pub music: String,
     /// Tint applied to cosmetic particles (dust, debris).
     #[serde(alias = "particle_tint")]
     pub particle_tint: Color,

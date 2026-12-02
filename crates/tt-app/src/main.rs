@@ -566,12 +566,14 @@ fn replay_list() -> Vec<(String, std::path::PathBuf)> {
         .collect()
 }
 
-/// The theme's presentation (§6.4): sky and parallax, dust and debris colour, and the
-/// ambience bed. The terrain palette goes with the terrain itself (`set_terrain`).
+/// The theme's presentation (§6.4): sky and parallax, dust and debris colour, the
+/// ambience bed and the music. The terrain palette goes with the terrain itself
+/// (`set_terrain`).
 fn dress(renderer: &mut Renderer, audio: &mut AudioEngine, game: &Game) {
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
     audio.set_ambience(game.ambience());
+    audio.set_music(game.music());
 }
 
 /// Hand a freshly set-up match to the renderer and play it.
@@ -736,6 +738,9 @@ impl App {
 /// One frame of the menus (or the lobby screen): poll a match being set up, draw egui,
 /// and act on what the player chose.
 fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
+    // The menus have their own track (#408); a match's theme takes over in `dress`.
+    st.audio.set_music("music/menu");
+    st.audio.update();
     // A pad press while the settings screen waits for a key binds it (#67).
     let menu = &mut st.ui.menu;
     st.pads.poll(|key, down| {

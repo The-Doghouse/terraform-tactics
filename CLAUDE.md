@@ -562,11 +562,22 @@ graphics styles.
   AMBIENCE_BEDS` (wind, blizzard, meadow, jungle, rumble, hum, deep, city), synthesized on
   first use as seamless 6 s loops. `AudioEngine::set_ambience` cross-fades over 1.5 s, and
   an unknown bed plays wind. A tt-app test requires every shipped theme to name its own bed.
+- **Music (#408):** `music: "music/<track>"` names one of `tt_audio::music::TRACKS`, one
+  per theme plus `menu`. A track is a small song description (tempo, scale, a chord per bar,
+  step patterns for bass, chords and drums, instruments) plus a lead melody composed from its
+  seed in an A A' B A form. `music::render` synthesizes it into a 30–45 s stereo loop with a
+  little reverb, and notes and reverb tail wrap round the end, so it loops seamlessly (a test
+  checks). That takes 70–200 ms, so natively a worker thread renders it, and nothing renders
+  without an output device. `AudioEngine::set_music` cross-fades over 2 s, and
+  `AudioEngine::update` (called each frame) starts a track once it's ready. The menu plays
+  `music/menu`, and `dress` plays the theme's. `cargo run --release -p tt-audio --example
+  music_wav -- DIR` writes them as WAV files. Like `ambience`, it's presentation, outside
+  the content hash.
 - **Particle tint (#364):** `scene::particle_tint` turns `particleTint` into linear RGB, and
   `Renderer::set_particle_tint` applies it. Crater debris takes the tint, bounce dust is
   half tint, and blast smoke 30%.
-- **In a match:** `tt-app`'s `dress` applies the background, tint and ambience at match
-  start, restart and replay.
+- **In a match:** `tt-app`'s `dress` applies the background, tint, ambience and music at
+  match start, restart and replay.
 
 ---
 

@@ -22,6 +22,7 @@ Theme(
     },
     outline: "#0a0504",
     ambience: "ambience/rumble",
+    music: "music/volcanic",
     particle_tint: "#5a3a30",
     weather: {"eruption": 4.0, "earthquake": 2.0, "acid_rain": 1.5, "snow": 0.0, "thaw": 0.0},
 )

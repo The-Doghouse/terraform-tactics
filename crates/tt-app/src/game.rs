@@ -2443,6 +2443,17 @@ impl Game {
             .map_or("ambience/wind", |t| t.ambience.as_str())
     }
 
+    /// The music cue for this match's theme (§6.4, #408), e.g. `music/desert`; the menu
+    /// track if the theme is not loaded or names none.
+    pub fn music(&self) -> &str {
+        self.content
+            .themes
+            .get(&self.map.theme.0)
+            .map(|t| t.music.as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or("music/menu")
+    }
+
     /// Terrain palette for this match's theme (§6.4), grassland if it is not loaded.
     pub fn palette(&self) -> tt_render::terrain::TerrainPalette {
         match self.content.themes.get(&self.map.theme.0) {
@@ -4329,6 +4340,30 @@ pub(crate) mod tests {
         g.map.theme.0 = "nowhere".into();
         assert_eq!(g.ambience(), "ambience/wind");
         assert_eq!(g.particle_tint(), tt_render::scene::DEFAULT_PARTICLE_TINT);
+    }
+
+    #[test]
+    fn every_theme_has_its_own_music() {
+        // #408: each theme names a track the synth has, and no two share one.
+        let content = crate::files::load_content().unwrap();
+        let tracks: std::collections::BTreeSet<_> = content
+            .themes
+            .iter()
+            .map(|(id, t)| {
+                tt_audio::music_track(&t.music)
+                    .unwrap_or_else(|| panic!("{id}: no track for {:?}", t.music))
+            })
+            .collect();
+        assert_eq!(
+            tracks.len(),
+            content.themes.len(),
+            "every theme sounds different"
+        );
+        assert!(!tracks.contains("menu"), "the menu keeps its own");
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        assert_eq!(g.music(), "music/grassland");
+        g.map.theme.0 = "nowhere".into();
+        assert_eq!(g.music(), "music/menu");
     }
 
     #[test]

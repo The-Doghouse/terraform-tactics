@@ -7,6 +7,7 @@
 //!   output device.
 //! - [`synth`] — placeholder sounds synthesized at startup. Recorded audio can replace them
 //!   later without changing cue names.
+//! - [`music`] — themed music tracks (#408), composed and synthesized on first use.
 //! - [`speech`] — team speech banks (`content/teams/*/speech.ron`), spoken as babble for now.
 //!
 //! Weapon cues come from content (`Weapon::sounds`). The app passes them in
@@ -18,10 +19,11 @@
 #![warn(missing_docs)]
 
 pub mod engine;
+pub mod music;
 pub mod plan;
 pub mod speech;
 pub mod synth;
 
-pub use engine::{ambience_bed, resolve_cue, AudioEngine, Volumes};
+pub use engine::{ambience_bed, music_track, resolve_cue, AudioEngine, Volumes};
 pub use plan::{Bus, Context, Listener, PlayRequest, Throttle};
 pub use speech::SpeechBank;
