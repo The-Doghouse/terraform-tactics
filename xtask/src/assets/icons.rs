@@ -1,0 +1,688 @@
+//! Weapon icons for the weapon grid (#421): `weapons/<id>`, 40 × 40, one per weapon.
+//!
+//! Weapons that fly as a sprite show that sprite, turned and scaled to fill the icon, so the
+//! icon matches what the player sees in flight. The rest are drawn here from the same SDF
+//! primitives as the other art, with the same dark ink outline, so they read at 32 px.
+
+use super::canvas::*;
+use super::pack::Item;
+use std::f32::consts::PI;
+
+/// Icon size, px.
+pub const SIZE: u32 = 40;
+const INK: Rgba = hex(0x1c1410);
+const M: f32 = SIZE as f32 / 2.0;
+
+/// A convex polygon (screen order, y down) as an approximate SDF.
+fn polyv(pts: Vec<(f32, f32)>) -> impl Fn(f32, f32) -> f32 {
+    move |x, y| {
+        let n = pts.len();
+        (0..n)
+            .map(|i| {
+                let (ax, ay) = pts[i];
+                let (bx, by) = pts[(i + 1) % n];
+                let (ex, ey) = (bx - ax, by - ay);
+                let len = (ex * ex + ey * ey).sqrt().max(1e-6);
+                ((x - ax) * ey - (y - ay) * ex) / len
+            })
+            .fold(f32::MIN, f32::max)
+    }
+}
+
+/// Union of two shapes.
+fn or(a: impl Fn(f32, f32) -> f32, b: impl Fn(f32, f32) -> f32) -> impl Fn(f32, f32) -> f32 {
+    move |x, y| a(x, y).min(b(x, y))
+}
+
+/// `src` drawn onto `dst` centred at `(cx, cy)`, scaled by `scale` and turned by `angle`
+/// (radians, screen y down), with bilinear filtering.
+fn blit(dst: &mut Canvas, src: &Canvas, cx: f32, cy: f32, scale: f32, angle: f32) {
+    let (s, c) = angle.sin_cos();
+    let (sw, sh) = (src.w as f32, src.h as f32);
+    let sample = |u: f32, v: f32| -> Rgba {
+        let (u, v) = (u - 0.5, v - 0.5);
+        let (x0, y0) = (u.floor(), v.floor());
+        let (fx, fy) = (u - x0, v - y0);
+        let at = |x: f32, y: f32| -> Rgba {
+            if x < 0.0 || y < 0.0 || x >= sw || y >= sh {
+                [0.0; 4]
+            } else {
+                let p = src.get(x as u32, y as u32);
+                [p[0] * p[3], p[1] * p[3], p[2] * p[3], p[3]]
+            }
+        };
+        let (a, b) = (at(x0, y0), at(x0 + 1.0, y0));
+        let (cc, d) = (at(x0, y0 + 1.0), at(x0 + 1.0, y0 + 1.0));
+        let mut o = [0.0; 4];
+        for i in 0..4 {
+            o[i] = (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy)
+                + (cc[i] * (1.0 - fx) + d[i] * fx) * fy;
+        }
+        if o[3] > 0.0 {
+            [o[0] / o[3], o[1] / o[3], o[2] / o[3], o[3]]
+        } else {
+            o
+        }
+    };
+    for y in 0..dst.h {
+        for x in 0..dst.w {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            // Inverse transform into the source.
+            let u = (dx * c + dy * s) / scale + sw / 2.0;
+            let v = (-dx * s + dy * c) / scale + sh / 2.0;
+            let p = sample(u, v);
+            if p[3] > 0.0 {
+                let d = dst.get(x, y);
+                let a = p[3];
+                let out = a + d[3] * (1.0 - a);
+                let ch = |i: usize| (p[i] * a + d[i] * d[3] * (1.0 - a)) / out.max(1e-6);
+                dst.set(x, y, [ch(0), ch(1), ch(2), out]);
+            }
+        }
+    }
+}
+
+/// A sprite filling most of the icon, turned by `angle`.
+fn sprite(c: &mut Canvas, src: &Canvas, angle: f32, fill: f32, at: (f32, f32)) {
+    let (s, co) = (angle.sin().abs(), angle.cos().abs());
+    let (w, h) = (src.w as f32, src.h as f32);
+    let (bw, bh) = (w * co + h * s, w * s + h * co);
+    let scale = (SIZE as f32 * fill / bw.max(bh)).min(3.0);
+    blit(c, src, at.0, at.1, scale, angle);
+}
+
+fn shade(light: Rgba, dark: Rgba) -> impl Fn(f32, f32) -> Rgba {
+    move |x, y| mix(light, dark, ((x + y) / (2.0 * SIZE as f32)).clamp(0.0, 1.0))
+}
+
+/// A bomb falling from the top left, for air strikes: `n` copies of `src` in a diagonal.
+fn salvo(c: &mut Canvas, src: &Canvas, n: usize, fill: f32) {
+    for i in 0..n {
+        let t = if n == 1 {
+            0.5
+        } else {
+            i as f32 / (n - 1) as f32
+        };
+        let at = (10.0 + 20.0 * t, 10.0 + 18.0 * t);
+        sprite(c, src, PI / 2.0, fill, at);
+    }
+}
+
+/// Little motion lines behind `(x, y)`, pointing away along `dir`.
+fn whoosh(c: &mut Canvas, x: f32, y: f32, dir: (f32, f32), color: Rgba) {
+    for k in [-1.0f32, 0.0, 1.0] {
+        let (px, py) = (-dir.1 * k * 4.0, dir.0 * k * 4.0);
+        let (ax, ay) = (x + px - dir.0 * 4.0, y + py - dir.1 * 4.0);
+        let len = 6.0 - k.abs() * 2.0;
+        c.fill(
+            capsule(ax, ay, ax - dir.0 * len, ay - dir.1 * len, 0.9),
+            |_, _| color,
+        );
+    }
+}
+
+/// A gun: a body and barrel along +x, a grip, at the given lengths.
+fn gun(c: &mut Canvas, barrel: f32, body: Rgba, extra: impl Fn(&mut Canvas)) {
+    let y = 17.0;
+    c.shape(
+        rbox(20.0 + barrel / 4.0, y - 1.0, barrel / 2.0, 2.2, 1.0),
+        INK,
+        1.0,
+        |_, _| hex(0x5a6068),
+    );
+    c.shape(
+        rbox(13.0, y + 1.0, 7.0, 4.0, 1.5),
+        INK,
+        1.0,
+        shade(mix(body, hex(0xffffff), 0.3), body),
+    );
+    c.shape(
+        rotate(rbox(10.0, y + 8.0, 2.6, 5.5, 1.2), 10.0, y + 8.0, -0.35),
+        INK,
+        1.0,
+        |_, _| hex(0x6a4630),
+    );
+    extra(c);
+}
+
+fn flame(c: &mut Canvas, x: f32, y: f32, len: f32, cold: bool) {
+    let (outer, inner) = if cold {
+        (hex(0x6ac8ff), hex(0xe8f8ff))
+    } else {
+        (hex(0xff7a1a), hex(0xffe060))
+    };
+    c.fill(
+        polyv(vec![
+            (x, y - 3.5),
+            (x + len, y - 1.0),
+            (x + len + 3.0, y),
+            (x + len, y + 1.0),
+            (x, y + 3.5),
+        ]),
+        |_, _| outer,
+    );
+    c.fill(
+        polyv(vec![(x, y - 1.8), (x + len * 0.7, y), (x, y + 1.8)]),
+        |_, _| inner,
+    );
+}
+
+/// A lightning bolt.
+fn bolt(c: &mut Canvas, color: Rgba) {
+    let top = polyv(vec![(24.0, 3.0), (21.0, 22.0), (12.0, 22.0)]);
+    let bottom = polyv(vec![(19.0, 18.0), (28.0, 18.0), (16.0, 37.0)]);
+    c.shape(or(top, bottom), INK, 1.2, move |_, _| color);
+}
+
+/// A crate, `w` wide, with a mark painted on the front.
+fn crate_icon(c: &mut Canvas, face: Rgba, mark: impl Fn(&mut Canvas)) {
+    c.shape(
+        rbox(M, M + 2.0, 13.0, 12.0, 2.0),
+        INK,
+        1.2,
+        shade(mix(face, hex(0xffffff), 0.25), face),
+    );
+    c.fill(rbox(M, M + 2.0, 13.0, 1.2, 0.0), |_, _| {
+        mix(face, INK, 0.45)
+    });
+    mark(c);
+}
+
+/// The drawn icons, by weapon id.
+fn drawn(id: &str, c: &mut Canvas, find: &dyn Fn(&str) -> Option<Canvas>) -> bool {
+    let get = |n: &str| find(n).unwrap_or_else(|| Canvas::new(8, 8));
+    match id {
+        "handgun" => gun(c, 12.0, hex(0x4a5058), |_| {}),
+        "shotgun" => gun(c, 26.0, hex(0x7a4a2a), |c| {
+            c.shape(rbox(25.0, 19.5, 8.0, 1.6, 0.8), INK, 0.8, |_, _| {
+                hex(0x3a3e44)
+            });
+        }),
+        "smg" => gun(c, 14.0, hex(0x3a4048), |c| {
+            c.shape(rbox(17.0, 25.0, 2.2, 5.0, 0.8), INK, 1.0, |_, _| {
+                hex(0x2a2e34)
+            });
+        }),
+        "minigun" | "tank_mg" => {
+            for k in [-3.0f32, 0.0, 3.0] {
+                c.shape(rbox(25.0, 17.0 + k, 12.0, 1.1, 0.5), INK, 0.6, |_, _| {
+                    hex(0x7a8088)
+                });
+            }
+            c.shape(
+                rbox(11.0, 19.0, 7.0, 6.0, 2.0),
+                INK,
+                1.0,
+                shade(hex(0xb0b6bc), hex(0x50565c)),
+            );
+            c.shape(rbox(11.0, 27.0, 3.0, 4.0, 1.0), INK, 1.0, |_, _| {
+                hex(0x6a4630)
+            });
+        }
+        "railgun" => {
+            c.shape(
+                rbox(22.0, 18.0, 15.0, 3.0, 1.5),
+                INK,
+                1.0,
+                shade(hex(0x8aa0c0), hex(0x34405a)),
+            );
+            for k in 0..4 {
+                let x = 14.0 + k as f32 * 6.0;
+                c.fill(rbox(x, 18.0, 1.0, 4.2, 0.5), |_, _| hex(0x60e0ff));
+            }
+            c.shape(
+                rotate(rbox(10.0, 26.0, 2.6, 5.5, 1.2), 10.0, 26.0, -0.35),
+                INK,
+                1.0,
+                |_, _| hex(0x3a3e44),
+            );
+        }
+        "baseball_bat" => {
+            let bat = rotate(
+                or(
+                    capsule(8.0, 20.0, 18.0, 20.0, 2.0),
+                    capsule(18.0, 20.0, 33.0, 20.0, 4.6),
+                ),
+                M,
+                M,
+                -PI / 4.0,
+            );
+            c.shape(bat, INK, 1.2, shade(hex(0xe8c088), hex(0x9a6a3a)));
+        }
+        "uppercut" | "nudge" | "mech_stomp" => {
+            // A gloved fist, with motion lines: up for an uppercut, forward for a nudge,
+            // down for the mech's stomp.
+            let (dir, glove) = match id {
+                "uppercut" => ((0.0, -1.0), hex(0xd8322a)),
+                "nudge" => ((1.0, 0.0), hex(0x3a7ad8)),
+                _ => ((0.0, 1.0), hex(0x7a8088)),
+            };
+            let (x, y) = (M + dir.0 * 4.0, M + dir.1 * 4.0 + 2.0);
+            c.shape(
+                rbox(x, y, 9.0, 8.0, 4.0),
+                INK,
+                1.2,
+                shade(mix(glove, hex(0xffffff), 0.3), glove),
+            );
+            c.shape(
+                rbox(x - 6.0 * dir.0 - 1.0, y + 9.0 - 3.0 * dir.0, 5.0, 3.0, 1.0),
+                INK,
+                1.0,
+                |_, _| hex(0xf0f0f0),
+            );
+            whoosh(c, x - dir.0 * 8.0, y - dir.1 * 8.0, dir, hex(0xffffff));
+        }
+        "flame_fist" => {
+            c.shape(
+                rbox(16.0, 24.0, 8.0, 7.0, 3.5),
+                INK,
+                1.2,
+                shade(hex(0xffb060), hex(0xc0501a)),
+            );
+            sprite(c, &get("proj/fireball"), 0.0, 0.5, (26.0, 13.0));
+        }
+        "self_destruct" => {
+            c.fill(circle(M, M, 18.0), |x, y| {
+                let d = (((x - M).powi(2) + (y - M).powi(2)).sqrt() / 18.0).min(1.0);
+                let mut k = mix(hex(0xffe070), hex(0xff4a1a), d);
+                k[3] = 1.0 - d * d;
+                k
+            });
+            sprite(c, &get("worm/idle/0"), 0.0, 0.85, (M, M + 1.0));
+        }
+        "mine" | "hover_mine" => sprite(c, &get("obj/mine"), 0.0, 0.85, (M, M + 4.0)),
+        "proximity_charge" => {
+            c.shape(
+                rbox(M, 26.0, 11.0, 7.0, 2.0),
+                INK,
+                1.2,
+                shade(hex(0x8a9a6a), hex(0x3a4a2a)),
+            );
+            c.fill(circle(M, 26.0, 2.6), |_, _| hex(0xff3020));
+            for (r, a) in [(9.0f32, 0.9f32), (14.0, 0.6)] {
+                let ring = move |x: f32, y: f32| {
+                    (((x - M).powi(2) + (y - 20.0).powi(2)).sqrt() - r).abs() - 1.0
+                };
+                let cone = move |x: f32, y: f32| (x - M).abs() * 0.9 - (20.0 - y);
+                c.fill(
+                    move |x, y| ring(x, y).max(cone(x, y)),
+                    move |_, _| {
+                        let mut k = hex(0xff5040);
+                        k[3] = a;
+                        k
+                    },
+                );
+            }
+        }
+        "mine_strike" => salvo(c, &get("obj/mine"), 3, 0.42),
+        "air_strike" => salvo(c, &get("proj/airbomb"), 3, 0.42),
+        "carpet_bomb" => salvo(c, &get("proj/bomblet"), 5, 0.3),
+        "brick_strike" => salvo(c, &get("proj/brick"), 3, 0.42),
+        "napalm_strike" => {
+            salvo(c, &get("proj/napalm"), 2, 0.5);
+            flame(c, 6.0, 34.0, 26.0, false);
+        }
+        "girder" | "bridge_kit" => {
+            let n = if id == "girder" { 1 } else { 3 };
+            for i in 0..n {
+                let (cy, len) = if n == 1 {
+                    (M, 17.0)
+                } else {
+                    (10.0 + i as f32 * 10.0, 14.0)
+                };
+                let off = if n == 1 { 0.0 } else { (i as f32 - 1.0) * 3.0 };
+                let beam = rotate(rbox(M + off, cy, len, 3.6, 0.5), M + off, cy, -0.4);
+                c.shape(beam, INK, 1.0, shade(hex(0xe0603a), hex(0x8a2a1a)));
+                for k in -2..=2 {
+                    let hx = M + off + k as f32 * len * 0.38;
+                    let hole = rotate(circle(hx, cy, 1.3), M + off, cy, -0.4);
+                    c.fill(hole, |_, _| hex(0x5a1a10));
+                }
+            }
+        }
+        "blowtorch" => {
+            c.shape(
+                rbox(13.0, 22.0, 9.0, 5.0, 2.5),
+                INK,
+                1.2,
+                shade(hex(0xe0e070), hex(0x907a20)),
+            );
+            c.shape(rbox(23.5, 20.0, 3.0, 1.6, 0.6), INK, 0.8, |_, _| {
+                hex(0x707880)
+            });
+            flame(c, 26.0, 20.0, 9.0, true);
+        }
+        "pneumatic_drill" => {
+            c.shape(rbox(M, 8.0, 12.0, 2.6, 1.3), INK, 1.0, |_, _| hex(0x3a3e44));
+            c.shape(
+                rbox(M, 17.0, 5.5, 8.0, 2.0),
+                INK,
+                1.2,
+                shade(hex(0xf0c040), hex(0xa07010)),
+            );
+            c.shape(
+                polyv(vec![(M - 2.5, 25.0), (M + 2.5, 25.0), (M, 37.0)]),
+                INK,
+                1.0,
+                |_, _| hex(0xb0b8c0),
+            );
+        }
+        "earthquake_in_a_can" => {
+            sprite(c, &get("proj/canister"), 0.0, 0.7, (M, M));
+            let crack = or(
+                capsule(8.0, 30.0, 14.0, 24.0, 0.9),
+                or(
+                    capsule(14.0, 24.0, 19.0, 31.0, 0.9),
+                    capsule(19.0, 31.0, 30.0, 25.0, 0.9),
+                ),
+            );
+            c.fill(crack, |_, _| INK);
+        }
+        "grapple_rope" | "bungee" => {
+            let elastic = id == "bungee";
+            // The line, from the bottom left up to a hook at the top right.
+            let pts: Vec<(f32, f32)> = (0..=12)
+                .map(|i| {
+                    let t = i as f32 / 12.0;
+                    let wig = if elastic {
+                        (t * 6.0 * PI).sin() * 2.5
+                    } else {
+                        0.0
+                    };
+                    (6.0 + 22.0 * t + wig, 34.0 - 24.0 * t + wig)
+                })
+                .collect();
+            let col = if elastic {
+                hex(0x40c060)
+            } else {
+                hex(0xc8a060)
+            };
+            for w in pts.windows(2) {
+                c.fill(capsule(w[0].0, w[0].1, w[1].0, w[1].1, 1.6), |_, _| INK);
+                c.fill(capsule(w[0].0, w[0].1, w[1].0, w[1].1, 1.0), move |_, _| {
+                    col
+                });
+            }
+            let hook = or(
+                capsule(28.0, 10.0, 33.0, 5.0, 1.6),
+                or(
+                    capsule(28.0, 10.0, 34.0, 12.0, 1.6),
+                    capsule(28.0, 10.0, 26.0, 4.0, 1.6),
+                ),
+            );
+            c.shape(hook, INK, 1.0, |_, _| hex(0xb0b8c0));
+        }
+        "jetpack" => {
+            for x in [13.0f32, 27.0] {
+                c.shape(
+                    rbox(x, 16.0, 5.0, 10.0, 4.0),
+                    INK,
+                    1.2,
+                    shade(hex(0xd0d8e0), hex(0x6a7480)),
+                );
+                c.fill(
+                    polyv(vec![(x - 3.0, 27.0), (x + 3.0, 27.0), (x, 37.0)]),
+                    |_, _| hex(0xff8a1a),
+                );
+                c.fill(
+                    polyv(vec![(x - 1.5, 27.0), (x + 1.5, 27.0), (x, 33.0)]),
+                    |_, _| hex(0xffe070),
+                );
+            }
+            c.shape(rbox(M, 12.0, 3.0, 2.0, 0.8), INK, 1.0, |_, _| hex(0x404850));
+        }
+        "parachute" => {
+            let canopy = move |x: f32, y: f32| {
+                let d = ((x - M) / 17.0).powi(2) + ((y - 16.0) / 12.0).powi(2);
+                (d.sqrt() - 1.0) * 12.0
+            };
+            let top = move |x: f32, y: f32| canopy(x, y).max(y - 16.0);
+            c.shape(top, INK, 1.2, |x, _| {
+                if ((x - 3.0) / 6.0) as i32 % 2 == 0 {
+                    hex(0xe84a3a)
+                } else {
+                    hex(0xf4f0e8)
+                }
+            });
+            for x in [5.0f32, M, 35.0] {
+                c.fill(capsule(x, 16.0, M, 31.0, 0.6), |_, _| INK);
+            }
+            c.shape(rbox(M, 33.0, 3.0, 3.0, 1.0), INK, 1.0, |_, _| hex(0x5a4030));
+        }
+        "low_gravity" => {
+            // A crescent moon with an up arrow.
+            let moon = move |x: f32, y: f32| {
+                circle(17.0, 20.0, 12.0)(x, y).max(-circle(22.0, 16.0, 10.0)(x, y))
+            };
+            c.shape(moon, INK, 1.2, |_, _| hex(0xf0e8b0));
+            c.shape(
+                or(
+                    polyv(vec![(30.0, 6.0), (36.0, 14.0), (24.0, 14.0)]),
+                    rbox(30.0, 20.0, 2.0, 7.0, 0.5),
+                ),
+                INK,
+                1.0,
+                |_, _| hex(0x80d0ff),
+            );
+        }
+        "teleport" => {
+            for (r, a) in [(16.0f32, 0.5f32), (11.0, 0.75), (6.0, 1.0)] {
+                let ring = move |x: f32, y: f32| {
+                    let d = ((x - M) / r).powi(2) + ((y - M) / (r * 0.55)).powi(2);
+                    (d.sqrt() - 1.0).abs() * r - 1.4
+                };
+                c.fill(ring, move |_, _| {
+                    let mut k = hex(0xc070ff);
+                    k[3] = a;
+                    k
+                });
+            }
+            c.fill(circle(M, M, 2.5), |_, _| hex(0xffffff));
+        }
+        "crate_spy" => crate_icon(c, hex(0xb07a40), |c| {
+            c.shape(ellipse(M, M + 2.0, 8.0, 5.0), INK, 1.0, |_, _| {
+                hex(0xffffff)
+            });
+            c.fill(circle(M, M + 2.0, 3.2), |_, _| hex(0x2a6ad8));
+            c.fill(circle(M, M + 2.0, 1.4), |_, _| INK);
+        }),
+        "health_boost" => {
+            c.shape(rbox(M, M, 13.0, 13.0, 3.0), INK, 1.2, |_, _| hex(0xf4f4f0));
+            let cross = or(rbox(M, M, 9.0, 3.2, 0.8), rbox(M, M, 3.2, 9.0, 0.8));
+            c.fill(cross, |_, _| hex(0xe0302a));
+        }
+        "pass_turn" => {
+            // An hourglass.
+            c.shape(rbox(M, 6.0, 11.0, 2.0, 1.0), INK, 1.0, |_, _| hex(0x8a5a30));
+            c.shape(rbox(M, 34.0, 11.0, 2.0, 1.0), INK, 1.0, |_, _| {
+                hex(0x8a5a30)
+            });
+            let glass = or(
+                polyv(vec![(11.0, 8.0), (29.0, 8.0), (M, 20.0)]),
+                polyv(vec![(M, 20.0), (29.0, 32.0), (11.0, 32.0)]),
+            );
+            c.shape(glass, INK, 1.0, |_, _| [0.85, 0.92, 1.0, 0.8]);
+            c.fill(
+                polyv(vec![(14.0, 32.0), (M, 25.0), (26.0, 32.0)]),
+                |_, _| hex(0xe8c060),
+            );
+        }
+        "team_shield" => {
+            let shield = move |x: f32, y: f32| {
+                let top = rbox(M, 15.0, 13.0, 9.0, 3.0)(x, y);
+                let tip = polyv(vec![(7.0, 18.0), (33.0, 18.0), (M, 37.0)])(x, y);
+                top.min(tip)
+            };
+            c.shape(shield, INK, 1.2, shade(hex(0x90d0ff), hex(0x2a5ab0)));
+            c.fill(rbox(M, 20.0, 2.0, 11.0, 0.5), |_, _| [1.0, 1.0, 1.0, 0.6]);
+        }
+        "flamethrower" | "freeze_ray" => {
+            let cold = id == "freeze_ray";
+            gun(
+                c,
+                10.0,
+                if cold { hex(0x4a7ab0) } else { hex(0xa04a2a) },
+                |_| {},
+            );
+            flame(c, 26.0, 16.0, 9.0, cold);
+            if cold {
+                for a in 0..3 {
+                    let t = a as f32 * PI / 3.0;
+                    let (dx, dy) = (t.cos() * 4.5, t.sin() * 4.5);
+                    c.fill(
+                        capsule(33.0 - dx, 8.0 - dy, 33.0 + dx, 8.0 + dy, 0.9),
+                        |_, _| hex(0xe8f8ff),
+                    );
+                }
+            }
+        }
+        "lightning_rod" => bolt(c, hex(0xffe040)),
+        "nuclear_test" => {
+            c.shape(circle(M, M, 17.0), INK, 1.0, |_, _| hex(0xffd820));
+            for k in 0..3 {
+                let a0 = -PI / 2.0 + k as f32 * 2.0 * PI / 3.0;
+                let blade = move |x: f32, y: f32| {
+                    let (dx, dy) = (x - M, y - M);
+                    let r = (dx * dx + dy * dy).sqrt();
+                    let a = dy.atan2(dx);
+                    let da = ((a - a0 + PI).rem_euclid(2.0 * PI) - PI).abs();
+                    (r - 14.0).max(5.0 - r).max((da - 0.52) * r)
+                };
+                c.fill(blade, |_, _| INK);
+            }
+            c.fill(circle(M, M, 3.0), |_, _| INK);
+        }
+        "tsunami" => {
+            let wave = move |x: f32, y: f32| {
+                let body = rbox(M, 30.0, 18.0, 8.0, 0.0)(x, y);
+                let curl = circle(24.0, 18.0, 13.0)(x, y).max(-circle(18.0, 20.0, 8.0)(x, y));
+                body.min(curl).max(y - 38.0)
+            };
+            c.shape(wave, INK, 1.2, |_, y| {
+                mix(hex(0xa0e0ff), hex(0x1a5ab0), y / SIZE as f32)
+            });
+            c.fill(capsule(14.0, 9.0, 30.0, 7.0, 1.4), |_, _| hex(0xffffff));
+        }
+        "doomsday" => {
+            sprite(c, &get("proj/meteor"), -0.6, 0.85, (M + 2.0, M + 2.0));
+            c.fill(circle(M, M, 19.0), |x, y| {
+                let d = ((x - M).powi(2) + (y - M).powi(2)).sqrt() / 19.0;
+                let mut k = hex(0xff3010);
+                k[3] = (d - 0.75).max(0.0) * 1.6;
+                k
+            });
+        }
+        "meteor_shower" => {
+            let m = get("proj/meteor");
+            for (x, y, f) in [(12.0, 12.0, 0.4), (27.0, 17.0, 0.45), (15.0, 29.0, 0.38)] {
+                sprite(c, &m, -0.6, f, (x, y));
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn ellipse(cx: f32, cy: f32, a: f32, b: f32) -> impl Fn(f32, f32) -> f32 {
+    move |x, y| {
+        let k = ((x - cx) / a).powi(2) + ((y - cy) / b).powi(2);
+        (k.sqrt() - 1.0) * a.min(b)
+    }
+}
+
+/// The icon for weapon `id` whose flight sprite (if any) is `sprite_name`, drawing from the
+/// atlas's other sprites through `find`.
+pub fn icon(id: &str, sprite_name: Option<&str>, find: &dyn Fn(&str) -> Option<Canvas>) -> Canvas {
+    let mut c = Canvas::new(SIZE, SIZE);
+    if drawn(id, &mut c, find) {
+        return c;
+    }
+    if let Some(kind) = id.strip_prefix("call_") {
+        if let Some(v) = find(&format!("veh/{kind}")) {
+            sprite(&mut c, &v, 0.0, 0.92, (M, M));
+            return c;
+        }
+    }
+    if let Some(s) = sprite_name.and_then(find) {
+        // Long things fly nose first along +x: turn them up and to the right.
+        let angle = if s.w > s.h * 3 / 2 { -PI / 4.0 } else { 0.0 };
+        sprite(&mut c, &s, angle, 0.88, (M, M));
+        return c;
+    }
+    // A plain badge, so a new weapon never shows a hole.
+    c.shape(
+        circle(M, M, 14.0),
+        INK,
+        1.2,
+        shade(hex(0xc0c8d0), hex(0x606870)),
+    );
+    c
+}
+
+/// Every weapon's icon, as atlas items named `weapons/<id>`. `weapons` is `(id, sprite)` for
+/// each weapon; `sprites` are the atlas's other items, to draw from.
+pub fn weapon_icons(weapons: &[(String, Option<String>)], sprites: &[Item]) -> Vec<Item> {
+    let find = |n: &str| sprites.iter().find(|i| i.name == n).map(|i| i.img.clone());
+    weapons
+        .iter()
+        .map(|(id, spr)| Item {
+            name: format!("weapons/{id}"),
+            img: icon(id, spr.as_deref(), &find),
+            pivot: [(SIZE / 2) as i32; 2],
+            tint: false,
+            tile: false,
+        })
+        .collect()
+}
+
+/// `(id, sprite)` for every weapon in `content/weapons/`, read straight from the RON text
+/// (the asset pipeline doesn't load content).
+pub fn roster(content_dir: &std::path::Path) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    let Ok(dir) = std::fs::read_dir(content_dir.join("weapons")) else {
+        return out;
+    };
+    let mut files: Vec<_> = dir.flatten().map(|e| e.path()).collect();
+    files.sort();
+    for f in files {
+        if f.extension().and_then(|e| e.to_str()) != Some("ron") {
+            continue;
+        }
+        let Some(id) = f.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        let sprite = text
+            .split("sprite:")
+            .nth(1)
+            .and_then(|s| s.split('"').nth(1))
+            .map(str::to_owned);
+        out.push((id.to_owned(), sprite));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shipped_weapon_gets_a_visible_icon() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let roster = roster(&root.join("content"));
+        assert!(roster.len() > 60, "{}", roster.len());
+        let (items, _) = super::super::art::sprites();
+        for it in items.iter().filter(|i| i.name.starts_with("weapons/")) {
+            let ink = (0..SIZE * SIZE)
+                .filter(|&k| it.img.get(k % SIZE, k / SIZE)[3] > 0.5)
+                .count();
+            assert!(ink > 120, "{} is nearly empty ({ink} px)", it.name);
+        }
+        for (id, _) in &roster {
+            assert!(
+                items.iter().any(|i| i.name == format!("weapons/{id}")),
+                "no icon for {id}"
+            );
+        }
+    }
+}

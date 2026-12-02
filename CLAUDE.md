@@ -1583,9 +1583,14 @@ rests on the nameplate. World sprites tint with `team_color_linear`, and the HUD
 sRGB `TEAM_COLORS`. The weapon grid is `tt_ui::weapon_grid`. Its rows are the §7.3 categories, so
 digit *d* is row *d* and Super has no digit. While it's open, the arrows move it, Enter or
 Space selects, and Esc closes. The input mapper keeps those keys from the worm, and any key still held when the grid
-closes stays swallowed until released, so the confirming Enter/Space can't jump or fire. Locked
-weapons show their remaining rounds, ammo shows as `xN`, and `Fragment` weapons are hidden. Long names wrap
-to two lines, and the header names the highlighted weapon in full. The mouse works too
+closes stays swallowed until released, so the confirming Enter/Space can't jump or fire. Cells
+are icons (#421): `cargo xtask assets` draws `weapons/<id>` for every weapon
+(`xtask/src/assets/icons.rs`; a weapon's flight sprite where it has one, else a drawn
+icon, and a test requires one each). Ammo is an `xN` badge, a locked weapon is dimmed with
+a padlock and its rounds left, rows have a strip in their category's colour
+(`weapon_grid::category_color`), and the highlight is an accent frame. The header shows the
+highlighted weapon's icon, full name, ammo or lock, and description, and the keys are in a
+footer. `Fragment` weapons are hidden. The mouse works too
 (#345): hovering highlights a cell and a click selects it (`WeaponGrid::cell_at`, the
 same layout as drawing). Under the highlighted name the header gives a one-line
 description (#359). Descriptions are presentation, so they live in the i18n tables

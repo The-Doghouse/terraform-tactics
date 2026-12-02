@@ -1081,6 +1081,10 @@ pub fn sprites() -> (Vec<Item>, BTreeMap<String, Animation>) {
     effects(&mut items, &mut anims);
     glyphs(&mut items);
     hud_and_particles(&mut items);
+    // Weapon icons (#421) last: some reuse the sprites above.
+    let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let icons = super::icons::weapon_icons(&super::icons::roster(&content), &items);
+    items.extend(icons);
     (items, anims)
 }
 

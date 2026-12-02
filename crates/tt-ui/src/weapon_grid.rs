@@ -67,6 +67,8 @@ pub struct GridEntry {
     pub locked_rounds: u32,
     /// One line on what it does (#359); empty if there is none.
     pub description: String,
+    /// The icon's atlas region (`weapons/<id>`, #421).
+    pub icon: String,
 }
 
 /// The weapon `id`'s one-line description in `strings` (`weapon-desc-<id>`, #359), or
@@ -169,16 +171,18 @@ fn layout_at(entries: &[GridEntry], viewport: Vec2, u: f32) -> Layout {
     let cols = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
     let text = (15.0 * u).max(14.0);
     let small = (14.0 * u).max(14.0);
-    let (cw, ch, gap) = (170.0 * u, 58.0 * u, 4.0 * u);
-    // Name, description and the key help.
-    let head = 8.0 * u + text + 6.0 * u + 2.0 * (small + 6.0 * u) + 6.0 * u;
+    // Icon cells (#421): the header names the highlighted one.
+    let (cw, ch, gap) = (66.0 * u, 58.0 * u, 5.0 * u);
+    // The highlighted weapon's icon, name and description.
+    let head = 14.0 * u + (64.0 * u).max(text * 1.3 + small + 14.0 * u) + 10.0 * u;
     let label_w = shown
         .iter()
         .map(|&r| HudBatch::text_width(&label(r), text))
         .fold(0.0, f32::max)
         + 6.0 * gap;
     let w = label_w + cols as f32 * (cw + gap) + gap;
-    let h = shown.len() as f32 * (ch + gap) + gap + head;
+    // The key help goes in a footer.
+    let h = shown.len() as f32 * (ch + gap) + gap + head + small + 14.0 * u;
     let origin = (viewport - Vec2::new(w, h)) * 0.5;
     Layout {
         u,
@@ -356,47 +360,68 @@ impl WeaponGrid {
             shown,
         } = layout(entries, viewport, scale);
         let grid = rows(entries);
-        batch.panel(origin, Vec2::new(w, h), [0.02, 0.03, 0.06, 0.92]);
-        // Header: the highlighted weapon in full (cells may wrap or shorten long names).
+        batch.panel(origin, Vec2::new(w, h), [0.03, 0.04, 0.07, 0.94]);
+        // Header (#421): the highlighted weapon's icon, its name with ammo or lock, and
+        // what it does; the keys on the right.
+        let pad = 14.0 * u;
         if let Some(e) = self.highlighted(entries) {
+            let big = (24.0 * u).max(16.0);
+            let isz = 56.0 * u;
+            let ic = origin + Vec2::new(pad + isz / 2.0, pad + isz / 2.0 + 2.0 * u);
+            batch.panel(
+                ic - Vec2::splat(isz / 2.0 + 4.0 * u),
+                Vec2::splat(isz + 8.0 * u),
+                category_color(e.category, 0.35),
+            );
+            batch.icon(&e.icon, ic, Vec2::splat(isz), false, WHITE);
+            let tx = origin.x + pad + isz + 16.0 * u;
+            batch.text(&e.name, Vec2::new(tx, origin.y + pad), big, WHITE);
             let state = if e.locked_rounds > 0 {
-                format!("  (locked for {} more rounds)", e.locked_rounds)
+                Some((format!("Locked for {} more rounds", e.locked_rounds), LOCK))
             } else {
                 match e.ammo {
-                    Some(0) => "  (none left)".to_string(),
-                    Some(n) => format!("  x{n}"),
-                    None => String::new(),
+                    Some(0) => Some(("None left".to_string(), LOCK)),
+                    Some(n) => Some((format!("x{n}"), AMMO)),
+                    None => Some(("Unlimited".to_string(), MUTED)),
                 }
             };
-            batch.text(
-                &format!("{}{state}", e.name),
-                origin + Vec2::new(gap * 2.0, 8.0 * u),
-                text,
-                WHITE,
-            );
+            if let Some((t, c)) = state {
+                let nx = tx + HudBatch::text_width(&e.name, big) + 12.0 * u;
+                batch.text(
+                    &t,
+                    Vec2::new(nx, origin.y + pad + (big - small) * 0.6),
+                    small,
+                    c,
+                );
+            }
+            if !e.description.is_empty() {
+                batch.text(
+                    &e.description,
+                    Vec2::new(tx, origin.y + pad + big + 8.0 * u),
+                    small,
+                    [0.92, 0.9, 0.8, 1.0],
+                );
+            }
         }
-        if let Some(e) = self
-            .highlighted(entries)
-            .filter(|e| !e.description.is_empty())
-        {
-            batch.text(
-                &e.description,
-                origin + Vec2::new(gap * 2.0, 8.0 * u + text + 6.0 * u),
-                small,
-                [0.92, 0.9, 0.8, 1.0],
-            );
-        }
-        batch.text(
-            "Arrows or 1-9 move (or point), Enter or click selects, Esc closes",
-            origin + Vec2::new(gap * 2.0, 8.0 * u + text + 6.0 * u + small + 6.0 * u),
+        let keys = "Arrows or 1-9 move  -  Enter or click picks  -  Esc closes";
+        batch.text_centered(
+            keys,
+            origin.x + w / 2.0,
+            origin.y + h - small - 9.0 * u,
             small,
             MUTED,
         );
         for (i, &r) in shown.iter().enumerate() {
             let y = origin.y + head + i as f32 * (ch + gap);
+            // The row's label after a strip in its category's colour.
+            batch.rect(
+                Vec2::new(origin.x + gap * 2.0, y + 6.0 * u),
+                Vec2::new(4.0 * u, ch - 12.0 * u),
+                category_color(ROWS[r], 1.0),
+            );
             batch.text(
                 &label(r),
-                Vec2::new(origin.x + gap * 2.0, y + ch * 0.3),
+                Vec2::new(origin.x + gap * 2.0 + 10.0 * u, y + (ch - text) / 2.0),
                 text,
                 MUTED,
             );
@@ -404,94 +429,108 @@ impl WeaponGrid {
                 let min = Vec2::new(origin.x + label_w + c as f32 * (cw + gap), y);
                 let hl = self.cursor == (r, c);
                 let sel = current == Some(e.weapon);
-                let bg = if hl {
-                    [0.95, 0.85, 0.3, 0.95]
+                let usable = e.usable();
+                // The highlight is an accent frame round a lifted cell; the weapon in hand
+                // has a thin blue one.
+                if hl {
+                    let b = 3.0 * u;
+                    batch.panel(min - Vec2::splat(b), Vec2::new(cw, ch) + 2.0 * b, ACCENT);
                 } else if sel {
-                    [0.3, 0.5, 0.85, 0.9]
+                    let b = 2.0 * u;
+                    batch.panel(min - Vec2::splat(b), Vec2::new(cw, ch) + 2.0 * b, SELECTED);
+                }
+                let bg = if hl {
+                    [0.22, 0.25, 0.32, 1.0]
+                } else if usable {
+                    [0.12, 0.14, 0.19, 0.98]
                 } else {
-                    [0.15, 0.17, 0.22, 0.97]
+                    [0.08, 0.09, 0.12, 0.98]
                 };
                 batch.panel(min, Vec2::new(cw, ch), bg);
-                let fg: Rgba = if hl { [0.05, 0.05, 0.05, 1.0] } else { WHITE };
-                let fg = if e.usable() {
-                    fg
-                } else {
-                    [fg[0], fg[1], fg[2], 0.45]
-                };
-                for (k, line) in wrap2(&e.name, cw - 10.0 * u, text).iter().enumerate() {
-                    let at = min + Vec2::new(5.0 * u, 4.0 * u + k as f32 * (text + 2.0 * u));
-                    batch.text(line, at, text, fg);
-                }
+                let isz = ch - 10.0 * u;
+                let ic = min + Vec2::new(cw / 2.0, ch / 2.0);
+                let dim = if usable { 1.0 } else { 0.55 };
+                let a = if usable { 1.0 } else { 0.85 };
+                batch.icon(&e.icon, ic, Vec2::splat(isz), false, [dim, dim, dim, a]);
                 if e.locked_rounds > 0 {
-                    let t = format!("locked {}", e.locked_rounds);
-                    batch.text(
-                        &t,
-                        min + Vec2::new(5.0 * u, ch - small - 4.0 * u),
+                    padlock(
+                        batch,
+                        min + Vec2::new(cw - 11.0 * u, ch - 11.0 * u),
+                        17.0 * u,
+                        e.locked_rounds,
                         small,
-                        LOCK,
                     );
                 } else if let Some(n) = e.ammo {
                     let t = format!("x{n}");
                     let tw = HudBatch::text_width(&t, small);
-                    batch.text(
-                        &t,
-                        min + Vec2::new(cw - tw - 5.0 * u, ch - small - 4.0 * u),
-                        small,
-                        if n == 0 { LOCK } else { fg },
+                    let at = min + Vec2::new(cw - tw - 6.0 * u, ch - small - 4.0 * u);
+                    batch.panel(
+                        at - Vec2::new(3.0 * u, 1.0 * u),
+                        Vec2::new(tw + 6.0 * u, small + 2.0 * u),
+                        [0.0, 0.0, 0.0, 0.55],
                     );
+                    batch.text(&t, at, small, if n == 0 { LOCK } else { AMMO });
                 }
             }
         }
     }
 }
 
+/// A padlock in a locked weapon's cell, centred at `c`, `s` wide, with the rounds left
+/// beside it.
+fn padlock(batch: &mut HudBatch, c: Vec2, s: f32, rounds: u32, text: f32) {
+    let body = Vec2::new(s, s * 0.75);
+    let top = c + Vec2::new(-body.x / 2.0, -body.y / 2.0 + s * 0.2);
+    // The shackle: three bars.
+    let t = (s * 0.14).max(2.0);
+    let sw = body.x * 0.62;
+    let sx = c.x - sw / 2.0;
+    let sy = top.y - s * 0.42;
+    batch.rect(Vec2::new(sx, sy), Vec2::new(t, s * 0.46), LOCK_METAL);
+    batch.rect(
+        Vec2::new(sx + sw - t, sy),
+        Vec2::new(t, s * 0.46),
+        LOCK_METAL,
+    );
+    batch.rect(Vec2::new(sx, sy), Vec2::new(sw, t), LOCK_METAL);
+    batch.panel(top, body, [0.86, 0.66, 0.24, 1.0]);
+    // The rounds left, on a dark backing just left of the lock.
+    let n = rounds.to_string();
+    let w = HudBatch::text_width(&n, text);
+    let at = Vec2::new(top.x - w - 4.0, c.y + body.y / 2.0 - text);
+    batch.panel(
+        at - Vec2::new(2.0, 1.0),
+        Vec2::new(w + 4.0, text + 2.0),
+        [0.0, 0.0, 0.0, 0.55],
+    );
+    batch.text(&n, at, text, LOCK);
+}
+
+/// A category's colour (#421), for the row strip and the header's icon backing.
+pub fn category_color(c: Category, alpha: f32) -> Rgba {
+    let rgb = match c {
+        Category::Projectile => [0.95, 0.55, 0.25],
+        Category::Hitscan => [0.75, 0.78, 0.85],
+        Category::Melee => [0.92, 0.35, 0.32],
+        Category::Placed => [0.95, 0.8, 0.3],
+        Category::Air => [0.45, 0.7, 0.98],
+        Category::TerrainTool => [0.7, 0.5, 0.32],
+        Category::Movement => [0.45, 0.85, 0.55],
+        Category::Utility => [0.95, 0.95, 0.95],
+        Category::Elemental => [0.3, 0.85, 0.85],
+        Category::Super => [0.8, 0.45, 0.95],
+    };
+    [rgb[0], rgb[1], rgb[2], alpha]
+}
+
+const ACCENT: Rgba = [1.0, 0.63, 0.24, 1.0];
+const SELECTED: Rgba = [0.35, 0.6, 1.0, 1.0];
+const AMMO: Rgba = [1.0, 0.86, 0.45, 1.0];
+const LOCK_METAL: Rgba = [0.72, 0.74, 0.78, 1.0];
+
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const MUTED: Rgba = [0.8, 0.82, 0.88, 1.0];
 const LOCK: Rgba = [1.0, 0.45, 0.35, 1.0];
-
-/// Word-wrap `s` into at most two lines of `max_w` at `size`; whatever still doesn't fit
-/// is shortened with ".".
-fn wrap2(s: &str, max_w: f32, size: f32) -> Vec<String> {
-    if HudBatch::text_width(s, size) <= max_w {
-        return vec![s.to_string()];
-    }
-    let words: Vec<&str> = s.split_whitespace().collect();
-    let mut first = String::new();
-    let mut used = 0;
-    for w in &words {
-        let next = if first.is_empty() {
-            w.to_string()
-        } else {
-            format!("{first} {w}")
-        };
-        if HudBatch::text_width(&next, size) > max_w {
-            break;
-        }
-        first = next;
-        used += 1;
-    }
-    if used == 0 {
-        // One long word: shorten it.
-        return vec![fit(s, max_w, size)];
-    }
-    let rest = words[used..].join(" ");
-    if rest.is_empty() {
-        return vec![first];
-    }
-    vec![first, fit(&rest, max_w, size)]
-}
-
-/// Truncate `s` with "…" to fit `max_w` at `size`.
-fn fit(s: &str, max_w: f32, size: f32) -> String {
-    if HudBatch::text_width(s, size) <= max_w {
-        return s.to_string();
-    }
-    let mut out: String = s.to_string();
-    while !out.is_empty() && HudBatch::text_width(&format!("{out}."), size) > max_w {
-        out.pop();
-    }
-    format!("{}.", out.trim_end())
-}
 
 fn first_cell(grid: &[Vec<&GridEntry>]) -> Option<(usize, usize)> {
     grid.iter().position(|r| !r.is_empty()).map(|r| (r, 0))
@@ -503,6 +542,7 @@ mod tests {
 
     fn e(i: u16, cat: Category, ammo: Option<u32>, locked: u32) -> GridEntry {
         GridEntry {
+            icon: String::new(),
             weapon: WeaponId(i),
             name: format!("w{i}"),
             category: cat,
@@ -613,13 +653,13 @@ mod tests {
         g.handle(UiAction::WeaponGrid, &s, Some(WeaponId(3)));
         let mut b = HudBatch::default();
         g.draw(&mut b, &s, None, vp, 1.0);
-        // Each drawn cell (170 x 58 at 1080p) maps back to a distinct cell.
+        // Each drawn cell (66 x 58 at 1080p) maps back to a distinct cell.
         let cells: Vec<Vec2> = b
             .items
             .iter()
             .filter_map(|i| match i {
                 tt_render::hud::HudItem::Panel { min, size, .. }
-                    if (size.x - 170.0).abs() < 0.5 && (size.y - 58.0).abs() < 0.5 =>
+                    if (size.x - 66.0).abs() < 0.5 && (size.y - 58.0).abs() < 0.5 =>
                 {
                     Some(*min + *size / 2.0)
                 }
@@ -671,22 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn long_names_are_truncated() {
-        let w = HudBatch::text_width("Thunder Grenade", 15.0);
-        let f = fit("Thunder Grenade", w * 0.6, 15.0);
-        assert!(f.ends_with('.') && HudBatch::text_width(&f, 15.0) <= w * 0.6);
-        assert_eq!(fit("SMG", 1000.0, 15.0), "SMG");
-    }
-
-    #[test]
-    fn long_names_wrap_and_the_header_names_the_highlighted_weapon_in_full() {
-        let size = 15.0;
-        let w = 160.0;
-        let lines = wrap2("Thunder Grenade", w, size);
-        assert!(lines.len() == 2, "{lines:?}");
-        assert!(lines.iter().all(|l| HudBatch::text_width(l, size) <= w));
-        assert!(!lines.concat().contains('.'), "two lines fit it: {lines:?}");
-        assert_eq!(wrap2("Bazooka", w, size), ["Bazooka"]);
+    fn cells_show_icons_and_the_header_names_the_highlighted_weapon_in_full() {
         let mut entries = set();
         entries[0].name = "Thunder Grenade".into();
         let mut g = WeaponGrid::default();
@@ -708,5 +733,11 @@ mod tests {
             })
             .collect();
         assert!(texts.contains(&"Thunder Grenade".to_string()), "{texts:?}");
+        let icons = b
+            .items
+            .iter()
+            .filter(|i| matches!(i, tt_render::hud::HudItem::Icon { .. }))
+            .count();
+        assert_eq!(icons, entries.len() + 1, "one per cell, and the header's");
     }
 }
