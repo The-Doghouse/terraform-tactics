@@ -1,6 +1,7 @@
 //! Audition the placeholder bank: `cargo run -p tt-audio --example sound_check`.
 //! Plays each explosion size, a shot, a pickup and one speech line, panned left to right,
-//! then four seconds of every theme ambience bed.
+//! then four seconds of every theme ambience bed, then ten seconds of every music track
+//! (`-- music` plays only the music).
 
 use std::time::Duration;
 use tt_audio::{AudioEngine, Context, Listener, SpeechBank, Volumes};
@@ -46,7 +47,8 @@ fn main() {
             worm,
         },
     ];
-    for e in &events {
+    let music_only = std::env::args().any(|a| a == "music");
+    for e in events.iter().filter(|_| !music_only) {
         let r = audio.on_events(std::slice::from_ref(e), &l, &ctx);
         println!(
             "{:?}",
@@ -54,9 +56,21 @@ fn main() {
         );
         std::thread::sleep(Duration::from_millis(900));
     }
-    for bed in tt_audio::synth::AMBIENCE_BEDS {
+    for bed in tt_audio::synth::AMBIENCE_BEDS
+        .iter()
+        .filter(|_| !music_only)
+    {
         println!("ambience: {bed}");
         audio.set_ambience(&format!("ambience/{bed}"));
         std::thread::sleep(Duration::from_secs(4));
+    }
+    audio.set_ambience("ambience/none");
+    for track in tt_audio::music::TRACKS {
+        println!("music: {track}");
+        audio.set_music(&format!("music/{track}"));
+        for _ in 0..100 {
+            audio.update();
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 }

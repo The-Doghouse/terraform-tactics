@@ -22,6 +22,7 @@ Theme(
     },
     outline: "#101218",
     ambience: "ambience/city",
+    music: "music/urban",
     particle_tint: "#8a8a90",
     weather: {"acid_rain": 2.0, "fog": 2.0, "eruption": 0.0},
 )

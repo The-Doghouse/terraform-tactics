@@ -22,6 +22,7 @@ Theme(
     },
     outline: "#2a1a0a",
     ambience: "ambience/wind",
+    music: "music/desert",
     particle_tint: "#e0c090",
     weather: {"sandstorm": 4.0, "rain": 0.2, "snow": 0.0, "thaw": 0.0, "tide": 0.5},
 )

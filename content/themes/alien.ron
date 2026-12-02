@@ -22,6 +22,7 @@ Theme(
     },
     outline: "#08041a",
     ambience: "ambience/hum",
+    music: "music/alien",
     particle_tint: "#80ffc0",
     weather: {"low_gravity": 4.0, "acid_rain": 2.0, "meteor_shower": 2.0},
 )

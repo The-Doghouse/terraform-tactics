@@ -22,6 +22,7 @@ Theme(
     },
     outline: "#1a2433",
     ambience: "ambience/blizzard",
+    music: "music/arctic",
     particle_tint: "#e8f0ff",
     weather: {"snow": 4.0, "thaw": 2.0, "rain": 0.3, "eruption": 0.0, "sandstorm": 0.0},
 )

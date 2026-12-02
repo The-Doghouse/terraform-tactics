@@ -5,7 +5,7 @@
 
 use crate::plan::{plan, Bus, Context, Listener, PlayRequest, Throttle};
 use crate::speech::SpeechBank;
-use crate::synth;
+use crate::{music, synth};
 use kira::sound::static_sound::{StaticSoundData, StaticSoundSettings};
 use kira::track::{TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Frame, Panning, Tween};
@@ -184,6 +184,37 @@ pub struct AudioEngine {
     ambience_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
     /// Beds rendered so far (synthesized on first use).
     beds: BTreeMap<&'static str, StaticSoundData>,
+    /// The music track wanted (one of [`music::TRACKS`]), and its loop while it plays.
+    music: Option<&'static str>,
+    music_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
+    /// Tracks rendered so far.
+    tracks: BTreeMap<&'static str, StaticSoundData>,
+    /// Tracks being rendered on a worker thread (native only; a track takes a few hundred
+    /// milliseconds, too long for the window thread).
+    #[cfg(not(target_arch = "wasm32"))]
+    rendering: BTreeMap<&'static str, std::sync::mpsc::Receiver<Vec<music::Stereo>>>,
+}
+
+/// How long one music track fades into the next.
+const MUSIC_FADE: std::time::Duration = std::time::Duration::from_millis(2000);
+
+/// The track a `music/<id>` cue (§6.4, #408) plays, or `None` if there is no such track.
+pub fn music_track(cue: &str) -> Option<&'static str> {
+    let id = cue.strip_prefix("music/")?;
+    music::TRACKS.iter().copied().find(|t| *t == id)
+}
+
+fn stereo_data(samples: Vec<music::Stereo>) -> StaticSoundData {
+    let frames: Arc<[Frame]> = samples
+        .into_iter()
+        .map(|[left, right]| Frame { left, right })
+        .collect();
+    StaticSoundData {
+        sample_rate: synth::RATE,
+        frames,
+        settings: StaticSoundSettings::default(),
+        slice: None,
+    }
 }
 
 /// How long one ambience bed fades into the next when the theme changes.
@@ -240,6 +271,95 @@ impl AudioEngine {
             ambience: "wind",
             ambience_loop: None,
             beds: BTreeMap::new(),
+            music: None,
+            music_loop: None,
+            tracks: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            rendering: BTreeMap::new(),
+        }
+    }
+
+    /// The music track wanted (it plays once rendered and the output is open).
+    pub fn music(&self) -> Option<&'static str> {
+        self.music
+    }
+
+    /// Switch the music to `cue` (`music/<track>`, §6.4), fading the old track out over
+    /// [`MUSIC_FADE`] and the new one in. An unknown cue fades the music out; the same track
+    /// again does nothing. A track is synthesized on first use, on a worker thread where
+    /// there is one, and starts when it is ready ([`AudioEngine::update`]).
+    pub fn set_music(&mut self, cue: &str) {
+        let track = music_track(cue);
+        if track == self.music {
+            return;
+        }
+        self.music = track;
+        if let Some(mut old) = self.music_loop.take() {
+            old.stop(Tween {
+                duration: MUSIC_FADE,
+                ..Tween::default()
+            });
+        }
+        self.play_music();
+    }
+
+    /// Start the wanted track if it's ready and the output is open, or start rendering it.
+    fn play_music(&mut self) {
+        let Some(track) = self.music else { return };
+        if self.music_loop.is_some() {
+            return;
+        }
+        // Nothing to hear without an output, so nothing is rendered (CI, headless runs).
+        if self.live.is_none() {
+            return;
+        }
+        let Some(sound) = self.tracks.get(track) else {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.rendering.entry(track).or_insert_with(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(music::render(track).unwrap_or_default());
+                });
+                rx
+            });
+            // No threads in the browser: render now. The output opens on the player's first
+            // click, so that's when the menu track is made.
+            #[cfg(target_arch = "wasm32")]
+            {
+                let data = stereo_data(music::render(track).unwrap_or_default());
+                self.tracks.insert(track, data);
+                self.play_music();
+            }
+            return;
+        };
+        let Some(l) = &mut self.live else { return };
+        let s = sound.loop_region(..).fade_in_tween(Tween {
+            duration: MUSIC_FADE,
+            ..Tween::default()
+        });
+        self.music_loop = l.buses[bus_index(Bus::Music)].play(s).ok();
+    }
+
+    /// Collect tracks that finished rendering, and start the wanted one. Call once a frame
+    /// ([`AudioEngine::on_events`] does).
+    pub fn update(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let done: Vec<&'static str> = self
+                .rendering
+                .iter()
+                .filter_map(|(t, rx)| rx.try_recv().ok().map(|s| (*t, s)))
+                .map(|(t, s)| {
+                    self.tracks.insert(t, stereo_data(s));
+                    t
+                })
+                .collect();
+            for t in done {
+                self.rendering.remove(t);
+            }
+        }
+        if self.music_loop.is_none() {
+            self.play_music();
         }
     }
 
@@ -302,6 +422,7 @@ impl AudioEngine {
             });
         self.set_volumes(self.volumes);
         self.play_ambience(None);
+        self.play_music();
         self.live.is_some()
     }
 
@@ -343,6 +464,7 @@ impl AudioEngine {
         listener: &Listener,
         ctx: &Context,
     ) -> Vec<PlayRequest> {
+        self.update();
         let now = self.started.elapsed().as_secs_f64();
         let reqs = self.throttle.filter(plan(events, listener, ctx), now);
         for r in &reqs {
@@ -468,6 +590,21 @@ mod tests {
         assert_eq!(e.ambience(), "rumble");
         e.set_ambience("ambience/lounge");
         assert_eq!(e.ambience(), "wind", "unknown beds fall back to wind");
+    }
+
+    #[test]
+    fn music_cues_name_tracks_and_a_silent_engine_tracks_the_choice() {
+        assert_eq!(music_track("music/desert"), Some("desert"));
+        assert_eq!(music_track("desert"), None, "needs the music/ prefix");
+        assert_eq!(music_track("music/polka"), None);
+        let mut e = AudioEngine::without_output(Vec::new(), Volumes::default());
+        assert_eq!(e.music(), None);
+        e.set_music("music/menu");
+        assert_eq!(e.music(), Some("menu"));
+        e.update();
+        assert!(e.tracks.is_empty(), "nothing is rendered without an output");
+        e.set_music("music/polka");
+        assert_eq!(e.music(), None, "an unknown track is silence");
     }
 
     #[test]
