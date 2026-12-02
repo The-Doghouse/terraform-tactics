@@ -1244,9 +1244,14 @@ the game renders at a virtual 1920×1080 world scale with a camera that zooms/pa
       grave falls onto it under gravity (`step_grave`). It drops again when that ground is
       carved away, sits on top of ground painted over it, and sinks with a splash into the
       sea (`SceneSnapshot::sea_y`).
+    - Walking (#409) steps an 8-frame cycle by distance (`WALK_STRIDE`, 20 px a cycle), so
+      the feet keep pace at any speed. Standing, a mole breathes (`worm/breathe/0..5`, a
+      sine of about 4 s, each on its own phase) and blinks for 0.13 s every 3–5 s
+      (`scene::idle_frame`).
     - Atlases without the poses fall back to the old frames.
-  - Every explosion plays the `fx/blast` flipbook (#72): six 55 ms frames of a fireball that
-    swells, cools and breaks into smoke inside a fading shock ring. It's scaled to the blast
+  - Every explosion plays the `fx/blast` flipbook (#72, #409): ten 40 ms frames, a white
+    flash and then a fireball that swells fast and slows (eased), cools and breaks into
+    smoke inside a fading shock ring. It's scaled to the blast
     radius, drawn HDR-bright on the Overlay layer so bloom catches it, and at most 24 play
     at once.
 - Lighting and post: `tt_render::lighting::LightState` turns `SimEvent`s into point lights
@@ -1291,6 +1296,11 @@ Two rules apply as the camera work lands:
   crate, and never cuts back to the last shooter; the next turn's worm takes it at Deploy.
   A "NEXT: TEAM" plate shows who plays next (`TurnSnap::next_up`), and the turn banner then
   lasts 2.5 s.
+
+Follow and zoom (log space) are critically damped springs, stepped in closed form (#409):
+they ease in and out, never overshoot, and don't lurch when the target jumps.
+Damage numbers pop in slightly large and rise eased, and nameplates fade over
+`hud::PLATE_FADE_S` (0.2 s) when a shot flies instead of popping.
 
 A pan or wheel zoom sets `CameraController::manual`, which stops the follow. The game hands
 the camera back on `Z`, on a new turn, or when a shot is fired (#154).

@@ -299,7 +299,11 @@ mod tests {
             .expect("canopy");
         assert_eq!(canopy.pivot, [20, 35], "hangs from the bottom centre");
         let blast = &anims["fx/blast"];
-        assert_eq!(blast.frames.len(), 6);
+        assert_eq!(blast.frames.len(), 10);
+        assert_eq!(anims["worm/walk"].frames.len(), 8, "#409");
+        for n in ["worm/breathe/0", "worm/breathe/5", "worm/blink"] {
+            assert!(items.iter().any(|i| i.name == n), "{n}");
+        }
         assert!(!blast.looping);
         for f in &blast.frames {
             assert!(items.iter().any(|i| &i.name == f), "{f}");

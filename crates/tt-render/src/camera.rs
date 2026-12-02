@@ -57,10 +57,20 @@ impl Camera {
     }
 }
 
+/// One step of a critically damped spring towards 0: offset `x` and velocity `v` after `dt`
+/// seconds at natural frequency `w`, in closed form (exact for any `dt`).
+fn spring(x: Vec2, v: Vec2, w: f32, dt: f32) -> (Vec2, Vec2) {
+    let e = (-w * dt).exp();
+    let k = v + w * x;
+    ((x + k * dt) * e, (v - w * k * dt) * e)
+}
+
 /// Smooth follow with lookahead, zoom easing, explosion auto-zoom and trauma-based shake.
 ///
-/// All smoothing is frame-rate independent (`1 - exp(-k·dt)`), so behaviour is identical at
-/// 60 and 144 fps.
+/// Follow and zoom are critically damped springs (#409): they ease in and out, never
+/// overshoot, and keep their velocity when the target jumps (a worm hands over to its
+/// projectile) instead of lurching. The spring is stepped in closed form, so behaviour is
+/// identical at 60 and 144 fps.
 #[derive(Clone, Debug)]
 pub struct CameraController {
     /// Current (unshaken) camera.
@@ -71,11 +81,11 @@ pub struct CameraController {
     pub target_velocity: Vec2,
     /// Seconds of lookahead along `target_velocity`.
     pub lookahead_s: f32,
-    /// Follow stiffness (1/s). Higher is snappier.
+    /// Follow stiffness: the spring's natural frequency (1/s). Higher is snappier.
     pub follow_rate: f32,
     /// Zoom the controller eases towards.
     pub target_zoom: f32,
-    /// Zoom easing rate (1/s).
+    /// Zoom spring frequency (1/s), in log-zoom space.
     pub zoom_rate: f32,
     /// Allowed zoom range.
     pub zoom_limits: (f32, f32),
@@ -98,6 +108,10 @@ pub struct CameraController {
     /// shot (§10.4).
     pub manual: bool,
     shake_offset: Vec2,
+    /// The follow spring's velocity (world px/s).
+    velocity: Vec2,
+    /// The zoom spring's velocity (log zoom per second).
+    zoom_velocity: f32,
     /// Current punch (extra zoom fraction) and the world point it zooms about.
     punch: (f32, Vec2),
     rng: u64,
@@ -112,9 +126,9 @@ impl CameraController {
             target: None,
             target_velocity: Vec2::ZERO,
             lookahead_s: 0.35,
-            follow_rate: 6.0,
+            follow_rate: 9.0,
             target_zoom: camera.zoom,
-            zoom_rate: 4.0,
+            zoom_rate: 6.0,
             zoom_limits: (0.25, 4.0),
             trauma: 0.0,
             trauma_decay: 1.6,
@@ -125,6 +139,8 @@ impl CameraController {
             bounds: None,
             manual: false,
             shake_offset: Vec2::ZERO,
+            velocity: Vec2::ZERO,
+            zoom_velocity: 0.0,
             punch: (0.0, Vec2::ZERO),
             rng: 0x9E37_79B9_7F4A_7C15,
             time: 0.0,
@@ -170,6 +186,7 @@ impl CameraController {
         let z = (self.camera.zoom * factor).clamp(self.zoom_limits.0, self.zoom_limits.1);
         self.camera.zoom = z;
         self.target_zoom = z;
+        self.zoom_velocity = 0.0;
         let after = self.camera.screen_to_world(anchor_px);
         self.camera.center += before - after;
     }
@@ -177,17 +194,32 @@ impl CameraController {
     /// Advance by `dt` seconds of wall-clock time.
     pub fn update(&mut self, dt: f32) {
         self.time += dt;
-        let ease = |rate: f32| 1.0 - (-rate * dt).exp();
         if let (Some(t), false) = (self.target, self.manual) {
             let goal = t + self.target_velocity * self.lookahead_s;
-            self.camera.center += (goal - self.camera.center) * ease(self.follow_rate);
+            let (x, v) = spring(
+                self.camera.center - goal,
+                self.velocity,
+                self.follow_rate,
+                dt,
+            );
+            self.camera.center = goal + x;
+            self.velocity = v;
+        } else {
+            // A pan holds the camera still; following starts again from rest.
+            self.velocity = Vec2::ZERO;
         }
         let tz = self
             .target_zoom
             .clamp(self.zoom_limits.0, self.zoom_limits.1);
-        // Ease zoom in log space so in/out feel symmetric.
-        let lz = self.camera.zoom.ln() + (tz.ln() - self.camera.zoom.ln()) * ease(self.zoom_rate);
-        self.camera.zoom = lz.exp();
+        // Zoom in log space so in and out feel symmetric.
+        let (x, v) = spring(
+            Vec2::new(self.camera.zoom.ln() - tz.ln(), 0.0),
+            Vec2::new(self.zoom_velocity, 0.0),
+            self.zoom_rate,
+            dt,
+        );
+        self.camera.zoom = (tz.ln() + x.x).exp();
+        self.zoom_velocity = v.x;
         if let Some((min, max)) = self.bounds {
             let half = self.camera.viewport / (2.0 * self.camera.zoom);
             let lo = min + half;
@@ -303,6 +335,30 @@ mod tests {
             k.camera.center
         };
         assert!((run(60) - run(144)).length() < 0.5);
+    }
+
+    #[test]
+    fn follow_eases_in_and_never_overshoots() {
+        // #409: critically damped.
+        let mut k = CameraController::new(cam());
+        let start = k.camera.center;
+        let goal = start + Vec2::new(600.0, 0.0);
+        k.target = Some(goal);
+        let mut last = start.x;
+        let mut speeds = Vec::new();
+        for _ in 0..240 {
+            k.update(1.0 / 60.0);
+            assert!(k.camera.center.x <= goal.x + 1e-3, "overshoot");
+            speeds.push(k.camera.center.x - last);
+            last = k.camera.center.x;
+        }
+        assert!(speeds[0] < speeds[3], "it accelerates instead of lurching");
+        assert!((k.camera.center - goal).length() < 1.0, "and arrives");
+        // A jump in the target keeps the motion continuous.
+        let before = k.camera.center;
+        k.target = Some(goal + Vec2::new(0.0, 400.0));
+        k.update(1.0 / 60.0);
+        assert!((k.camera.center - before).length() < 8.0, "no jolt");
     }
 
     #[test]

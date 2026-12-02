@@ -1000,8 +1000,28 @@ fn mix_rgb(a: [f32; 3], b: [f32; 3], k: f32, alpha: f32) -> [f32; 4] {
     ]
 }
 
-/// How long the `fx/blast` flipbook plays, s (6 frames of 55 ms).
-const BLAST_S: f32 = 0.33;
+/// World px walked per full walk cycle (#409).
+const WALK_STRIDE: f32 = 20.0;
+/// Breath frames in the atlas (`worm/breathe/0..`), rest to full.
+const BREATH_FRAMES: usize = 6;
+
+/// The idle frame for mole `index` at `time` (#409): a slow breath (about 4 s, each mole on
+/// its own phase), and a 0.13 s blink every few seconds.
+fn idle_frame(time: f32, index: u32) -> String {
+    let phase = index as f32 * 1.7;
+    let period = 3.1 + (index % 5) as f32 * 0.45;
+    if (time + phase).rem_euclid(period) < 0.13 {
+        return "worm/blink".into();
+    }
+    let k = 0.5 - 0.5 * (time * 1.55 + phase).cos();
+    format!(
+        "worm/breathe/{}",
+        (k * (BREATH_FRAMES - 1) as f32).round() as usize
+    )
+}
+
+/// How long the `fx/blast` flipbook plays, s (10 frames of 40 ms, #409).
+const BLAST_S: f32 = 0.40;
 /// At most this many flipbooks play at once; a cluster's later blasts replace the oldest.
 const MAX_BLASTS: usize = 24;
 
@@ -1327,8 +1347,11 @@ impl SceneState {
                 MovementMode::Parachute => pick("worm/parachute", "worm/fall"),
                 MovementMode::Walk if moved > 0.05 => {
                     anim.walked += moved;
-                    let frames = ["worm/walk/0", "worm/walk/1", "worm/walk/2", "worm/walk/3"];
-                    atlas.region(frames[(anim.walked / 5.0) as usize % 4])
+                    // The cycle is stepped by distance, so the feet keep pace with the ground
+                    // at any speed (#409): eight frames over 20 px, or four on older atlases.
+                    let n = if atlas.has("worm/walk/7") { 8 } else { 4 };
+                    let step = WALK_STRIDE / n as f32;
+                    atlas.region(&format!("worm/walk/{}", (anim.walked / step) as usize % n))
                 }
                 MovementMode::Walk if time - anim.landed_at < LAND_S => {
                     pick("worm/land", "worm/idle/0")
@@ -1343,6 +1366,9 @@ impl SceneState {
                 {
                     let aim = echo.aim_deg.unwrap_or(w.aim_deg);
                     atlas.region(&format!("worm/aim/{}", aim_frame(aim)))
+                }
+                MovementMode::Walk if atlas.has("worm/breathe/0") => {
+                    atlas.region(&idle_frame(time, w.id.0.index))
                 }
                 MovementMode::Walk => atlas.frame(
                     "worm/idle",
@@ -2504,5 +2530,31 @@ mod tests {
             .map(|p| format!("glyph/{}", p % 8))
             .collect();
         assert_eq!(glyphs.len(), TEAM_COLORS.len());
+    }
+
+    #[test]
+    fn idle_moles_breathe_slowly_and_blink_now_and_then() {
+        // #409.
+        let frames: Vec<String> = (0..600).map(|i| idle_frame(i as f32 / 60.0, 3)).collect();
+        let blinks = frames
+            .windows(2)
+            .filter(|w| w[1] == "worm/blink" && w[0] != w[1])
+            .count();
+        assert!((2..=4).contains(&blinks), "{blinks} blinks in 10 s");
+        // Neighbouring frames never jump more than one breath step.
+        let step = |f: &str| {
+            f.strip_prefix("worm/breathe/")
+                .map(|n| n.parse::<i32>().unwrap())
+        };
+        for w in frames.windows(2) {
+            if let (Some(a), Some(b)) = (step(&w[0]), step(&w[1])) {
+                assert!((a - b).abs() <= 1, "{w:?}");
+            }
+        }
+        assert_ne!(
+            idle_frame(1.0, 0),
+            idle_frame(1.0, 1),
+            "moles breathe out of step"
+        );
     }
 }
