@@ -157,6 +157,18 @@ pub fn win() -> Vec<f32> {
     a
 }
 
+/// Menu hover (#424): a soft, high tick.
+pub fn hover() -> Vec<f32> {
+    sweep(0.03, 2400.0, 2200.0, 60.0, 0.06)
+}
+
+/// Menu click (#424): a short two-tone blip.
+pub fn click() -> Vec<f32> {
+    let mut a = sweep(0.025, 900.0, 900.0, 40.0, 0.18);
+    a.extend(sweep(0.05, 1350.0, 1300.0, 30.0, 0.16));
+    a
+}
+
 /// Refusal buzz (an input the game can't act on): two short falling low notes.
 pub fn deny() -> Vec<f32> {
     let mut a = sweep(0.07, 330.0, 300.0, 14.0, 0.3);

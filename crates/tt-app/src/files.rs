@@ -161,6 +161,34 @@ pub fn load_sprites(renderer: &mut Renderer, gpu: &Gpu) {
     }
 }
 
+/// The intro's mole, open-eyed and blinking (#422), from the `splash` atlas; `None` when
+/// `cargo xtask assets` hasn't made it.
+pub fn splash_images() -> Option<[egui::ColorImage; 2]> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let decoded = [
+        PathBuf::from("assets/generated"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/generated"),
+    ]
+    .iter()
+    .find_map(|d| tt_render::atlas::decode("splash", &mut tt_render::atlas::dir_reader(d)).ok());
+    #[cfg(target_arch = "wasm32")]
+    let decoded = tt_render::atlas::decode("splash", &mut asset_reader(Path::new(""))).ok();
+    let (atlas, rgba) = decoded?;
+    let image = |name: &str| {
+        let r = atlas.regions.get(name)?;
+        let mut px = Vec::with_capacity((r.w * r.h * 4) as usize);
+        for y in r.y..r.y + r.h {
+            let row = ((y * atlas.width + r.x) * 4) as usize;
+            px.extend_from_slice(&rgba[row..row + (r.w * 4) as usize]);
+        }
+        Some(egui::ColorImage::from_rgba_unmultiplied(
+            [r.w as usize, r.h as usize],
+            &px,
+        ))
+    };
+    Some([image("splash/mole")?, image("splash/blink")?])
+}
+
 /// Reads embedded atlas files under `prefix` (a style's directory, or the classic root).
 #[cfg(any(target_arch = "wasm32", test))]
 fn asset_reader(prefix: &Path) -> impl FnMut(&str) -> std::io::Result<Vec<u8>> + '_ {

@@ -118,6 +118,7 @@ fn build() -> Result<Vec<Output>> {
         ("sprites", sprites, anims),
         ("terrain", art::terrain_tiles(), Default::default()),
         ("font", font::glyphs(), Default::default()),
+        ("splash", art::splash(), Default::default()),
     ];
     let mut outs = Vec::new();
     for (stem, items, anims) in sets {

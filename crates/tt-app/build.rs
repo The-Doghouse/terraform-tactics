@@ -48,13 +48,16 @@ fn main() {
         &mut c,
     );
     c.sort();
-    // Sprite and font atlases, every style's (`<style>/sprites.*`); not the terrain atlas,
+    // Sprite, font and intro atlases, every style's (`<style>/sprites.*`); not the terrain atlas,
     // which the renderer doesn't read.
     let mut a = Vec::new();
     walk(
         &generated,
         &generated,
-        &|p| p.file_stem().is_some_and(|s| s == "sprites" || s == "font"),
+        &|p| {
+            p.file_stem()
+                .is_some_and(|s| s == "sprites" || s == "font" || s == "splash")
+        },
         &mut a,
     );
     a.sort();

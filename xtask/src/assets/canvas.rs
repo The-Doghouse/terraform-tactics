@@ -33,6 +33,9 @@ pub struct Canvas {
     pub w: u32,
     pub h: u32,
     px: Vec<Rgba>,
+    /// Pixels per drawing unit: shapes are given in units, so the same drawing renders
+    /// larger and sharper at a higher scale (the intro's big mole, #422).
+    scale: f32,
 }
 
 impl Canvas {
@@ -41,6 +44,15 @@ impl Canvas {
             w,
             h,
             px: vec![[0.0; 4]; (w * h) as usize],
+            scale: 1.0,
+        }
+    }
+
+    /// A `w` × `h`-unit drawing at `scale` pixels per unit.
+    pub fn scaled(w: u32, h: u32, scale: u32) -> Canvas {
+        Canvas {
+            scale: scale as f32,
+            ..Canvas::new(w * scale, h * scale)
         }
     }
 
@@ -64,12 +76,14 @@ impl Canvas {
         self.set(x, y, [ch(0), ch(1), ch(2), out_a]);
     }
 
-    /// Fill the shape `sdf(x, y) < 0` (pixel-centre coordinates) with `paint(x, y)`.
+    /// Fill the shape `sdf(x, y) < 0` (pixel-centre coordinates, in units) with
+    /// `paint(x, y)`.
     pub fn fill(&mut self, sdf: impl Fn(f32, f32) -> f32, paint: impl Fn(f32, f32) -> Rgba) {
+        let k = self.scale;
         for y in 0..self.h {
             for x in 0..self.w {
-                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                let cov = (0.5 - sdf(fx, fy)).clamp(0.0, 1.0);
+                let (fx, fy) = ((x as f32 + 0.5) / k, (y as f32 + 0.5) / k);
+                let cov = (0.5 - sdf(fx, fy) * k).clamp(0.0, 1.0);
                 if cov > 0.0 {
                     self.over(x, y, paint(fx, fy), cov);
                 }

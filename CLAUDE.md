@@ -1436,6 +1436,14 @@ thin light rim.
   logotype with a shadow and the version line (`menu::version_line`). The menus play
   `music/menu` and the backdrop theme's ambience. A match replaces the renderer's terrain,
   so the backdrop re-uploads its own on the way back.
+- **Intro (#422):** `tt-app`'s `splash` plays a 3 s title card over the menu: the
+  logotype drops in and lands with a shake and dust, the mole pops up beside it and blinks,
+  and a tag line fades in before the card fades into the menu. The `ui/intro` sting
+  (`tt_audio::music::sting`, the music's instruments) is timed to it. The mole is the
+  `splash` atlas (`cargo xtask assets`, drawn at 6× with `Canvas::scaled`). Any key or click
+  skips to the fade. It never plays before a command-line match or replay, nor with
+  `settings.ron` `skip_intro` (a Settings checkbox). The browser holds it until the page's
+  "Click to play" (`<body data-tt-started>`), which also starts the sound.
 - **Screens:** main, Play, Host online, Join online, Settings and Lobby. Settings has the
   volumes, HUD text size, language, "show the controls card again" and the controls list.
 - **Strings (#69):** `tt_ui::i18n::Strings` holds Fluent tables embedded from

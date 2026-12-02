@@ -19,6 +19,7 @@ mod files;
 mod game;
 mod gamepad;
 mod playback;
+mod splash;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -347,6 +348,8 @@ struct State {
     audio_started: bool,
     /// The live scene behind the menus (#412).
     backdrop: Backdrop,
+    /// The title card before the menu (#422), while it plays.
+    splash: Option<splash::Splash>,
 }
 
 /// The menus' backdrop (#412): being built off the window thread, or ready to draw.
@@ -767,7 +770,16 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             audio_started: false,
             backdrop: start_backdrop(backdrop_vp),
+            splash: None,
         };
+        // The title card (#422): not before a command-line match or replay, nor when the
+        // player turned it off.
+        let skip = tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
+            .unwrap_or_default()
+            .skip_intro;
+        if !skip && !self.args.direct && self.args.replay.is_none() {
+            st.splash = Some(splash::Splash::new(&st.ui.ctx, files::splash_images()));
+        }
         // Match flags on the command line skip the menu (scripts, tests, old habits).
         // It's set up off the window thread like a menu start, so hosting shows the lobby
         // screen (with the code to copy) instead of a frozen window (#265).
@@ -854,10 +866,43 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     }
     let backdrop = prepare_backdrop(st);
     st.ui.menu.backdrop = backdrop;
+    let now = Instant::now();
+    let dt = (now - st.last).as_secs_f32();
+    st.last = now;
+    // The title card (#422). In the browser it waits for the page's "Click to play", which
+    // is also the gesture that lets sound start.
+    #[cfg(target_arch = "wasm32")]
+    let clicked = web::started();
+    #[cfg(not(target_arch = "wasm32"))]
+    let clicked = true;
+    #[cfg(target_arch = "wasm32")]
+    if clicked && !st.audio_started {
+        st.audio_started = true;
+        st.audio.start_output();
+    }
+    if let Some(sp) = &mut st.splash {
+        if clicked && sp.advance(dt) {
+            st.audio.play_ui("ui/intro");
+        }
+        if sp.done() {
+            st.splash = None;
+        }
+    }
     let raw = st.ui.state.take_egui_input(&st.window);
     let mut action = None;
     let menu = &mut st.ui.menu;
-    let mut out = st.ui.ctx.run_ui(raw, |ui| action = menu.show(ui));
+    let splash = st.splash.as_ref();
+    let mut out = st.ui.ctx.run_ui(raw, |ui| {
+        if let Some(sp) = splash {
+            // The menu fades in under the card; it takes no input until the card is gone.
+            ui.set_opacity(sp.menu_alpha());
+            ui.disable();
+        }
+        action = menu.show(ui);
+        if let Some(sp) = splash {
+            sp.draw(ui.ctx());
+        }
+    });
     // The browser can't paste into the menu's text fields, so the Join screen takes the
     // invite in the page's code panel (#401).
     #[cfg(target_arch = "wasm32")]
@@ -1148,6 +1193,10 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            if let (Some(sp), true) = (&mut st.splash, pressed(&event)) {
+                sp.skip();
+                return;
+            }
             if let WindowEvent::RedrawRequested = event {
                 menu_frame(st, el, &self.args);
             } else {
@@ -1403,6 +1452,24 @@ impl ApplicationHandler for App {
             st.window.request_redraw();
         }
     }
+}
+
+/// A key or mouse button going down.
+fn pressed(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::KeyboardInput {
+            event: winit::event::KeyEvent {
+                state: ElementState::Pressed,
+                repeat: false,
+                ..
+            },
+            ..
+        } | WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            ..
+        }
+    )
 }
 
 /// Save the replay (if any ticks were played) and report where.
@@ -1799,9 +1866,21 @@ mod tests {
     /// Draw `menu` offscreen through egui-wgpu (as `menu_frame` does) and read it back as
     /// RGBA8.
     fn render_menu(gpu: &Gpu, menu: &mut tt_ui::menu::Menu, size: (u32, u32)) -> Vec<u8> {
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let ctx = egui::Context::default();
-        tt_ui::menu::apply_style(&ctx);
+        render_ui(gpu, &ctx, size, |ui| {
+            let _ = menu.show(ui);
+        })
+    }
+
+    /// Draw `draw` through egui-wgpu offscreen and read the pixels back.
+    fn render_ui(
+        gpu: &Gpu,
+        ctx: &egui::Context,
+        size: (u32, u32),
+        mut draw: impl FnMut(&mut egui::Ui),
+    ) -> Vec<u8> {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        tt_ui::menu::apply_style(ctx);
         let mut r = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -1811,18 +1890,14 @@ mod tests {
             ..Default::default()
         };
         // Two passes: the first lays out (sizes and fonts), the second draws settled.
-        let mut first = ctx.run_ui(raw.clone(), |ui| {
-            let _ = menu.show(ui);
-        });
+        let mut first = ctx.run_ui(raw.clone(), &mut draw);
         for (id, deltas) in &first.textures_delta.set {
             for d in deltas {
                 r.update_texture(&gpu.device, &gpu.queue, *id, d);
             }
         }
         first.textures_delta.clear();
-        let mut out = ctx.run_ui(raw, |ui| {
-            let _ = menu.show(ui);
-        });
+        let mut out = ctx.run_ui(raw, &mut draw);
         let jobs = ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [size.0, size.1],
@@ -1965,6 +2040,33 @@ mod tests {
             enc.set_depth(png::BitDepth::Eight);
             enc.write_header().expect("header").write_image_data(&px).expect("png");
         }
+        // The intro (#422) as the mole pops up, over a faded-out menu.
+        let ctx = egui::Context::default();
+        let mut sp = splash::Splash::new(&ctx, files::splash_images());
+        for _ in 0..36 {
+            sp.advance(0.05);
+        }
+        menu.screen = Screen::Main;
+        let px = render_ui(&gpu, &ctx, size, |ui| {
+            ui.set_opacity(sp.menu_alpha());
+            let _ = menu.show(ui);
+            sp.draw(ui.ctx());
+        });
+        let accent = px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 200 && (120..200).contains(&p[1]) && p[2] < 110)
+            .count();
+        assert!(accent > 1000, "intro: the logotype shows ({accent} px)");
+        let file = std::fs::File::create(dir.join("menu-intro.png")).expect("create");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), size.0, size.1);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("header")
+            .write_image_data(&px)
+            .expect("png");
         // The settings screen in French (#69): accented text renders, untranslated rows fall
         // back to English.
         let fr = tt_ui::input::Settings {
