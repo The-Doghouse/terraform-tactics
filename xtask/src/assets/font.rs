@@ -1,168 +1,246 @@
-//! Placeholder HUD font: the classic 5×7 pixel font (ASCII 32–126) turned into a signed
-//! distance field, so text stays crisp at any scale and can be outlined in the shader.
+//! The HUD font (#410): Roboto Medium (Apache-2.0, `xtask/fonts/`, subset to ASCII) turned
+//! into a signed distance field, so text stays crisp at any scale and can be outlined in the
+//! shader. It replaced a 5×7 pixel font.
 //!
-//! Each glyph cell is `CELL_W × CELL_H` texels: the 5×7 bitmap at `SCALE`× plus `PAD` texels
-//! of distance range on every side. Alpha = 0.5 on the glyph edge, and ±0.5 over ±`PAD` texels.
-//! RGB is white.
+//! Each printable ASCII character gets a cell sized to its outline plus `PAD` texels of
+//! distance range on every side, rasterized at `CAP` texels per cap height. Alpha is 0.5 on
+//! the glyph edge, and ±0.5 over ±`PAD` texels; RGB is white.
+//!
+//! Glyphs are proportional, so the renderer needs each one's advance and where its cell sits
+//! relative to the pen. [`metrics_source`] writes them as Rust,
+//! `crates/tt-render/src/font_metrics.rs`, so `HudBatch::text_width` stays a pure function.
 
 use super::canvas::Canvas;
 use super::pack::Item;
+use ab_glyph::{Font, FontRef, ScaleFont};
 
-/// Texels per font pixel.
-pub const SCALE: u32 = 6;
+/// The font file.
+const TTF: &[u8] = include_bytes!("../../fonts/Roboto-Medium-ascii.ttf");
+/// Texels per cap height in the atlas.
+pub const CAP: f32 = 40.0;
 /// Distance-field range on each side, texels.
-pub const PAD: u32 = 6;
-/// Glyph cell size, texels.
-pub const CELL_W: u32 = 5 * SCALE + 2 * PAD;
-/// Glyph cell height, texels.
-pub const CELL_H: u32 = 7 * SCALE + 2 * PAD;
+pub const PAD: i32 = 6;
+/// Supersampling for the distance transform.
+const SS: i32 = 4;
 
-/// Column-major 5×7 bitmaps (bit 0 = top row) for ASCII 32..=126.
-const GLYPHS: [[u8; 5]; 95] = [
-    [0x00, 0x00, 0x00, 0x00, 0x00], // ' '
-    [0x00, 0x00, 0x5F, 0x00, 0x00], // !
-    [0x00, 0x07, 0x00, 0x07, 0x00], // "
-    [0x14, 0x7F, 0x14, 0x7F, 0x14], // #
-    [0x24, 0x2A, 0x7F, 0x2A, 0x12], // $
-    [0x23, 0x13, 0x08, 0x64, 0x62], // %
-    [0x36, 0x49, 0x55, 0x22, 0x50], // &
-    [0x00, 0x05, 0x03, 0x00, 0x00], // '
-    [0x00, 0x1C, 0x22, 0x41, 0x00], // (
-    [0x00, 0x41, 0x22, 0x1C, 0x00], // )
-    [0x08, 0x2A, 0x1C, 0x2A, 0x08], // *
-    [0x08, 0x08, 0x3E, 0x08, 0x08], // +
-    [0x00, 0x50, 0x30, 0x00, 0x00], // ,
-    [0x08, 0x08, 0x08, 0x08, 0x08], // -
-    [0x00, 0x60, 0x60, 0x00, 0x00], // .
-    [0x20, 0x10, 0x08, 0x04, 0x02], // /
-    [0x3E, 0x41, 0x41, 0x41, 0x3E], // 0 (unslashed: legible at small sizes)
-    [0x00, 0x42, 0x7F, 0x40, 0x00], // 1
-    [0x42, 0x61, 0x51, 0x49, 0x46], // 2
-    [0x21, 0x41, 0x45, 0x4B, 0x31], // 3
-    [0x18, 0x14, 0x12, 0x7F, 0x10], // 4
-    [0x27, 0x45, 0x45, 0x45, 0x39], // 5
-    [0x3C, 0x4A, 0x49, 0x49, 0x30], // 6
-    [0x01, 0x71, 0x09, 0x05, 0x03], // 7
-    [0x36, 0x49, 0x49, 0x49, 0x36], // 8
-    [0x06, 0x49, 0x49, 0x29, 0x1E], // 9
-    [0x00, 0x36, 0x36, 0x00, 0x00], // :
-    [0x00, 0x56, 0x36, 0x00, 0x00], // ;
-    [0x08, 0x14, 0x22, 0x41, 0x00], // <
-    [0x14, 0x14, 0x14, 0x14, 0x14], // =
-    [0x00, 0x41, 0x22, 0x14, 0x08], // >
-    [0x02, 0x01, 0x51, 0x09, 0x06], // ?
-    [0x32, 0x49, 0x79, 0x41, 0x3E], // @
-    [0x7E, 0x11, 0x11, 0x11, 0x7E], // A
-    [0x7F, 0x49, 0x49, 0x49, 0x36], // B
-    [0x3E, 0x41, 0x41, 0x41, 0x22], // C
-    [0x7F, 0x41, 0x41, 0x22, 0x1C], // D
-    [0x7F, 0x49, 0x49, 0x49, 0x41], // E
-    [0x7F, 0x09, 0x09, 0x01, 0x01], // F
-    [0x3E, 0x41, 0x41, 0x51, 0x32], // G
-    [0x7F, 0x08, 0x08, 0x08, 0x7F], // H
-    [0x00, 0x41, 0x7F, 0x41, 0x00], // I
-    [0x20, 0x40, 0x41, 0x3F, 0x01], // J
-    [0x7F, 0x08, 0x14, 0x22, 0x41], // K
-    [0x7F, 0x40, 0x40, 0x40, 0x40], // L
-    [0x7F, 0x02, 0x04, 0x02, 0x7F], // M
-    [0x7F, 0x04, 0x08, 0x10, 0x7F], // N
-    [0x3E, 0x41, 0x41, 0x41, 0x3E], // O
-    [0x7F, 0x09, 0x09, 0x09, 0x06], // P
-    [0x3E, 0x41, 0x51, 0x21, 0x5E], // Q
-    [0x7F, 0x09, 0x19, 0x29, 0x46], // R
-    [0x46, 0x49, 0x49, 0x49, 0x31], // S
-    [0x01, 0x01, 0x7F, 0x01, 0x01], // T
-    [0x3F, 0x40, 0x40, 0x40, 0x3F], // U
-    [0x1F, 0x20, 0x40, 0x20, 0x1F], // V
-    [0x7F, 0x20, 0x18, 0x20, 0x7F], // W
-    [0x63, 0x14, 0x08, 0x14, 0x63], // X
-    [0x03, 0x04, 0x78, 0x04, 0x03], // Y
-    [0x61, 0x51, 0x49, 0x45, 0x43], // Z
-    [0x00, 0x7F, 0x41, 0x41, 0x00], // [
-    [0x02, 0x04, 0x08, 0x10, 0x20], // backslash
-    [0x00, 0x41, 0x41, 0x7F, 0x00], // ]
-    [0x04, 0x02, 0x01, 0x02, 0x04], // ^
-    [0x40, 0x40, 0x40, 0x40, 0x40], // _
-    [0x00, 0x01, 0x02, 0x04, 0x00], // `
-    [0x20, 0x54, 0x54, 0x54, 0x78], // a
-    [0x7F, 0x48, 0x44, 0x44, 0x38], // b
-    [0x38, 0x44, 0x44, 0x44, 0x20], // c
-    [0x38, 0x44, 0x44, 0x48, 0x7F], // d
-    [0x38, 0x54, 0x54, 0x54, 0x18], // e
-    [0x08, 0x7E, 0x09, 0x01, 0x02], // f
-    [0x0C, 0x52, 0x52, 0x52, 0x3E], // g
-    [0x7F, 0x08, 0x04, 0x04, 0x78], // h
-    [0x00, 0x44, 0x7D, 0x40, 0x00], // i
-    [0x20, 0x40, 0x44, 0x3D, 0x00], // j
-    [0x7F, 0x10, 0x28, 0x44, 0x00], // k
-    [0x00, 0x41, 0x7F, 0x40, 0x00], // l
-    [0x7C, 0x04, 0x18, 0x04, 0x78], // m
-    [0x7C, 0x08, 0x04, 0x04, 0x78], // n
-    [0x38, 0x44, 0x44, 0x44, 0x38], // o
-    [0x7C, 0x14, 0x14, 0x14, 0x08], // p
-    [0x08, 0x14, 0x14, 0x18, 0x7C], // q
-    [0x7C, 0x08, 0x04, 0x04, 0x08], // r
-    [0x48, 0x54, 0x54, 0x54, 0x20], // s
-    [0x04, 0x3F, 0x44, 0x40, 0x20], // t
-    [0x3C, 0x40, 0x40, 0x20, 0x7C], // u
-    [0x1C, 0x20, 0x40, 0x20, 0x1C], // v
-    [0x3C, 0x40, 0x30, 0x40, 0x3C], // w
-    [0x44, 0x28, 0x10, 0x28, 0x44], // x
-    [0x0C, 0x50, 0x50, 0x50, 0x3C], // y
-    [0x44, 0x64, 0x54, 0x4C, 0x44], // z
-    [0x00, 0x08, 0x36, 0x41, 0x00], // {
-    [0x00, 0x00, 0x7F, 0x00, 0x00], // |
-    [0x00, 0x41, 0x36, 0x08, 0x00], // }
-    [0x10, 0x08, 0x08, 0x10, 0x08], // ~
-];
-
-fn on(g: &[u8; 5], x: i32, y: i32) -> bool {
-    (0..5).contains(&x) && (0..7).contains(&y) && g[x as usize] >> y & 1 == 1
+/// Where one glyph's cell sits, in cap heights: `(advance, left, top, width, height)`.
+/// `left` is from the pen, `top` from the cap line (the top of an `H`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub advance: f32,
+    pub left: f32,
+    pub top: f32,
+    pub w: f32,
+    pub h: f32,
 }
 
-/// Signed distance field of one glyph (brute force; small cells, so it's quick).
-fn glyph_sdf(g: &[u8; 5]) -> Canvas {
-    let (w, h) = (CELL_W as i32, CELL_H as i32);
-    let s = SCALE as i32;
-    let p = PAD as i32;
-    // Hi-res bitmap: inside if the texel centre lies in a lit font pixel.
-    let inside = |x: i32, y: i32| on(g, (x - p).div_euclid(s), (y - p).div_euclid(s));
-    let mut c = Canvas::new(CELL_W, CELL_H);
-    let r = p + 1;
-    for y in 0..h {
-        for x in 0..w {
-            let me = inside(x, y);
-            let mut best = (r * r) as f32;
-            for dy in -r..=r {
-                for dx in -r..=r {
-                    if inside(x + dx, y + dy) != me {
-                        // Distance to the boundary between the two texel centres (≈ half a texel short).
-                        let d = (dx * dx + dy * dy) as f32;
-                        best = best.min(d);
-                    }
+fn font() -> FontRef<'static> {
+    FontRef::try_from_slice(TTF).expect("the bundled font parses")
+}
+
+/// The `PxScale` (pixels per ascent-to-descent height) that makes an `H` exactly `CAP`
+/// texels tall.
+fn em_px(f: &FontRef<'_>) -> f32 {
+    let h = f.outline(f.glyph_id('H')).expect("H has an outline");
+    let cap_units = (h.bounds.max.y - h.bounds.min.y).abs();
+    CAP * f.height_unscaled() / cap_units
+}
+
+/// One squared-distance pass (Felzenszwalb & Huttenlocher) over `f`, in place.
+fn edt_1d(f: &mut [f32]) {
+    let n = f.len();
+    if n == 0 {
+        return;
+    }
+    let mut d = vec![0.0f32; n];
+    let mut v = vec![0usize; n];
+    let mut z = vec![0.0f32; n + 1];
+    let mut k = 0usize;
+    z[0] = f32::NEG_INFINITY;
+    z[1] = f32::INFINITY;
+    for q in 1..n {
+        loop {
+            let p = v[k];
+            let s = ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * (q - p) as f32);
+            if s <= z[k] {
+                if k == 0 {
+                    v[0] = q;
+                    z[0] = f32::NEG_INFINITY;
+                    z[1] = f32::INFINITY;
+                    break;
                 }
+                k -= 1;
+            } else {
+                k += 1;
+                v[k] = q;
+                z[k] = s;
+                z[k + 1] = f32::INFINITY;
+                break;
             }
-            let d = (best.sqrt() - 0.5).max(0.0) * if me { 1.0 } else { -1.0 };
-            let a = (0.5 + d / (2.0 * PAD as f32)).clamp(0.0, 1.0);
-            c.set(x as u32, y as u32, [1.0, 1.0, 1.0, a]);
         }
     }
-    c
+    k = 0;
+    for (q, out) in d.iter_mut().enumerate() {
+        while z[k + 1] < q as f32 {
+            k += 1;
+        }
+        let p = v[k];
+        *out = (q as f32 - p as f32).powi(2) + f[p];
+    }
+    f.copy_from_slice(&d);
 }
 
-/// One item per printable ASCII character, named `glyph/<code>`.
+/// Squared distance from every pixel to the nearest pixel where `set` is true.
+fn edt(set: &[bool], w: usize, h: usize) -> Vec<f32> {
+    const FAR: f32 = 1e12;
+    let mut g: Vec<f32> = set.iter().map(|&s| if s { 0.0 } else { FAR }).collect();
+    let mut col = vec![0.0f32; h];
+    for x in 0..w {
+        for y in 0..h {
+            col[y] = g[y * w + x];
+        }
+        edt_1d(&mut col);
+        for y in 0..h {
+            g[y * w + x] = col[y];
+        }
+    }
+    for row in g.chunks_mut(w) {
+        edt_1d(row);
+    }
+    g
+}
+
+/// One glyph's distance field and metrics (`None` image for blanks like space).
+fn glyph(f: &FontRef<'static>, ch: char) -> (Option<Canvas>, Metrics) {
+    let scale = em_px(f);
+    let sf = f.as_scaled(scale);
+    let id = f.glyph_id(ch);
+    let advance = sf.h_advance(id) / CAP;
+    let hi = f.as_scaled(scale * SS as f32);
+    let g = id.with_scale_and_position(scale * SS as f32, ab_glyph::point(0.0, 0.0));
+    let Some(outline) = hi.outline_glyph(g) else {
+        return (
+            None,
+            Metrics {
+                advance,
+                left: 0.0,
+                top: 0.0,
+                w: 0.0,
+                h: 0.0,
+            },
+        );
+    };
+    // The cell, in atlas texels, relative to the pen on the baseline (y down).
+    let b = outline.px_bounds();
+    let x0 = (b.min.x / SS as f32).floor() as i32 - PAD;
+    let y0 = (b.min.y / SS as f32).floor() as i32 - PAD;
+    let x1 = (b.max.x / SS as f32).ceil() as i32 + PAD;
+    let y1 = (b.max.y / SS as f32).ceil() as i32 + PAD;
+    let (cw, ch_) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    // Coverage at SS× over the whole cell.
+    let (hw, hh) = (cw * SS as usize, ch_ * SS as usize);
+    let mut cover = vec![0.0f32; hw * hh];
+    let (ox, oy) = (
+        b.min.x.floor() as i32 - x0 * SS,
+        b.min.y.floor() as i32 - y0 * SS,
+    );
+    outline.draw(|x, y, c| {
+        let (px, py) = (x as i32 + ox, y as i32 + oy);
+        if px >= 0 && py >= 0 && (px as usize) < hw && (py as usize) < hh {
+            cover[py as usize * hw + px as usize] = c;
+        }
+    });
+    let inside: Vec<bool> = cover.iter().map(|&c| c >= 0.5).collect();
+    let outside: Vec<bool> = inside.iter().map(|&i| !i).collect();
+    let to_in = edt(&inside, hw, hh);
+    let to_out = edt(&outside, hw, hh);
+    let mut img = Canvas::new(cw as u32, ch_ as u32);
+    for ty in 0..ch_ {
+        for tx in 0..cw {
+            // The hi-res pixel at the texel's centre.
+            let (hx, hy) = (
+                tx * SS as usize + SS as usize / 2,
+                ty * SS as usize + SS as usize / 2,
+            );
+            let i = hy * hw + hx;
+            // Signed distance in texels, positive inside, measured to the edge between
+            // pixels (half a hi-res pixel short of the centre-to-centre distance).
+            let d = if inside[i] {
+                (to_out[i].sqrt() - 0.5) / SS as f32
+            } else {
+                -(to_in[i].sqrt() - 0.5) / SS as f32
+            };
+            let a = (0.5 + d / (2.0 * PAD as f32)).clamp(0.0, 1.0);
+            img.set(tx as u32, ty as u32, [1.0, 1.0, 1.0, a]);
+        }
+    }
+    (
+        Some(img),
+        Metrics {
+            advance,
+            left: x0 as f32 / CAP,
+            top: (y0 as f32 + CAP) / CAP,
+            w: cw as f32 / CAP,
+            h: ch_ as f32 / CAP,
+        },
+    )
+}
+
+/// Every printable ASCII character: its atlas item (named `glyph/<code>`; none for space)
+/// and its metrics, in code order from 32.
+pub fn glyph_set() -> (Vec<Item>, Vec<Metrics>) {
+    let f = font();
+    let mut items = Vec::new();
+    let mut metrics = Vec::new();
+    for code in 32u32..=126 {
+        let ch = char::from_u32(code).unwrap_or('?');
+        let (img, m) = glyph(&f, ch);
+        if let Some(img) = img {
+            items.push(Item {
+                name: format!("glyph/{code}"),
+                img,
+                pivot: [0, 0],
+                tint: true,
+                tile: false,
+            });
+        }
+        metrics.push(m);
+    }
+    (items, metrics)
+}
+
+/// The atlas items.
 pub fn glyphs() -> Vec<Item> {
-    GLYPHS
-        .iter()
-        .enumerate()
-        .map(|(i, g)| Item {
-            name: format!("glyph/{}", 32 + i),
-            img: glyph_sdf(g),
-            pivot: [0, 0],
-            tint: true,
-            tile: false,
-        })
-        .collect()
+    glyph_set().0
+}
+
+/// `crates/tt-render/src/font_metrics.rs`: the glyph metrics as Rust.
+pub fn metrics_source() -> String {
+    let (_, metrics) = glyph_set();
+    let mut s = String::from(
+        "//! HUD font glyph metrics (#410), generated by `cargo xtask assets` from\n\
+         //! `xtask/fonts/Roboto-Medium-ascii.ttf`. Don't edit: regenerate.\n\
+         //!\n\
+         //! Per printable ASCII character from 32, in cap heights: `(advance, left, top, width,\n\
+         //! height)`. `left` is the cell's offset from the pen, `top` its offset below the cap\n\
+         //! line. The cell includes the distance field's padding.\n\n\
+         /// Glyph metrics, ASCII 32..=126.\n\
+         #[rustfmt::skip]\n\
+         pub const GLYPHS: [[f32; 5]; 95] = [\n",
+    );
+    for (i, m) in metrics.iter().enumerate() {
+        s.push_str(&format!(
+            "    [{:.5}, {:.5}, {:.5}, {:.5}, {:.5}], // {:?}\n",
+            m.advance,
+            m.left,
+            m.top,
+            m.w,
+            m.h,
+            char::from_u32(32 + i as u32).unwrap_or('?')
+        ));
+    }
+    s.push_str("];\n");
+    s
 }
 
 #[cfg(test)]
@@ -170,20 +248,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sdf_is_half_on_edges_and_monotone() {
-        let items = glyphs();
-        assert_eq!(items.len(), 95);
-        let space = &items[0].img;
-        assert!(space.get(CELL_W / 2, CELL_H / 2)[3] < 0.1, "space is empty");
-        // '|' (124): the bar is font column 2.
-        let bar = &items[124 - 32].img;
-        let cx = PAD + 2 * SCALE + SCALE / 2;
-        let cy = PAD + 3 * SCALE;
-        assert!(bar.get(cx, cy)[3] > 0.6, "inside the bar");
-        assert!(bar.get(cx - SCALE, cy)[3] < 0.5, "left of the bar");
+    fn caps_are_cap_tall_and_proportional() {
+        let (items, metrics) = glyph_set();
+        assert_eq!(metrics.len(), 95);
+        assert_eq!(items.len(), 94, "everything but space has a cell");
+        let m = |c: char| metrics[c as usize - 32];
+        // An H's cell spans the cap height plus padding on both sides.
+        let h = m('H');
         assert!(
-            bar.get(cx - 2 * SCALE, cy)[3] < bar.get(cx - SCALE, cy)[3],
-            "falls off"
+            (h.h - (CAP + 2.0 * PAD as f32) / CAP).abs() < 2.0 / CAP,
+            "{h:?}"
         );
+        assert!((h.top + PAD as f32 / CAP).abs() < 1.5 / CAP, "{h:?}");
+        // Proportional: an i is narrower than an M; descenders go below the baseline.
+        assert!(m('i').advance < 0.6 * m('M').advance);
+        let g = m('g');
+        assert!(g.top + g.h > 1.15, "{g:?}");
+        assert!(m(' ').advance > 0.2);
+    }
+
+    #[test]
+    fn the_field_is_half_on_edges_and_falls_off_outside() {
+        let items = glyphs();
+        // '|': a bar, centred in its cell.
+        let i = items.iter().position(|it| it.name == "glyph/124").unwrap();
+        let bar = &items[i].img;
+        let (cx, cy) = (bar.w / 2, bar.h / 2);
+        assert!(bar.get(cx, cy)[3] > 0.55, "inside the bar");
+        assert!(bar.get(0, cy)[3] < 0.05, "far outside");
+        assert!(bar.get(1, cy)[3] < 0.15, "outside");
+        assert!(bar.get(cx - 3, cy)[3] < bar.get(cx - 1, cy)[3], "falls off");
+    }
+
+    #[test]
+    fn edt_matches_brute_force() {
+        let (w, h) = (9, 7);
+        let set: Vec<bool> = (0..w * h).map(|i| i == 3 * w + 4 || i == 5).collect();
+        let d = edt(&set, w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let brute = [(4usize, 3usize), (5, 0)]
+                    .iter()
+                    .map(|&(sx, sy)| {
+                        (x as f32 - sx as f32).powi(2) + (y as f32 - sy as f32).powi(2)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                assert_eq!(d[y * w + x], brute, "({x}, {y})");
+            }
+        }
     }
 }

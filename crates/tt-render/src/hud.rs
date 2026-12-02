@@ -4,7 +4,7 @@
 //!
 //! [`HudBatch`] is plain data that the UI fills each frame. Layout lives in `tt-ui`; this module
 //! only knows how to draw. Text uses the SDF font atlas from `cargo xtask assets`
-//! (`font.{png,ron}`, monospaced 5×7 cells). Sizes are cap heights in screen px.
+//! (`font.{png,ron}`, proportional Roboto Medium, #410). Sizes are cap heights in screen px.
 
 use crate::atlas::{AtlasError, GpuAtlas};
 use crate::gpu::Gpu;
@@ -79,14 +79,27 @@ pub struct HudBatch {
     pub items: Vec<HudItem>,
 }
 
-/// Monospace advance per character as a fraction of cap height (5×7 glyphs + 1 px gap).
-pub const ADVANCE: f32 = 6.0 / 7.0;
+/// The font's metrics for `ch` (`?` for anything outside printable ASCII): `(advance, left,
+/// top, width, height)` in cap heights (#410).
+pub fn glyph_metrics(ch: char) -> [f32; 5] {
+    let code = if (' '..='~').contains(&ch) { ch } else { '?' };
+    crate::font_metrics::GLYPHS[code as usize - 32]
+}
+
+/// The code of the atlas glyph drawn for `ch`.
+fn glyph_code(ch: char) -> u32 {
+    if (' '..='~').contains(&ch) {
+        ch as u32
+    } else {
+        '?' as u32
+    }
+}
 
 impl HudBatch {
-    /// Width of `text` at cap height `size`.
+    /// Width of `text` at cap height `size`: the sum of its glyphs' advances (the font is
+    /// proportional, #410).
     pub fn text_width(text: &str, size: f32) -> f32 {
-        let n = text.chars().count() as f32;
-        (n * ADVANCE - (1.0 / 7.0)).max(0.0) * size
+        text.chars().map(|c| glyph_metrics(c)[0]).sum::<f32>() * size
     }
 
     /// Solid rectangle.
@@ -345,29 +358,21 @@ impl HudGpu {
                     color,
                     outline,
                 } => {
-                    // Cell geometry from the atlas: w = 5s + 2p, h = 7s + 2p.
-                    let probe = self.font.region("glyph/65").size;
-                    let s = ((probe[1] - probe[0]) / 2.0).max(1.0);
-                    let p = ((probe[0] - 5.0 * s) / 2.0).max(0.0);
-                    let k = size / (7.0 * s);
+                    // Each glyph's cell sits at its own offset from the pen (#410).
                     let mut x = pos.x;
                     for ch in text.chars() {
-                        let code = if (' '..='~').contains(&ch) {
-                            ch as u32
-                        } else {
-                            '?' as u32
-                        };
-                        if code != ' ' as u32 {
-                            let r = self.font.region(&format!("glyph/{code}"));
+                        let [advance, left, top, w, h] = glyph_metrics(ch);
+                        if w > 0.0 {
+                            let r = self.font.region(&format!("glyph/{}", glyph_code(ch)));
                             self.staged.push(Quad {
-                                pos: [x - p * k, pos.y - p * k],
-                                size: [r.size[0] * k, r.size[1] * k],
+                                pos: [x + left * size, pos.y + top * size],
+                                size: [w * size, h * size],
                                 uv: r.uv,
                                 color: *color,
                                 mode: [1.0, if *outline { 0.18 } else { 0.0 }, 0.0, 0.0],
                             });
                         }
-                        x += ADVANCE * size;
+                        x += advance * size;
                     }
                 }
             }
@@ -435,10 +440,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_width_is_monospace() {
+    fn text_width_is_proportional() {
         assert_eq!(HudBatch::text_width("", 14.0), 0.0);
-        assert!((HudBatch::text_width("A", 14.0) - 10.0).abs() < 1e-4);
-        assert!((HudBatch::text_width("AB", 14.0) - 22.0).abs() < 1e-4);
+        let (i, m) = (
+            HudBatch::text_width("iiii", 14.0),
+            HudBatch::text_width("MMMM", 14.0),
+        );
+        assert!(i < 0.5 * m, "{i} vs {m}");
+        let ab = HudBatch::text_width("AB", 14.0);
+        let sum = HudBatch::text_width("A", 14.0) + HudBatch::text_width("B", 14.0);
+        assert!((ab - sum).abs() < 1e-4);
+        // Characters outside ASCII take the width of '?'.
+        assert_eq!(
+            HudBatch::text_width("é", 14.0),
+            HudBatch::text_width("?", 14.0)
+        );
     }
 
     #[test]

@@ -1544,7 +1544,10 @@ grid, and the app's overlays) as a rounded rectangle (`panel_radius`, at most 6 
 thin dark outline and a light bevel line along the top. Flat drops the outline and bevel,
 pixel8 steps the corners on its HUD grid, and mono maps it like the rest. Bars and fills stay
 plain rects. It is drawn in the UI pass after tonemap. Text comes from the generated SDF
-font (`assets/generated/font.*`). Team identity is the Okabe–Ito colour plus the `glyph/<n>`
+font (`assets/generated/font.*`): Roboto Medium (Apache-2.0, `xtask/fonts/`, subset to ASCII),
+proportional since #410. `cargo xtask assets` also writes its glyph metrics as
+`crates/tt-render/src/font_metrics.rs`, so `HudBatch::text_width` stays pure, and a test
+fails if that file is stale. The controls card wraps labels by measured width. Team identity is the Okabe–Ito colour plus the `glyph/<n>`
 shape. The glyph is also drawn in the world over every living worm, so team never
 rests on the nameplate. World sprites tint with `team_color_linear`, and the HUD uses the
 sRGB `TEAM_COLORS`. The weapon grid is `tt_ui::weapon_grid`. Its rows are the §7.3 categories, so
