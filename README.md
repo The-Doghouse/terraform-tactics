@@ -335,6 +335,8 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     graphics: (style: "classic", mono_tint: "#d9b38c"),
     // Online: ping, input delay and how far behind the host you are, bottom right.
     net_stats: true,
+    // Start at the menu, without the title card.
+    skip_intro: false,
 )
 ```
 

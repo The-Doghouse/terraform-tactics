@@ -281,6 +281,8 @@ pub struct Settings {
     pub graphics: GraphicsSettings,
     /// Show ping, input delay and lag in online matches (#366).
     pub net_stats: bool,
+    /// Go straight to the menu, without the title card (#422).
+    pub skip_intro: bool,
 }
 
 /// Graphics settings (`settings.ron` `graphics`).
@@ -354,6 +356,7 @@ impl Default for Settings {
             tutorial_done: false,
             graphics: GraphicsSettings::default(),
             net_stats: true,
+            skip_intro: false,
         }
     }
 }

@@ -184,6 +184,8 @@
       start.style.display = 'flex';
       start.addEventListener('click', () => {
         start.style.display = 'none';
+        // The intro waits for this click, which also lets sound start (#422).
+        document.body.dataset.ttStarted = '1';
         document.getElementById('tt-canvas').focus();
       }, { once: true });
     } catch (e) {

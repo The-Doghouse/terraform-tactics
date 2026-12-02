@@ -726,6 +726,9 @@ impl Menu {
         let mut again = !self.settings.seen_controls;
         ui.checkbox(&mut again, t("settings-show-card"));
         self.settings.seen_controls = !again;
+        let mut intro = !self.settings.skip_intro;
+        ui.checkbox(&mut intro, t("settings-show-intro"));
+        self.settings.skip_intro = !intro;
         ui.add_space(12.0);
         ui.label(RichText::new(t("settings-controls")).strong());
         ui.label(t("settings-rebind-hint"));

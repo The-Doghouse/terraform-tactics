@@ -956,6 +956,120 @@ fn reverb(buf: &mut [Stereo], wet: f32) {
     }
 }
 
+/// The short stings (not loops) the music's instruments also play: `"intro"`, under the
+/// title card (#422), and `"fanfare"`, at a match's end (#423).
+pub const STINGS: &[&str] = &["intro", "fanfare"];
+
+/// A sting's note: `(at s, instrument, midi, hold s, gain, pan)`.
+type StingNote = (f32, Inst, f32, f32, f32, f32);
+
+/// Sting `id` (one of [`STINGS`]), mono at [`RATE`], peaking near 0.6.
+pub fn sting(id: &str) -> Option<Vec<f32>> {
+    let mut rng = Rng(0x5eed_1234);
+    // Notes, then drums `(at s, drum, gain)`, then the length in s.
+    let (notes, drums, len): (Vec<StingNote>, Vec<(f32, Drum, f32)>, f32) = match id {
+        // The logotype falls (a rising whoosh of toms), lands at 0.75 s on a taiko and a
+        // held brass chord, and the mole pops up at 0.9 s to a run of bells.
+        "intro" => {
+            let mut n = Vec::new();
+            for (i, m) in [48.0, 55.0, 60.0, 64.0, 67.0].into_iter().enumerate() {
+                n.push((0.75, Inst::Brass, m, 1.3, 0.22, -0.4 + 0.2 * i as f32));
+            }
+            n.push((0.75, Inst::SubBass, 36.0, 1.2, 0.5, 0.0));
+            for (i, m) in [72.0, 76.0, 79.0, 84.0, 88.0].into_iter().enumerate() {
+                n.push((
+                    0.9 + 0.08 * i as f32,
+                    Inst::Bell,
+                    m,
+                    0.3,
+                    0.2,
+                    0.5 - 0.25 * i as f32,
+                ));
+            }
+            n.push((1.4, Inst::Pluck, 79.0, 0.4, 0.2, 0.3));
+            n.push((1.55, Inst::Pluck, 84.0, 0.6, 0.2, -0.3));
+            let mut d: Vec<_> = (0..6)
+                .map(|i| {
+                    (
+                        0.3 + 0.07 * i as f32,
+                        Drum::Tom(110.0 + 30.0 * i as f32),
+                        0.25,
+                    )
+                })
+                .collect();
+            d.push((0.75, Drum::Taiko, 1.0));
+            d.push((0.75, Drum::OpenHat, 0.3));
+            (n, d, 3.2)
+        }
+        // A brass arpeggio up to a held major chord, with a bell on top.
+        "fanfare" => {
+            let mut n = Vec::new();
+            for (i, m) in [60.0, 64.0, 67.0].into_iter().enumerate() {
+                n.push((
+                    0.14 * i as f32,
+                    Inst::Brass,
+                    m,
+                    0.12,
+                    0.3,
+                    -0.3 + 0.3 * i as f32,
+                ));
+            }
+            for (i, m) in [60.0, 64.0, 67.0, 72.0].into_iter().enumerate() {
+                n.push((0.45, Inst::Brass, m, 1.1, 0.2, -0.3 + 0.2 * i as f32));
+            }
+            n.push((0.45, Inst::SubBass, 36.0, 1.0, 0.45, 0.0));
+            for (i, m) in [84.0, 88.0, 91.0, 96.0].into_iter().enumerate() {
+                n.push((
+                    0.45 + 0.06 * i as f32,
+                    Inst::Bell,
+                    m,
+                    0.3,
+                    0.15,
+                    0.4 - 0.25 * i as f32,
+                ));
+            }
+            let d = vec![
+                (0.0, Drum::Snare, 0.3),
+                (0.14, Drum::Snare, 0.3),
+                (0.28, Drum::Snare, 0.35),
+                (0.45, Drum::Taiko, 0.9),
+                (0.45, Drum::OpenHat, 0.3),
+            ];
+            (n, d, 2.6)
+        }
+        _ => return None,
+    };
+    let mut mix = Mix {
+        buf: vec![[0.0; 2]; len_s(len)],
+    };
+    for (at, inst, m, hold, gain, pan) in notes {
+        mix.add(
+            len_s(at),
+            &note(inst, midi_hz(m), hold, &mut rng),
+            gain,
+            pan,
+        );
+    }
+    for (at, d, gain) in drums {
+        mix.add(len_s(at), &hit(d, &mut rng), gain, 0.0);
+    }
+    // The buffer ends in silence, so the reverb's wrap-around adds nothing at the start.
+    reverb(&mut mix.buf, 0.35);
+    let mut out: Vec<f32> = mix.buf.iter().map(|s| (s[0] + s[1]) * 0.5).collect();
+    // Fade the last 0.3 s, so nothing that rings past the end clicks.
+    let fade = len_s(0.3).min(out.len());
+    let n = out.len();
+    for (k, v) in out[n - fade..].iter_mut().enumerate() {
+        *v *= 1.0 - k as f32 / fade as f32;
+    }
+    let peak = out.iter().fold(0.0f32, |p, v| p.max(v.abs()));
+    if peak > 0.0 {
+        out.iter_mut()
+            .for_each(|v| *v = (*v / peak * 0.8).tanh() * 0.6 / 0.8f32.tanh());
+    }
+    Some(out)
+}
+
 /// The loop for track `id` (one of [`TRACKS`]), stereo at [`RATE`], peaking near 0.5; `None`
 /// for an unknown track.
 pub fn render(id: &str) -> Option<Vec<Stereo>> {
@@ -1070,6 +1184,22 @@ pub fn render(id: &str) -> Option<Vec<Stereo>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stings_are_short_audible_and_end_quietly() {
+        for id in STINGS {
+            let s = sting(id).unwrap();
+            let secs = s.len() as f32 / RATE as f32;
+            assert!((2.0..4.0).contains(&secs), "{id}: {secs} s");
+            let peak = s.iter().fold(0.0f32, |p, v| p.max(v.abs()));
+            assert!((0.5..=0.61).contains(&peak), "{id}: peak {peak}");
+            assert!(
+                s[s.len() - 10..].iter().all(|v| v.abs() < 0.01),
+                "{id} clicks"
+            );
+        }
+        assert!(sting("nope").is_none());
+    }
 
     #[test]
     fn every_track_loops_seamlessly_and_lasts_half_a_minute() {

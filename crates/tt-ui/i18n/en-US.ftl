@@ -30,6 +30,7 @@ settings-press-key = Press a key... (Esc cancels)
 settings-reset-keys = Reset keys to defaults
 settings-conflict = { $key } is bound to { $actions } at once
 settings-show-card = Show the controls card again on the next turn
+settings-show-intro = Play the intro at start-up
 settings-back = Back
 settings-save = Save
 

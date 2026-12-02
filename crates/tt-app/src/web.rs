@@ -100,6 +100,15 @@ pub fn loaded() {
     }
 }
 
+/// The page's "Click to play" was clicked (`<body data-tt-started>`): the intro may start,
+/// and so may sound (#422).
+pub fn started() -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.body())
+        .is_some_and(|b| b.has_attribute("data-tt-started"))
+}
+
 /// A match is on screen: `<body data-tt="playing">` (the smoke test waits for it).
 pub fn playing() {
     if let Some(body) = web_sys::window()

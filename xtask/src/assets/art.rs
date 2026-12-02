@@ -60,7 +60,12 @@ enum Eyes {
 /// a big pink digging paw in front, a pink foot and a stubby tail. The pose bends and
 /// squashes it the way it did the worm, so every frame keeps its meaning.
 fn mole(p: Pose) -> Canvas {
-    let mut c = Canvas::new(32, 32);
+    mole_at(p, 1)
+}
+
+/// [`mole`] at `scale` pixels per unit.
+fn mole_at(p: Pose, scale: u32) -> Canvas {
+    let mut c = Canvas::scaled(32, 32, scale);
     let (light, dark) = (hex(0x8e7a6e), hex(0x3e302a));
     let (pink, pink_dark) = (hex(0xf2a6a6), hex(0xc86a72));
     let base = (14.0, 24.5);
@@ -142,6 +147,27 @@ fn mole(p: Pose) -> Canvas {
         );
     }
     c
+}
+
+/// The intro's mole (#422), open-eyed and blinking, drawn six times the size of the
+/// sprite so it stays sharp on the title card.
+pub fn splash() -> Vec<Item> {
+    let rest = Pose {
+        bob: 0.0,
+        stretch: 0.0,
+        tail: 0.0,
+        eyes: Eyes::Open,
+        mouth: false,
+        lean: 0.0,
+    };
+    let blink = Pose {
+        eyes: Eyes::Blink,
+        ..rest
+    };
+    vec![
+        item("splash/mole", mole_at(rest, 6), [96, 192]),
+        item("splash/blink", mole_at(blink, 6), [96, 192]),
+    ]
 }
 
 /// Frames in the walk cycle (#409; the scene steps them by distance walked).
