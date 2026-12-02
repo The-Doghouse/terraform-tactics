@@ -289,7 +289,7 @@ movement is a specific, tuned feel:
 
 - Walking: step-up to `scheme.max_step_px` (default 7), slide down slopes up to a max angle,
   else fall.
-- Jump (`Enter`) and backflip (`Enter` twice): fixed impulse vectors from the scheme.
+- Jump (`Space`) and backflip (`Space` twice): fixed impulse vectors from the scheme.
 - Falling damage: `(fall_distance_px - threshold) * scheme.fall_damage_scale`, capped.
 - Airborne worms collide with terrain via swept-circle vs material grid (§5.3).
 - Rope/jetpack/parachute are *movement tools* implemented as `MovementMode` variants on the
@@ -959,19 +959,19 @@ Implemented in `tt_sim::vehicles` (#55), with `World::vehicles`.
   them. The weapon grid hides `VehicleOnly` weapons.
 - **Tank** (`Tracked`): drives ←/→ (or A/D), climbs steps up to `maxStepPx`, and falls
   off ledges.
-- **Helicopter** (`Rotor`): climbs with Enter or W while it has fuel and a rider at the
+- **Helicopter** (`Rotor`): climbs with Space or W while it has fuel and a rider at the
   controls, strafes ←/→ (or A/D), and hovers otherwise. Unpowered, it falls. Fuel burns
   while powered and airborne (`vehicles.fuelScale`).
 - **Hovercraft** (`Hover`, #56): drives like the tank, but the sea surface is ground (a
   rising sea lifts it). On ice or water it glides on, slowing, after the controls are let go.
   It lays mines.
-- **Mech** (`Walker`): walks like the tank, with a taller step, and jumps (Enter or W) by
+- **Mech** (`Walker`): walks like the tank, with a taller step, and jumps (Space or W) by
   `jump` up and twice its speed forward. Stomp is a melee blast that starts beyond the hull,
   so it spares the mech, and there's a grenade launcher.
 - **Submarine** (`Submarine`):
   - `call_submarine` launches it into the nearest open sea (`sea_launch_point`), or fails
     at no cost when no sea is deep enough.
-  - Under the sea it eases toward `speed` in any direction (←/→ or A/D, W/Enter up, S
+  - Under the sea it eases toward `speed` in any direction (←/→ or A/D, W/Space up, S
     down), never surfaces, and doesn't sink. On land it is stranded.
   - Its crew can't leave while it is submerged (E is refused and there's no turn-end
     ejection), since they would drown.
@@ -1566,15 +1566,15 @@ stays).
 ```
 Movement        ← →           walk        (hold Shift: careful/slow step)
                 ↑ ↓           aim up / down   (hold Shift: fine aim)
-                Enter         jump         (Enter ×2 quickly: backflip)
+                Space         jump         (Space ×2 quickly: backflip)
                 Backspace     back-jump
 Weapons         Tab           open/close weapon grid
                 1–9           weapon category hotbar
                 F1–F12        quick weapon slots (user-assigned)
                 Q / E         cycle weapon in category
                 R             reload/cycle ammo variant (where applicable)
-Firing          Space (hold)  charge power, release to fire
-                Space (tap)   fire fixed-power weapons
+Firing          Enter (hold)  charge power, release to fire (#407: Space jumps)
+                Enter (tap)   fire fixed-power weapons
                 1–5           set fuse timer (after selecting timed weapon)
 Targeting       Mouse / arrows + Ctrl   place cursor for air strikes & teleport
                 Left click    confirm cursor target
