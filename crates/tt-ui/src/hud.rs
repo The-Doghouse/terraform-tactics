@@ -1373,25 +1373,40 @@ impl HudState {
             batch.text_centered(&label, vp.x / 2.0, y, size, c);
         }
 
-        // --- Match over ---
+        // --- Match over --- (#423: the winner's colour and glyph, or a plain draw)
         if let Some(winner) = cur.turn.match_over {
             let (label, col) = match winner {
                 Some(p) => (
                     format!("{} WINS!", team_label(cur, p).to_uppercase()),
-                    team_color(p, 1.0, style.graphics),
+                    plate_text(p, 1.0, style.graphics),
                 ),
                 None => ("DRAW".to_string(), WHITE),
             };
             let big = text * 3.0;
             let w = HudBatch::text_width(&label, big);
-            batch.panel(
-                Vec2::new(vp.x / 2.0 - w / 2.0 - 24.0 * u, vp.y * 0.4 - 18.0 * u),
-                Vec2::new(w + 48.0 * u, big + 36.0 * u),
-                [0.0, 0.0, 0.0, 0.6],
-            );
+            let glyph = if winner.is_some() { big * 1.2 } else { 0.0 };
+            let full = w + glyph;
+            let min = Vec2::new(vp.x / 2.0 - full / 2.0 - 28.0 * u, vp.y * 0.4 - 20.0 * u);
+            let size = Vec2::new(full + 56.0 * u, big + 40.0 * u);
+            batch.panel(min, size, PLATE);
+            if let Some(p) = winner {
+                // A band in the team's colour along the top, and its glyph.
+                batch.rect(
+                    min + Vec2::new(10.0 * u, 0.0),
+                    Vec2::new(size.x - 20.0 * u, 5.0 * u),
+                    team_color(p, 1.0, style.graphics),
+                );
+                batch.icon(
+                    &format!("glyph/{}", p % 8),
+                    Vec2::new(vp.x / 2.0 - full / 2.0 + big * 0.45, vp.y * 0.4 + big * 0.5),
+                    Vec2::splat(big * 0.9),
+                    false,
+                    team_color(p, 1.0, style.graphics),
+                );
+            }
             batch.text(
                 &label,
-                Vec2::new(vp.x / 2.0 - w / 2.0, vp.y * 0.4),
+                Vec2::new(vp.x / 2.0 - full / 2.0 + glyph, vp.y * 0.4),
                 big,
                 col,
             );

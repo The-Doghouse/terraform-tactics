@@ -147,16 +147,6 @@ pub fn charge() -> Vec<f32> {
     )
 }
 
-/// Victory sting: a rising major arpeggio.
-pub fn win() -> Vec<f32> {
-    let mut a = Vec::new();
-    for f in [523.25, 659.25, 783.99] {
-        a.extend(sweep(0.13, f, f, 6.0, 0.25));
-    }
-    a.extend(sweep(0.7, 1046.5, 1046.5, 3.5, 0.28));
-    a
-}
-
 /// Menu hover (#424): a soft, high tick.
 pub fn hover() -> Vec<f32> {
     sweep(0.03, 2400.0, 2200.0, 60.0, 0.06)

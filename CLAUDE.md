@@ -1572,8 +1572,8 @@ thin light rim.
 | Active-worm marker + turn banner | team-coloured arrow over the controlled worm while it can act; "TEAM 2 - Boris (AI)" for 1.5 s on turn start, with (AI)/(remote) when it isn't yours | `HudState::announce_turn`, `ActiveSnap::can_act` (#250) |
 | Damage numbers + event text | floating "-23", "+Turnip Bomb", "Frozen 2 turns" | damage numbers rise 40 px over 1.2 s, hits within 0.3 s merge, hurt worms keep their plate in flight for 2 s (`HudState::on_events`/`float_text`, #249); crate contents, heals, "Poisoned", "Frozen N turns" and "Dud!" float the same way, stacked per worm (#252) |
 | Kill feed | "Boris (Team 2) drowned", "... was killed by Ada" | bottom-left under the chat, 4 s, last 3 lines with the team glyph; a smoke puff covers the gravestone swap (#252) |
-| End-of-match screen | winner banner, a table of damage dealt, kills, turns and best single turn per team (`Game::stats`, tallied from `Damaged`/`Died`: shooter's team, enemies only), the camera framing the survivors | Enter: next seed · R: rematch (same seed) · Esc: menu (#264) |
-| Pause / quit overlay | Esc: resume · Q Q: quit · R R: restart · S S: surrender (own turn) · the second press within 3 s, with a "Press Q again" prompt (#345) | a local match stops stepping while paused; online it plays on. At the end, Enter needs a fresh press 1 s after the result (`Game::overlay_key`, #258) |
+| End-of-match screen | winner banner in the team's colour with its glyph (or DRAW), then a card: a table of damage dealt, kills, turns and best single turn per team (`Game::stats`, tallied from `Damaged`/`Died`: shooter's team, enemies only) with the winner's row lit, and key caps for what's next. Confetti in the winner's colours (`confetti`), the `ui/fanfare` sting, the winning moles hopping (`scene::hop_height`), and the camera framing the survivors (#423) | Enter: next seed · R: rematch (same seed) · Esc: menu (#264) |
+| Pause / quit overlay | a card of key caps (`keycap`, #423): Esc: resume · Q Q: quit · R R: restart · S S: surrender (own turn) · the second press within 3 s, with a "Press Q again" prompt in the card (#345) | a local match stops stepping while paused; online it plays on. At the end, Enter needs a fresh press 1 s after the result (`Game::overlay_key`, #258) |
 
 Implemented in `tt_ui::hud` (layout) and `tt_render::hud` (one-draw batcher: rects, panels,
 atlas icons, SDF text). Panels are the HUD skin (#333). `HudBatch::panel` draws every
@@ -2310,7 +2310,7 @@ override fields take bare values. `tt-app --scheme <id>` (default `intermediate`
   Interface cues are synthesized too (#261). `Game::ui_audio` queues them and
   `AudioEngine::play_ui` plays them:
   - `ui/turn` at each turn start, and `ui/tick` as each of the last 5 seconds begins.
-  - `ui/select` when the local player's weapon changes, and `ui/win` when the match ends.
+  - `ui/select` when the local player's weapon changes, and the `ui/fanfare` sting (#423) when the match ends.
   - A rising `fire/charge` whine while charging. It starts and stops with
     `charge:start`/`charge:stop` and stops on pause.
   - Timed projectiles show their fuse seconds on a plate (`ProjSnap::fuse_left`), red in
