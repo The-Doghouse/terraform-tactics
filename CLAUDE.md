@@ -1266,11 +1266,15 @@ Two rules apply as the camera work lands:
   - Poison ticks aren't an outcome, and a manual pan still wins.
 - The default zoom is set by on-screen worm size, not by fitting the map (#260):
   - A match opens on the whole map for 1 s (`ESTABLISH_S`), then eases to `play_zoom`
-    (`viewport.y / 1080`).
+    (`viewport.y / 720`, `PLAY_ZOOM_HEIGHT`: 1.5 screen px per world px at 1080p, #411).
   - `=`/`-` (and the numpad) zoom without taking the camera, and V toggles the whole-map
     view.
   - Nameplates fade by the worm sprite's on-screen height (gone under 9 px, full at
     16 px).
+- HUD fixes from playtesting (#411): the weapon grid shrinks to fit narrow windows
+  (`weapon_grid::layout`), the aim panel stays above the window's bottom edge, the tips
+  hide while the grid is open, and on an AI's or remote player's turn
+  (`HudState::others_turn`) the panel names the weapon without control hints.
 
 - Between turns (the Interlude, #347) the camera stays on the outcome, then on a falling
   crate, and never cuts back to the last shooter; the next turn's worm takes it at Deploy.

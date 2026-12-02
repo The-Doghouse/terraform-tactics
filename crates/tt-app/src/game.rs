@@ -655,6 +655,8 @@ impl LockstepSim for RecordingSim<'_> {
 type OwedPlan = (std::sync::mpsc::Sender<tt_ai::AiPlayer>, Vec<u8>);
 
 /// The establishing shot's length, seconds (#260).
+/// World px shown top to bottom at the play zoom (#260, #411).
+pub const PLAY_ZOOM_HEIGHT: f32 = 720.0;
 const ESTABLISH_S: f64 = 1.0;
 
 /// The zoom that fits a `map` (world px) in `viewport` (screen px), with a small margin.
@@ -1786,8 +1788,12 @@ impl Game {
         }
     }
 
-    /// The tip to show now, if any.
+    /// The tip to show now, if any. None while the weapon grid is open: it would sit on
+    /// top of it (#411).
     pub fn tutorial_text(&self) -> Option<String> {
+        if self.grid.open {
+            return None;
+        }
         self.tutorial
             .text(&self.input.settings.bindings, &self.tutorial_observed())
     }
@@ -1976,11 +1982,12 @@ impl Game {
         )
     }
 
-    /// The zoom play happens at: worms a comfortable size, about 1 world px per screen px
-    /// at 1080p (#260).
+    /// The zoom play happens at: moles a comfortable size, 1.5 screen px per world px at
+    /// 1080p (#260; #411 brought it closer, since at 1:1 the moles read smaller than their
+    /// nameplates).
     pub fn play_zoom(&self) -> f32 {
         let (lo, hi) = self.camera.zoom_limits;
-        (self.camera.camera.viewport.y / 1080.0).clamp(lo.max(0.5), hi)
+        (self.camera.camera.viewport.y / PLAY_ZOOM_HEIGHT).clamp(lo.max(0.5), hi)
     }
 
     fn follow(&mut self) {
@@ -2835,6 +2842,14 @@ impl Game {
         (self.accumulator / STEP_S).clamp(0.0, 1.0) as f32
     }
 
+    /// The active worm is this machine's human player's: not an AI's, not a remote
+    /// player's (#157, #411).
+    fn local_human_active(&self) -> bool {
+        self.world.active.is_some_and(|a| {
+            !self.ai.iter().any(|(p, _)| *p == a.player) && self.client.slots().contains(&a.player)
+        })
+    }
+
     /// Presentation-only prediction for the local active worm (§12.4).
     pub fn echo(&self) -> Echo {
         let held = tt_ui::input::LocalEcho {
@@ -2846,12 +2861,7 @@ impl Game {
         };
         // Only the local human's own worm is predicted: not an AI's, not a remote player's
         // (#157).
-        let local_human = self.world.active.is_some_and(|a| {
-            a.worm == active.worm
-                && !self.ai.iter().any(|(p, _)| *p == a.player)
-                && self.client.slots().contains(&a.player)
-        });
-        if !local_human {
+        if !self.local_human_active() || self.world.active.is_none_or(|a| a.worm != active.worm) {
             return Echo::default();
         }
         let Some(w) = cur.worms.iter().find(|w| w.id == active.worm) else {
@@ -2866,6 +2876,7 @@ impl Game {
 
     /// Lay out this frame's HUD into `self.hud.1`.
     pub fn build_hud(&mut self) {
+        self.hud.0.others_turn = self.world.active.is_some() && !self.local_human_active();
         // A new turn: announce whose it is, and say so when it isn't ours to play (#250).
         let started = self.frame_events.iter().rev().find_map(|e| match e {
             tt_proto::SimEvent::TurnStarted { team, worm } => Some((*team, *worm)),
@@ -3680,7 +3691,7 @@ pub(crate) mod tests {
             g.update(STEP_S);
         }
         let play = g.play_zoom();
-        assert!((play - 900.0 / 1080.0).abs() < 1e-3, "{play}");
+        assert!((play - 900.0 / PLAY_ZOOM_HEIGHT).abs() < 1e-3, "{play}");
         assert_eq!(g.camera.target_zoom, play);
         key(&mut g, "Equal", 1);
         assert!((g.camera.target_zoom - play * 1.25).abs() < 1e-4);
