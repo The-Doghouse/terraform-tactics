@@ -1007,6 +1007,17 @@ const BREATH_FRAMES: usize = 6;
 
 /// The idle frame for mole `index` at `time` (#409): a slow breath (about 4 s, each mole on
 /// its own phase), and a 0.13 s blink every few seconds.
+/// How high a cheering winner is off the ground, px (#423): a 12 px hop every 0.7 s, each
+/// mole on its own beat.
+fn hop_height(time: f32, index: u32) -> f32 {
+    let s = (time / 0.7 + index as f32 * 0.37).fract() / 0.6;
+    if s < 1.0 {
+        48.0 * s * (1.0 - s)
+    } else {
+        0.0
+    }
+}
+
 fn idle_frame(time: f32, index: u32) -> String {
     let phase = index as f32 * 1.7;
     let period = 3.1 + (index % 5) as f32 * 0.45;
@@ -1289,6 +1300,11 @@ impl SceneState {
             let mut sink = 0.0;
             let mut fade = 1.0;
             let mut bubble = None;
+            // The winners hop for joy at the end (#423).
+            let cheering = w.mode == MovementMode::Walk
+                && moved <= 0.05
+                && cur.turn.match_over == Some(Some(w.palette));
+            let mut hop = 0.0;
             let region = match w.mode {
                 MovementMode::Dead if anim.drowned => {
                     let t = (time - anim.died_at) / DROWN_S;
@@ -1367,6 +1383,14 @@ impl SceneState {
                     let aim = echo.aim_deg.unwrap_or(w.aim_deg);
                     atlas.region(&format!("worm/aim/{}", aim_frame(aim)))
                 }
+                MovementMode::Walk if cheering => {
+                    hop = hop_height(time, w.id.0.index);
+                    if hop > 0.5 {
+                        pick("worm/jump", "worm/idle/0")
+                    } else {
+                        pick("worm/land", "worm/idle/0")
+                    }
+                }
                 MovementMode::Walk if atlas.has("worm/breathe/0") => {
                     atlas.region(&idle_frame(time, w.id.0.index))
                 }
@@ -1391,7 +1415,7 @@ impl SceneState {
             let feet = if rot != 0.0 {
                 pos + Vec2::from_angle(rot).rotate(Vec2::new(0.0, cur.worm_radius))
             } else {
-                feet + Vec2::new(0.0, sink)
+                feet + Vec2::new(0.0, sink - hop)
             };
             if let Some(b) = bubble {
                 self.burst(
@@ -2533,8 +2557,11 @@ mod tests {
     }
 
     #[test]
-    fn idle_moles_breathe_slowly_and_blink_now_and_then() {
+    fn idle_moles_breathe_and_blink_and_winners_hop() {
         // #409.
+        let hops: Vec<f32> = (0..120).map(|i| hop_height(i as f32 / 60.0, 2)).collect();
+        assert!(hops.iter().all(|h| (0.0..=12.0).contains(h)));
+        assert!(hops.iter().any(|h| *h > 11.0) && hops.iter().filter(|h| **h == 0.0).count() > 20);
         let frames: Vec<String> = (0..600).map(|i| idle_frame(i as f32 / 60.0, 3)).collect();
         let blinks = frames
             .windows(2)

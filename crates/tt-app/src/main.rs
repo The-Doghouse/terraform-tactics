@@ -15,6 +15,7 @@
 #[cfg(any(target_arch = "wasm32", test))]
 mod ai_worker;
 mod backdrop;
+mod confetti;
 mod files;
 mod game;
 mod gamepad;
@@ -1481,60 +1482,125 @@ fn quit(game: &mut Game) {
     }
 }
 
-/// End screen lines under the winner banner.
+/// The end screen under the winner banner (#264, #423): the stats on a card with the
+/// winner's row lit, then key caps for what's next.
 fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     if !game.is_over() {
         return;
     }
     let u = ui_unit(game, viewport);
     let size = (16.0 * u).max(14.0);
-    let mut y = viewport.y * 0.4 + 90.0 * u;
-    // The stats table (#264), one row per team, on a plate.
-    let cols = [-300.0, 20.0, 120.0, 210.0, 300.0].map(|c| viewport.x / 2.0 + c * u);
-    let rows = game.stats.len() + 1;
-    batch.panel(
-        Vec2::new(cols[0] - 16.0 * u, y - 8.0 * u),
-        Vec2::new(
-            cols[4] - cols[0] + 120.0 * u,
-            rows as f32 * size * 1.6 + 12.0 * u,
-        ),
-        [0.04, 0.05, 0.07, 0.85],
+    let small = (14.0 * u).max(14.0);
+    let row_h = size * 1.7;
+    let width = tt_render::hud::HudBatch::text_width;
+    let header = ["Team", "Damage", "Kills", "Turns", "Best shot"];
+    let rows: Vec<[String; 5]> = game
+        .stats
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let palette = game.snapshots.1.teams.get(i).map_or(i as u8, |t| t.palette);
+            [
+                tt_ui::hud::team_label(&game.snapshots.1, palette),
+                s.damage.to_string(),
+                s.kills.to_string(),
+                s.turns.to_string(),
+                s.best_shot.to_string(),
+            ]
+        })
+        .collect();
+    // Columns as wide as their widest cell, so nothing overlaps at any text size; the
+    // team column leaves room for the glyph.
+    let gap = 28.0 * u;
+    let widths: [f32; 5] = std::array::from_fn(|k| {
+        rows.iter()
+            .map(|r| width(&r[k], size))
+            .fold(width(header[k], small), f32::max)
+            + if k == 0 { size * 1.1 } else { 0.0 }
+    });
+    let pad = 22.0 * u;
+    let inner = widths.iter().sum::<f32>() + gap * 4.0;
+    let mut cols = [0.0f32; 5];
+    let mut x = viewport.x / 2.0 - inner / 2.0;
+    for (c, w) in cols.iter_mut().zip(widths) {
+        *c = x;
+        x += w + gap;
+    }
+    // Under the winner banner (the HUD draws it at 40% height, three lines of text tall).
+    let card_min = Vec2::new(
+        cols[0] - pad,
+        viewport.y * 0.4 + 3.0 * (18.0 * u).max(14.0) + 40.0 * u,
     );
+    // The key caps and the replay's name sit in the card's footer.
+    let footer = size * 2.6 + game.saved_replay.as_ref().map_or(0.0, |_| small * 1.6);
+    let card = Vec2::new(
+        inner + 2.0 * pad,
+        (game.stats.len() + 1) as f32 * row_h + 22.0 * u + footer,
+    );
+    batch.panel(card_min, card, [0.05, 0.06, 0.09, 0.92]);
+    let mut y = card_min.y + 12.0 * u;
     let header = ["Team", "Damage", "Kills", "Turns", "Best shot"];
     for (k, h) in header.iter().enumerate() {
-        batch.text(h, Vec2::new(cols[k], y), size, [0.7, 0.75, 0.8, 1.0]);
+        batch.text(h, Vec2::new(cols[k], y), small, [0.62, 0.67, 0.74, 1.0]);
     }
-    y += size * 1.6;
-    for (i, s) in game.stats.iter().enumerate() {
+    y += row_h;
+    let winner = game.snapshots.1.turn.match_over.flatten();
+    for (i, cells) in rows.iter().enumerate() {
         let team = game.snapshots.1.teams.get(i);
         let palette = team.map_or(i as u8, |t| t.palette);
-        let name = tt_ui::hud::team_label(&game.snapshots.1, palette);
+        if winner == Some(palette) {
+            let c = tt_render::scene::team_color(palette, game.graphics);
+            batch.rect(
+                Vec2::new(card_min.x + 6.0 * u, y - size * 0.35),
+                Vec2::new(card.x - 12.0 * u, row_h),
+                [c[0], c[1], c[2], 0.22],
+            );
+        }
         let alive = team.is_some_and(|t| t.alive);
         let c = tt_ui::hud::plate_text(palette, if alive { 1.0 } else { 0.6 }, game.graphics);
-        let cells = [
-            name,
-            s.damage.to_string(),
-            s.kills.to_string(),
-            s.turns.to_string(),
-            s.best_shot.to_string(),
-        ];
+        batch.icon(
+            &format!("glyph/{}", palette % 8),
+            Vec2::new(cols[0] + size * 0.45, y + size * 0.5),
+            Vec2::splat(size * 0.9),
+            false,
+            c,
+        );
         for (k, cell) in cells.iter().enumerate() {
-            batch.text(cell, Vec2::new(cols[k], y), size, c);
+            let x = if k == 0 {
+                cols[0] + size * 1.1
+            } else {
+                cols[k]
+            };
+            batch.text(cell, Vec2::new(x, y), size, c);
         }
-        y += size * 1.6;
+        y += row_h;
     }
-    y += size;
-    let saved = game
-        .saved_replay
-        .as_ref()
-        .map(|p| format!("Replay saved: {}", p.display()));
-    for line in saved
-        .iter()
-        .map(String::as_str)
-        .chain(["Enter: new match    R: rematch (same seed)    Esc: main menu"])
-    {
-        batch.text_centered(line, viewport.x / 2.0, y, size, [1.0, 1.0, 1.0, 1.0]);
-        y += size * 1.8;
+    y += size * 0.9;
+    keycap_row(
+        batch,
+        &[
+            ("Enter", "New match"),
+            ("R", "Rematch"),
+            ("Esc", "Main menu"),
+        ],
+        viewport.x / 2.0,
+        y,
+        size,
+        u,
+    );
+    if let Some(p) = &game.saved_replay {
+        batch.text_centered(
+            &format!(
+                "Replay saved as {}",
+                p.file_name().map_or(p.display().to_string(), |f| f
+                    .to_string_lossy()
+                    .into_owned())
+            ),
+            viewport.x / 2.0,
+            y + size * 2.1,
+            small,
+            [0.65, 0.7, 0.78, 1.0],
+        );
     }
 }
 
@@ -1611,7 +1677,7 @@ fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, _viewport: Ve
 
 /// The current tutorial tip (#68), lower centre on a plate.
 fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
-    let Some(text) = game.tutorial_text() else {
+    let Some(text) = game.tutorial_text().filter(|_| !game.is_over()) else {
         return;
     };
     let u = ui_unit(game, viewport);
@@ -1634,48 +1700,185 @@ fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport:
     );
 }
 
-/// The pause overlay (#258): dims the scene and lists the keys.
+/// The pause overlay (#258, #423): dims the scene, with a card of key caps and actions.
 fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     if !game.paused {
         return;
     }
     let u = ui_unit(game, viewport);
-    batch.rect(Vec2::ZERO, viewport, [0.0, 0.0, 0.0, 0.55]);
-    let big = (40.0 * u).max(20.0);
+    batch.rect(Vec2::ZERO, viewport, [0.0, 0.0, 0.0, 0.5]);
+    let big = (36.0 * u).max(20.0);
     let size = (20.0 * u).max(14.0);
-    let y = viewport.y * 0.4;
-    batch.text_centered("PAUSED", viewport.x / 2.0, y, big, [1.0, 1.0, 1.0, 1.0]);
-    let tips = if game.tutorial.done() {
-        ""
-    } else {
-        "    O: tips off"
-    };
-    let surrender = if game.can_surrender() {
-        "    S: surrender"
-    } else {
-        ""
-    };
-    let sub = if game.local_only {
-        format!("Esc: resume    Q: quit to menu    R: restart{surrender}{tips}")
-    } else {
-        format!("Esc: resume    Q: leave the match    R: restart{surrender}{tips}    (online: the match continues)")
-    };
-    batch.text_centered(
-        &sub,
-        viewport.x / 2.0,
-        y + big * 1.6,
-        size,
-        [0.9, 0.9, 0.9, 1.0],
+    let small = (15.0 * u).max(14.0);
+    let mut rows = vec![
+        ("Esc", "Resume"),
+        (
+            "Q Q",
+            if game.local_only {
+                "Quit to the menu"
+            } else {
+                "Leave the match"
+            },
+        ),
+        ("R R", "Restart"),
+    ];
+    if game.can_surrender() {
+        rows.push(("S S", "Surrender"));
+    }
+    if !game.tutorial.done() {
+        rows.push(("O", "Turn the tips off"));
+    }
+    let note = (!game.local_only).then_some("Online, the match carries on while you're here.");
+    let prompt = game.confirm_prompt();
+    let cap_w = rows
+        .iter()
+        .map(|(k, _)| keycap_width(k, size, u))
+        .fold(0.0, f32::max);
+    let gap = 14.0 * u;
+    let row_h = size * 1.9;
+    let content_w = rows
+        .iter()
+        .map(|(_, l)| cap_w + gap + tt_render::hud::HudBatch::text_width(l, size))
+        .chain(note.map(|n| tt_render::hud::HudBatch::text_width(n, small)))
+        .chain(prompt.map(|p| tt_render::hud::HudBatch::text_width(p, size)))
+        .fold(
+            tt_render::hud::HudBatch::text_width("PAUSED", big),
+            f32::max,
+        );
+    let pad = 28.0 * u;
+    let extra = note.map_or(0.0, |_| small * 1.8) + prompt.map_or(0.0, |_| size * 2.0);
+    let card = Vec2::new(
+        content_w + 2.0 * pad,
+        pad + big * 1.6 + rows.len() as f32 * row_h + extra + pad * 0.6,
     );
+    // A little below centre, clear of the turn banners.
+    let min = Vec2::new(
+        (viewport.x - card.x) / 2.0,
+        viewport.y * 0.55 - card.y / 2.0,
+    );
+    batch.panel(min, card, [0.05, 0.06, 0.09, 0.97]);
+    batch.rect(
+        min + Vec2::new(12.0 * u, 0.0),
+        Vec2::new(card.x - 24.0 * u, 4.0 * u),
+        ACCENT,
+    );
+    let mut y = min.y + pad;
+    batch.text_centered("PAUSED", viewport.x / 2.0, y, big, [1.0, 1.0, 1.0, 1.0]);
+    y += big * 1.6;
+    // Key caps right-aligned in their column, labels after them.
+    let left = viewport.x / 2.0 - content_w / 2.0;
+    for (key, label) in &rows {
+        let w = keycap_width(key, size, u);
+        keycap(batch, Vec2::new(left + cap_w - w, y), key, size, u);
+        batch.text(
+            label,
+            Vec2::new(left + cap_w + gap, y),
+            size,
+            [0.9, 0.92, 0.95, 1.0],
+        );
+        y += row_h;
+    }
+    if let Some(n) = note {
+        batch.text_centered(n, viewport.x / 2.0, y, small, [0.65, 0.7, 0.78, 1.0]);
+        y += small * 1.8;
+    }
     // A destructive key waits for its second press (§11.4, #345).
-    if let Some(p) = game.confirm_prompt() {
+    if let Some(p) = prompt {
         batch.text_centered(
             p,
             viewport.x / 2.0,
-            y + big * 1.6 + size * 2.0,
+            y + size * 0.4,
             size,
             [1.0, 0.8, 0.4, 1.0],
         );
+    }
+}
+
+/// The overlays' accent (the logotype's orange).
+const ACCENT: [f32; 4] = [1.0, 0.63, 0.24, 1.0];
+
+/// How wide [`keycap`] draws `key`.
+fn keycap_width(key: &str, size: f32, u: f32) -> f32 {
+    tt_render::hud::HudBatch::text_width(key, size * 0.85).max(size * 0.9) + 14.0 * u
+}
+
+/// A key cap (#423): `key` on a light, bevelled plate with its top-left at `at`, as tall
+/// as a line of `size` text. Returns its width.
+fn keycap(batch: &mut tt_render::hud::HudBatch, at: Vec2, key: &str, size: f32, u: f32) -> f32 {
+    let w = keycap_width(key, size, u);
+    let h = size * 1.3;
+    let top = at - Vec2::new(0.0, size * 0.15);
+    batch.panel(
+        top + Vec2::new(0.0, 2.0 * u),
+        Vec2::new(w, h),
+        [0.0, 0.0, 0.0, 0.6],
+    );
+    batch.panel(top, Vec2::new(w, h), [0.86, 0.88, 0.92, 1.0]);
+    batch.text_centered(
+        key,
+        top.x + w / 2.0,
+        top.y + (h - size * 0.85) / 2.0,
+        size * 0.85,
+        [0.1, 0.11, 0.14, 1.0],
+    );
+    w
+}
+
+/// Key caps and labels in one centred row: `[Enter] New match   [R] Rematch …`.
+fn keycap_row(
+    batch: &mut tt_render::hud::HudBatch,
+    items: &[(&str, &str)],
+    center_x: f32,
+    y: f32,
+    size: f32,
+    u: f32,
+) {
+    let (gap, spacing) = (8.0 * u, 28.0 * u);
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(k, l)| {
+            keycap_width(k, size, u) + gap + tt_render::hud::HudBatch::text_width(l, size)
+        })
+        .collect();
+    let total = widths.iter().sum::<f32>() + spacing * (items.len().max(1) - 1) as f32;
+    let mut x = center_x - total / 2.0;
+    for ((k, l), w) in items.iter().zip(&widths) {
+        let cap = keycap(batch, Vec2::new(x, y), k, size, u);
+        batch.text(
+            l,
+            Vec2::new(x + cap + gap, y),
+            size,
+            [0.92, 0.94, 0.97, 1.0],
+        );
+        x += w + spacing;
+    }
+}
+
+/// The end of the match (#423): confetti in the winner's colours (every team's for a
+/// draw), fired once, under the end screen.
+fn celebrate(game: &mut Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
+    let time = game.time();
+    if game.is_over() && !game.celebrated && game.playback.is_none() {
+        game.celebrated = true;
+        let cur = &game.snapshots.1;
+        let palettes: Vec<u8> = match cur.turn.match_over {
+            Some(Some(p)) => vec![p],
+            _ => cur.teams.iter().map(|t| t.palette).collect(),
+        };
+        let mut colors: Vec<[f32; 4]> = palettes
+            .iter()
+            .map(|&p| {
+                let c = tt_render::scene::team_color(p, game.graphics);
+                [c[0], c[1], c[2], 1.0]
+            })
+            .collect();
+        // Gold and white go with any team.
+        colors.extend([[1.0, 0.84, 0.3, 1.0], [1.0, 1.0, 1.0, 1.0]]);
+        game.confetti.burst(viewport, &colors, time);
+    }
+    if game.confetti.active() {
+        game.confetti.step(time, viewport);
+        game.confetti.draw(batch);
     }
 }
 
@@ -1819,6 +2022,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     tutorial_overlay(game, &mut batch, vp);
     help_overlay(game, &mut batch, vp);
     toast_overlay(game, &mut batch, vp);
+    celebrate(game, &mut batch, vp);
     end_screen(game, &mut batch, vp);
     renderer.hud().prepare(&batch);
     game.hud.1 = batch;
@@ -1986,6 +2190,63 @@ mod tests {
             px.extend_from_slice(&mapped[start..start + size.0 as usize * 4]);
         }
         px
+    }
+
+    #[test]
+    fn pause_card_and_end_screen_render_offscreen() {
+        // #423: the pause card mid-surrender, then the end screen with its confetti, for
+        // review (target/screenshots/pause.png, end.png). Skipped without a GPU adapter.
+        let Ok(gpu) = Gpu::new_headless() else {
+            eprintln!("skipped: no GPU adapter");
+            return;
+        };
+        use tt_render::capture::{render_png, CAPTURE_FORMAT};
+        let size = (1280u32, 720u32);
+        let vp = Vec2::new(size.0 as f32, size.1 as f32);
+        let mut renderer = Renderer::new(&gpu, CAPTURE_FORMAT, size);
+        let args = parse_args_from(["--headless", "--seed", "5"].map(String::from).into_iter())
+            .expect("args");
+        let mut game = Game::new(&args.match_config(), vp).expect("game");
+        renderer.set_background(&game.background());
+        renderer.set_palette(&gpu, &game.palette());
+        files::load_sprites(&mut renderer, &gpu);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screenshots");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let frame = |game: &mut Game, renderer: &mut Renderer, n: usize| {
+            for _ in 0..n {
+                game.update(1.0 / 60.0);
+                renderer.sync_terrain(&gpu, &game.world.terrain);
+                prepare_scene(renderer, game);
+            }
+        };
+        frame(&mut game, &mut renderer, 180);
+        game.pause();
+        game.overlay_key("KeyS");
+        frame(&mut game, &mut renderer, 2);
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("pause.png"),
+        )
+        .expect("png");
+        game.overlay_key("KeyS");
+        for _ in 0..600 {
+            if game.is_over() {
+                break;
+            }
+            frame(&mut game, &mut renderer, 1);
+        }
+        assert!(game.is_over(), "the surrender ends a two-team match");
+        frame(&mut game, &mut renderer, 50);
+        assert!(game.confetti.active(), "confetti flies");
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("end.png"),
+        )
+        .expect("png");
     }
 
     #[test]

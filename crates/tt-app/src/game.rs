@@ -723,6 +723,9 @@ pub struct Game {
     last_weapon: Vec<(tt_proto::TeamId, tt_proto::WeaponId)>,
     /// Why the last input did nothing, and when it was said (#253).
     pub toast: Option<(String, f64)>,
+    /// The end-of-match confetti (#423), fired once when the result is in.
+    pub confetti: crate::confetti::Confetti,
+    pub celebrated: bool,
     /// The graphics style (§10.5): the HUD's team colours follow it. `main` keeps it in step
     /// with the renderer's.
     pub graphics: tt_render::style::GraphicsStyle,
@@ -1166,6 +1169,8 @@ impl Game {
             typing: None,
             last_weapon: Vec::new(),
             toast: None,
+            confetti: Default::default(),
+            celebrated: false,
             ui_sounds: Vec::new(),
             prev_fire: false,
             tool_watch: None,
@@ -1805,7 +1810,7 @@ impl Game {
         for e in &self.frame_events {
             match e {
                 tt_proto::SimEvent::TurnStarted { .. } => self.ui_sounds.push("ui/turn"),
-                tt_proto::SimEvent::MatchEnded { .. } => self.ui_sounds.push("ui/win"),
+                tt_proto::SimEvent::MatchEnded { .. } => self.ui_sounds.push("ui/fanfare"),
                 // A crate on its way down between turns (#346): a call and a note; the
                 // camera follows it (`follow`).
                 tt_proto::SimEvent::CrateDropped { .. } => {
