@@ -175,6 +175,8 @@ pub struct Menu {
     /// A live scene is drawn behind the menus (#412): the panel is see-through and the
     /// screens sit on translucent cards. The app sets it each frame.
     pub backdrop: bool,
+    /// Which loading tip the lobby screen shows (#424); the app seeds it from the clock.
+    pub tip: usize,
 }
 
 /// The menus' card over the backdrop (#412): the window colour, mostly opaque so text keeps
@@ -211,6 +213,7 @@ impl Menu {
             note: None,
             replays: Vec::new(),
             backdrop: false,
+            tip: 0,
         }
     }
 
@@ -274,6 +277,8 @@ impl Menu {
     /// Show the lobby screen with `status` (the app calls this when it starts a match that
     /// waits on the network).
     pub fn lobby(&mut self, status: &str) {
+        // A different tip each time, in a scrambled order (7 is prime to the count).
+        self.tip = (self.tip + 7) % TIPS;
         self.screen = Screen::Lobby {
             status: status.into(),
             code: None,
@@ -393,7 +398,15 @@ impl Menu {
                     code,
                     error,
                 } => {
-                    Self::lobby_screen(ui, &status, code.as_deref(), error.as_deref(), &mut action)
+                    let tip = self.strings.get(&format!("tip-{}", self.tip % TIPS + 1));
+                    Self::lobby_screen(
+                        ui,
+                        &status,
+                        code.as_deref(),
+                        error.as_deref(),
+                        &tip,
+                        &mut action,
+                    )
                 }
             });
         });
@@ -828,6 +841,7 @@ impl Menu {
         status: &str,
         code: Option<&str>,
         error: Option<&str>,
+        tip: &str,
         action: &mut Option<MenuAction>,
     ) {
         ui.vertical_centered(|ui| {
@@ -850,13 +864,67 @@ impl Menu {
                 ui.colored_label(Color32::from_rgb(0xff, 0x7a, 0x6a), e);
             } else {
                 ui.add_space(8.0);
-                ui.spinner();
+                ui.add(egui::Spinner::new().size(32.0).color(ACCENT));
+            }
+            // Something to read while the map is built or players join (#424).
+            if error.is_none() {
+                ui.add_space(14.0);
+                ui.label(RichText::new("TIP").small().color(ACCENT).strong());
+                ui.add(
+                    egui::Label::new(RichText::new(tip).italics().color(Color32::from_gray(0xd8)))
+                        .wrap(),
+                );
             }
             ui.add_space(12.0);
             if ui.button("Back").clicked() {
                 *action = Some(MenuAction::CancelLobby);
             }
         });
+    }
+}
+
+/// How many loading tips there are (`tip-1` … in the i18n tables).
+pub const TIPS: usize = 12;
+
+/// The menus' sounds (#424): a soft tick when the pointer moves onto something clickable
+/// or the keyboard focus moves, and a click when something is activated. Call
+/// [`MenuSounds::frame`] after each `run_ui` with its output; it returns the cues to play.
+#[derive(Default)]
+pub struct MenuSounds {
+    hovered: Option<egui::Id>,
+}
+
+impl MenuSounds {
+    /// The cues (`ui/hover`, `ui/click`) for this frame, at most one of each.
+    pub fn frame(
+        &mut self,
+        ctx: &egui::Context,
+        output: &egui::PlatformOutput,
+    ) -> Vec<&'static str> {
+        use egui::output::OutputEvent;
+        let clicked = output
+            .events
+            .iter()
+            .any(|e| matches!(e, OutputEvent::Clicked(_)));
+        let focused = output
+            .events
+            .iter()
+            .any(|e| matches!(e, OutputEvent::FocusGained(_)));
+        // (Collected first: reading a response inside the snapshot would deadlock.)
+        let ids: Vec<egui::Id> = ctx.interaction_snapshot(|i| i.hovered.iter().copied().collect());
+        let hovered = ids.into_iter().find(|id| {
+            ctx.read_response(*id)
+                .is_some_and(|r| r.enabled() && r.sense.senses_click())
+        });
+        let entered = hovered.is_some() && hovered != self.hovered;
+        self.hovered = hovered;
+        if clicked {
+            vec!["ui/click"]
+        } else if entered || focused {
+            vec!["ui/hover"]
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -977,6 +1045,8 @@ pub fn apply_style(ctx: &egui::Context) {
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
     style.spacing.button_padding = egui::vec2(16.0, 8.0);
     let mut v = egui::Visuals::dark();
+    // A hand over anything clickable (#424).
+    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v.panel_fill = Color32::from_rgb(0x16, 0x1b, 0x24);
     v.window_fill = Color32::from_rgb(0x1e, 0x25, 0x31);
     v.extreme_bg_color = Color32::from_rgb(0x10, 0x14, 0x1b);
@@ -1057,6 +1127,67 @@ mod tests {
                 modifiers: m,
             },
         ]
+    }
+
+    #[test]
+    fn menus_tick_on_hover_and_focus_and_click_on_press() {
+        // #424.
+        let ctx = egui::Context::default();
+        apply_style(&ctx);
+        let mut m = Menu::new(catalog(), Settings::default());
+        let mut sounds = MenuSounds::default();
+        let mut run = |m: &mut Menu, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut full = ctx.run_ui(input, |ui| {
+                let _ = m.show(ui);
+            });
+            full.textures_delta.clear();
+            sounds.frame(&ctx, &full.platform_output)
+        };
+        run(&mut m, Vec::new());
+        run(&mut m, Vec::new());
+        // Keyboard: focus moves to the next button.
+        assert_eq!(run(&mut m, key(egui::Key::Tab)), vec!["ui/hover"]);
+        assert_eq!(run(&mut m, Vec::new()), Vec::<&str>::new(), "once");
+        assert_eq!(run(&mut m, key(egui::Key::Enter)), vec!["ui/click"]);
+        // The pointer down the main menu's column ticks on each button it enters.
+        m.screen = Screen::Main;
+        run(&mut m, Vec::new());
+        let mut ticks = 0;
+        for y in (200..700).step_by(10) {
+            let at = egui::Event::PointerMoved(egui::pos2(800.0, y as f32));
+            ticks += run(&mut m, vec![at]).len();
+        }
+        assert!(
+            ticks >= 3,
+            "moving down the buttons ticks on each ({ticks})"
+        );
+    }
+
+    #[test]
+    fn every_loading_tip_has_text_and_they_take_turns() {
+        let en = crate::i18n::Strings::keys(crate::i18n::FALLBACK);
+        for n in 1..=TIPS {
+            assert!(en.contains(&format!("tip-{n}")), "tip-{n}");
+        }
+        assert!(
+            !en.contains(&format!("tip-{}", TIPS + 1)),
+            "TIPS counts them all"
+        );
+        let mut m = Menu::new(catalog(), Settings::default());
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..TIPS {
+            m.lobby("Building the map");
+            seen.insert(m.tip);
+        }
+        assert_eq!(seen.len(), TIPS, "every tip comes round");
     }
 
     #[test]

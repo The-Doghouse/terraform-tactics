@@ -81,7 +81,7 @@ weapon-desc-mine_strike = Drops a line of mines from the sky.
 weapon-desc-minigun = A long burst of bullets: many small hits.
 weapon-desc-mortar = Lobbed shell that explodes on impact.
 weapon-desc-napalm_strike = Drops burning napalm across the target.
-weapon-desc-grapple_rope = Fire a rope to swing across gaps; Enter lets go.
+weapon-desc-grapple_rope = Fire a rope to swing across gaps; Space lets go.
 weapon-desc-nuclear_test = Raises the sea and poisons every mole.
 weapon-desc-parachute = Opens while falling to land softly.
 weapon-desc-pneumatic_drill = Digs straight down through the ground.
@@ -95,3 +95,17 @@ weapon-desc-team_shield = Your team takes half damage until your next turn.
 weapon-desc-teleport = Teleports your mole to the cursor. Ends the turn.
 weapon-desc-tsunami = The sea rises across the whole map.
 weapon-desc-smg = A burst of bullets straight ahead.
+
+# Loading tips (#424), shown while a match is built.
+tip-1 = Hold Enter to charge a shot; let go to fire.
+tip-2 = The wind bar shows which way, and how hard, the wind is blowing.
+tip-3 = Press Space twice quickly to backflip over a wall.
+tip-4 = Tab opens the weapon grid. The digits jump straight to a row.
+tip-5 = Grenades have a fuse: press 1 to 5 to set it before you throw.
+tip-6 = A mole that falls a long way gets hurt. Use a parachute or a rope.
+tip-7 = Crates drop between turns: weapons, health, and the odd trap.
+tip-8 = Hold Ctrl and use the arrows to aim air strikes from the keyboard.
+tip-9 = Press H in a match for the controls card.
+tip-10 = The sea rises in sudden death. Get to high ground.
+tip-11 = After firing you have a few seconds to retreat. Use them.
+tip-12 = Press C to show the shot's arc, where the scheme allows it.

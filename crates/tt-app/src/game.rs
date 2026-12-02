@@ -726,6 +726,8 @@ pub struct Game {
     /// The end-of-match confetti (#423), fired once when the result is in.
     pub confetti: crate::confetti::Confetti,
     pub celebrated: bool,
+    /// How much black covers the frame, 0 to 1: the window loop's fades (#424).
+    pub veil: f32,
     /// The graphics style (§10.5): the HUD's team colours follow it. `main` keeps it in step
     /// with the renderer's.
     pub graphics: tt_render::style::GraphicsStyle,
@@ -1171,6 +1173,7 @@ impl Game {
             toast: None,
             confetti: Default::default(),
             celebrated: false,
+            veil: 0.0,
             ui_sounds: Vec::new(),
             prev_fire: false,
             tool_watch: None,
