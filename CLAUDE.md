@@ -352,6 +352,9 @@ from the SDF, and a longer cast shadow, and the backdrop darkens inside caves.
 The light comes from the theme's sun side (`TerrainPalette::from_theme`, #459): edges
 facing it catch a warm rim in the sun's colour (`rim`), those turned away a cool fill in
 the sky's (`shade`). Soil is painted in broad strokes with a few large stones, no speckle.
+Caves have back walls (#472): air with thick rock above it (counted over 320 px straight up,
+three columns averaged so an island's drips don't count) and rock on both sides and most of
+eight directions shows dim stratified rock instead of the sky. Not in flat or vector.
 
 ---
 
