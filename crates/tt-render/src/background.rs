@@ -371,11 +371,22 @@ impl BackgroundTheme {
     pub(crate) fn gpu(&self, anchor: [f32; 2]) -> BackgroundUniform {
         let mut layers = [LayerGpu::zeroed(); MAX_LAYERS];
         let n = self.layers.len().min(MAX_LAYERS);
+        // Snow on the peaks of mountain layers in the cold and temperate themes (#460).
+        let snow = match self.id.as_str() {
+            "arctic" => 1.0,
+            "grassland" => 0.4,
+            _ => 0.0,
+        };
         for (dst, l) in layers.iter_mut().zip(&self.layers) {
+            let w = if l.shape == LayerShape::Mountains {
+                snow
+            } else {
+                0.0
+            };
             *dst = LayerGpu {
                 color: [l.color[0], l.color[1], l.color[2], l.opacity],
                 shape: [l.shape.id(), l.parallax, l.base_y, l.amplitude],
-                noise: [l.wavelength, (l.seed % 65_536) as f32, l.drift, 0.0],
+                noise: [l.wavelength, (l.seed % 65_536) as f32, l.drift, w],
             };
         }
         BackgroundUniform {
