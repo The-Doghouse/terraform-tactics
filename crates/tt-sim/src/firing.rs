@@ -3,7 +3,8 @@
 //! Runs after worm movement each tick, for the active worm only:
 //! - **Select / fuse:** `SelectWeapon` and `SetFuse` from the active player (before the first
 //!   shot of the turn).
-//! - **Aim:** `UP`/`DOWN` (with `FINE` for precision), or `SetAim`, sets [`Worm::aim`] within
+//! - **Aim:** `UP`/`DOWN` (speeding up as they're held; `FINE` for precision), or `SetAim`,
+//!   sets [`Worm::aim`] within
 //!   the weapon's angular range. 0° is level with the facing direction, and +90° is up.
 //! - **Fire:** charge weapons move Aim → Charge on the `FIRE` press, build power over
 //!   `charge_ticks`, and fire on release or at full charge. Fixed-power weapons fire on the
@@ -47,6 +48,16 @@ pub const STANDARD_LAUNCH_SPEED: Fx = Fx::from_int(12);
 
 /// Aim speed, degrees per tick (`FINE`: a quarter of it).
 pub const AIM_DEG_PER_TICK: Fx = Fx::ONE;
+
+/// Ticks of holding ↑/↓ over which aiming speeds up from ½ to 1½ × [`AIM_DEG_PER_TICK`]
+/// (#481): a tap nudges, a hold sweeps.
+pub const AIM_RAMP_TICKS: u16 = 30;
+
+/// Degrees per tick after ↑/↓ have been held `held` ticks (1 on the first).
+pub fn aim_step(held: u16) -> Fx {
+    let k = held.saturating_sub(1).min(AIM_RAMP_TICKS);
+    AIM_DEG_PER_TICK * (Fx::HALF + Fx::from_ratio(k as i64, AIM_RAMP_TICKS as i64))
+}
 
 /// Height above the top of the map that air strikes start from, px.
 const AIRSTRIKE_START: i32 = 32;
@@ -345,11 +356,6 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     if let Some(Command::SetAim { angle }) = &me.command {
         worm.aim = Fx::from_ratio(angle.0 as i64, 100);
     }
-    let step = if me.buttons.contains(Buttons::FINE) {
-        AIM_DEG_PER_TICK / 4
-    } else {
-        AIM_DEG_PER_TICK
-    };
     // A parked jetpack (lit on the ground) goes out when another weapon is picked (#340).
     let jetpack = matches!(
         weapon.launch,
@@ -364,6 +370,17 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     // On a rope or jetpack (flying or parked), ↑/↓ climb and thrust instead of aiming.
     let steering = matches!(worm.motion.mode, MovementMode::Rope | MovementMode::Jetpack)
         || matches!(worm.motion.tool, crate::worm::Tool::Jetpack { .. });
+    let aiming = me.buttons.intersects(Buttons::UP | Buttons::DOWN) && !steering;
+    worm.motion.aim_hold = if aiming {
+        worm.motion.aim_hold.saturating_add(1)
+    } else {
+        0
+    };
+    let step = if me.buttons.contains(Buttons::FINE) {
+        AIM_DEG_PER_TICK / 4
+    } else {
+        aim_step(worm.motion.aim_hold)
+    };
     if me.buttons.contains(Buttons::UP) && !steering {
         worm.aim += step;
     }
@@ -1062,7 +1079,17 @@ mod tests {
             p.tick(Buttons::UP, None);
         }
         let shooter = p.w.active.expect("active").worm;
-        assert_eq!(p.w.worms.get(shooter).expect("s").aim, Fx::from_int(20));
+        // Aim speeds up as it's held (#481): 20 ticks sweep about 16°.
+        let swept = (1..=20).fold(Fx::ZERO, |a, h| a + aim_step(h));
+        assert_eq!(p.w.worms.get(shooter).expect("s").aim, swept);
+        assert!(swept > Fx::from_int(16) && swept < Fx::from_int(17));
+        assert_eq!(aim_step(1), Fx::HALF, "a tap nudges half a degree");
+        assert_eq!(
+            aim_step(31),
+            Fx::from_ratio(3, 2),
+            "a long hold sweeps 1.5°/tick"
+        );
+        assert_eq!(aim_step(500), Fx::from_ratio(3, 2));
         for _ in 0..30 {
             p.tick(Buttons::FIRE, None);
         }

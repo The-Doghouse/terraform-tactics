@@ -273,7 +273,8 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
 - Jumps work as in Worms (#477). Jump crouches for `jump_windup_ticks` (0.45 s; ←/→ only
   turn the worm), then leaps forward on a parabola (~40 px high, ~90 long). Jump again
   while crouching leaps straight up instead (~70 px), and ←/→ steer that leap a little
-  (`air_steer`, capped at `air_steer_max`). Back-jump is immediate. All are fixed impulses;
+  (`air_steer`, capped at `air_steer_max`). A Jump pressed up to 8 ticks before landing
+  crouches on touchdown (`JUMP_BUFFER_TICKS`, #481). Back-jump is immediate. All are fixed impulses;
   the rig squats through the crouch (`PoseKind::Crouch`). Fall damage is
   `(fall − threshold) × scale`, capped. Leaving the map or entering water drowns.
 - A buried worm is pushed out (up, else sideways or down); a worm pinned on a wall it can't
@@ -512,7 +513,9 @@ authoring form (RON/JSON, camelCase; RON also takes snake_case) and `Weapon<Fx>`
 `Weapon::map` lists every decimal field once, for both resolving and validation.
 
 Firing (`tt_sim::firing`):
-- `Worm::aim` (degrees, +up) moves with ↑/↓ (FINE ¼ speed) or `SetAim`. Charge weapons go
+- `Worm::aim` (degrees, +up) moves with ↑/↓ or `SetAim`. Held, it speeds up from ½ to 1½°
+  per tick over `AIM_RAMP_TICKS` (30), so a tap nudges and a hold sweeps (#481); FINE is a
+  steady ¼°. Charge weapons go
   Aim → Charge on the FIRE press and fire on release or full charge (power = min + (max −
   min) × held/charge_ticks, exact); fixed-power weapons fire on the press.
 - Ammo is per team; 0 deselects. Every use needs ammo, and shots also need
