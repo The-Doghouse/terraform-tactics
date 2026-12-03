@@ -10,6 +10,7 @@
 //! - [`hud`] — screen-space HUD batcher: rects, icons, SDF text, one draw in the UI pass.
 //! - [`lighting`] — explosion/muzzle point lights from `SimEvent`s, one additive draw.
 //! - [`post`] — dual-filter bloom + chromatic-aberration pulse ([`post::PostParams`]).
+//! - [`rig`] — the mole rig: parts posed continuously by gait, springs and pose (#442).
 //! - [`scene`] — entity sprites (instanced, one draw per layer), worm animation, GPU particles.
 //! - [`atlas`] — sprite atlases from `cargo xtask assets`, with a built-in fallback.
 //! - [`terrain`] — the terrain pass: material ids + edge SDF → procedural crust/fill look.
@@ -31,6 +32,7 @@ pub mod hud;
 pub mod lighting;
 pub mod pixel8;
 pub mod post;
+pub mod rig;
 pub mod scene;
 pub mod style;
 pub mod terrain;

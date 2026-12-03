@@ -169,6 +169,104 @@ fn mole_at(p: Pose, scale: u32) -> Canvas {
     c
 }
 
+/// A packed image with a fractional pivot in drawing units.
+fn item_f(name: &str, img: Canvas, pivot: [f32; 2]) -> Item {
+    let k = img.scale() as f32;
+    let mut it = item(name, img, [0, 0]);
+    it.pivot = [(pivot[0] * k).round() as i32, (pivot[1] * k).round() as i32];
+    it
+}
+
+/// The mole as a rig of parts (#442), each drawn on its own so the scene can move, turn and
+/// squash it continuously. Geometry matches [`mole_at`] at rest; positions in the scene's
+/// rig (`tt_render::rig`) are relative to the feet at `(15, 31)` of that drawing.
+fn mole_rig(items: &mut Vec<Item>) {
+    let (light, dark) = (hex(0x8e7a6e), hex(0x3e302a));
+    let (pink, pink_dark) = (hex(0xf2a6a6), hex(0xc86a72));
+    // Body, head, snout and nose; pivot at the bottom of the body, (14, 31.5).
+    let mut body = canvas(32, 34);
+    let (bx, by, hy) = (14.0, 26.5, 16.0);
+    let shape = capsule(bx, by, bx, hy, 7.0);
+    body.shape(shape, INK, 1.2, lit(light, dark, 6.0, 24.0));
+    body.fill(
+        capsule(bx - 4.0, by - 2.0, bx - 3.5, hy + 2.0, 1.3),
+        |_, _| [1.0, 0.95, 0.9, 0.22],
+    );
+    let (sx, sy) = (bx + 7.0, hy + 1.6);
+    body.shape(
+        capsule(bx + 3.5, hy + 1.0, sx, sy, 1.7),
+        INK,
+        0.8,
+        lit(pink, pink_dark, bx + 3.0, sx + 2.0),
+    );
+    body.shape(circle(sx + 1.4, sy - 0.2, 1.4), INK, 0.6, |_, _| {
+        hex(0xd2505e)
+    });
+    items.push(item_f("mole/body", body, [bx, by + 7.0]));
+    // Tail, pivot at its root.
+    let mut tail = canvas(12, 6);
+    tail.shape(capsule(10.0, 3.5, 2.0, 2.0, 1.1), INK, 0.8, |_, _| pink);
+    items.push(item_f("mole/tail", tail, [10.0, 3.5]));
+    // A foot, pivot at its sole's centre.
+    let mut foot = canvas(8, 5);
+    foot.shape(ellipse(4.0, 2.5, 2.6, 1.4), INK, 0.8, |_, _| pink);
+    items.push(item_f("mole/foot", foot, [4.0, 2.5]));
+    // The front digging paw with three claws, pivot at its palm.
+    let mut paw = canvas(10, 8);
+    let (px, py) = (4.0, 4.0);
+    paw.shape(ellipse(px, py, 2.9, 2.2), INK, 0.8, |_, _| pink);
+    for k in [-1.0f32, 0.0, 1.0] {
+        paw.fill(
+            capsule(px + 2.0, py + k * 1.1, px + 3.6, py + k * 1.5, 0.45),
+            |_, _| hex(0xf6f0e6),
+        );
+    }
+    items.push(item_f("mole/paw", paw, [px, py]));
+    // Eyes, pivot at the head's centre (the eyes sit 2 above it, 4 apart).
+    for (name, eyes) in [
+        ("open", Eyes::Open),
+        ("blink", Eyes::Blink),
+        ("squint", Eyes::Squint),
+        ("cross", Eyes::Cross),
+    ] {
+        let mut c = canvas(12, 8);
+        let (hx, hy) = (3.2, 6.0);
+        for ex in [hx - 0.2, hx + 3.8] {
+            let ey = hy - 2.0;
+            match eyes {
+                Eyes::Blink => c.fill(capsule(ex - 1.3, ey, ex + 1.3, ey, 0.55), |_, _| INK),
+                Eyes::Squint => {
+                    c.fill(capsule(ex - 1.3, ey - 0.8, ex + 1.0, ey, 0.5), |_, _| INK);
+                    c.fill(capsule(ex - 1.3, ey + 0.8, ex + 1.0, ey, 0.5), |_, _| INK);
+                }
+                Eyes::Cross => {
+                    c.fill(
+                        capsule(ex - 1.2, ey - 1.2, ex + 1.2, ey + 1.2, 0.45),
+                        |_, _| INK,
+                    );
+                    c.fill(
+                        capsule(ex - 1.2, ey + 1.2, ex + 1.2, ey - 1.2, 0.45),
+                        |_, _| INK,
+                    );
+                }
+                Eyes::Open => {
+                    c.shape(circle(ex, ey, 2.2), INK, 0.7, |_, _| hex(0xffffff));
+                    c.fill(circle(ex + 0.8, ey + 0.2, 1.0), |_, _| INK);
+                    // A catch-light, so the eyes look wet and alive.
+                    c.fill(circle(ex + 0.3, ey - 0.5, 0.45), |_, _| {
+                        [1.0, 1.0, 1.0, 0.9]
+                    });
+                }
+            }
+        }
+        items.push(item_f(&format!("mole/eyes/{name}"), c, [hx, hy]));
+    }
+    // An open "O" mouth, pivot at the head's centre (it sits 4.6 right, 4 below).
+    let mut mouth = canvas(6, 6);
+    mouth.shape(ellipse(3.0, 3.0, 1.1, 1.3), INK, 0.5, |_, _| hex(0x5a1a1a));
+    items.push(item_f("mole/mouth", mouth, [3.0 - 4.6, 3.0 - 4.0]));
+}
+
 /// The intro's mole (#422), open-eyed and blinking, drawn six times the size of the
 /// sprite so it stays sharp on the title card.
 pub fn splash() -> Vec<Item> {
@@ -195,9 +293,8 @@ const WALK_FRAMES: usize = 8;
 /// Frames from rest to a full breath (#409).
 const BREATH_FRAMES: usize = 6;
 
-fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
-    let feet = [15, 31];
-    let rest = Pose {
+impl Pose {
+    const REST: Pose = Pose {
         bob: 0.0,
         stretch: 0.0,
         tail: 0.0,
@@ -205,6 +302,11 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
         mouth: false,
         lean: 0.0,
     };
+}
+
+fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
+    let feet = [15, 31];
+    let rest = Pose::REST;
     let mut add = |name: String, pose: Pose| items.push(item(&name, mole(pose), feet));
     add("worm/idle/0".into(), rest);
     add(
@@ -1133,18 +1235,42 @@ fn hud_and_particles(items: &mut Vec<Item>) {
 /// Texels per world px of the classic sprites (#438): sharp at play zoom on a 4K screen.
 pub const SPRITE_SCALE: u32 = 3;
 
-/// Every sprite at [`SPRITE_SCALE`].
+/// Every sprite at [`SPRITE_SCALE`], the mole as a rig.
 pub fn sprites() -> (Vec<Item>, BTreeMap<String, Animation>) {
-    sprites_at(SPRITE_SCALE)
+    sprites_at(SPRITE_SCALE, Mole::Rig)
+}
+
+/// How the mole is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mole {
+    /// As a rig of parts (#442), plus the resting frame (`worm/idle/0`, for icons and art
+    /// checks) and `worm/jump` (self-destruct's projectile).
+    Rig,
+    /// As whole frames per pose (#331, #409): the 8-bit style's stepped animation.
+    Frames,
 }
 
 /// Every sprite at `scale` texels per world px. Big, soft effects (blasts, smoke) are
 /// drawn at most at 2, which they don't need more than.
-pub fn sprites_at(scale: u32) -> (Vec<Item>, BTreeMap<String, Animation>) {
+pub fn sprites_at(scale: u32, how: Mole) -> (Vec<Item>, BTreeMap<String, Animation>) {
     let mut items = Vec::new();
     let mut anims = BTreeMap::new();
     at_scale(scale, || {
-        worm_frames(&mut items, &mut anims);
+        match how {
+            Mole::Frames => worm_frames(&mut items, &mut anims),
+            Mole::Rig => {
+                mole_rig(&mut items);
+                items.push(item("worm/idle/0", mole(Pose::REST), [15, 31]));
+                // Self-destruct flies the mole itself as a projectile.
+                let jump = Pose {
+                    stretch: 3.0,
+                    tail: -3.0,
+                    lean: 0.2,
+                    ..Pose::REST
+                };
+                items.push(item("worm/jump", mole(jump), [15, 31]));
+            }
+        }
         projectiles(&mut items);
         more_projectiles(&mut items);
         objects(&mut items);
