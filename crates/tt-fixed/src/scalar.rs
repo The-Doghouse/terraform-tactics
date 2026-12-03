@@ -52,8 +52,6 @@ impl Fx {
     pub const FRAC_PI_2: Fx = Fx(6_746_518_852);
     /// π/180 (radians per degree), correctly rounded.
     pub const RAD_PER_DEG: Fx = Fx(74_961_321);
-    /// 180/π (degrees per radian), correctly rounded.
-    pub const DEG_PER_RAD: Fx = Fx(246_083_499_208);
 
     // ----------------------------------------------------------------- construction
 
@@ -174,12 +172,6 @@ impl Fx {
         Fx::from_int(self.0.signum() as i32)
     }
 
-    /// `true` if strictly negative.
-    #[inline]
-    pub const fn is_negative(self) -> bool {
-        self.0 < 0
-    }
-
     /// `true` if exactly zero.
     #[inline]
     pub const fn is_zero(self) -> bool {
@@ -243,12 +235,6 @@ impl Fx {
     #[inline]
     pub fn deg_to_rad(self) -> Fx {
         self * Fx::RAD_PER_DEG
-    }
-
-    /// Convert radians to degrees.
-    #[inline]
-    pub fn rad_to_deg(self) -> Fx {
-        self * Fx::DEG_PER_RAD
     }
 }
 

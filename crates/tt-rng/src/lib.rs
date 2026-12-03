@@ -96,12 +96,6 @@ impl Pcg64 {
         (((s >> 64) as u64) ^ (s as u64)).rotate_right(rot)
     }
 
-    /// Next 32 bits (the high half of one `next_u64`). Consumes one step.
-    #[inline]
-    pub fn next_u32(&mut self) -> u32 {
-        (self.next_u64() >> 32) as u32
-    }
-
     /// Derive an independent generator for `domain` **without advancing `self`**.
     ///
     /// Pure: the same parent state and domain always give the same child. Different domains

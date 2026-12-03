@@ -156,7 +156,6 @@ pub struct SyncStats {
 
 /// GPU-side terrain: textures kept in sync with a [`Terrain`] by chunk revision.
 pub struct TerrainRenderer {
-    size: (u32, u32),
     chunks: (u32, u32),
     mat_tex: wgpu::Texture,
     sdf_tex: wgpu::Texture,
@@ -293,7 +292,6 @@ impl TerrainRenderer {
             ],
         });
         TerrainRenderer {
-            size,
             chunks: (cw, ch),
             mat_tex,
             sdf_tex,
@@ -464,10 +462,5 @@ impl TerrainRenderer {
         }
         stats.sdf_chunks = tiles.len() as u32;
         stats
-    }
-
-    /// Texture size in pixels (padded to whole chunks).
-    pub fn texture_size(&self) -> (u32, u32) {
-        self.size
     }
 }

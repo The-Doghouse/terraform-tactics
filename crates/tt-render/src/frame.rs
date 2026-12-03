@@ -43,20 +43,6 @@ pub enum PassId {
 }
 
 impl PassId {
-    /// All passes in order.
-    pub const ORDER: [PassId; 10] = [
-        PassId::Upload,
-        PassId::Background,
-        PassId::Terrain,
-        PassId::Water,
-        PassId::Entities,
-        PassId::Particles,
-        PassId::Lighting,
-        PassId::Post,
-        PassId::Tonemap,
-        PassId::Ui,
-    ];
-
     /// Stable name (timings, GPU debug labels).
     pub const fn name(self) -> &'static str {
         match self {

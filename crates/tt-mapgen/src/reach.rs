@@ -379,15 +379,6 @@ impl ReachField {
         }
         Some((best, Fx::from_ratio(best_n as i64, points.len() as i64)))
     }
-
-    /// Component sizes in nodes, by component id (only roots are non-zero).
-    pub fn component_sizes(&self) -> Vec<u32> {
-        let mut s = vec![0u32; self.comp.len()];
-        for &c in &self.comp {
-            s[c as usize] += 1;
-        }
-        s
-    }
 }
 
 /// The original column-by-column implementation, kept as the oracle for [`ReachField::new`].

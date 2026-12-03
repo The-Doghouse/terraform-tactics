@@ -178,13 +178,6 @@ impl MaterialTable {
         }
     }
 
-    /// Build from an explicit list. Returns `None` if empty, longer than 256, or entry 0 is
-    /// not a non-solid, non-liquid "air".
-    pub fn from_materials(materials: Vec<Material>) -> Option<MaterialTable> {
-        let air_ok = materials.first().is_some_and(|m| !m.solid && !m.liquid);
-        (air_ok && materials.len() <= 256).then_some(MaterialTable { materials })
-    }
-
     /// Material by id.
     pub fn get(&self, id: MaterialId) -> Option<&Material> {
         self.materials.get(id.0 as usize)
