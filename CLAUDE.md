@@ -1162,7 +1162,11 @@ soak build for `wasm32-unknown-unknown` (`cargo xtask ci` checks, #368).
   all local slots over `memory_network`. **There is no special-case path.** The windowed game
   runs the host on a tokio thread (`HostMode::Background`); tests and `--headless` pump the
   same `poll` inline on the game's clock. The world steps only on authority frames, which
-  are recorded as they're stepped.
+  are recorded as they're stepped. Real time sets the pace, but a client with more frames
+  buffered than its input delay plus 2 (after a hitch or a slow start) steps up to 4 extra
+  ticks a frame until it has caught up (#484). Left behind, its input would reach the
+  authority after those ticks closed and land late all match, with its held buttons
+  carrying on.
 - **Host migration** (stretch): every peer has the full log, so a survivor could take over;
   the election is deferred to v1.1.
 

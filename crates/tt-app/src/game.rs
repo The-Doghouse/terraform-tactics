@@ -87,6 +87,11 @@ pub type HostCodes = LobbyCode;
 pub const STEP_S: f64 = 1.0 / TICKS_PER_SECOND as f64;
 /// Never simulate more than this many ticks per frame (spiral-of-death guard).
 const MAX_STEPS_PER_FRAME: u32 = 8;
+/// Extra ticks a frame a client behind the host steps to catch up (#484): with one a frame
+/// due anyway, it runs the backlog at up to 5× speed.
+const CATCH_UP_PER_FRAME: u32 = 4;
+/// Frames buffered beyond the input delay before a client counts as behind.
+const CATCH_UP_SLACK: usize = 2;
 /// The browser plans AI turns on the main thread, so each plan gets at most this long
 /// (§9.4's `ai.think_ms` still applies when it's shorter).
 #[cfg(target_arch = "wasm32")]
@@ -1412,11 +1417,26 @@ impl Game {
             self.snapshots = (s.clone(), s);
         }
         self.pump();
-        while self.accumulator >= STEP_S && self.client.ready() {
+        // Real time sets the pace; on top of it, a client that has fallen behind the host
+        // (a hitch, a slow start, a stall like a dragged window) steps its backlog faster,
+        // a few extra ticks a frame, until only the input delay's worth is buffered. Left
+        // behind, its input would reach the authority after those ticks had closed, and
+        // land late for the rest of the match (#484).
+        let mut extra = 0;
+        loop {
+            let due = self.accumulator >= STEP_S;
+            let behind = self.client.buffered() > self.client.delay() as usize + CATCH_UP_SLACK;
+            if !(due || (behind && extra < CATCH_UP_PER_FRAME)) || !self.client.ready() {
+                break;
+            }
             if self.client.desync().is_some() {
                 break;
             }
-            self.accumulator -= STEP_S;
+            if due {
+                self.accumulator -= STEP_S;
+            } else {
+                extra += 1;
+            }
             self.feed_local_input();
             let t0 = web_time::Instant::now();
             let mut sim = RecordingSim {
@@ -4909,6 +4929,61 @@ pub(crate) mod tests {
         assert!(
             host.world.turn.turn_number >= 2,
             "turns pass between host and guest"
+        );
+    }
+
+    #[test]
+    fn a_client_that_stalls_catches_up_with_the_host() {
+        // A frame hitch on the host's game (its authority runs on, in the background) used
+        // to leave it behind for the rest of the match: it stepped at most real time, so
+        // its input reached the authority after those ticks had closed, landing late and
+        // letting held buttons carry on (#484).
+        let mut host_cfg = cfg(false);
+        host_cfg.ai_teams = 1;
+        host_cfg.host = HostMode::Background;
+        host_cfg.net = NetMode::Host {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            remote: 1,
+            via_relay: false,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let host = std::thread::spawn(move || {
+            Game::new_with(&host_cfg, Vec2::new(1280.0, 720.0), |code| {
+                tx.send(code).unwrap();
+            })
+        });
+        let codes = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("lobby code");
+        let mut join_cfg = cfg(false);
+        join_cfg.ai_teams = 1;
+        join_cfg.net = NetMode::Join(codes.native);
+        let mut guest = Game::new(&join_cfg, Vec2::new(1280.0, 720.0)).expect("join");
+        let mut host = host.join().unwrap().expect("host");
+        // Real-time frames for both, with the host's game frozen for 0.7 s in the middle.
+        let frame = std::time::Duration::from_micros(16_667);
+        let mut last = web_time::Instant::now();
+        let start = last;
+        let mut worst_after = 0usize;
+        while start.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(frame.saturating_sub(last.elapsed()));
+            let dt = last.elapsed().as_secs_f64();
+            last = web_time::Instant::now();
+            let t = start.elapsed().as_secs_f64();
+            let stalled = (1.0..1.7).contains(&t);
+            if !stalled {
+                host.update(dt);
+            }
+            guest.update(dt);
+            if t > 3.5 {
+                worst_after = worst_after.max(host.client.buffered());
+            }
+        }
+        assert!(host.world.tick > 120 && guest.world.tick > 120);
+        let slack = host.client.delay() as usize + 3;
+        assert!(
+            worst_after <= slack,
+            "the host stayed {worst_after} ticks behind (allowed {slack})"
         );
     }
 
