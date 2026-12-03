@@ -942,7 +942,7 @@ impl Game {
             map_type: MapTypeId(pick(
                 &cfg.map_type,
                 scheme_map.map(|m| &m.map_type),
-                "classic_hills",
+                "wildlands",
             )),
             theme: ThemeId(pick(&cfg.theme, scheme_map.map(|m| &m.theme), "grassland")),
             size,

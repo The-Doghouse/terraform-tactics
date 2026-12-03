@@ -19,7 +19,7 @@ pub const THEMES: [&str; 8] = [
     "underwater",
 ];
 /// Map types that look good from afar.
-const MAPS: [&str; 3] = ["classic_hills", "multi_island", "canyon"];
+const MAPS: [&str; 4] = ["wildlands", "classic_hills", "multi_island", "canyon"];
 
 /// The backdrop's match for `seed`: theme and map type follow from it.
 pub fn config(seed: u64) -> MatchConfig {

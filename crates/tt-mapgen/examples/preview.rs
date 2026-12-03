@@ -85,6 +85,9 @@ fn main() {
                 m::SNOW => [245, 248, 252],
                 m::GIRDER => [170, 60, 40],
                 m::CONCRETE => [175, 170, 160],
+                m::WATER => [60, 110, 200],
+                m::LAVA => [255, 110, 20],
+                m::BEDROCK => [45, 45, 55],
                 _ => [255, 0, 255],
             };
             let i = ((y as u32 * w + x as u32) * 3) as usize;

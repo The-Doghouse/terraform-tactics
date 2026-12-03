@@ -1326,16 +1326,25 @@ mod tests {
         }
         let p = w.active.expect("active").player.0 as usize;
         tick(&mut w, cmd(p, Command::SkipTurn));
-        let mut waited = 0;
+        let (mut waited, mut dropped, mut collected) = (0, 0, 0);
         loop {
             let ev = tick(&mut w, |_| {});
+            for e in &ev {
+                match e {
+                    SimEvent::CrateDropped { .. } => dropped += 1,
+                    SimEvent::CrateCollected { .. } => collected += 1,
+                    _ => {}
+                }
+            }
             if ev.iter().any(|e| matches!(e, SimEvent::TurnStarted { .. })) {
                 break;
             }
             waited += 1;
             assert!(waited < 2000);
         }
-        assert!(w.crates.iter().count() >= 1, "a crate dropped");
+        assert!(dropped >= 1, "a crate dropped");
+        // It landed: on the ground, or on a worm that picked it up.
+        assert!(collected >= 1 || w.crates.iter().count() >= 1);
         assert!(w.crates.iter().all(|(_, c)| !c.parachute), "and it landed");
         assert!(waited > 30, "the wait covered the fall: {waited}");
 
