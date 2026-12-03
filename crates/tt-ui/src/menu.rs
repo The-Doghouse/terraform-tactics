@@ -181,7 +181,7 @@ pub struct Menu {
 
 /// The menus' card over the backdrop (#412): the window colour, mostly opaque so text keeps
 /// its contrast.
-const CARD: Color32 = Color32::from_rgba_premultiplied(0x1b, 0x21, 0x2c, 0xe0);
+const CARD: Color32 = Color32::from_rgba_premultiplied(0x1f, 0x19, 0x14, 0xe0);
 
 /// The version line under the title.
 pub fn version_line() -> String {
@@ -935,7 +935,7 @@ impl MenuSounds {
 }
 
 /// The game's orange accent.
-pub const ACCENT: Color32 = Color32::from_rgb(0xff, 0xa0, 0x3c);
+pub const ACCENT: Color32 = Color32::from_rgb(0xe9, 0xb8, 0x72);
 
 /// Dim the backdrop a little, and more under the title, so the menus stay readable on any
 /// theme (#412).
@@ -1022,7 +1022,7 @@ fn card<R>(
         egui::Frame::new()
             .fill(CARD)
             .corner_radius(egui::CornerRadius::same(10))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x3a, 0x45, 0x58)))
+            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x4a, 0x3e, 0x32)))
             .shadow(egui::epaint::Shadow {
                 offset: [0, 6],
                 blur: 24,
@@ -1053,9 +1053,9 @@ pub fn apply_style(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     // A hand over anything clickable (#424).
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
-    v.panel_fill = Color32::from_rgb(0x16, 0x1b, 0x24);
-    v.window_fill = Color32::from_rgb(0x1e, 0x25, 0x31);
-    v.extreme_bg_color = Color32::from_rgb(0x10, 0x14, 0x1b);
+    v.panel_fill = Color32::from_rgb(0x1e, 0x19, 0x15);
+    v.window_fill = Color32::from_rgb(0x26, 0x20, 0x1b);
+    v.extreme_bg_color = Color32::from_rgb(0x15, 0x11, 0x0e);
     v.selection.bg_fill = Color32::from_rgb(0xc8, 0x6a, 0x1e);
     v.hyperlink_color = ACCENT;
     for w in [
@@ -1067,15 +1067,15 @@ pub fn apply_style(ctx: &egui::Context) {
         w.corner_radius = egui::CornerRadius::same(6);
     }
     // The same skin as the HUD panels (#333): rounded frames with a thin light rim.
-    let rim = Color32::from_rgb(0x3a, 0x45, 0x58);
+    let rim = Color32::from_rgb(0x4a, 0x3e, 0x32);
     v.window_corner_radius = egui::CornerRadius::same(8);
     v.menu_corner_radius = egui::CornerRadius::same(6);
     v.window_stroke = egui::Stroke::new(1.0, rim);
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, rim);
     v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(6);
-    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(0x34, 0x3e, 0x50));
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x2a, 0x33, 0x42);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x3a, 0x45, 0x58);
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(0x44, 0x39, 0x2e));
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x33, 0x2b, 0x23);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x4a, 0x3e, 0x32);
     v.widgets.active.weak_bg_fill = Color32::from_rgb(0xc8, 0x6a, 0x1e);
     // Keyboard focus must be obvious (§11.4).
     v.widgets.hovered.bg_stroke = egui::Stroke::new(2.0, ACCENT);
