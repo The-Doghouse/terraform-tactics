@@ -426,7 +426,8 @@ verdict):
 ### 6.4 Themes
 
 `content/themes/<id>.ron` (`tt_content::theme`): palette, sky gradient and parallax layers,
-ambience bed, music track, particle tint and weather weights. Themes: `grassland`, `desert`,
+ambience bed, music track, particle tint and weather weights (palettes: the Painted Diorama
+moodboard, #462; `BackgroundTheme::builtin` mirrors them). Themes: `grassland`, `desert`,
 `arctic`, `volcanic`, `urban`, `jungle`, `alien`, `underwater`. **Theme and map type are
 independent axes.** Only `weather` is in the content hash; the rest is presentation.
 - `BackgroundTheme::from_theme` / `TerrainPalette::from_theme` convert one for the renderer;
