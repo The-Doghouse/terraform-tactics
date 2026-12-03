@@ -3443,14 +3443,23 @@ fn save_settings(s: &Settings) {
     if cfg!(test) {
         return;
     }
-    let path = data_dir().join("settings.ron");
-    let res = s
-        .to_ron()
-        .map_err(|e| e.to_string())
-        .and_then(|text| tt_ui::storage::write(&path, text).map_err(|e| e.to_string()));
-    if let Err(e) = res {
-        eprintln!("settings: {}: {e}", path.display());
+    // Fullscreen is toggled by the window loop mid-match (#425), so this copy's may be stale.
+    let s = Settings {
+        fullscreen: load_settings().fullscreen,
+        ..s.clone()
+    };
+    if let Err(e) = write_settings(&s) {
+        eprintln!("settings: {e}");
     }
+}
+
+/// Write `settings.ron`, or say why it couldn't be written.
+pub fn write_settings(s: &Settings) -> Result<(), String> {
+    let path = data_dir().join("settings.ron");
+    s.to_ron()
+        .map_err(|e| e.to_string())
+        .and_then(|text| tt_ui::storage::write(&path, text).map_err(|e| e.to_string()))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `~/.terraform-tactics/settings.ron`, or defaults (a broken file is reported, not fatal).

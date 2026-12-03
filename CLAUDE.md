@@ -1627,7 +1627,7 @@ Movement        ← →           walk        (hold Shift: careful/slow step)
                 Backspace     back-jump
 Weapons         Tab           open/close weapon grid
                 1–9           weapon category hotbar
-                F1–F12        quick weapon slots (user-assigned)
+                F1–F10        quick weapon slots (user-assigned)
                 Q / E         cycle weapon in category
                 R             reload/cycle ammo variant (where applicable)
 Firing          Enter (hold)  charge power, release to fire (#407: Space jumps)
@@ -1643,7 +1643,14 @@ Utility         Z             centre camera on active worm
                 Esc           pause / menu
                 `             dev console (reserved; unbound until it exists)
                 F5            quick-save replay bookmark
+                F11, Alt+Enter  fullscreen on/off (window level, not rebindable, #425)
 ```
+
+Fullscreen (#425) is handled by the window loop before the menu or the game sees the key:
+F11 or Alt+Enter toggles borderless fullscreen, `settings.ron` `fullscreen` remembers it
+(the Settings screen has a checkbox), and in the browser it asks for the canvas to go
+fullscreen. Quick slots therefore default to F1–F10, and settings saved with the old F11 and
+F12 slots lose them on load.
 
 Rebinding lives in `settings.ron`, with a conflict-detecting UI (#67). Settings saved with the
 pre-#407 Jump and Fire defaults load with the new ones (#416):

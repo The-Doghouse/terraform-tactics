@@ -64,7 +64,7 @@ pub enum Action {
     // Weapons
     WeaponGrid,
     Category(u8),  // 1–9
-    QuickSlot(u8), // F1–F12 → 0–11
+    QuickSlot(u8), // F1–F10 → 0–9 by default; 10 and 11 can be bound
     PrevWeapon,
     NextWeapon,
     CycleVariant,
@@ -199,7 +199,8 @@ impl Default for Bindings {
         for d in 1..=9u8 {
             bind(Category(d), &[&format!("Digit{d}")]);
         }
-        for f in 0..12u8 {
+        // F1–F10: F11 is fullscreen (#425), and F12 is left free.
+        for f in 0..10u8 {
             bind(QuickSlot(f), &[&format!("F{}", f + 1)]);
         }
         bind(PrevWeapon, &["KeyQ", "PadLeftTrigger"]);
@@ -283,6 +284,8 @@ pub struct Settings {
     pub net_stats: bool,
     /// Go straight to the menu, without the title card (#422).
     pub skip_intro: bool,
+    /// Borderless fullscreen (#425); F11 or Alt+Enter toggles it.
+    pub fullscreen: bool,
 }
 
 /// Graphics settings (`settings.ron` `graphics`).
@@ -357,6 +360,7 @@ impl Default for Settings {
             graphics: GraphicsSettings::default(),
             net_stats: true,
             skip_intro: false,
+            fullscreen: false,
         }
     }
 }
@@ -398,6 +402,12 @@ impl Settings {
                 if let Some(k) = new.get(&a) {
                     m.insert(a, k.clone());
                 }
+            }
+        }
+        // F11 and F12 were quick slots before F11 became fullscreen (#425).
+        for (slot, key) in [(10u8, "F11"), (11, "F12")] {
+            if m.get(&Action::QuickSlot(slot)) == Some(&keys(&[key])) {
+                m.remove(&Action::QuickSlot(slot));
             }
         }
     }
@@ -1136,5 +1146,21 @@ mod tests {
             back.bindings.0[&Action::Jump],
             keys(&["Enter", "NumpadEnter", "PadSouth"])
         );
+    }
+
+    #[test]
+    fn f11_is_no_longer_a_quick_slot() {
+        // #425: settings saved when F11 and F12 were quick slots lose them; F11 is fullscreen.
+        let keys = |k: &[&str]| k.iter().map(|k| KeyName::from(*k)).collect::<Vec<_>>();
+        let mut old = Settings::default();
+        old.bindings.0.insert(Action::QuickSlot(10), keys(&["F11"]));
+        old.bindings.0.insert(Action::QuickSlot(11), keys(&["F12"]));
+        let back = Settings::from_ron(&old.to_ron().unwrap()).unwrap();
+        assert_eq!(back.bindings, Bindings::default());
+        assert!(!back
+            .bindings
+            .0
+            .values()
+            .any(|k| k.contains(&KeyName::from("F11"))));
     }
 }

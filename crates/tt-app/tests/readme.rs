@@ -68,11 +68,11 @@ fn every_default_key_is_documented() {
     let ron = tt_ui::input::Settings::default().to_ron().expect("ron");
     let bindings = ron.split("quick_slots").next().unwrap_or_default();
     for key in bindings.split('"').skip(1).step_by(2) {
-        // Ranges are written as `Digit1` … `Digit9` and `F1` … `F12`.
+        // Ranges are written as `Digit1` … `Digit9` and `F1` … `F10`.
         let doc = match key {
             k if k.starts_with("Digit") => "`Digit1` … `Digit9`".to_string(),
             k if k.starts_with('F') && k[1..].chars().all(|c| c.is_ascii_digit()) => {
-                "`F1` … `F12`".to_string()
+                "`F1` … `F10`".to_string()
             }
             k => format!("`{k}`"),
         };
