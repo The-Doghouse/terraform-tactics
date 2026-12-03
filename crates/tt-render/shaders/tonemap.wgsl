@@ -55,6 +55,15 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
         hdr_c = hdr_c + textureSampleLevel(bloom, lin, in.uv, 0.0).rgb * g.post.x;
     }
     var c = tonemap(hdr_c * g.exposure);
+    // The classic look's grade (#439): shadows a touch cooler, highlights a touch warmer,
+    // and a soft vignette that draws the eye to the middle. Authored mid-tones barely move.
+    if (g.style.x < 0.5) {
+        let l = luma(c);
+        let split = mix(vec3<f32>(0.97, 0.99, 1.04), vec3<f32>(1.03, 1.0, 0.96), smoothstep(0.05, 0.6, l));
+        c = c * split;
+        let v = in.uv - 0.5;
+        c = c * (1.0 - 0.22 * smoothstep(0.25, 0.75, dot(v, v) * 2.2));
+    }
     if (is_mono()) {
         c = mono_map(c, 1.15);
     }

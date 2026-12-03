@@ -82,5 +82,4 @@ Look at the game before and after every visual change; descriptions aren't enoug
 
 Before starting, check the tracker for these issues, and for anything newer labelled `phase:8`:
 
-- #439: atmosphere
 - #440: weather motes

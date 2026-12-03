@@ -242,9 +242,13 @@ pub(crate) struct LightGpuPass {
     bind: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
     count: u32,
-    /// The scene copy the lights read foreground coverage from (#162).
+    /// The scene copy the lights read foreground coverage from (#162), and the terrain's
+    /// edge distance field they shade its relief by (#439).
     scene_layout: wgpu::BindGroupLayout,
     scene_bind: Option<wgpu::BindGroup>,
+    scene_view: Option<wgpu::TextureView>,
+    sdf_view: wgpu::TextureView,
+    sdf_sampler: wgpu::Sampler,
 }
 
 impl LightGpuPass {
@@ -278,16 +282,74 @@ impl LightGpuPass {
         // sprites, water), 0 on the sky and parallax layers (#162).
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lights scene"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        // No terrain yet: a 1-texel field that reads as open air everywhere.
+        let empty = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lights: no terrain"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &empty,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[0u8],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(1),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let sdf_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("lights sdf"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("lights"),
@@ -335,18 +397,45 @@ impl LightGpuPass {
             count: 0,
             scene_layout,
             scene_bind: None,
+            scene_view: None,
+            sdf_view: empty.create_view(&Default::default()),
+            sdf_sampler,
         }
     }
 
     /// Point the lights at the scene copy (after the targets are made or resized).
-    pub(crate) fn set_scene(&mut self, device: &wgpu::Device, scene: &wgpu::TextureView) {
+    pub(crate) fn set_scene(&mut self, device: &wgpu::Device, scene: wgpu::TextureView) {
+        self.scene_view = Some(scene);
+        self.rebind(device);
+    }
+
+    /// Point the lights at the terrain's edge distance field (when the terrain is made).
+    pub(crate) fn set_terrain_sdf(&mut self, device: &wgpu::Device, sdf: wgpu::TextureView) {
+        self.sdf_view = sdf;
+        self.rebind(device);
+    }
+
+    fn rebind(&mut self, device: &wgpu::Device) {
+        let Some(scene) = &self.scene_view else {
+            return;
+        };
         self.scene_bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("lights scene"),
             layout: &self.scene_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(scene),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(scene),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.sdf_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sdf_sampler),
+                },
+            ],
         }));
     }
 
