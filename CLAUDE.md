@@ -762,7 +762,8 @@ GPU particle pool is off (blasts keep their flipbook). Atlases load through a `F
 1. Upload pass      — dirty terrain chunks, instance buffers, uniform ring buffer
 2. Background       — sky gradient + N parallax layers (theme), one instanced draw
 3. Terrain          — material + edge-distance → procedural colour
-4. Water/Lava       — refraction of a scene copy, depth tint, caustics, foam
+4. Water/Lava       — a mirror of the scene above the line (#461), refraction, theme tint,
+                      glints under the sun, caustics, foam
 5. Entities         — sprite instances (worms, vehicles, crates, projectiles), by layer
 6. Particles        — GPU-simulated (compute) for cosmetics; CPU spawns from SimEvents
 7. Lighting         — point lights (explosions, lava) into the HDR target
