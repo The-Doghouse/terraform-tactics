@@ -121,7 +121,7 @@ impl Tutorial {
         false
     }
 
-    /// The tip's line, with the player's own keys: e.g. "Tip 1/6: Walk with Left / Right".
+    /// The tip's line, with the player's own keys: e.g. "Tip 1/6: Walk with A / D".
     /// The Retreat tip only shows while retreating.
     pub fn text(&self, b: &Bindings, o: &Observed) -> Option<String> {
         let tip = self.current()?;
@@ -166,7 +166,7 @@ mod tests {
         let mut t = Tutorial::new(false);
         assert_eq!(
             t.text(&b, &mine()).as_deref(),
-            Some("Tip 1/6: Walk with Left / Right")
+            Some("Tip 1/6: Walk with A / D")
         );
         // Not on someone else's turn, and nothing advances without the action.
         assert_eq!(t.text(&b, &Observed::default()), None);
@@ -240,9 +240,9 @@ mod tests {
     #[test]
     fn tips_use_the_players_keys_and_can_be_turned_off() {
         let mut b = Bindings::default();
-        b.0.insert(Action::WalkLeft, vec!["KeyA".into()]);
+        b.0.insert(Action::WalkLeft, vec!["KeyJ".into()]);
         let mut t = Tutorial::new(false);
-        assert!(t.text(&b, &mine()).unwrap().contains("Walk with A / Right"));
+        assert!(t.text(&b, &mine()).unwrap().contains("Walk with J / D"));
         t.finish();
         assert_eq!(t.text(&b, &mine()), None);
         assert!(Tutorial::new(true).current().is_none());

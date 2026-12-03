@@ -188,10 +188,20 @@ impl Default for Bindings {
         };
         // A gamepad mirrors the keyboard (#67): `Pad*` names from tt-app's gilrs bridge go
         // through the same mapper, so pads rebind like keys.
-        bind(WalkLeft, &["ArrowLeft", "PadDPadLeft", "PadStickLeft"]);
-        bind(WalkRight, &["ArrowRight", "PadDPadRight", "PadStickRight"]);
-        bind(AimUp, &["ArrowUp", "PadDPadUp", "PadStickUp"]);
-        bind(AimDown, &["ArrowDown", "PadDPadDown", "PadStickDown"]);
+        // WASD first (#478), the arrows as well.
+        bind(
+            WalkLeft,
+            &["KeyA", "ArrowLeft", "PadDPadLeft", "PadStickLeft"],
+        );
+        bind(
+            WalkRight,
+            &["KeyD", "ArrowRight", "PadDPadRight", "PadStickRight"],
+        );
+        bind(AimUp, &["KeyW", "ArrowUp", "PadDPadUp", "PadStickUp"]);
+        bind(
+            AimDown,
+            &["KeyS", "ArrowDown", "PadDPadDown", "PadStickDown"],
+        );
         bind(Fine, &["ShiftLeft", "ShiftRight", "PadLeftTrigger2"]);
         bind(Jump, &["Space", "PadSouth"]);
         bind(BackJump, &["Backspace", "PadEast"]);
@@ -404,6 +414,29 @@ impl Settings {
                 }
             }
         }
+        // Movement was on the arrows alone before WASD (#478).
+        let new = Bindings::default().0;
+        for (a, old) in [
+            (
+                Action::WalkLeft,
+                ["ArrowLeft", "PadDPadLeft", "PadStickLeft"],
+            ),
+            (
+                Action::WalkRight,
+                ["ArrowRight", "PadDPadRight", "PadStickRight"],
+            ),
+            (Action::AimUp, ["ArrowUp", "PadDPadUp", "PadStickUp"]),
+            (
+                Action::AimDown,
+                ["ArrowDown", "PadDPadDown", "PadStickDown"],
+            ),
+        ] {
+            if m.get(&a) == Some(&keys(&old)) {
+                if let Some(k) = new.get(&a) {
+                    m.insert(a, k.clone());
+                }
+            }
+        }
         // F11 and F12 were quick slots before F11 became fullscreen (#425).
         for (slot, key) in [(10u8, "F11"), (11, "F12")] {
             if m.get(&Action::QuickSlot(slot)) == Some(&keys(&[key])) {
@@ -499,6 +532,9 @@ pub struct InputMapper {
     /// Keys that were held while the grid closed. They stay invisible to the sim until
     /// released, so the Enter/Space that confirmed the grid can't also jump or fire.
     swallowed: BTreeSet<KeyName>,
+    /// The local active worm rides a vehicle: a key bound to both aiming and a vehicle
+    /// control (W, S) drives the vehicle rather than also aiming (#478).
+    riding: bool,
 }
 
 impl InputMapper {
@@ -536,10 +572,20 @@ impl InputMapper {
     }
 
     fn raw_buttons(&self) -> Buttons {
+        let b = &self.settings.bindings;
         self.held
             .difference(&self.swallowed)
-            .flat_map(|k| self.settings.bindings.actions_for(k))
+            .flat_map(|k| {
+                let vehicle = self.riding && b.actions_for(k).any(|a| a.group() == Group::Vehicles);
+                b.actions_for(k)
+                    .filter(move |a| !(vehicle && matches!(a, Action::AimUp | Action::AimDown)))
+            })
             .fold(Buttons::empty(), |b, a| b | a.button())
+    }
+
+    /// Tell the mapper whether the local active worm rides a vehicle (call each frame).
+    pub fn set_riding(&mut self, riding: bool) {
+        self.riding = riding;
     }
 
     /// Tell the mapper whether the weapon grid is open (call each frame).
@@ -808,6 +854,46 @@ mod tests {
         assert!(find("Digit3").contains(&Action::Category(3)));
         assert!(find("KeyE").contains(&Action::ToggleVehicle));
         assert_eq!(find("Tab"), [Action::WeaponGrid]);
+    }
+
+    #[test]
+    fn wasd_walks_and_aims_and_drives_a_vehicle_when_riding() {
+        let mut m = InputMapper::default();
+        for (key, b) in [
+            ("KeyA", Buttons::LEFT),
+            ("KeyD", Buttons::RIGHT),
+            ("KeyW", Buttons::UP),
+            ("KeyS", Buttons::DOWN),
+            ("ArrowLeft", Buttons::LEFT),
+            ("ArrowUp", Buttons::UP),
+        ] {
+            m.key_down(k(key));
+            assert!(m.held_buttons().contains(b), "{key}");
+            m.key_up(&k(key));
+        }
+        // Riding: W climbs, it doesn't also aim; the arrows still aim.
+        m.set_riding(true);
+        m.key_down(k("KeyW"));
+        assert!(m.held_buttons().contains(Buttons::V_UP));
+        assert!(!m.held_buttons().contains(Buttons::UP));
+        m.key_up(&k("KeyW"));
+        m.key_down(k("ArrowUp"));
+        assert!(m.held_buttons().contains(Buttons::UP));
+    }
+
+    #[test]
+    fn arrows_only_movement_migrates_to_wasd() {
+        let old = r#"(bindings: {
+            WalkLeft: ["ArrowLeft", "PadDPadLeft", "PadStickLeft"],
+            AimUp: ["ArrowUp", "PadDPadUp", "PadStickUp"],
+            AimDown: ["ArrowDown"],
+        })"#;
+        let s = Settings::from_ron(old).expect("parse");
+        let d = Bindings::default();
+        assert_eq!(s.bindings.0[&Action::WalkLeft], d.0[&Action::WalkLeft]);
+        assert_eq!(s.bindings.0[&Action::AimUp], d.0[&Action::AimUp]);
+        // A player's own choice stays.
+        assert_eq!(s.bindings.0[&Action::AimDown], vec![k("ArrowDown")]);
     }
 
     #[test]

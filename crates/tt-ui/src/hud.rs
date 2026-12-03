@@ -1957,10 +1957,7 @@ mod tests {
         };
         assert_eq!(
             h.weapon_lines(&jet, None, true),
-            [
-                "Jetpack x1",
-                "F lights it, then Up thrust, Left/Right steer"
-            ]
+            ["Jetpack x1", "F lights it, then W thrust, A/D steer"]
         );
         let lit = TurnSnap {
             tool_on: Some(tt_render::scene::ToolHint::Jetpack),
@@ -1972,7 +1969,7 @@ mod tests {
             [
                 "Jetpack x1",
                 "JETPACK ON",
-                "Up thrust, Left/Right steer, Space switch off"
+                "W thrust, A/D steer, Space switch off"
             ]
         );
     }

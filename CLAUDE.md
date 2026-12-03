@@ -1035,8 +1035,8 @@ Implementation:
 ### 11.3 Controls (defaults, all rebindable)
 
 ```
-Movement        ← →           walk        (hold Shift: careful step)
-                ↑ ↓           aim         (hold Shift: fine aim)
+Movement        A D  (← →)    walk        (hold Shift: careful step)
+                W S  (↑ ↓)    aim         (hold Shift: fine aim; riding, W S drive)
                 Space         jump        (again while crouching: high jump)
                 Backspace     back-jump
 Weapons         Tab           weapon grid
@@ -1064,8 +1064,10 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
   clash only within an action group, so digits can mean fuse or category. The Settings screen
   rebinds with conflict detection (#67): click a key to replace, + to add, x to remove; the
   window loop forwards raw key names while it waits (`Menu::capture_key`).
-- `Settings::migrate` updates old saves: the pre-#407 Jump/Fire defaults (#416) and the old
-  F11/F12 quick slots (#425).
+- WASD is the main cluster (#478); the arrows are bound too. A riding worm's W and S
+  (also bound to the vehicle) drive it instead of aiming (`InputMapper::set_riding`).
+- `Settings::migrate` updates old saves: the pre-#407 Jump/Fire defaults (#416), the old
+  F11/F12 quick slots (#425) and arrows-only movement (#478).
 - Each local human team starts its turn holding the weapon it last picked, or the bazooka
   (`Game::restore_weapon`, sent as an ordinary `SelectWeapon`).
 - Cursor weapons (`FreeCursor`, `Trajectory`) show a crosshair starting on the worm, kept on
