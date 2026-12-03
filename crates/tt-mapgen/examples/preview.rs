@@ -5,7 +5,9 @@
 //! `size` is `small|medium|large|huge`; `key=value` sets a custom parameter (integers as
 //! `peakCount=6`, fixed-point as thousandths: `roughness=800m` → 0.8), plus the special keys
 //! `water=<thousandths>`, `cavern=1`, `objects=<thousandths>` (object density, which also
-//! sets how much scenery is stamped) and `theme=<id>`. Spawn points are drawn as red ticks.
+//! sets how much scenery is stamped), `theme=<id>` and `areas=1` (accept the first attempt
+//! however split it is, and colour each spawn tick by its reach area). Spawn points are
+//! drawn as red ticks.
 
 use std::collections::BTreeMap;
 use tt_fixed::Fx;
@@ -30,6 +32,7 @@ fn main() {
     let mut custom = BTreeMap::new();
     let (mut water, mut cavern) = (Fx::from_ratio(1, 10), false);
     let (mut objects, mut theme) = (Fx::ZERO, "grassland".to_string());
+    let mut areas = false;
     for kv in args.iter().skip(4) {
         let (k, v) = kv.split_once('=').expect("key=value");
         if k == "theme" {
@@ -45,6 +48,7 @@ fn main() {
             ("water", ParamValue::Int(n)) => water = Fx::from_ratio(n, 1000),
             ("cavern", ParamValue::Int(n)) => cavern = n != 0,
             ("objects", ParamValue::Int(n)) => objects = Fx::from_ratio(n, 1000),
+            ("areas", ParamValue::Int(n)) => areas = n != 0,
             (k, val) => {
                 custom.insert(k.to_string(), val);
             }
@@ -61,12 +65,16 @@ fn main() {
         bridges: 0,
         custom,
     };
+    let mut req = Requirements::default();
+    if areas {
+        req.min_reachable = Fx::ZERO;
+    }
     let t0 = std::time::Instant::now();
     let map = generate_map(
         &Registry::standard(),
         &params,
         &MaterialTable::standard(),
-        &Requirements::default(),
+        &req,
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let dt = t0.elapsed();
@@ -94,11 +102,27 @@ fn main() {
             px[i..i + 3].copy_from_slice(&c);
         }
     }
+    let field = areas.then(|| tt_mapgen::ReachField::new(t, &req.reach));
     for p in &map.spawn_points {
-        for dy in 0..10 {
-            let (x, y) = (p.x as u32, (p.y - dy).max(0) as u32);
-            let i = ((y * w + x) * 3) as usize;
-            px[i..i + 3].copy_from_slice(&[230, 20, 20]);
+        let colour = match field.as_ref().and_then(|f| f.component_at(*p)) {
+            Some(c) => {
+                let k = (c as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                [
+                    (k >> 56) as u8 | 0x40,
+                    (k >> 48) as u8 | 0x40,
+                    (k >> 40) as u8 | 0x40,
+                ]
+            }
+            None => [230, 20, 20],
+        };
+        let wide = if areas { 3 } else { 0 };
+        for dy in 0..10 + 2 * wide {
+            for dx in -wide..=wide {
+                let x = (p.x + dx).clamp(0, w as i32 - 1) as u32;
+                let y = (p.y - dy).max(0) as u32;
+                let i = ((y * w + x) * 3) as usize;
+                px[i..i + 3].copy_from_slice(&colour);
+            }
         }
     }
     let file = std::fs::File::create(&out).expect("create");
