@@ -254,6 +254,10 @@ pub struct HitscanSpec<N> {
     /// Worms a ray passes through (hitting each) before it stops (0 = stop at the first).
     #[serde(default)]
     pub pierce: u32,
+    /// Ticks between rays (#453): 0 fires them all at once (a shotgun's volley); more fires
+    /// them one by one as a burst (a minigun's stream of rounds).
+    #[serde(default, alias = "interval_ticks")]
+    pub interval_ticks: u32,
 }
 
 fn one() -> u32 {
@@ -812,6 +816,7 @@ impl<N: Copy> LaunchKind<N> {
                 spread_deg: f(&at(p, "spreadDeg"), h.spread_deg),
                 rays: h.rays,
                 pierce: h.pierce,
+                interval_ticks: h.interval_ticks,
             }),
             LaunchKind::Melee(m) => LaunchKind::Melee(MeleeSpec {
                 reach_px: f(&at(p, "reachPx"), m.reach_px),

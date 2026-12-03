@@ -172,7 +172,92 @@ impl World {
 }
 
 /// Apply this tick's aiming/firing input for the active worm.
+/// Cast `n` hitscan rays of `h` from the worm along `aim` with the weapon's spread (from the
+/// `WEAPON_SPREAD` stream, forked once per call), running the effects where each hits.
+#[allow(clippy::too_many_arguments)]
+fn hitscan_rays(
+    world: &mut World,
+    content: &Content,
+    worm_id: WormId,
+    wid: WeaponId,
+    h: &tt_content::weapon::HitscanSpec<Fx>,
+    aim: Fx,
+    facing: i32,
+    n: u32,
+) {
+    let body = world
+        .vehicle_of(worm_id)
+        .map_or(world.rules.movement.radius, |(_, v)| v.radius);
+    let mut rng = world.rng.fork(crate::rng_domains::WEAPON_SPREAD);
+    for _ in 0..n {
+        let jitter = if h.spread_deg.is_zero() {
+            Fx::ZERO
+        } else {
+            rng.triangular(h.spread_deg)
+        };
+        let ray = aim_dir(aim + jitter, facing);
+        let ctx = EffectCtx {
+            weapon: wid,
+            owner: Some(worm_id),
+            dir: ray,
+            immune: None,
+        };
+        // From the worm's centre, so a worm overlapping the shooter (behind the muzzle) is
+        // hit too (#177); the muzzle offset is added to keep the reach.
+        let Some(from) = world.worms.get(worm_id).map(|w| w.pos) else {
+            return;
+        };
+        let reach = h.range_px + body + MUZZLE_GAP;
+        for at in ray_hits(world, from, ray * reach, worm_id, h.pierce) {
+            effects::run(world, content, &ctx, at);
+        }
+    }
+}
+
+/// The next round of a bullet burst (#453), when its interval is up. Each round is a
+/// `Fired` too (a muzzle flash and a shot sound per round). The burst ends early if the
+/// shooter dies or drowns.
+fn step_burst(world: &mut World, content: &Content) {
+    let Some(mut b) = world.turn.burst else {
+        return;
+    };
+    let alive = world
+        .worms
+        .get(b.worm)
+        .is_some_and(|w| w.motion.mode != crate::worm::MovementMode::Dead);
+    let Some(tt_content::weapon::LaunchKind::Hitscan(h)) =
+        content.weapons.get(b.weapon).map(|w| &w.launch)
+    else {
+        world.turn.burst = None;
+        return;
+    };
+    if !alive || b.rays_left == 0 {
+        world.turn.burst = None;
+        return;
+    }
+    b.next_in = b.next_in.saturating_sub(1);
+    if b.next_in == 0 {
+        if let Some(w) = world.worms.get(b.worm) {
+            let dir = aim_dir(b.aim, b.facing);
+            let body = world
+                .vehicle_of(b.worm)
+                .map_or(world.rules.movement.radius, |(_, v)| v.radius);
+            world.events.push(SimEvent::Fired {
+                worm: b.worm,
+                weapon: b.weapon,
+                pos: w.pos + dir * (body + MUZZLE_GAP),
+                dir,
+            });
+        }
+        hitscan_rays(world, content, b.worm, b.weapon, h, b.aim, b.facing, 1);
+        b.rays_left -= 1;
+        b.next_in = h.interval_ticks.max(1);
+    }
+    world.turn.burst = (b.rays_left > 0).then_some(b);
+}
+
 pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
+    step_burst(world, content);
     let (Some(active), Some(team)) = (world.active, world.turn.team) else {
         return;
     };
@@ -442,29 +527,26 @@ fn fire(
             }
         }
         LaunchKind::Hitscan(h) => {
-            let mut rng = world.rng.fork(crate::rng_domains::WEAPON_SPREAD);
-            for _ in 0..h.rays.max(1) {
-                let jitter = if h.spread_deg.is_zero() {
-                    Fx::ZERO
-                } else {
-                    rng.triangular(h.spread_deg)
-                };
-                let a = world.worms.get(worm_id).map_or(Fx::ZERO, |w| w.aim) + jitter;
-                let facing = world
-                    .worms
-                    .get(worm_id)
-                    .map_or(1, |w| w.motion.facing.sign());
-                let ray = aim_dir(a, facing);
-                let ctx = EffectCtx { dir: ray, ..ctx };
-                // From the worm's centre, so a worm overlapping the shooter (behind the
-                // muzzle) is hit too (#177); the muzzle offset is added to keep the reach.
-                let (from, reach) = match world.worms.get(worm_id) {
-                    Some(w) => (w.pos, h.range_px + body + MUZZLE_GAP),
-                    None => (muzzle, h.range_px),
-                };
-                for at in ray_hits(world, from, ray * reach, worm_id, h.pierce) {
-                    effects::run(world, content, &ctx, at);
-                }
+            let aim = world.worms.get(worm_id).map_or(Fx::ZERO, |w| w.aim);
+            let facing = world
+                .worms
+                .get(worm_id)
+                .map_or(1, |w| w.motion.facing.sign());
+            let rays = h.rays.max(1);
+            if h.interval_ticks > 0 && rays > 1 {
+                // A burst (#453): the first round now, the rest one per interval
+                // (`step_burst`), holding Flight until the last.
+                hitscan_rays(world, content, worm_id, wid, h, aim, facing, 1);
+                world.turn.burst = Some(crate::turn::Burst {
+                    worm: worm_id,
+                    weapon: wid,
+                    rays_left: rays - 1,
+                    next_in: h.interval_ticks,
+                    aim,
+                    facing,
+                });
+            } else {
+                hitscan_rays(world, content, worm_id, wid, h, aim, facing, rays);
             }
         }
         LaunchKind::Melee(m) => {
@@ -885,15 +967,43 @@ mod tests {
         })
     }
 
-    /// Fire `weapon` once, level, at a full-health enemy `gap` px away: (damage, its speed
-    /// right after, px/tick).
+    /// Fire `weapon` once, level, at a full-health enemy `gap` px away, until the burst ends
+    /// (#453): (damage, its fastest speed meanwhile, px/tick).
     fn burst(c: &Content, weapon: &str, gap: i32) -> (Fx, Fx) {
         facing_enemy(c, weapon, gap, |p, other| {
             let before = p.w.worms.get(other).expect("o").health;
             p.tick(Buttons::FIRE, None);
-            let o = p.w.worms.get(other).expect("o");
-            (before - o.health, o.vel.length())
+            let mut fastest = p.w.worms.get(other).expect("o").vel.length();
+            for _ in 0..120 {
+                if p.w.turn.burst.is_none() {
+                    break;
+                }
+                p.tick(Buttons::empty(), None);
+                fastest = fastest.max(p.w.worms.get(other).expect("o").vel.length());
+            }
+            assert!(p.w.turn.burst.is_none(), "{weapon}: the burst ends");
+            (before - p.w.worms.get(other).expect("o").health, fastest)
         })
+    }
+
+    #[test]
+    fn a_burst_fires_one_round_per_interval_and_holds_flight() {
+        // #453: the minigun's 20 rounds come one every 2 ticks, each its own `Fired`.
+        let c = content();
+        facing_enemy(&c, "minigun", 200, |p, _| {
+            p.tick(Buttons::FIRE, None);
+            assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 1);
+            for t in 0..38 {
+                assert_eq!(
+                    p.w.turn.phase,
+                    TurnPhase::Flight,
+                    "tick {t}: held in Flight"
+                );
+                p.tick(Buttons::empty(), None);
+            }
+            assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 20);
+            assert!(p.w.turn.burst.is_none());
+        });
     }
 
     #[test]

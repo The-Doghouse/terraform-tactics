@@ -170,6 +170,26 @@ pub struct TurnState {
     pub flight_ticks: u32,
     /// The turn's worm has moved or fired: `Command::SelectWorm` no longer switches.
     pub worm_committed: bool,
+    /// A bullet burst still firing (#453); it holds Flight until its last round.
+    pub burst: Option<Burst>,
+}
+
+/// A hitscan burst in progress (`HitscanSpec::interval_ticks` > 0): one ray per interval,
+/// along the aim it was fired with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Burst {
+    /// Who's firing.
+    pub worm: WormId,
+    /// With what.
+    pub weapon: tt_proto::WeaponId,
+    /// Rays still to fire.
+    pub rays_left: u32,
+    /// Ticks until the next ray.
+    pub next_in: u32,
+    /// Aim when the burst was fired, degrees (+up).
+    pub aim: Fx,
+    /// Facing when the burst was fired: −1 or 1.
+    pub facing: i32,
 }
 
 /// Longest a Flight may last, ticks: 60 s, the lifetime of any projectile (§4.5). Only
@@ -419,7 +439,9 @@ pub(crate) fn post_step(world: &mut World) {
             // came to rest) don't hold the shooter: retreat runs while they tick down (#141).
             // Flight is capped like Settle, so nothing can hold it forever (#167).
             world.turn.flight_ticks += 1;
-            if world.projectiles_waiting_only() || world.turn.flight_ticks >= FLIGHT_CAP_TICKS {
+            let quiet = world.projectiles_waiting_only() && world.turn.burst.is_none();
+            if quiet || world.turn.flight_ticks >= FLIGHT_CAP_TICKS {
+                world.turn.burst = None;
                 let then = world.turn.after_flight;
                 world.settle(then);
             }
@@ -648,6 +670,7 @@ impl World {
         self.turn.charge_held = 0;
         self.turn.fuse_seconds = 0;
         self.turn.shots = 0;
+        self.turn.burst = None;
         self.turn.target = None;
         self.turn.low_gravity = None;
         self.turn.crate_spy = false;

@@ -485,8 +485,11 @@ Firing (`tt_sim::firing`):
   `turn.shots < uses_per_turn` (#170). `uses_per_turn`/`ends_turn` decide Aim or Retreat
   after Settle. An effect-less Utility (pass turn) ends the turn at once.
 - Hitscan rays start at the worm's centre (#177) and use the `WEAPON_SPREAD` stream; a beam
-  skips the worm it starts inside (#171). Bullet bursts resolve in one tick, so per-ray damage
-  is low (minigun 20 × 2 HP, SMG 10 × 3; `bullet_bursts_hurt_but_do_not_one_shot`).
+  skips the worm it starts inside (#171). A `HitscanSpec` with `intervalTicks` fires its rays
+  as a burst (#453): one now, then one per interval (`TurnState::burst`, a `Fired` each),
+  along the aim it was fired with, holding Flight until the last (minigun 20 rounds every
+  2 ticks, SMG 10 every 3). Without it the rays are one volley. Per-ray damage stays low
+  (minigun 20 × 2 HP, SMG 10 × 3; `bullet_bursts_hurt_but_do_not_one_shot`).
 - A tool that can't engage (rope hits nothing, parachute on the ground, …) emits no `Fired`
   and costs nothing.
 - **Instant utilities** (#363): a `Utility` with `endsTurn: false` acts on the press
