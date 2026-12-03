@@ -29,6 +29,8 @@ pub enum PoseKind {
     Jetpack,
     /// Under a parachute.
     Parachute,
+    /// Crouching before a jump (#477), 0..1 through the windup.
+    Crouch(f32),
     /// Jumping (rising) or falling.
     Air {
         /// Moving up.
@@ -174,7 +176,9 @@ pub fn pose(st: &mut RigState, f: Frame) -> Vec<Part> {
         match kind {
             PoseKind::Land => st.squash.v -= 3.5,
             PoseKind::Air { rising: true } if !prev.is_some_and(PoseKind::airborne) => {
-                st.squash.v += 2.5
+                // Out of a crouch it springs harder.
+                let sprung = matches!(prev, Some(PoseKind::Crouch(_)));
+                st.squash.v += if sprung { 4.5 } else { 2.5 }
             }
             PoseKind::Hurt => {
                 st.squash.v -= 2.0;
@@ -201,6 +205,15 @@ pub fn pose(st: &mut RigState, f: Frame) -> Vec<Part> {
     let mut paw_aim = None;
     match kind {
         PoseKind::Idle | PoseKind::Walk | PoseKind::Land => {}
+        PoseKind::Crouch(t) => {
+            // Gathering itself: it squats lower and leans in as the leap nears, tail
+            // cocked, then the jump's stretch kick releases it.
+            let k = (t * 1.6).min(1.0);
+            stretch = -0.24 * k;
+            lean = 0.18 * k;
+            tail = -0.35 * k;
+            sink = 1.0 * k;
+        }
         PoseKind::Recoil => eyes = Eyes::Squint,
         PoseKind::Aim(a) => {
             let k = (a / 90.0).clamp(-1.0, 1.0);

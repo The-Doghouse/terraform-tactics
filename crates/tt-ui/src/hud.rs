@@ -1696,6 +1696,7 @@ mod tests {
             shielded: false,
             rope: None,
             grave_floor: None,
+            crouch: 0.0,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -1743,6 +1744,7 @@ mod tests {
             shielded: false,
             rope: None,
             grave_floor: None,
+            crouch: 0.0,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -1829,6 +1831,7 @@ mod tests {
             shielded: false,
             rope: None,
             grave_floor: None,
+            crouch: 0.0,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -2066,6 +2069,7 @@ mod tests {
                 shielded: false,
                 rope: None,
                 grave_floor: None,
+                crouch: 0.0,
                 name: String::new(),
             };
             let mut s = SceneSnapshot {
@@ -2232,6 +2236,7 @@ mod tests {
             shielded: false,
             rope: None,
             grave_floor: None,
+            crouch: 0.0,
             name: String::new(),
         };
         let with = |fuel| {

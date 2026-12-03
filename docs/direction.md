@@ -76,6 +76,13 @@ hand-painted stage.**
   - Voiced by the graphics style: orchestral or acoustic for classic and mono, chiptune for
     pixel8, clean synth for vector and flat (#441).
   - Changing the style changes the sound.
+- **Controls feel like Worms** (owner, Dec 2026):
+  - One press of Jump crouches for about half a second, then makes a high parabolic jump
+    forward. A second press during the crouch makes a vertical jump instead, steerable a
+    little left and right in the air (#477).
+  - WASD is the main movement and aim cluster; the arrows still work (#478).
+- **Maps are elaborate** (owner, Dec 2026): varied silhouettes (#475), caves with back
+  walls (#472), arches, islands and ruins. Every map should look different at a glance.
 - **Readability is never traded away** (pillar 6, §11.4). Team colour plus glyph, 14 px
   text and a legible HUD hold in every style. Nameplates and markers stay on top.
 

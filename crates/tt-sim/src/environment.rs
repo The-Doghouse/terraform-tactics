@@ -484,7 +484,8 @@ fn quake(world: &mut World, magnitude: Fx) {
             w.vel += kick;
             w.motion.mode = crate::worm::MovementMode::Air;
             w.motion.peak_y = w.pos.y;
-            w.motion.can_backflip = false;
+            w.motion.steer = false;
+            w.motion.windup = 0;
         }
     }
     // Settle the terrain one chunk row per tick.

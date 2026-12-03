@@ -259,7 +259,8 @@ pub(crate) fn blast(
             if w.motion.mode == MovementMode::Walk {
                 w.motion.mode = MovementMode::Air;
                 w.motion.peak_y = w.pos.y;
-                w.motion.can_backflip = false;
+                w.motion.steer = false;
+                w.motion.windup = 0;
             }
         }
         let dmg = (damage * f).round();
@@ -1266,7 +1267,8 @@ mod tests {
         let y0 = d.w.worms.get(me).expect("m").pos.y;
         d.tick(Buttons::JUMP, None);
         let mut top = y0;
-        for _ in 0..120 {
+        // The crouch, then a long low-gravity flight back down (#477).
+        for _ in 0..300 {
             d.tick(Buttons::empty(), None);
             top = top.min(d.w.worms.get(me).expect("m").pos.y);
         }

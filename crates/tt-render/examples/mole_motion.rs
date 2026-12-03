@@ -58,22 +58,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match t {
             0..=39 => Buttons::RIGHT,
             40..=59 => Buttons::LEFT,
-            60..=61 => Buttons::JUMP,
-            62..=99 => Buttons::empty(),
-            100..=139 => Buttons::UP,
+            60..=61 => Buttons::JUMP, // a crouch, then the leap (#477)
+            62..=139 => Buttons::empty(),
+            140..=179 => Buttons::UP,
             _ => Buttons::DOWN,
         }
     };
-    let rows = [(0u64, 40u64), (56, 96), (100, 180)];
+    let rows = [(0u64, 40u64), (56, 136), (140, 220)];
     let mut frames: Vec<(u64, Vec<u8>)> = Vec::new();
     let mut prev = SceneSnapshot::capture(&world, &content);
     let mut cam: Option<Vec2> = None;
-    for t in 0..180u64 {
+    for t in 0..220u64 {
         let me = world.active.map_or(0, |a| a.player.0 as usize);
         let mut input = TickInput::empty(world.tick, 2);
         input.players[me] = PlayerInput {
             buttons: script(t),
-            command: (t == 98).then_some(tt_proto::Command::SelectWeapon { weapon: bazooka }),
+            command: (t == 138).then_some(tt_proto::Command::SelectWeapon { weapon: bazooka }),
         };
         world.step(&input, &content);
         let events: Vec<_> = world.events.drain().collect();

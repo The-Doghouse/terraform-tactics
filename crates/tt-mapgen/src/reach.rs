@@ -10,7 +10,7 @@
 //! - **Walk:** neighbouring columns whose ground differs by at most `max_step`.
 //! - **Drop:** walking off a ledge onto the first ground below in the next column.
 //! - **Jump:** up to `jump_up` px higher within `jump_reach` columns, or up to `flip_up`
-//!   px within `flip_reach` (backflip), when the air above the take-off spot is clear.
+//!   px within `flip_reach` (high jump), when the air above the take-off spot is clear.
 //!
 //! Edges are treated as two-way: a drop that cannot be climbed back still **connects**
 //! two areas (a worm on either side can reach the other with a weapon or tool). The result
@@ -35,9 +35,9 @@ pub struct ReachRules {
     pub jump_up: u32,
     /// How far a forward jump carries, px.
     pub jump_reach: u32,
-    /// How high a backflip climbs, px.
+    /// How high a high jump climbs, px.
     pub flip_up: u32,
-    /// How far a backflip carries, px.
+    /// How far a high jump carries, px.
     pub flip_reach: u32,
 }
 
@@ -287,7 +287,7 @@ impl ReachField {
         // Jumps: from each node up to a higher node within the envelope. A node `i` at
         // `(x, g)` joins every node `j` at `(tx, yj)`, `tx != x`, with
         // `g - max_up(dx) <= yj < g - step`, where `max_up` is `flip_up` within `flip_reach`
-        // for a node with backflip headroom, else `jump_up` within `jump_reach`. Candidates
+        // for a node with high-jump headroom, else `jump_up` within `jump_reach`. Candidates
         // come from a bucket grid, so the cost scales with nodes near each jump, not with
         // the columns it spans.
         let (ju, jr) = (rules.jump_up as i32, rules.jump_reach as i32);

@@ -833,7 +833,7 @@ fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
             let mut input = tt_proto::TickInput::empty(t, players as usize);
             if full_match && t % period < 400 {
                 // Every player sends the same script; only the active team's player is heard.
-                // Walk, careful-step, jump, backflip, back-jump, then skip the turn.
+                // Walk, careful-step, jump, high jump, back-jump, then skip the turn.
                 use tt_proto::Buttons as B;
                 let b = match t % period {
                     20..=110 => B::RIGHT,
@@ -858,7 +858,7 @@ fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
                                 | tt_content::weapon::AimMode::Trajectory
                         )
                     });
-                    // A parachute only opens in the air: jump just before the second tap.
+                    // A parachute only opens in the air: jump so it is airborne at the second tap.
                     let chute = content.weapons.get(wid).is_some_and(|w| {
                         matches!(
                             w.launch,
@@ -868,7 +868,7 @@ fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
                         )
                     });
                     b = match t % period {
-                        238 if chute => B::JUMP,
+                        215 if chute => B::JUMP, // crouches 0.45 s, then leaps (#477)
                         10..=39 if charged => B::UP,
                         10..=24 => B::DOWN,
                         50..=90 => B::FIRE,
