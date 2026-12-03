@@ -315,6 +315,26 @@ fn blended_pattern(w: vec2<f32>, fallback: u32, t: f32) -> Blended {
     return out;
 }
 
+// The back wall of a cave (#472): the rock look, dimmed and cooled toward the sky's shade,
+// in broad strokes with faint strata, so it reads as rock farther back than the playfield.
+// Solid samples (soft, 0..20) in the 320 px straight up from `w`, 16 px apart.
+fn roof_thickness(w: vec2<f32>) -> f32 {
+    var thick = 0.0;
+    for (var k = 1; k <= 20; k = k + 1) {
+        thick = thick + smoothstep(-2.0, 2.0, sd_at(w - vec2<f32>(0.0, f32(k) * 16.0)));
+    }
+    return thick;
+}
+
+fn cave_wall(w: vec2<f32>) -> vec3<f32> {
+    let rock = pal.looks[2];
+    let n = fbm(w * 0.012);
+    let strata = 0.5 + 0.5 * sin(w.y * 0.05 + n * 4.0);
+    var c = mix(rock.dark.rgb, rock.base.rgb, 0.45 + 0.35 * n) * (0.85 + 0.15 * strata);
+    c = c * brush(w * 0.7);
+    return mix(c * 0.5, pal.shade.rgb * 0.22, 0.25) + vec3<f32>(0.012);
+}
+
 // ---------------------------------------------------------------- main
 
 @fragment
@@ -350,6 +370,45 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         cave = smoothstep(0.3, 0.8, occ / wsum) * 0.5;
     }
     let shadow = max(drop * pal.light.z, cave) * (1.0 - coverage);
+    // Cave back walls (#472): air with ground over it and around it is the inside of the
+    // land, so it shows dim rock rather than the sky and hills behind the map.
+    var wall = 0.0;
+    if (coverage < 0.999 && !is_flat() && !is_vector()) {
+        // Rock over it: solid samples in the ~320 px straight up, counted rather than
+        // taking the first hit, since a cave's ceiling is thick rock and a floating island
+        // over a valley is a thin slab with sky above it. Columns either side are averaged
+        // in, so an island's thin drips don't count as thick. Sky pixels stop after one.
+        var roof = 0.0;
+        let thick = roof_thickness(w);
+        if (thick > 2.5) {
+            let avg = (thick + roof_thickness(w - vec2<f32>(14.0, 0.0))
+                + roof_thickness(w + vec2<f32>(14.0, 0.0))) / 3.0;
+            roof = smoothstep(3.0, 5.0, avg);
+        }
+        if (roof > 0.01) {
+            var sides = 0.0;
+            var lr = 1.0;
+            for (var k = 0; k < 8; k = k + 1) {
+                let a = f32(k) * 0.7854;
+                let dir = vec2<f32>(cos(a), sin(a));
+                // Level rays reach further, so long halls count as caves too.
+                let level = k == 0 || k == 4;
+                let n = select(10, 12, level);
+                var hit = 0.0;
+                for (var r = 1; r <= n; r = r + 1) {
+                    let d = f32(r) * 14.0 + f32(r * r) * 3.0;
+                    hit = max(hit, smoothstep(-2.0, 2.0, sd_at(w + dir * d)));
+                }
+                sides = sides + hit;
+                // Rock to the left and right as well as above: open air under a floating
+                // island isn't a cave.
+                if (level) {
+                    lr = lr * hit;
+                }
+            }
+            wall = roof * lr * smoothstep(5.0, 7.5, sides);
+        }
+    }
 
     if (coverage <= 0.001 && !is_vector()) {
         // Grass tufts (#332): irregular clumps of blades standing up to ~7 px proud of
@@ -387,6 +446,9 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
                     }
                 }
             }
+        }
+        if (wall > 0.001) {
+            return vec4<f32>(cave_wall(w) * wall * (1.0 - shadow * 0.6), max(wall, shadow));
         }
         if (shadow <= 0.001) { discard; }
         return vec4<f32>(0.0, 0.0, 0.0, shadow);
