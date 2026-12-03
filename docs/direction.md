@@ -1,0 +1,85 @@
+# Direction
+
+The owner's standing direction for how the game should look, sound and feel. CLAUDE.md says
+how the game works; this file says where it's going. Read it before changing anything a
+player sees or hears, and add to it, in the same session, whenever the owner gives new
+direction (§0, #444).
+
+## The target
+
+**A "remastered" artillery game.** The classic in the genre was flat 2D; its modern remakes
+keep the 2D play but read as sculpted, lit and alive. Move every part of the game in that
+direction: higher fidelity, more polish, a 2.5D illusion. It is not real 3D (a non-goal,
+§1).
+
+**One coherent vibe.** Art, music, sound, animation and effects must agree. Pick a feel and
+carry it everywhere:
+
+- Realistic-leaning graphics get organic, orchestral or acoustic music. Never pair them with
+  chiptune.
+- The 8-bit graphics style gets chiptune, and that is the only place chiptune belongs.
+- Animation matches the art. Smooth art moves smoothly, never in stepped pixel-art frames.
+
+**Atmosphere.** The world should feel like a place with weather and air, but stay calm
+behind the play. It's background aesthetics: never distracting, never covering the action
+or the HUD.
+
+## Specifics
+
+- **Terrain:**
+  - Reads as a lit slab with rounded edges and sculpted relief, not a flat cut-out (#437).
+  - Material detail stands proud: stones, rock blocks, ice facets.
+  - Shadows give depth: cast onto the backdrop, darkening caves, under things on the ground.
+- **Sprites:**
+  - High resolution and drawn at world size (`SPRITE_SCALE`).
+  - Shaded as rounded solids with a soft light from above and in front.
+  - Contact shadows under them (#438).
+- **Moles:**
+  - Rigged and animated continuously: gait, breathing, squash and stretch, springs (#442).
+  - Never popping between poses, never stepping up a ledge in one frame.
+- **Atmosphere:**
+  - Depth haze on the parallax layers, a glowing sun and gentle light shafts.
+  - Explosions light the terrain by its relief.
+  - A light colour grade (#439).
+- **Weather motes:**
+  - Themed motes drift with the wind: leaves, snow, rain, sand, embers, spores, bubbles.
+  - Most sit behind the terrain and are faint (#440).
+  - Strong wind turns snow into a blizzard and sand into streaks.
+- **Music and sound:**
+  - Voiced by the graphics style: orchestral or acoustic for classic and mono, chiptune for
+    pixel8, clean synth for vector and flat (#441).
+  - Changing the style changes the sound.
+- **Readability is never traded away** (pillar 6, §11.4). Team colour plus glyph, 14 px
+  text and a legible HUD hold in every style. Nameplates and markers stay on top.
+
+## Don't
+
+- Mix eras or vibes: chiptune with painted art, pixel frames with high-resolution art, a
+  flat HUD skin on a lit world.
+- Make atmosphere compete with the play: no bright, fast or dense foreground effects, and
+  nothing in front of the moles that hides them.
+- Let a presentation change touch the simulation (§3). Weather motes, rigs, springs and
+  music are presentation, so they use the presentation RNG and never enter the hash.
+
+## Reviewing the look and sound
+
+Look at the game before and after every visual change; descriptions aren't enough.
+
+- `cargo test -p tt-app --bin terraform-tactics pause_card_and_end_screen_render_offscreen`
+  writes `target/screenshots/play.png` (a match at play zoom with no overlay), `pause.png`
+  and `end.png`.
+- `cargo run -p tt-render --example style_matrix` writes every style × theme.
+  `--example terrain_showcase` writes close-ups of the terrain.
+- `every_menu_screen_renders_offscreen` writes the menus.
+- `cargo run --release -p tt-audio --example music_wav -- DIR` renders the music to WAV.
+- The browser build (`cargo xtask web --serve`) runs the real game; drive it with headless
+  Chrome for screenshots of motion.
+
+## Open work against this direction
+
+Before starting, check the tracker for these issues, and for anything newer labelled `phase:8`:
+
+- #439: atmosphere
+- #440: weather motes
+- #441: music by style
+- #442: rigged moles
