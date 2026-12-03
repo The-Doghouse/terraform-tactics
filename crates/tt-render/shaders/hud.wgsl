@@ -79,14 +79,15 @@ fn fs_hud(in: QuadOut) -> @location(0) vec4<f32> {
         var c = srgb_to_linear(in.color.rgb);
         var alpha = in.color.a;
         if (!is_flat()) {
-            // A thin dark outline along the edge, then a light bevel line inside it that is
+            // A thin dark outline along the edge, then a light (gold) bevel line inside it that is
             // brightest along the top.
             let ring = select(smoothstep(-1.6, -0.6, sd), step(-1.0, sd), hard);
             let rim = select(smoothstep(-2.8, -2.0, sd) * (1.0 - smoothstep(-1.8, -1.0, sd)),
                              step(-2.0, sd) * step(sd, -1.0), hard);
             let lit = mix(0.28, 0.06, clamp(uv.y / max(size.y, 1.0), 0.0, 1.0));
-            c = mix(c, vec3<f32>(1.0), rim * lit);
-            c = mix(c, vec3<f32>(0.0), ring * 0.8);
+            // Warm ink with a gold bevel (#463), to belong to the painted world.
+            c = mix(c, vec3<f32>(1.0, 0.78, 0.45), rim * lit);
+            c = mix(c, vec3<f32>(0.02, 0.012, 0.006), ring * 0.8);
             alpha = max(alpha, max(ring * 0.75, rim * lit * 2.0));
         }
         rgb = c;

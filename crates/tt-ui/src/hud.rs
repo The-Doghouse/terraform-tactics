@@ -305,10 +305,12 @@ fn team_color(palette: u8, alpha: f32, style: tt_render::style::GraphicsStyle) -
 }
 
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
+/// HUD text: a warm cream rather than pure white (#463).
+pub const CREAM: Rgba = [0.965, 0.925, 0.85, 1.0];
 const PANEL: Rgba = [0.0, 0.0, 0.0, 0.45];
 const HEAL: Rgba = [0.45, 1.0, 0.45, 1.0];
 /// World-anchored text plates (#259): near-opaque, so contrast never rests on the theme.
-pub const PLATE: Rgba = [0.04, 0.05, 0.07, 0.9];
+pub const PLATE: Rgba = [0.07, 0.055, 0.045, 0.9];
 
 /// A team colour for text on [`PLATE`]: lightened (the darker Okabe–Ito hues read poorly on
 /// it at full saturation), except in mono, whose brightness steps already have 3:1 on the
@@ -1097,7 +1099,7 @@ impl HudState {
                 [0.45, 0.9, 0.45, 1.0]
             };
             batch.rect(Vec2::new(x, by), Vec2::new(w * frac, h), col);
-            batch.text(&label, Vec2::new(x + w + 8.0 * u, at.y), small, WHITE);
+            batch.text(&label, Vec2::new(x + w + 8.0 * u, at.y), small, CREAM);
         }
 
         // --- Fuse countdowns (#261): whole seconds above timed projectiles ---
@@ -1293,7 +1295,7 @@ impl HudState {
                 Vec2::new(w + 24.0 * u, text + 12.0 * u),
                 [0.45, 0.12, 0.05, 0.75],
             );
-            batch.text(&label, Vec2::new(vp.x / 2.0 - w / 2.0, by), text, WHITE);
+            batch.text(&label, Vec2::new(vp.x / 2.0 - w / 2.0, by), text, CREAM);
             by += text + 18.0 * u;
         }
         for name in &cur.env_active {

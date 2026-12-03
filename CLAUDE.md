@@ -982,7 +982,8 @@ The menu experience (`tt-app`):
 Implementation:
 - **Layout** is `tt_ui::hud`, drawn by `tt_render::hud::HudBatch` in one draw (rects, panels,
   atlas icons, SDF text) after tonemap. `HudBatch::panel` is the skin (#333): a rounded
-  rectangle with a thin outline and a top bevel (flat drops them, pixel8 steps the corners).
+  rectangle with a thin outline and a top bevel (flat drops them, pixel8 steps the corners),
+  in warm ink with a gold bevel and cream text (#463); the egui menus share the palette.
 - **Text** is the generated SDF font, Roboto Medium (`xtask/fonts/`, ASCII subset,
   proportional). `cargo xtask assets` writes its metrics to `tt-render/src/font_metrics.rs`
   so `HudBatch::text_width` stays pure; a test fails if it's stale.

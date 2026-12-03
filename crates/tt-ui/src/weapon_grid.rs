@@ -360,7 +360,7 @@ impl WeaponGrid {
             shown,
         } = layout(entries, viewport, scale);
         let grid = rows(entries);
-        batch.panel(origin, Vec2::new(w, h), [0.03, 0.04, 0.07, 0.94]);
+        batch.panel(origin, Vec2::new(w, h), [0.06, 0.047, 0.038, 0.94]);
         // Header (#421): the highlighted weapon's icon, its name with ammo or lock, and
         // what it does; the keys on the right.
         let pad = 14.0 * u;
@@ -444,7 +444,7 @@ impl WeaponGrid {
                 } else if usable {
                     [0.12, 0.14, 0.19, 0.98]
                 } else {
-                    [0.08, 0.09, 0.12, 0.98]
+                    [0.12, 0.1, 0.08, 0.98]
                 };
                 batch.panel(min, Vec2::new(cw, ch), bg);
                 let isz = ch - 10.0 * u;

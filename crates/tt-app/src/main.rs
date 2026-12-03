@@ -1620,7 +1620,7 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
         inner + 2.0 * pad,
         (game.stats.len() + 1) as f32 * row_h + 22.0 * u + footer,
     );
-    batch.panel(card_min, card, [0.05, 0.06, 0.09, 0.92]);
+    batch.panel(card_min, card, [0.085, 0.067, 0.055, 0.92]);
     let mut y = card_min.y + 12.0 * u;
     let header = ["Team", "Damage", "Kills", "Turns", "Best shot"];
     for (k, h) in header.iter().enumerate() {
@@ -1746,7 +1746,7 @@ fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, _viewport: Ve
         return;
     }
     let card = game.help_layout();
-    batch.panel(card.panel.0, card.panel.1, [0.04, 0.05, 0.07, 0.92]);
+    batch.panel(card.panel.0, card.panel.1, [0.07, 0.055, 0.045, 0.92]);
     for t in &card.texts {
         let color = match t.role {
             CardRole::Title => [1.0, 1.0, 1.0, 1.0],
@@ -1771,7 +1771,7 @@ fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport:
     batch.panel(
         Vec2::new(viewport.x / 2.0 - w / 2.0 - 16.0 * u, y - 10.0 * u),
         Vec2::new(w + 32.0 * u, size + small + 26.0 * u),
-        [0.04, 0.05, 0.07, 0.88],
+        [0.07, 0.055, 0.045, 0.88],
     );
     batch.text_centered(&text, viewport.x / 2.0, y, size, [1.0, 0.85, 0.4, 1.0]);
     batch.text_centered(
@@ -1839,7 +1839,7 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
         (viewport.x - card.x) / 2.0,
         viewport.y * 0.55 - card.y / 2.0,
     );
-    batch.panel(min, card, [0.05, 0.06, 0.09, 0.97]);
+    batch.panel(min, card, [0.085, 0.067, 0.055, 0.97]);
     batch.rect(
         min + Vec2::new(12.0 * u, 0.0),
         Vec2::new(card.x - 24.0 * u, 4.0 * u),
@@ -1988,7 +1988,7 @@ fn replay_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: V
     batch.panel(
         at - Vec2::splat(8.0 * u),
         Vec2::new(w + 16.0 * u, h),
-        [0.04, 0.05, 0.07, 0.88],
+        [0.07, 0.055, 0.045, 0.88],
     );
     batch.text(&line, at, size, [1.0, 0.9, 0.5, 1.0]);
     for (i, hint) in hints.iter().enumerate() {
@@ -2055,7 +2055,7 @@ fn chat_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec
     batch.panel(
         Vec2::new(x - 8.0, y - line_h * rows as f32 - 6.0),
         Vec2::new(width, line_h * rows as f32 + 12.0),
-        [0.05, 0.07, 0.10, 0.6],
+        [0.085, 0.07, 0.055, 0.6],
     );
     if let Some(line) = &game.typing {
         y -= line_h;
