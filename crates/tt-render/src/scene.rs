@@ -1359,7 +1359,9 @@ impl SceneState {
             let mut hop = 0.0;
             // What the rig should do (#442), judged alongside the frame. The 8-bit style keeps
             // the stepped frames, which suit it; so do atlases without the rig's parts.
-            let rigged = atlas.has("mole/body") && self.style != GraphicsStyle::Pixel8;
+            // pixel8 on the classic atlas (its own not generated) has no frames: rig it too.
+            let rigged = atlas.has("mole/body")
+                && (self.style != GraphicsStyle::Pixel8 || !atlas.has("worm/walk/0"));
             let mut kind = PoseKind::Idle;
             let region = match w.mode {
                 MovementMode::Dead if anim.drowned => {
