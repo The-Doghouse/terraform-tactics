@@ -42,6 +42,9 @@ serde = { workspace = true, features = ["std"] }
 # Online play (QUIC), the background host thread and the API are native only; the browser
 # build runs the same host inline (#373).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The system clipboard (arboard, and smithay-clipboard on Wayland): without it egui's copy
+# goes nowhere, so lobby codes couldn't be copied (#483).
+egui-winit = { workspace = true, features = ["clipboard"] }
 tt-net = { workspace = true, features = ["quic", "webtransport"] }
 tt-server = { workspace = true, features = ["net", "api"] }
 

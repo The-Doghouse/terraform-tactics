@@ -864,14 +864,26 @@ impl Menu {
             ui.add_space(12.0);
             if let Some(c) = code {
                 ui.label("Players join with this code:");
-                // Wrapped and selectable: a code is ~85 characters.
-                ui.add(
-                    egui::Label::new(RichText::new(c).monospace())
-                        .wrap()
-                        .selectable(true),
-                );
-                if ui.button("Copy code").clicked() {
-                    ui.ctx().copy_text(c.to_owned());
+                // One row per code (the game's, then `Browsers: wt:…`), each wrapped,
+                // selectable and with its own copy button, which copies just the code.
+                for (i, (label, code)) in join_codes(c).into_iter().enumerate() {
+                    if let Some(label) = label {
+                        ui.add_space(6.0);
+                        ui.label(label);
+                    }
+                    ui.add(
+                        egui::Label::new(RichText::new(code).monospace())
+                            .wrap()
+                            .selectable(true),
+                    );
+                    let copy = if i == 0 {
+                        "Copy code"
+                    } else {
+                        "Copy browser code"
+                    };
+                    if ui.button(copy).clicked() {
+                        ui.ctx().copy_text(code.to_owned());
+                    }
                 }
             }
             if let Some(e) = error {
@@ -1093,9 +1105,39 @@ pub fn apply_style(ctx: &egui::Context) {
     ctx.set_global_style(style);
 }
 
+/// The join codes in a lobby's code text: the game's own first, then any `Label: code`
+/// lines (`Browsers: wt:…`), each as `(label, code)`.
+fn join_codes(text: &str) -> Vec<(Option<&str>, &str)> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| match l.split_once(": ") {
+            Some((label, code)) if !label.contains('#') => (Some(label), code.trim()),
+            _ => (None, l),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_codes_split_the_game_and_browser_codes() {
+        let text = "192.168.0.1:7777#abc\nBrowsers: wt:192.168.0.1:7778#def";
+        assert_eq!(
+            join_codes(text),
+            [
+                (None, "192.168.0.1:7777#abc"),
+                (Some("Browsers"), "wt:192.168.0.1:7778#def"),
+            ]
+        );
+        // Relay codes contain a colon but no label.
+        assert_eq!(
+            join_codes("relay:1.2.3.4:7700#ff"),
+            [(None, "relay:1.2.3.4:7700#ff")]
+        );
+    }
 
     fn catalog() -> Catalog {
         Catalog {
