@@ -270,8 +270,12 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
 - A worm is a disk (radius 5 px) centred on `Worm::pos`. Walking moves whole pixels,
   stepping up to `max_step_px` (7); airborne motion uses `Terrain::swept_circle`. Contacts
   within 60° of up land it; steeper ones slide it.
-- Jump (Space) and backflip (Jump again within `double_tap_ticks`) are fixed impulses. Fall
-  damage is `(fall − threshold) × scale`, capped. Leaving the map or entering water drowns.
+- Jumps work as in Worms (#477). Jump crouches for `jump_windup_ticks` (0.45 s; ←/→ only
+  turn the worm), then leaps forward on a parabola (~40 px high, ~90 long). Jump again
+  while crouching leaps straight up instead (~70 px), and ←/→ steer that leap a little
+  (`air_steer`, capped at `air_steer_max`). Back-jump is immediate. All are fixed impulses;
+  the rig squats through the crouch (`PoseKind::Crouch`). Fall damage is
+  `(fall − threshold) × scale`, capped. Leaving the map or entering water drowns.
 - A buried worm is pushed out (up, else sideways or down); a worm pinned on a wall it can't
   slide down steps ½ px off and falls. `World::active` is the one worm receiving input.
 - **Movement tools** (#112) are `LaunchKind::Movement` weapons calling `worm::enter_tool`.
@@ -441,8 +445,8 @@ verdict):
   spawn points in the main area are kept.
 - `tt_mapgen::ReachField` (#40) is a union-find over standable ground (the preview's
   `areas=1` colours spawn points by area). Edges join what a worm
-  can walk to (step ≤ 7), drop to, or jump/backflip to (≈26 px up over 64, or 60 up over
-  18). It's undirected. Lava surfaces count as ground; water never does. Crates and the AI
+  can walk to (step ≤ 7), drop to, or jump to (≈26 px up over 64, or 60 up over 18: a
+  conservative envelope of the forward and high jumps). It's undirected. Lava surfaces count as ground; water never does. Crates and the AI
   reuse it.
 - `cargo xtask mapgen-sweep [--seeds N]` runs every type × size × seed on all cores; the
   nightly runs 200 seeds and fails on any fallback.
@@ -1033,7 +1037,7 @@ Implementation:
 ```
 Movement        ← →           walk        (hold Shift: careful step)
                 ↑ ↓           aim         (hold Shift: fine aim)
-                Space         jump        (twice quickly: backflip)
+                Space         jump        (again while crouching: high jump)
                 Backspace     back-jump
 Weapons         Tab           weapon grid
                 1–9           category

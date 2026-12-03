@@ -29,7 +29,7 @@ pub fn controls_card(b: &Bindings) -> Vec<(&'static str, String)> {
         ("Walk", format!("{} / {}", one(WalkLeft), one(WalkRight))),
         ("Aim", format!("{} / {}", one(AimUp), one(AimDown))),
         ("Fine aim / careful step (hold)", one(Fine)),
-        ("Jump (twice: backflip)", one(Jump)),
+        ("Jump (twice: high jump)", one(Jump)),
         ("Back-jump", one(BackJump)),
         ("Fire (hold to charge)", one(Fire)),
         ("Fuse seconds (timed weapons)", range(Fuse(1), Fuse(5))),

@@ -9,8 +9,11 @@
 //! - **Air**: gravity and a swept circle against the terrain. Up-facing contacts land the
 //!   worm and apply fall damage, `(drop − threshold) × scale`, capped. Steeper contacts
 //!   remove the velocity into the surface, so the worm slides.
-//! - Jump (`JUMP`), backflip (`JUMP` pressed again within `double_tap_ticks` of a jump), and
-//!   back-jump (`BACK_JUMP`) set fixed velocities from the scheme parameters.
+//! - **Jump** works as in Worms (#477). `JUMP` crouches for `jump_windup_ticks`, then the
+//!   worm leaps forward on a parabola (`jump`). `JUMP` again during the crouch leaps straight
+//!   up instead (`high_jump`), and ←/→ steer that leap a little (`air_steer` up to
+//!   `air_steer_max`). During the crouch ←/→ only turn the worm. Back-jump (`BACK_JUMP`) is
+//!   immediate. All are fixed velocities.
 //! - **Movement tools** (§7.3, #112) are modes entered through [`enter_tool`], with their
 //!   parameters in [`Tool`] on the worm:
 //!   - **Rope**: the worm swings on a fixed-length line to an anchor. ←/→ push the swing,
@@ -49,12 +52,16 @@ pub struct MovementParams {
     pub max_speed: Fx,
     /// Forward jump velocity (x is along the facing direction), px/tick.
     pub jump: Vec2Fx,
-    /// Backflip velocity (x is along the facing direction, so negative goes backwards).
-    pub backflip: Vec2Fx,
+    /// High (vertical) jump velocity, from a second `JUMP` during the crouch.
+    pub high_jump: Vec2Fx,
     /// Back-jump velocity (x along facing).
     pub back_jump: Vec2Fx,
-    /// A second `JUMP` press within this many ticks of a jump turns it into a backflip.
-    pub double_tap_ticks: u16,
+    /// The crouch before a jump, ticks: a second `JUMP` within it makes a high jump.
+    pub jump_windup_ticks: u16,
+    /// Sideways acceleration ←/→ give a high jump, px/tick².
+    pub air_steer: Fx,
+    /// Fastest a high jump is steered sideways, px/tick.
+    pub air_steer_max: Fx,
     /// Drops shorter than this are free, px.
     pub fall_threshold_px: Fx,
     /// HP per px beyond the threshold (`scheme.fall_damage_scale`).
@@ -75,10 +82,12 @@ impl Default for MovementParams {
             max_step_px: 7,
             gravity: r(3, 25), // 0.12 px/tick² ≈ 430 px/s²
             max_speed: Fx::from_int(12),
-            jump: Vec2Fx::new(r(8, 5), r(-13, 5)), // ~28 px high, ~70 px long
-            backflip: Vec2Fx::new(r(-3, 5), Fx::from_int(-4)), // ~66 px high
+            jump: Vec2Fx::new(r(7, 4), r(-31, 10)), // ~40 px high, ~90 px long
+            high_jump: Vec2Fx::new(Fx::ZERO, r(-41, 10)), // ~70 px high
             back_jump: Vec2Fx::new(r(-6, 5), r(-16, 5)),
-            double_tap_ticks: 12,
+            jump_windup_ticks: 27, // 0.45 s
+            air_steer: r(1, 20),
+            air_steer_max: r(1, 2),
             fall_threshold_px: Fx::from_int(72),
             fall_damage_scale: r(1, 4),
             fall_damage_cap: Fx::from_int(30),
@@ -170,10 +179,10 @@ pub struct Motion {
     pub walk_accum: Fx,
     /// Highest point (smallest y) since leaving the ground, for fall damage.
     pub peak_y: Fx,
-    /// Ticks since the current jump started (saturating); backflip window.
-    pub jump_age: u16,
-    /// The current airtime began with a forward jump that may still become a backflip.
-    pub can_backflip: bool,
+    /// Crouching before a jump: ticks left until it leaps (0 = not crouching).
+    pub windup: u16,
+    /// The current airtime is a high jump, steerable with ←/→.
+    pub steer: bool,
     /// Active movement tool's state.
     pub tool: Tool,
     /// Bungee armed: cord rest length, px (attaches when the worm next leaves the ground).
@@ -310,13 +319,14 @@ fn drop_tool(worm: &mut crate::entities::Worm) {
     worm.motion.tool = Tool::None;
     worm.motion.mode = MovementMode::Air;
     worm.motion.peak_y = worm.pos.y;
-    worm.motion.can_backflip = false;
+    worm.motion.steer = false;
 }
 
 /// Leaving the ground: an armed bungee attaches here; otherwise plain Air.
 fn leave_ground(worm: &mut crate::entities::Worm) {
     worm.motion.peak_y = worm.pos.y;
-    worm.motion.can_backflip = false;
+    worm.motion.steer = false;
+    worm.motion.windup = 0;
     match worm.motion.bungee.take() {
         Some(rest) => {
             worm.motion.tool = Tool::Rope {
@@ -486,7 +496,8 @@ fn land(
     let parked = worm.motion.mode == MovementMode::Jetpack;
     worm.motion.mode = MovementMode::Walk;
     worm.motion.walk_accum = Fx::ZERO;
-    worm.motion.can_backflip = false;
+    worm.motion.steer = false;
+    worm.motion.windup = 0;
     if !parked {
         worm.motion.tool = Tool::None;
     }
@@ -499,17 +510,24 @@ fn land(
     }
 }
 
-fn launch(worm: &mut crate::entities::Worm, v: Vec2Fx, backflippable: bool) {
+fn launch(worm: &mut crate::entities::Worm, v: Vec2Fx, steer: bool) {
     let s = worm.motion.facing.sign();
     worm.vel = Vec2Fx::new(v.x * s, v.y);
-    worm.motion.jump_age = 0;
     if worm.motion.mode == MovementMode::Walk {
         leave_ground(worm); // an armed bungee attaches at the jump
     } else {
         worm.motion.mode = MovementMode::Air;
         worm.motion.peak_y = worm.pos.y;
     }
-    worm.motion.can_backflip = backflippable && worm.motion.mode == MovementMode::Air;
+    worm.motion.windup = 0;
+    worm.motion.steer = steer && worm.motion.mode == MovementMode::Air;
+}
+
+/// Turn to face `dir` (−1, 0 or +1; 0 keeps the facing).
+fn face(worm: &mut crate::entities::Worm, dir: i32) {
+    if dir != 0 {
+        worm.motion.facing = if dir < 0 { Facing::Left } else { Facing::Right };
+    }
 }
 
 /// Advance one worm by one tick. `intent` is `None` for worms nobody controls.
@@ -560,8 +578,30 @@ pub fn step(
 
     match worm.motion.mode {
         MovementMode::Walk => {
+            if worm.motion.windup > 0 {
+                // Crouching (#477): a second Jump leaps straight up; otherwise the crouch
+                // runs out into a forward leap. Losing control or the ground cancels it.
+                if controlled.is_none() || !grounded(t, worm.pos, r) {
+                    worm.motion.windup = 0;
+                } else if intent.jump {
+                    launch(worm, p.high_jump, true);
+                    return;
+                } else if intent.back_jump {
+                    launch(worm, p.back_jump, false);
+                    return;
+                } else {
+                    face(worm, intent.dir);
+                    worm.motion.windup -= 1;
+                    if worm.motion.windup == 0 {
+                        launch(worm, p.jump, false);
+                    }
+                    return;
+                }
+            }
             if intent.jump {
-                launch(worm, p.jump, true);
+                worm.motion.windup = p.jump_windup_ticks.max(1);
+                worm.motion.walk_accum = Fx::ZERO;
+                face(worm, intent.dir);
                 return;
             }
             if intent.back_jump {
@@ -604,12 +644,7 @@ pub fn step(
                 return;
             }
         }
-        MovementMode::Air => {
-            if intent.jump && worm.motion.can_backflip && worm.motion.jump_age <= p.double_tap_ticks
-            {
-                launch(worm, p.backflip, false);
-            }
-        }
+        MovementMode::Air => {}
         MovementMode::Rope | MovementMode::Jetpack => {
             // No controller (turn over): let go.
             if controlled.is_none() || intent.jump {
@@ -625,8 +660,20 @@ pub fn step(
     }
 
     // --- Airborne ---
-    worm.motion.jump_age = worm.motion.jump_age.saturating_add(1);
     let mut v = worm.vel + Vec2Fx::new(Fx::ZERO, p.gravity);
+    // A high jump steers a little with ←/→ while its owner still controls it.
+    let steering = worm.motion.mode == MovementMode::Air && worm.motion.steer;
+    if steering && controlled.is_some() && intent.dir != 0 {
+        face(worm, intent.dir);
+        let push = p.air_steer * intent.dir;
+        let max = p.air_steer_max;
+        // Push only up to the cap: never slow a faster (knocked-back) worm.
+        if push > Fx::ZERO && v.x < max {
+            v.x = (v.x + push).min(max);
+        } else if push < Fx::ZERO && v.x > -max {
+            v.x = (v.x + push).max(-max);
+        }
+    }
     // Velocity to keep when this tick's displacement differs from it (rope constraint).
     let mut stored: Option<Vec2Fx> = None;
     match worm.motion.tool.clone() {
@@ -979,64 +1026,127 @@ mod tests {
         assert!(a.pos.x > b.pos.x && b.pos.x > Fx::from_int(20));
     }
 
-    #[test]
-    fn jump_goes_forward_and_backflip_goes_back_and_higher() {
-        let t = level();
-        let settle = |w: &mut Worm| {
-            run(w, &t, 10, |_| Buttons::empty());
-        };
-        let mut j = worm_at(30, 100);
-        settle(&mut j);
-        let x0 = j.pos.x;
-        let mut peak_j = j.pos.y;
+    /// Drive `w` for `n` ticks with `buttons(i)`, returning its highest point (least y).
+    fn drive(w: &mut Worm, t: &Terrain, n: usize, buttons: impl Fn(usize) -> Buttons) -> Fx {
         let p = MovementParams::default();
         let mut ev = EventQueue::default();
         let mut prev = Buttons::empty();
-        for i in 0..80 {
-            let now = if i == 0 {
-                Buttons::JUMP
-            } else {
-                Buttons::empty()
-            };
+        let mut peak = w.pos.y;
+        for i in 0..n {
+            let now = buttons(i);
             step(
-                &mut j,
+                w,
                 wid(0),
-                &t,
+                t,
                 Some(&Intent::from_buttons(now, prev)),
                 &p,
                 &mut ev,
             );
             prev = now;
-            peak_j = peak_j.min(j.pos.y);
+            peak = peak.min(w.pos.y);
         }
-        assert!(j.pos.x > x0 + Fx::from_int(40), "jump travels forward");
-        assert_eq!(j.motion.mode, MovementMode::Walk);
+        peak
+    }
 
-        let mut b = worm_at(150, 94);
-        settle(&mut b);
-        let x0 = b.pos.x;
-        let mut peak_b = b.pos.y;
-        let mut prev = Buttons::empty();
-        for i in 0..120 {
-            // Jump, release, jump again within the double-tap window.
-            let now = if i == 0 || i == 4 {
+    #[test]
+    fn jump_crouches_then_leaps_forward_higher_and_further() {
+        let t = flat();
+        let p = MovementParams::default();
+        let mut j = worm_at(60, 200);
+        drive(&mut j, &t, 10, |_| Buttons::empty());
+        let (x0, y0) = (j.pos.x, j.pos.y);
+        // The crouch: it stays put (arrows only turn it) until the windup runs out.
+        let wind = p.jump_windup_ticks as usize;
+        drive(&mut j, &t, wind - 1, |i| {
+            if i == 0 {
+                Buttons::JUMP
+            } else {
+                Buttons::RIGHT
+            }
+        });
+        assert_eq!(j.motion.mode, MovementMode::Walk, "still crouching");
+        assert_eq!(j.pos, Vec2Fx::new(x0, y0), "a crouch doesn't walk");
+        let peak = drive(&mut j, &t, 120, |_| Buttons::empty());
+        assert_eq!(j.motion.mode, MovementMode::Walk, "landed");
+        assert!(
+            j.pos.x > x0 + Fx::from_int(80),
+            "leaps ~90 px: {:?}",
+            j.pos.x - x0
+        );
+        assert!(
+            y0 - peak > Fx::from_int(35),
+            "leaps ~40 px high: {:?}",
+            y0 - peak
+        );
+        assert_eq!(j.health, Fx::from_int(100), "no fall damage on flat ground");
+    }
+
+    #[test]
+    fn a_second_press_while_crouching_leaps_straight_up_and_steers() {
+        let t = flat();
+        let mut f = worm_at(60, 200);
+        drive(&mut f, &t, 10, |_| Buttons::empty());
+        let peak_fwd = {
+            let mut g = f.clone();
+            drive(&mut g, &t, 120, |i| {
+                if i == 0 {
+                    Buttons::JUMP
+                } else {
+                    Buttons::empty()
+                }
+            })
+        };
+        let (x0, y0) = (f.pos.x, f.pos.y);
+        let mut h = f.clone();
+        let peak = drive(&mut h, &t, 160, |i| {
+            if i == 0 || i == 8 {
                 Buttons::JUMP
             } else {
                 Buttons::empty()
-            };
-            step(
-                &mut b,
-                wid(1),
-                &t,
-                Some(&Intent::from_buttons(now, prev)),
-                &p,
-                &mut ev,
-            );
-            prev = now;
-            peak_b = peak_b.min(b.pos.y);
-        }
-        assert!(b.pos.x < x0, "backflip travels backwards");
-        assert!(peak_b < peak_j - Fx::from_int(20), "backflip is higher");
+            }
+        });
+        assert_eq!(h.motion.mode, MovementMode::Walk, "landed");
+        assert!((h.pos.x - x0).abs() <= Fx::from_int(1), "straight up");
+        assert!(y0 - peak > Fx::from_int(65), "~70 px high: {:?}", y0 - peak);
+        assert!(
+            peak < peak_fwd - Fx::from_int(20),
+            "higher than a forward jump"
+        );
+        assert_eq!(
+            h.health,
+            Fx::from_int(100),
+            "no fall damage landing where it rose"
+        );
+        // Held → during the leap drifts it a little that way.
+        let mut s = f.clone();
+        drive(&mut s, &t, 160, |i| match i {
+            0 | 8 => Buttons::JUMP,
+            9..=70 => Buttons::RIGHT, // in the air, not walking once it lands
+            _ => Buttons::empty(),
+        });
+        let drift = s.pos.x - x0;
+        assert!(
+            drift > Fx::from_int(15) && drift < Fx::from_int(45),
+            "steered a little: {drift:?}"
+        );
+        // A forward jump doesn't steer.
+        let mut n = f.clone();
+        let mut m = f.clone();
+        // Mid-air (before either lands), holding ← changes nothing.
+        drive(&mut n, &t, 60, |i| {
+            if i == 0 {
+                Buttons::JUMP
+            } else {
+                Buttons::empty()
+            }
+        });
+        drive(&mut m, &t, 60, |i| match i {
+            0 => Buttons::JUMP,
+            1..=30 => Buttons::empty(),
+            _ => Buttons::LEFT,
+        });
+        assert_eq!(n.motion.mode, MovementMode::Air);
+        assert_eq!(m.pos, n.pos, "no air control on a forward jump");
     }
 
     #[test]

@@ -146,6 +146,8 @@ pub struct WormSnap {
     /// pixel below its feet in its column, world y. `None` when the column is open down to
     /// the sea or the map bottom, so the grave falls away.
     pub grave_floor: Option<f32>,
+    /// Crouching before a jump (#477): 0 when not, rising towards 1 as the leap nears.
+    pub crouch: f32,
 }
 
 /// One projectile as the renderer sees it.
@@ -407,6 +409,13 @@ impl SceneSnapshot {
                         )
                     })
                     .flatten(),
+                crouch: match w.motion.windup {
+                    0 => 0.0,
+                    left => {
+                        let all = world.rules.movement.jump_windup_ticks.max(1) as f32;
+                        (1.0 - (left as f32 - 1.0) / all).clamp(0.05, 1.0)
+                    }
+                },
             })
             .collect();
         let projectiles = world
@@ -1434,6 +1443,10 @@ impl SceneState {
                 MovementMode::Parachute => {
                     kind = PoseKind::Parachute;
                     pick("worm/parachute", "worm/fall")
+                }
+                MovementMode::Walk if w.crouch > 0.0 => {
+                    kind = PoseKind::Crouch(w.crouch);
+                    pick("worm/land", "worm/idle/0")
                 }
                 MovementMode::Walk if moved > 0.05 => {
                     kind = PoseKind::Walk;

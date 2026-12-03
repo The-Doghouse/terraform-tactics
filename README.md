@@ -54,7 +54,9 @@ headless Chromium, if you have it.
 
 Each team takes turns. On your turn you control one mole:
 
-1. **Move.** Walk (← →), jump (Space) or backflip (Space twice), climbing small steps. Falling
+1. **Move.** Walk (← →), climbing small steps, or jump: Space crouches for a moment, then
+   leaps forward; press it again while crouching to leap straight up instead, steering a
+   little with ← →. Backspace jumps backwards. Falling
    too far hurts, and **water drowns**: the sea along the bottom of the map kills any mole
    that falls or walks into it.
 2. **Pick a weapon.** Use Tab for the weapon grid, 1–9 for a category, or F1–F3 for quick
@@ -111,7 +113,7 @@ names:
 | Walk left / right | `ArrowLeft` / `ArrowRight` |
 | Aim up / down | `ArrowUp` / `ArrowDown` |
 | Careful step, fine aim, fine cursor | `ShiftLeft`, `ShiftRight` |
-| Jump (twice quickly: backflip) | `Space` |
+| Jump (again while crouching: high jump) | `Space` |
 | Back-jump | `Backspace` |
 | Weapon grid (arrows or the mouse move, Enter, Space or a click selects, Esc closes) | `Tab` |
 | Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |

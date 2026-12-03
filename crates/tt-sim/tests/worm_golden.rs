@@ -1,5 +1,5 @@
 //! Golden worm-movement scenario (CLAUDE.md §17): a generated map, eight worms, one of them
-//! driven through walking, careful steps, jumps, a backflip and a back-jump, plus a crater
+//! driven through walking, careful steps, jumps, a high jump and a back-jump, plus a crater
 //! dug under another worm. The final checksum is pinned.
 //!
 //! If this fails after an **intentional** sim change: bump `SIM_VERSION`, update `GOLDEN`, and
@@ -14,7 +14,7 @@ use tt_proto::{
 use tt_sim::worm::MovementMode;
 use tt_sim::{ActiveWorm, Content, MapRequirements, World};
 
-const GOLDEN: u128 = 0x91fe9afc7756fceb8a240e7c6f271275;
+const GOLDEN: u128 = 0xb01249b7e8e731efbd33e3250b855e12;
 
 fn world() -> World {
     let map = MapParams {
@@ -47,7 +47,7 @@ fn script(tick: u64, target: IVec2) -> TickInput {
     let b = match tick {
         60..=180 => Buttons::RIGHT,
         181..=240 => Buttons::LEFT | Buttons::FINE,
-        250 | 330 | 334 => Buttons::JUMP, // jump; later jump + quick second press = backflip
+        250 | 330 | 334 => Buttons::JUMP, // jump; later jump + a second press while crouching = high jump
         420 => Buttons::BACK_JUMP,
         500..=700 => Buttons::LEFT,
         _ => Buttons::empty(),

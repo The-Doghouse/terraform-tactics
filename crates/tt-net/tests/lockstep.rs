@@ -166,8 +166,8 @@ impl Net {
                     1 => Buttons::RIGHT | Buttons::UP,
                     2 => Buttons::LEFT,
                     3 => Buttons::FIRE,
-                    4 => Buttons::empty(),
-                    _ => Buttons::JUMP,
+                    4 => Buttons::JUMP, // crouch, then leap (#477)
+                    _ => Buttons::empty(),
                 }
             } else {
                 Buttons::empty()

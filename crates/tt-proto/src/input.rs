@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 bitflags::bitflags! {
     /// Buttons **held** this tick. The sim derives press/release edges and double-taps
-    /// (backflip = Jump twice quickly) by comparing with the previous tick's input, which it
+    /// (high jump = Jump again while crouching) by comparing with the previous tick's input, which it
     /// keeps in state, so input stays canonical and tiny.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub struct Buttons: u16 {
@@ -21,7 +21,7 @@ bitflags::bitflags! {
         const DOWN      = 1 << 3;
         /// Precision modifier (careful step, fine aim).
         const FINE      = 1 << 4;
-        /// Jump (double-tap: backflip).
+        /// Jump (again while crouching: high jump).
         const JUMP      = 1 << 5;
         /// Back-jump.
         const BACK_JUMP = 1 << 6;
