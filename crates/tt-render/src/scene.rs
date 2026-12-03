@@ -281,6 +281,8 @@ pub struct SceneSnapshot {
     pub env_haze: Option<([f32; 3], f32)>,
     /// Sea level, world y, if the map has one (graves sink into it, #344).
     pub sea_y: Option<f32>,
+    /// Running weather the motes show instead of the theme's (#440): rain, snow or sand.
+    pub weather: Option<crate::motes::MoteKind>,
 }
 
 /// One team for the HUD.
@@ -694,6 +696,16 @@ impl SceneSnapshot {
             active,
             sea_y: Some(to_f32(world.terrain.water_level))
                 .filter(|y| *y < world.terrain.height() as f32),
+            weather: world.env.active.iter().find_map(|a| {
+                use crate::motes::MoteKind;
+                use tt_content::env::EnvKind;
+                match &world.rules.env.events.get(a.event as usize)?.kind {
+                    EnvKind::Rain { .. } | EnvKind::AcidRain { .. } => Some(MoteKind::Rain),
+                    EnvKind::Snow { .. } => Some(MoteKind::Snow),
+                    EnvKind::Sandstorm { .. } => Some(MoteKind::Sand),
+                    _ => None,
+                }
+            }),
             worm_radius: to_f32(world.rules.movement.radius),
             wind: to_f32(world.wind.current),
             wind_range: to_f32(world.rules.wind.range),
@@ -976,6 +988,8 @@ pub struct SceneState {
     /// The theme's dust and debris colour, linear RGB (§6.4);
     /// [`crate::Renderer::set_particle_tint`] sets it.
     pub particle_tint: [f32; 3],
+    /// Weather motes (#440), drifting with the snapshot's wind.
+    pub motes: crate::motes::Motes,
 }
 
 /// How a utility crate's boon reads on the HUD (#365).
@@ -1057,6 +1071,7 @@ impl Default for SceneState {
             blasts: Vec::new(),
             particle_tint: DEFAULT_PARTICLE_TINT,
             style: GraphicsStyle::Classic,
+            motes: Default::default(),
         }
     }
 }
@@ -1274,6 +1289,7 @@ impl SceneState {
     ) {
         let dt = (time - self.time).clamp(0.0, 0.25);
         self.time = time;
+        self.motes.step(dt, cur.wind, cur.weather);
         for l in &mut self.instances {
             l.clear();
         }

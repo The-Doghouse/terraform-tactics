@@ -1,6 +1,8 @@
 //! The scripted scene for the graphics-style screenshot matrix (§10.5, #121), shared by the
 //! `style_matrix` test and example: one theme's background and palette over a generated
-//! `classic_hills` map, with a blast's light, rendered in one style.
+//! `classic_hills` map, with a blast's light, rendered in one style. Each user takes what it
+//! needs (the weather gallery too, #440).
+#![allow(dead_code)]
 
 use glam::Vec2;
 use tt_proto::{Fx, SimEvent, Vec2Fx};
@@ -23,6 +25,17 @@ pub fn render(
     theme: &tt_content::theme::Theme,
     style: GraphicsStyle,
     size: (u32, u32),
+) -> (Vec<u8>, Option<String>) {
+    render_with(gpu, theme, style, size, |_| {})
+}
+
+/// [`render`], with `prep` run on the renderer just before the frame (weather, #440).
+pub fn render_with(
+    gpu: &Gpu,
+    theme: &tt_content::theme::Theme,
+    style: GraphicsStyle,
+    size: (u32, u32),
+    prep: impl FnOnce(&mut Renderer),
 ) -> (Vec<u8>, Option<String>) {
     let params = tt_proto::MapParams {
         map_type: tt_proto::MapTypeId("classic_hills".into()),
@@ -68,6 +81,7 @@ pub fn render(
         }],
         0.05,
     );
+    prep(&mut r);
     let px = render_rgba(gpu, &mut r, &frame).expect("render");
     let err = pollster::block_on(scope.pop()).map(|e| e.to_string());
     (px, err)

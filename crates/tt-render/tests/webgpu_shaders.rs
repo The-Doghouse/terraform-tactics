@@ -18,6 +18,7 @@ fn modules() -> Vec<(&'static str, String)> {
         with_common("sprite", include_str!("../shaders/sprite.wgsl")),
         with_common("bloom", include_str!("../shaders/bloom.wgsl")),
         with_common("hud", include_str!("../shaders/hud.wgsl")),
+        with_common("motes", include_str!("../shaders/motes.wgsl")),
         (
             "particles_cs",
             [PARTICLES, include_str!("../shaders/particles_cs.wgsl")].concat(),

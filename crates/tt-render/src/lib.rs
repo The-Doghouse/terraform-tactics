@@ -8,6 +8,7 @@
 //!   target, hue-preserving filmic tonemap to the output, per-pass GPU timings ([`Renderer::timings`]).
 //! - [`background`] — sky gradient, sun and instanced procedural parallax layers per theme.
 //! - [`hud`] — screen-space HUD batcher: rects, icons, SDF text, one draw in the UI pass.
+//! - [`motes`] — weather motes drifting with the wind, behind and before the terrain (#440).
 //! - [`lighting`] — explosion/muzzle point lights from `SimEvent`s, one additive draw.
 //! - [`post`] — dual-filter bloom + chromatic-aberration pulse ([`post::PostParams`]).
 //! - [`rig`] — the mole rig: parts posed continuously by gait, springs and pose (#442).
@@ -30,6 +31,7 @@ mod frame;
 mod gpu;
 pub mod hud;
 pub mod lighting;
+pub mod motes;
 pub mod pixel8;
 pub mod post;
 pub mod rig;

@@ -72,6 +72,8 @@ Look at the game before and after every visual change; descriptions aren't enoug
   `--example terrain_showcase` writes close-ups of the terrain.
 - `cargo run -p tt-render --example mole_motion` writes a contact sheet of a mole walking,
   jumping, landing and aiming: check that its motion is smooth.
+- `cargo run -p tt-render --example weather_gallery` writes every theme's weather motes,
+  rain, a blizzard and a sandstorm.
 - `every_menu_screen_renders_offscreen` writes the menus.
 - `cargo run --release -p tt-audio --example music_wav -- DIR` renders the music to WAV in
   every voicing (`<track>-orchestral.wav`, `-chip`, `-synth`).
@@ -80,6 +82,7 @@ Look at the game before and after every visual change; descriptions aren't enoug
 
 ## Open work against this direction
 
-Before starting, check the tracker for these issues, and for anything newer labelled `phase:8`:
-
-- #440: weather motes
+The first pass is done: terrain relief (#437), high-resolution sprites (#438), atmosphere
+(#439), weather motes (#440), sound by style (#441) and the rig (#442). Before starting,
+check the tracker for anything newer labelled `phase:8`. When the owner asks for more in
+this direction, open issues for it and list them here.
