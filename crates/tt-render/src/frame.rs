@@ -748,11 +748,34 @@ impl Renderer {
         if let Some(level) = frame.water_level {
             let (_, max) = frame.camera.visible_rect(8.0);
             if level < max.y {
-                gpu.queue.write_buffer(
-                    &self.water.params,
-                    0,
-                    bytemuck::bytes_of(&[level, 2.0f32, 0.0, 0.0]),
-                );
+                // The theme's sea colours and its sun, for the mirror and glints (#461).
+                let wl = self.palette.looks[tt_terrain::materials::WATER.0 as usize];
+                let sun = self.bg_theme.sun_color;
+                let peak = sun[0].max(sun[1]).max(sun[2]).max(1e-3);
+                let params: [f32; 16] = [
+                    level,
+                    2.0,
+                    self.bg_theme.sun_pos[0],
+                    if self.bg_theme.sun_radius > 0.0 {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    wl.base[0],
+                    wl.base[1],
+                    wl.base[2],
+                    0.0,
+                    wl.dark[0],
+                    wl.dark[1],
+                    wl.dark[2],
+                    0.0,
+                    sun[0] / peak,
+                    sun[1] / peak,
+                    sun[2] / peak,
+                    0.0,
+                ];
+                gpu.queue
+                    .write_buffer(&self.water.params, 0, bytemuck::bytes_of(&params));
                 encoder.copy_texture_to_texture(
                     self.targets.hdr.as_image_copy(),
                     self.targets.scene_copy.as_image_copy(),
@@ -929,7 +952,7 @@ impl WaterGpu {
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("water params"),
-            size: 16,
+            size: 64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
