@@ -760,13 +760,11 @@ pub(crate) fn tests_ray_hits(
 mod tests {
     use super::*;
     use crate::turn::{TeamSetup, TurnPhase};
-    use std::path::Path;
     use tt_proto::{IVec2, PlayerId, PlayerInput};
     use tt_terrain::{materials as m, MaterialTable, Terrain};
 
     fn content() -> Content {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        tt_content::load::load_dir(&root).expect("content").0
+        tt_content::load::workspace_content()
     }
 
     /// Flat ground at y = 300; two teams of one worm, 200 px apart.
@@ -846,9 +844,14 @@ mod tests {
         }
     }
 
-    /// Fire `weapon` once at an enemy `gap` px in front of the shooter's centre (they
-    /// overlap below 10 px: worms don't collide); the enemy's damage.
-    fn point_blank(c: &Content, weapon: &str, gap: i32) -> Fx {
+    /// A duel with `weapon` selected and the enemy `gap` px in front of the shooter's centre
+    /// (they overlap below 10 px: worms don't collide), handed to `then` with the enemy's id.
+    fn facing_enemy<R>(
+        c: &Content,
+        weapon: &str,
+        gap: i32,
+        then: impl FnOnce(&mut Pad, WormId) -> R,
+    ) -> R {
         let mut w = duel(c);
         let mut p = Pad {
             w: &mut w,
@@ -865,38 +868,32 @@ mod tests {
         let my = p.w.worms.get(me).expect("me").pos;
         let dir = if my.x < Fx::from_int(500) { 1 } else { -1 };
         p.w.worms.get_mut(other).expect("o").pos = my + Vec2Fx::from_ints(dir * gap, 0);
-        let before = p.w.worms.get(other).expect("o").health;
-        p.tick(Buttons::FIRE, None);
-        p.tick(Buttons::empty(), None);
-        assert!(
-            p.count(|e| matches!(e, SimEvent::Fired { .. })) >= 1,
-            "{weapon} fired"
-        );
-        before - p.w.worms.get(other).expect("o").health
+        then(&mut p, other)
+    }
+
+    /// Fire `weapon` once at an enemy `gap` px in front: the enemy's damage.
+    fn point_blank(c: &Content, weapon: &str, gap: i32) -> Fx {
+        facing_enemy(c, weapon, gap, |p, other| {
+            let before = p.w.worms.get(other).expect("o").health;
+            p.tick(Buttons::FIRE, None);
+            p.tick(Buttons::empty(), None);
+            assert!(
+                p.count(|e| matches!(e, SimEvent::Fired { .. })) >= 1,
+                "{weapon} fired"
+            );
+            before - p.w.worms.get(other).expect("o").health
+        })
     }
 
     /// Fire `weapon` once, level, at a full-health enemy `gap` px away: (damage, its speed
     /// right after, px/tick).
     fn burst(c: &Content, weapon: &str, gap: i32) -> (Fx, Fx) {
-        let mut w = duel(c);
-        let mut p = Pad {
-            w: &mut w,
-            c,
-            events: Vec::new(),
-        };
-        p.idle(30);
-        p.select(weapon);
-        p.face_enemy();
-        let me = p.w.active.expect("active").worm;
-        let other = p.w.worms.iter().map(|(id, _)| id).find(|&id| id != me);
-        let other = other.expect("other");
-        let my = p.w.worms.get(me).expect("me").pos;
-        let dir = if my.x < Fx::from_int(500) { 1 } else { -1 };
-        p.w.worms.get_mut(other).expect("o").pos = my + Vec2Fx::from_ints(dir * gap, 0);
-        let before = p.w.worms.get(other).expect("o").health;
-        p.tick(Buttons::FIRE, None);
-        let o = p.w.worms.get(other).expect("o");
-        (before - o.health, o.vel.length())
+        facing_enemy(c, weapon, gap, |p, other| {
+            let before = p.w.worms.get(other).expect("o").health;
+            p.tick(Buttons::FIRE, None);
+            let o = p.w.worms.get(other).expect("o");
+            (before - o.health, o.vel.length())
+        })
     }
 
     #[test]

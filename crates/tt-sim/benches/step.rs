@@ -1,14 +1,12 @@
 //! `cargo bench -p tt-sim`
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
-use std::path::Path;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{TeamId, TickInput};
 use tt_sim::entities::{Projectile, Worm};
 use tt_sim::{Content, World};
 
 fn content() -> Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root).expect("content").0
+    tt_content::load::workspace_content()
 }
 
 fn world(content: &Content, projectiles: i32) -> World {

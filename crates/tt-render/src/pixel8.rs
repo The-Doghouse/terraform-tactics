@@ -119,8 +119,7 @@ mod tests {
 
     #[test]
     fn every_theme_gets_team_colours_and_its_own_colours() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let (c, _) = tt_content::load::load_dir(&root).expect("content");
+        let c = tt_content::load::workspace_content();
         let mut seen = Vec::new();
         for t in c.themes.values() {
             let p = palette(

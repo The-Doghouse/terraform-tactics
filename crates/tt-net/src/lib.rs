@@ -39,6 +39,8 @@ pub mod quic;
 pub mod relay;
 pub mod rtccode;
 pub mod session;
+#[cfg(any(feature = "quic", feature = "webtransport"))]
+pub mod threaded;
 pub mod transport;
 #[cfg(all(feature = "webrtc", target_arch = "wasm32"))]
 pub mod webrtc;

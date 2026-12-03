@@ -269,22 +269,17 @@ impl ReachField {
             for i in col(x) {
                 let g = ys[i];
                 // Walk to the right (left is the same edge from the other side).
-                let mut walked = false;
                 for j in col(x + 1) {
                     if (ys[j] - g).abs() <= step {
                         union(&mut parent, i as u32, j as u32);
-                        walked = true;
                     }
                 }
                 // Drop: no step-able ground, so fall to the first node below, either side.
-                if !walked {
-                    if let Some(j) = col(x + 1).find(|&j| ys[j] > g + step) {
-                        union(&mut parent, i as u32, j as u32);
-                    }
-                }
-                if x > 0 && !col(x - 1).any(|j| (ys[j] - g).abs() <= step) {
-                    if let Some(j) = col(x - 1).find(|&j| ys[j] > g + step) {
-                        union(&mut parent, i as u32, j as u32);
+                for nx in [x + 1, x - 1] {
+                    if nx >= 0 && !col(nx).any(|j| (ys[j] - g).abs() <= step) {
+                        if let Some(j) = col(nx).find(|&j| ys[j] > g + step) {
+                            union(&mut parent, i as u32, j as u32);
+                        }
                     }
                 }
             }

@@ -434,8 +434,7 @@ mod tests {
 
     #[test]
     fn shipped_theme_files_match_the_builtins() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let (c, _) = tt_content::load::load_dir(&root).expect("content");
+        let c = tt_content::load::workspace_content();
         let close = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-3);
         for id in BUILTIN_THEMES {
             let file = BackgroundTheme::from_theme(&c.themes[id]);
@@ -475,8 +474,7 @@ mod tests {
 
     #[test]
     fn theme_palettes_override_named_materials() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let (c, _) = tt_content::load::load_dir(&root).expect("content");
+        let c = tt_content::load::workspace_content();
         let grass = crate::terrain::TerrainPalette::grassland();
         let desert = crate::terrain::TerrainPalette::from_theme(&c.themes["desert"]);
         let soil = tt_terrain::materials::SOIL.0 as usize;

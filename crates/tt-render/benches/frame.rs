@@ -2,7 +2,6 @@
 //! machine pays, whatever its GPU: capturing the scene snapshot from the world. (GPU pass
 //! timings come from `Renderer::timings`, which need an adapter, so CI can't bench them.)
 use criterion::{criterion_group, criterion_main, Criterion};
-use std::path::Path;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::TeamId;
 use tt_render::scene::SceneSnapshot;
@@ -10,8 +9,7 @@ use tt_sim::entities::{Projectile, Worm};
 use tt_sim::{Content, World};
 
 fn content() -> Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root).expect("content").0
+    tt_content::load::workspace_content()
 }
 
 /// 8 teams of 8 worms and `projectiles` grenades in flight.

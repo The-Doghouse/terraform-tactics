@@ -1,13 +1,11 @@
 //! #281: a lobby's match runs on the server, with the house client playing AI slots.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tt_server::lobby::{Lobby, LobbyConfig, Slot};
 
 fn base() -> Arc<tt_sim::Content> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    Arc::new(tt_content::load::load_dir(&root).expect("content").0)
+    Arc::new(tt_content::load::workspace_content())
 }
 
 fn cfg(slots: Vec<Slot>) -> LobbyConfig {

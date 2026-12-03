@@ -1,15 +1,13 @@
 //! All-AI matches through the authority: every client agrees, the log replays exactly, and
 //! it holds up under loss.
 
-use std::path::Path;
 use tt_proto::{MapParams, MapSize, MapTypeId, TeamId, ThemeId};
 use tt_replay::{PlayerInfo, ReplayHeader};
 use tt_server::soak::{run, Clients, SoakConfig};
 use tt_sim::Content;
 
 fn base() -> Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root).expect("content").0
+    tt_content::load::workspace_content()
 }
 
 fn content() -> Content {

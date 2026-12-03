@@ -17,6 +17,7 @@
 //! Projectiles and hitscan rays stop on objects. The world is not quiet while an object is
 //! moving or a fuse is burning.
 
+use crate::body;
 use crate::effects::{self, EffectCtx};
 use crate::World;
 use alloc::vec::Vec;
@@ -151,42 +152,14 @@ fn step_one(world: &mut World, content: &Content, id: ObjectId) {
         return;
     };
     // Physics.
-    if o.resting
-        && !world
-            .terrain
-            .circle_overlaps(o.pos + Vec2Fx::new(Fx::ZERO, Fx::ONE), RADIUS)
-    {
+    if o.resting && !body::supported(world, o.pos, RADIUS) {
         o.resting = false;
     }
     if !o.resting {
-        o.vel.y += world.rules.movement.gravity;
-        let max = world.rules.movement.max_speed;
-        let speed = o.vel.length();
-        if speed > max {
-            o.vel *= max / speed;
-        }
-        let to = o.pos + o.vel;
-        match world.terrain.swept_circle(o.pos, to, RADIUS) {
-            Some(hit) => {
-                o.pos = hit.pos;
-                o.vel = Vec2Fx::ZERO;
-                o.resting = true;
-            }
-            None => o.pos = to,
-        }
+        body::fall(world, &mut o.vel);
+        o.resting = body::sweep(world, &mut o.pos, &mut o.vel, RADIUS);
     }
-    let t = &world.terrain;
-    let (w, h) = (
-        Fx::from_int(t.width() as i32),
-        Fx::from_int(t.height() as i32),
-    );
-    if o.pos.y >= t.water_level || o.pos.y > h || o.pos.x < -w || o.pos.x > w * 2 {
-        if o.pos.y >= t.water_level {
-            world.events.push(SimEvent::Splash {
-                pos: o.pos,
-                strength: Fx::HALF,
-            });
-        }
+    if body::lost(world, o.pos) {
         world.objects.remove(id);
         return;
     }
@@ -267,13 +240,11 @@ pub(crate) fn first_hit(world: &World, a: Vec2Fx, d: Vec2Fx, r: Fx) -> Option<(F
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use tt_proto::{IVec2, TeamId, TickInput};
     use tt_terrain::{materials as m, MaterialTable, Terrain};
 
     fn content() -> Content {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        tt_content::load::load_dir(&root).expect("content").0
+        tt_content::load::workspace_content()
     }
 
     fn world(c: &Content) -> World {

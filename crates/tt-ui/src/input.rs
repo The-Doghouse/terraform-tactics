@@ -892,8 +892,7 @@ mod tests {
 
     #[test]
     fn quick_slots_select_weapons_by_id() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let (content, _) = tt_content::load::load_dir(&root).expect("content");
+        let content = tt_content::load::workspace_content();
         let mut m = InputMapper::default();
         m.key_down(k("F2"));
         m.take_ui_actions(&MapContext {

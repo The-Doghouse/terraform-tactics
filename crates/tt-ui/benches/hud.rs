@@ -2,7 +2,6 @@
 //! nameplates, banner, damage numbers, kill feed), CPU only.
 use criterion::{criterion_group, criterion_main, Criterion};
 use glam::Vec2;
-use std::path::Path;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{DamageSource, SimEvent, TeamId};
 use tt_render::camera::Camera;
@@ -13,8 +12,7 @@ use tt_sim::World;
 use tt_ui::hud::{HudState, HudStyle};
 
 fn bench(c: &mut Criterion) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    let content = tt_content::load::load_dir(&root).expect("content").0;
+    let content = tt_content::load::workspace_content();
     let mut w = World::new(1, &content);
     for t in 0..8u8 {
         for i in 0..8 {

@@ -7,7 +7,6 @@
 //! directly with the host's input log; no desync may be reported; and every command a client
 //! queued must appear in the log exactly once, in order, however the network behaves.
 
-use std::path::Path;
 use tt_fixed::Fx;
 use tt_net::wire::{decode, encode, ClientMsg, HostMsg};
 use tt_net::{
@@ -23,8 +22,7 @@ use tt_sim::{Content, MapRequirements, World};
 const PLAYERS: usize = 3;
 
 fn content() -> Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    let base = tt_content::load::load_dir(&root).expect("content").0;
+    let base = tt_content::load::workspace_content();
     base.for_preset("intermediate").expect("preset")
 }
 

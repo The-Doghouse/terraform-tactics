@@ -788,8 +788,7 @@ mod tests {
     use super::*;
 
     fn content() -> Arc<Content> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        Arc::new(tt_content::load::load_dir(&root).expect("content").0)
+        Arc::new(tt_content::load::workspace_content())
     }
 
     fn editor() -> SchemeEditor {

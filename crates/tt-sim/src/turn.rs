@@ -264,16 +264,8 @@ impl World {
         rng.shuffle(&mut points);
         let points = spread_points(&points, total);
         for (i, t) in teams.iter().enumerate() {
-            self.teams.push(crate::entities::Team {
-                id: TeamId(i as u8),
-                palette_index: i as u8,
-                player: t.player,
-                next_worm: 0,
-                surrendered: false,
-                worms: Vec::new(),
-                ammo: Vec::new(),
-                boons: Vec::new(),
-            });
+            self.teams
+                .push(crate::entities::Team::new(i as u8, t.player));
         }
         // Interleave so no team gets a cluster of adjacent points.
         let mut placed = alloc::vec![0u8; teams.len()];
@@ -733,8 +725,7 @@ mod tests {
     use tt_terrain::{materials as m, MaterialTable, Terrain};
 
     fn content() -> Content {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        tt_content::load::load_dir(&root).expect("content").0
+        tt_content::load::workspace_content()
     }
 
     /// Closest pair of worms from different teams, and from the same team (px).

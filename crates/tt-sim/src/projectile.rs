@@ -472,13 +472,11 @@ pub fn explode(
 mod tests {
     use super::*;
     use crate::worm::MovementMode;
-    use std::path::Path;
     use tt_proto::{TeamId, TickInput};
     use tt_terrain::{materials as m, MaterialTable, Terrain};
 
     fn content() -> Content {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        tt_content::load::load_dir(&root).expect("content").0
+        tt_content::load::workspace_content()
     }
 
     fn world() -> World {
@@ -701,13 +699,11 @@ mod tests {
 #[cfg(test)]
 mod wind_tests {
     use super::*;
-    use std::path::Path;
     use tt_proto::TickInput;
     use tt_terrain::{MaterialTable, Terrain};
 
     fn landing_x(weapon: &str, wind: Fx) -> Fx {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let c = tt_content::load::load_dir(&root).expect("content").0;
+        let c = tt_content::load::workspace_content();
         let mut w =
             World::with_terrain(1, &c, Terrain::new(2048, 1024, &MaterialTable::standard()));
         w.wind.current = wind;

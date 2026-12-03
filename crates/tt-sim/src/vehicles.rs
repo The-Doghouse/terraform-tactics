@@ -705,13 +705,11 @@ pub(crate) fn first_hit(
 mod tests {
     use super::*;
     use crate::turn::{TeamSetup, TurnPhase};
-    use std::path::Path;
     use tt_proto::{Command, IVec2, PlayerId, PlayerInput, TickInput};
     use tt_terrain::{materials as m, MaterialTable, Terrain};
 
     fn content() -> Content {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        tt_content::load::load_dir(&root).expect("content").0
+        tt_content::load::workspace_content()
     }
 
     /// Flat ground at y = 200, two teams of two, played up to the first Aim.
