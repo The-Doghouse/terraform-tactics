@@ -314,7 +314,7 @@ pub struct SchemeMap {
 impl Default for SchemeMap {
     fn default() -> Self {
         SchemeMap {
-            map_type: String::from("classic_hills"),
+            map_type: String::from("wildlands"),
             theme: String::from("grassland"),
             size: MapSize::Medium,
             cavern: false,

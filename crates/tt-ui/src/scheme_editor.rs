@@ -68,6 +68,7 @@ pub fn choices(path: &str, content: &Content) -> Option<Vec<String>> {
         ("map.theme", _) => Some(content.themes.keys().cloned().collect()),
         ("map.mapType", _) => {
             let mut v: Vec<String> = [
+                "wildlands",
                 "classic_hills",
                 "multi_island",
                 "cavern",

@@ -275,7 +275,8 @@ fn failing_generator_falls_back_to_classic_hills() {
             "sky_arena",
             "tunnels",
             "void",
-            "volcano"
+            "volcano",
+            "wildlands"
         ]
     );
     let p = MapParams {

@@ -378,6 +378,7 @@ pipeline owns the RNG (one fork per attempt), spawn solving, validation, retries
 
 | Type | How it's built |
 | --- | --- |
+| `wildlands` | the default (#469): regions of different landforms, then caves, arches, islands, ruins (below) |
 | `classic_hills` | fBm ridge noise heightfield; reads `cavern` |
 | `multi_island` | asymmetric flat-topped bumps `(1 − d⁸)²` from the sea bed, ridged/fBm erosion |
 | `cavern` | 4-5 CA on 16 px cells, largest cave kept, unattached walls dissolved (`fillPct` 0.42–0.50) |
@@ -389,6 +390,21 @@ pipeline owns the RNG (one fork per attempt), spawn solving, validation, retries
 | `ice_shelf` | ice crust over snow and rock, crevasses, bergs standing on the sea bed |
 | `volcano` | concave cone with a lava crater, lava basins to `lavaLevel`, half-full lava tubes |
 | `imported` | a PNG mask from content (below) |
+
+**Wildlands** (#469, `tt_mapgen::wildlands`, on the `tt_mapgen::sculpt` toolkit): the land
+is cut into regions (about one per 650 px), each a landform: hills, a mesa (cliff on one
+side, ramp on the other), pinnacles, terraces of jumpable steps, dunes with slip faces, a
+basin, a crater field, a canyon down to the sea, or a valley under a landmark arch. They
+blend at the seams and taper into the sea. Then, scaled by `features` (default 0.7):
+underground halls (2D fBm below a 70 px crust, denser in places) with stalactites and
+stalagmites, shafts winding down to them, winding tunnels with chambers, undercut
+overhangs below every big cliff, arch windows through narrow ridges, a stone or girder
+bridge over every canyon, lakes in basins sealed against draining, floating islands with
+bedrock cores, hoodoos, boulders, sea stacks and ruins. It reads the theme
+(`MapGenerator::reads_theme`): snow crusts, ice lakes, icicles and ice spires in the arctic,
+lava lakes and thin soil in volcanic lands, deep sand and mesas in the desert, a ruined
+city with girder bridges in the urban theme, crystal spires and more islands on alien
+worlds.
 
 **Imported maps** (#129): `content/maps/<id>.ron` (`MapDef`) plus `<id>.png`. The std loader
 maps each `#rrggbb` to a material (unknown colours are errors; transparent is air) into a
@@ -429,7 +445,9 @@ verdict):
 ambience bed, music track, particle tint and weather weights (palettes: the Painted Diorama
 moodboard, #462; `BackgroundTheme::builtin` mirrors them). Themes: `grassland`, `desert`,
 `arctic`, `volcanic`, `urban`, `jungle`, `alien`, `underwater`. **Theme and map type are
-independent axes.** Only `weather` is in the content hash; the rest is presentation.
+independent axes:** every theme works with every type, and only types whose `reads_theme`
+is true (`wildlands`) shape the land by it; the theme is part of `MapParams`, so peers
+agree. Only `weather` is in the content hash; the rest is presentation.
 - `BackgroundTheme::from_theme` / `TerrainPalette::from_theme` convert one for the renderer;
   `scene::particle_tint` tints crater debris (dust half, smoke 30%).
 - With `themeBias`, `Rules::apply_theme_bias` scales the scheme's event weights.

@@ -58,10 +58,12 @@ pub mod noise;
 mod params;
 pub mod reach;
 pub mod scenery;
+pub mod sculpt;
 pub mod sky_arena;
 mod spawn;
 pub mod tunnels;
 pub mod volcano;
+pub mod wildlands;
 
 pub use classic_hills::ClassicHills;
 pub use error::{MapGenError, Rejection};
@@ -151,6 +153,11 @@ pub trait MapGenerator: Send + Sync {
     fn min_reachable_fraction(&self) -> Option<Fx> {
         None
     }
+    /// Whether the theme shapes the land (#469: `wildlands` builds snow crusts, lava lakes,
+    /// ruined cities…). Other types make the same terrain under every theme.
+    fn reads_theme(&self) -> bool {
+        false
+    }
 }
 
 /// The set of available generators, ordered by id.
@@ -185,6 +192,7 @@ impl Registry {
         r.register(Box::new(maze::Maze));
         r.register(Box::new(ice_shelf::IceShelf));
         r.register(Box::new(volcano::Volcano));
+        r.register(Box::new(wildlands::Wildlands));
         r.register(Box::new(imported::Imported));
         r
     }

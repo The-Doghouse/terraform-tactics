@@ -174,7 +174,7 @@ cargo run --release -p tt-app -- [options]      # the binary is called terraform
 | `--size small\|medium\|large\|huge` | Map size. Default medium. |
 | `--teams N` | Number of teams, 2–8. Default 2. |
 | `--scheme ID` | Rules preset (see [Schemes](#schemes)). Default `intermediate`. |
-| `--map TYPE` | Map type (see [Maps](#maps-and-themes)). Default: the scheme's, else `classic_hills`. |
+| `--map TYPE` | Map type (see [Maps](#maps-and-themes)). Default: the scheme's, else `wildlands`. |
 | `--theme ID` | Visual theme. Default: the scheme's, else `grassland`. |
 | `--ai N` | The AI plays the last N teams on this machine. |
 | `--ai-level 1-5` | AI difficulty. Default 3. |
@@ -205,6 +205,7 @@ The map type and the theme are independent, so any type works with any theme.
 
 | Map type | What it is |
 | --- | --- |
+| `wildlands` | The default: a landscape of different landforms (mesas, pinnacles, terraces, dunes, basins with lakes, canyons, arches) over caverns and tunnels, with overhangs, floating islands, hoodoos, ruins and sea stacks. Shaped by the theme. |
 | `classic_hills` | Rolling hills over the sea. The only type that honours `cavern`. |
 | `multi_island` | Flat-topped islands separated by open water. |
 | `cavern` | A closed cave system. |
