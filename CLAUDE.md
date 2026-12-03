@@ -1044,7 +1044,7 @@ Weapons         Tab           weapon grid
                 F1–F10        quick slots (F1 bazooka, F2 grenade, F3 shotgun)
                 Q / E         previous / next weapon in the category
                 R             cycle variant (vehicle weapons when riding)
-Firing          Enter         hold to charge, release to fire; tap for fixed power (#407)
+Firing          Enter, F      hold to charge, release to fire; tap for fixed power (#407)
                 1–5           fuse seconds (timed weapon selected)
 Targeting       Ctrl + arrows, or the mouse   move the cursor; Enter/Space/click confirms
                 Ctrl + Tab    jump the cursor to the next enemy

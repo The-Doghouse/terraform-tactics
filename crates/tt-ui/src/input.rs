@@ -217,7 +217,8 @@ impl Default for Bindings {
         bind(NextWeapon, &["KeyE", "PadRightTrigger"]);
         bind(CycleVariant, &["KeyR"]);
         // Space jumps and Enter fires (#407): jumping is the reflex, so it gets the big key.
-        bind(Fire, &["Enter", "NumpadEnter", "PadRightTrigger2"]);
+        // F as well (#478): with WASD, Space, Q/E and Tab the left hand plays it all.
+        bind(Fire, &["Enter", "KeyF", "NumpadEnter", "PadRightTrigger2"]);
         for s in 1..=5u8 {
             bind(Fuse(s), &[&format!("Digit{s}")]);
         }

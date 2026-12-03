@@ -120,7 +120,7 @@ names:
 | Quick weapon slots | `F1` … `F10` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
 | Cycle weapon variant (vehicle weapons when riding) | `KeyR` |
-| Fire (hold to charge, release to fire) | `Enter`, `NumpadEnter` |
+| Fire (hold to charge, release to fire) | `Enter`, `KeyF`, `NumpadEnter` |
 | Fuse 1–5 s (with a timed weapon selected) | `Digit1` … `Digit5` |
 | Targeting cursor (with the arrows) | `ControlLeft`, `ControlRight` |
 | Confirm a target | left click, or `Enter` |
