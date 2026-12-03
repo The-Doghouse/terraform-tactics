@@ -14,6 +14,8 @@ struct Palette {
     // xy: direction towards the light (y-down), z: shadow strength, w: outline strength
     light: vec4<f32>,
     outline: vec4<f32>,
+    rim: vec4<f32>,   // sun colour, linear (#459)
+    shade: vec4<f32>, // sky colour, linear
 };
 
 struct TerrainInfo {
@@ -132,27 +134,22 @@ fn pattern_color(look: MaterialLook, w: vec2<f32>, t: f32) -> vec3<f32> {
     let base = look.base.rgb;
     let dark = look.dark.rgb;
     switch kind {
-        case 1: { // soil: mottled earth, strata, pebbles
-            let n = fbm(w * 0.045);
-            let strata = 0.5 + 0.5 * sin(w.y * 0.11 + n * 6.0);
-            var c = mix(dark, base, 0.55 + 0.45 * n);
-            c = c * (0.9 + 0.1 * strata);
-            let pc = cells(w * 0.16);
-            if (pc.y < 0.35) {
-                let peb = 1.0 - smoothstep(0.18, 0.30, pc.x);
-                c = mix(c, mix(dark, base * 1.15, pc.y * 2.5), peb * 0.85);
-            }
-            // Embedded stones (#332): sparse, lit on top and shaded below, with a dark rim.
-            let st = cells(w * 0.055);
-            if (st.y < 0.14) {
-                let lumpy = st.x + (fbm(w * 0.25) - 0.5) * 0.08; // irregular, not round
-                let stone = 1.0 - smoothstep(0.22, 0.27, lumpy);
+        case 1: { // soil: painted earth (#459): broad strokes and soft strata, a few stones
+            let n = fbm(w * 0.018);
+            let strata = 0.5 + 0.5 * sin(w.y * 0.07 + n * 5.0);
+            var c = mix(dark, base, 0.5 + 0.5 * smoothstep(0.25, 0.75, n));
+            c = c * (0.93 + 0.07 * strata);
+            // Large stones, rare: lit on top, shaded below, tinted from the soil.
+            let st = cells(w * 0.03);
+            if (st.y < 0.06) {
+                let lumpy = st.x + (fbm(w * 0.12) - 0.5) * 0.1;
+                let stone = 1.0 - smoothstep(0.24, 0.3, lumpy);
                 if (stone > 0.0) {
-                    let above = cells((w - vec2<f32>(0.0, 2.5)) * 0.055).x;
-                    let shade = clamp((above - st.x) * 9.0, -1.0, 1.0);
-                    let grey = mix(vec3<f32>(0.40, 0.39, 0.37), base * 0.8, 0.25 + 0.5 * st.y / 0.14);
-                    var sc = grey * (1.0 + 0.35 * shade) * (0.9 + 0.2 * fbm(w * 0.4));
-                    sc = mix(sc, dark * 0.5, smoothstep(0.17, 0.25, lumpy));
+                    let above = cells((w - vec2<f32>(0.0, 3.0)) * 0.03).x;
+                    let shade = clamp((above - st.x) * 6.0, -1.0, 1.0);
+                    let tone = mix(base * 0.95, vec3<f32>(0.5, 0.48, 0.45), 0.45);
+                    var sc = tone * (1.0 + 0.3 * shade) * (0.92 + 0.16 * fbm(w * 0.15));
+                    sc = mix(sc, dark * 0.6, smoothstep(0.2, 0.28, lumpy));
                     c = mix(c, sc, stone);
                 }
             }
@@ -219,13 +216,11 @@ fn relief(kind: i32, w: vec2<f32>) -> f32 {
     let macro_h = fbm(w * 0.02) * 14.0;
     switch kind {
         case 1: { // soil: lumpy earth, raised pebbles and stones
-            var h = macro_h + fbm(w * 0.045) * 4.0 + fbm(w * 0.2) * 1.2 + vnoise(w * 0.7) * 0.5;
-            let pc = cells(w * 0.16);
-            if (pc.y < 0.35) { h = h + (1.0 - smoothstep(0.05, 0.30, pc.x)) * 1.6; }
-            let st = cells(w * 0.055);
-            if (st.y < 0.14) {
-                let k = 1.0 - smoothstep(0.0, 0.27, st.x);
-                h = h + sqrt(k) * 5.0;
+            var h = macro_h + fbm(w * 0.03) * 5.0 + fbm(w * 0.12) * 1.0;
+            let st = cells(w * 0.03);
+            if (st.y < 0.06) {
+                let k = 1.0 - smoothstep(0.0, 0.3, st.x);
+                h = h + sqrt(k) * 7.0;
             }
             return h;
         }
@@ -524,6 +519,12 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         let cavity = ring / 6.0 - d;
         let ao = clamp(1.0 - cavity * 0.05, 0.6, 1.1);
         c = c * lit * ao;
+        // Painted light (#459): edges turned to the sun catch a warm rim of its colour, and
+        // those turned away fall toward the sky's cool colour, across the bevel only.
+        let facing = dot(n, ldir);
+        let edge = 1.0 - smoothstep(0.0, 3.5 + 2.0 * px, depth);
+        c = c + pal.rim.rgb * edge * smoothstep(0.1, 0.8, facing) * 0.55;
+        c = mix(c, c * 0.7 + pal.shade.rgb * 0.12, u * smoothstep(0.0, -0.8, facing) * 0.6);
         let sh = shine(kind);
         let hv = normalize(l3 + vec3<f32>(0.0, 0.0, 1.0));
         c = c + vec3<f32>(1.0, 0.96, 0.88) * sh.x * pow(max(dot(nrm, hv), 0.0), sh.y) * 0.6;

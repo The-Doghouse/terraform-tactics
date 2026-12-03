@@ -349,6 +349,9 @@ with rounded edges (#437): the normal turns from the viewer to the edge normal a
 16 px bevel, and `relief` gives each pattern a height field (raised pebbles, rock blocks,
 ice facets) that tilts it. There is a specular term per pattern (`shine`), cavity occlusion
 from the SDF, and a longer cast shadow, and the backdrop darkens inside caves.
+The light comes from the theme's sun side (`TerrainPalette::from_theme`, #459): edges
+facing it catch a warm rim in the sun's colour (`rim`), those turned away a cool fill in
+the sky's (`shade`). Soil is painted in broad strokes with a few large stones, no speckle.
 
 ---
 

@@ -24,6 +24,33 @@ carry it everywhere:
 behind the play. It's background aesthetics: never distracting, never covering the action
 or the HUD.
 
+## The look: Painted Diorama (owner's ask, Dec 2026)
+
+The owner asked for a researched, coherent moodboard and for the whole art to follow it. It
+is at https://claude.ai/artifact/FQiHnDFcYGq67163Y2guhM. In short: **luminist light on a
+hand-painted stage.**
+
+- **One hour per theme, always a low sun.** Long shadows, air you can see, a glowing horizon
+  (Bierstadt, Church, Moran). Never noon light.
+- **Three planes.** Far: light, cool, grey, hazed into the sky. Middle: the theme's colour as
+  silhouettes. Playfield: the darkest darks and the strongest colour.
+- **Paint, don't speckle.** Broad strokes and a few big stones (Ghibli backgrounds), never a
+  sprinkle of dots or uniform noise.
+- **One sun.** The terrain is lit from the sun's side: a warm rim on edges facing it, a cool
+  sky-coloured fill on those turned away.
+- **A five-colour chord per theme** (sky, far, middle, ground, accent); warm ground against
+  cool sky. Palettes are on the moodboard.
+- **The sea is a mirror** of the sky and the land above it, rippled, glinting toward the sun
+  (Kingdom Two Crowns' water).
+- **Simple critters.** Moles stay clean and bold over the busy world (Worms W.M.D's
+  contrast), with tinted outlines and a light rim.
+- **Real-world light references:** an alpine valley in late afternoon, Sossusvlei dunes at
+  sunrise, Jökulsárlón at blue hour, Etna's lava at dusk, Huangshan's layered ridges, a
+  mountain lake mirroring a sunset.
+- **Music sounds real** in the classic look (#457): a string section, piano, harp, celesta,
+  woodwinds and horn in a hall, played with human timing. The melodies have motifs, answers
+  and a B section (#454).
+
 ## Specifics
 
 - **Terrain:**
@@ -86,3 +113,6 @@ The first pass is done: terrain relief (#437), high-resolution sprites (#438), a
 (#439), weather motes (#440), sound by style (#441) and the rig (#442). Before starting,
 check the tracker for anything newer labelled `phase:8`. When the owner asks for more in
 this direction, open issues for it and list them here.
+
+The Painted Diorama overhaul: painterly terrain (#459), luminist sky and backdrop (#460),
+the sea as a mirror (#461), theme palettes (#462), the HUD in warm ink (#463).
