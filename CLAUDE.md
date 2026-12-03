@@ -2441,6 +2441,8 @@ localization scaffolding, graphics styles (§10.5: classic, 8-bit, vector, flat,
   1. Bump `SIM_VERSION` in `tt-proto`.
   2. Regenerate or explicitly re-bless affected golden replays, explaining why in the PR body.
   3. Confirm `xtask verify-replays` is green on all CI targets.
+  A refactor or removal that changes no behaviour is the exception: if every golden replay
+  verifies unchanged without re-blessing, it needs no bump. Say so in the PR.
 - Content-only changes (new RON files) do not bump `SIM_VERSION` but do change
   `content_hash`, which is checked at match start — note it in the PR.
 - Architectural decisions go in `docs/adr/NNNN-title.md` (one page: context, decision,

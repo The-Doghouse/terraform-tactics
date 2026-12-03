@@ -54,11 +54,6 @@ impl DelayTuner {
         self.delay
     }
 
-    /// Smoothed RTT, µs.
-    pub fn srtt_us(&self) -> Option<u64> {
-        self.srtt
-    }
-
     /// The delay this RTT estimate calls for.
     fn target(&self) -> u32 {
         let est = self.srtt.unwrap_or(0) + 2 * self.rttvar;

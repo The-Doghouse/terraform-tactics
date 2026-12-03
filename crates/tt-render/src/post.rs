@@ -8,8 +8,6 @@
 //! bilinearly and adds `bloom × bloom_intensity` before tone mapping. Aberration is applied
 //! in tonemap too (a radial red/blue split), so post costs no extra full-resolution pass.
 
-use bytemuck::{Pod, Zeroable};
-
 /// Bloom pyramid depth. Level 0 is ½ resolution, level `LEVELS - 1` is 1/32.
 pub const LEVELS: usize = 5;
 
@@ -46,11 +44,6 @@ impl PostParams {
         aberration_scale: 0.0,
     };
 }
-
-/// `post` vector in the frame globals: (intensity, threshold, knee, aberration px).
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub(crate) struct PostGlobals(pub [f32; 4]);
 
 /// Size of bloom level `i` for a `size` target.
 pub(crate) fn level_size(size: (u32, u32), i: usize) -> (u32, u32) {
