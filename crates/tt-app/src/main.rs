@@ -353,6 +353,8 @@ struct State {
     splash: Option<splash::Splash>,
     /// The menus' hover and click sounds (#424).
     menu_sounds: tt_ui::menu::MenuSounds,
+    /// Alt is held: Alt+Enter toggles fullscreen (#425).
+    alt: bool,
     /// Fades (#424): a match fades in from black from `entered`; leaving it (or restarting)
     /// fades to black first, then does the `leaving` request; the menu fades in from
     /// `menu_from`.
@@ -734,13 +736,9 @@ impl App {
         };
         surface.configure(&gpu.device, &config);
         let mut renderer = Renderer::new(&gpu, config.format, (config.width, config.height));
+        let settings = game_settings();
         // The player's graphics style (§10.5) before its atlas loads.
-        renderer.set_style(
-            tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
-                .unwrap_or_default()
-                .graphics
-                .style(),
-        );
+        renderer.set_style(settings.graphics.style());
         files::load_sprites(&mut renderer, &gpu);
         let ctx = egui::Context::default();
         tt_ui::menu::apply_style(&ctx);
@@ -755,11 +753,7 @@ impl App {
             ),
             renderer: egui_wgpu::Renderer::new(&gpu.device, config.format, Default::default()),
             menu: {
-                let m = tt_ui::menu::Menu::new(
-                    catalog(),
-                    tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
-                        .unwrap_or_default(),
-                );
+                let m = tt_ui::menu::Menu::new(catalog(), settings.clone());
                 match game::load_content() {
                     Ok(c) => m.with_content(Arc::new(c)),
                     Err(_) => m,
@@ -790,20 +784,21 @@ impl App {
             backdrop: start_backdrop(backdrop_vp),
             splash: None,
             menu_sounds: Default::default(),
+            alt: false,
             entered: Instant::now(),
             leaving: None,
             menu_from: None,
         };
+        // Fullscreen as last left (#425). A browser allows it only from a key or click.
+        #[cfg(not(target_arch = "wasm32"))]
+        set_fullscreen(&st, settings.fullscreen);
         // A different first loading tip each launch (#424).
         st.ui.menu.tip = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as usize);
         // The title card (#422): not before a command-line match or replay, nor when the
         // player turned it off.
-        let skip = tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
-            .unwrap_or_default()
-            .skip_intro;
-        if !skip && !self.args.direct && self.args.replay.is_none() {
+        if !settings.skip_intro && !self.args.direct && self.args.replay.is_none() {
             st.splash = Some(splash::Splash::new(&st.ui.ctx, files::splash_images()));
         }
         // Match flags on the command line skip the menu (scripts, tests, old habits).
@@ -1067,17 +1062,13 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
             }
             Err(e) => st.ui.menu.set_error(e),
         },
-        Some(MenuAction::SaveSettings(s)) => {
-            let path = game::data_dir().join("settings.ron");
-            let saved = s
-                .to_ron()
-                .map_err(|e| e.to_string())
-                .and_then(|text| tt_ui::storage::write(&path, text).map_err(|e| e.to_string()));
-            match saved {
-                Ok(()) => st.audio.set_volumes(game_settings_audio()),
-                Err(e) => st.ui.menu.set_error(format!("{}: {e}", path.display())),
+        Some(MenuAction::SaveSettings(s)) => match game::write_settings(&s) {
+            Ok(()) => {
+                st.audio.set_volumes(game_settings_audio());
+                set_fullscreen(st, s.fullscreen);
             }
-        }
+            Err(e) => st.ui.menu.set_error(e),
+        },
         Some(MenuAction::SaveScheme(scheme)) => {
             // Into the content directory, so it is a preset from now on (§11.5).
             let saved = files::save_dir()
@@ -1209,6 +1200,31 @@ impl ApplicationHandler for App {
         }
         // Common to every mode.
         match &event {
+            WindowEvent::ModifiersChanged(m) => st.alt = m.state().alt_key(),
+            // F11 or Alt+Enter: fullscreen, everywhere, before the menu or the game sees it
+            // (#425).
+            WindowEvent::KeyboardInput {
+                event:
+                    winit::event::KeyEvent {
+                        physical_key: PhysicalKey::Code(code),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                ..
+            } if *code == KeyCode::F11
+                || (st.alt && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)) =>
+            {
+                let on = st.window.fullscreen().is_none();
+                set_fullscreen(st, on);
+                let mut s = game_settings();
+                s.fullscreen = on;
+                if let Err(e) = game::write_settings(&s) {
+                    eprintln!("settings: {e}");
+                }
+                st.ui.menu.set_fullscreen(on);
+                return;
+            }
             WindowEvent::CloseRequested => {
                 if let Mode::Playing(game) = &mut st.mode {
                     quit(game);
@@ -2101,11 +2117,24 @@ fn key_name(code: KeyCode) -> KeyName {
     KeyName(format!("{code:?}"))
 }
 
+/// Borderless fullscreen on the current monitor, or a window (#425). In the browser this
+/// asks for the canvas to go fullscreen, which needs a key or click to be handling.
+fn set_fullscreen(st: &State, on: bool) {
+    if on != st.window.fullscreen().is_some() {
+        st.window
+            .set_fullscreen(on.then_some(winit::window::Fullscreen::Borderless(None)));
+    }
+}
+
+/// `settings.ron`, or defaults if it is missing or unreadable.
+fn game_settings() -> tt_ui::input::Settings {
+    tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
+        .unwrap_or_default()
+}
+
 /// Volumes from `settings.ron` (defaults if missing or unreadable).
 fn game_settings_audio() -> Volumes {
-    let s = tt_ui::input::Settings::load_or_default(&game::data_dir().join("settings.ron"))
-        .unwrap_or_default()
-        .audio;
+    let s = game_settings().audio;
     Volumes {
         master: s.master,
         sfx: s.sfx,

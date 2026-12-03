@@ -39,7 +39,7 @@ pub fn controls_card(b: &Bindings) -> Vec<(&'static str, String)> {
             "Previous / next weapon",
             format!("{} / {}", one(PrevWeapon), one(NextWeapon)),
         ),
-        ("Quick weapon slots", range(QuickSlot(0), QuickSlot(11))),
+        ("Quick weapon slots", range(QuickSlot(0), QuickSlot(9))),
         ("Target cursor (hold + arrows)", one(Cursor)),
         (
             "Next enemy as target",
@@ -428,7 +428,7 @@ mod tests {
             get(&card, "Fuse seconds (timed weapons)").as_deref(),
             Some("1-5")
         );
-        assert_eq!(get(&card, "Quick weapon slots").as_deref(), Some("F1-F12"));
+        assert_eq!(get(&card, "Quick weapon slots").as_deref(), Some("F1-F10"));
         assert_eq!(get(&card, "This card").as_deref(), Some("H"));
         b.0.insert(Action::Fire, vec!["KeyF".into()]);
         b.0.insert(Action::Bookmark, vec![]);

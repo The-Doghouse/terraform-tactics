@@ -274,6 +274,11 @@ impl Menu {
         self.setup.scheme = id.to_owned();
     }
 
+    /// Fullscreen was toggled outside the Settings screen (#425): keep its checkbox in step.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.settings.fullscreen = on;
+    }
+
     /// Show the lobby screen with `status` (the app calls this when it starts a match that
     /// waits on the network).
     pub fn lobby(&mut self, status: &str) {
@@ -739,6 +744,7 @@ impl Menu {
         let mut again = !self.settings.seen_controls;
         ui.checkbox(&mut again, t("settings-show-card"));
         self.settings.seen_controls = !again;
+        ui.checkbox(&mut self.settings.fullscreen, t("settings-fullscreen"));
         let mut intro = !self.settings.skip_intro;
         ui.checkbox(&mut intro, t("settings-show-intro"));
         self.settings.skip_intro = !intro;

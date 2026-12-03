@@ -115,7 +115,7 @@ names:
 | Back-jump | `Backspace` |
 | Weapon grid (arrows or the mouse move, Enter, Space or a click selects, Esc closes) | `Tab` |
 | Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |
-| Quick weapon slots | `F1` … `F12` (F1 bazooka, F2 grenade, F3 shotgun) |
+| Quick weapon slots | `F1` … `F10` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
 | Cycle weapon variant (vehicle weapons when riding) | `KeyR` |
 | Fire (hold to charge, release to fire) | `Enter`, `NumpadEnter` |
@@ -129,6 +129,7 @@ names:
 | Toggle the trajectory hint (schemes with `misc.trajectoryHint`, e.g. beginner) | `KeyC` |
 | Pause: then Esc resumes, Q twice quits to the menu (the replay is saved), R twice restarts, S twice surrenders on your turn, O turns the first-turn tips off | `Escape` |
 | Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
+| Fullscreen on or off (anywhere, menus too; not rebindable) | `F11`, or `Alt` + `Enter` |
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
 | Zoom in / out (the mouse wheel zooms too) | `Equal`, `NumpadAdd` / `Minus`, `NumpadSubtract` |
 | Whole-map view (press again to go back) | `KeyV` |
@@ -312,7 +313,7 @@ content: the game checks this and refuses a mismatch.
 
 ## Settings
 
-`~/.terraform-tactics/settings.ron` holds key bindings, the quick slots (F1–F12) and audio
+`~/.terraform-tactics/settings.ron` holds key bindings, the quick slots (F1–F10) and audio
 volumes. Any part you leave out keeps its default, so a file can be as small as:
 
 ```ron
@@ -337,6 +338,8 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     net_stats: true,
     // Start at the menu, without the title card.
     skip_intro: false,
+    // Borderless fullscreen; F11 or Alt+Enter toggles it in the game.
+    fullscreen: false,
 )
 ```
 
