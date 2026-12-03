@@ -67,6 +67,8 @@ impl Voicing {
             Voicing::Synth => inst,
             Voicing::Orchestral => match inst {
                 Square | Keys => Piano,
+                Pluck => Harp,
+                Bell => Celesta,
                 Pad => Strings,
                 Fm => Clarinet,
                 Brass => Horn,
@@ -78,7 +80,8 @@ impl Voicing {
                 Fm | Flute | Bell => Pulse12,
                 Pad | Brass => Pulse50,
                 SawBass | SubBass | FunkBass | Upright => Triangle,
-                Strings | Piano | Horn | Clarinet => Pulse25,
+                Strings | Piano | Horn | Clarinet | Harp => Pulse25,
+                Celesta => Pulse12,
                 other => other,
             },
         }
@@ -196,6 +199,10 @@ enum Inst {
     Pulse50,
     /// The chip's 4-bit stepped triangle (bass).
     Triangle,
+    /// A concert harp: a soft-plucked string with a wooden body (#457).
+    Harp,
+    /// A celesta: struck steel bars over wooden resonators, a music-box shimmer (#457).
+    Celesta,
 }
 
 /// A drum.
@@ -250,7 +257,97 @@ impl Svf {
         self.band += f * high;
         self.low
     }
+    /// One sample of the band-pass output: a resonance at `cutoff`.
+    fn band(&mut self, x: f32, cutoff: f32, q: f32) -> f32 {
+        self.low(x, cutoff, q);
+        self.band
+    }
 }
+
+/// Slow random wander in `[-1, 1]`: a smoothed noise for the drift of a player's pitch or
+/// bow pressure, so held notes aren't machine-steady (#457).
+struct Drift {
+    v: f32,
+    target: f32,
+    left: usize,
+}
+
+impl Drift {
+    fn new(rng: &mut Rng) -> Drift {
+        Drift {
+            v: rng.signed() * 0.5,
+            target: rng.signed(),
+            left: 0,
+        }
+    }
+    fn next(&mut self, rng: &mut Rng, every: usize) -> f32 {
+        if self.left == 0 {
+            self.target = rng.signed();
+            self.left = every;
+        }
+        self.left -= 1;
+        self.v += (self.target - self.v) / every as f32;
+        self.v
+    }
+}
+
+/// Sum of sine partials: `f(t, amps)` sets each partial's amplitude and returns the overall
+/// gain. It runs at a control rate (every [`CONTROL`] samples) with both interpolated
+/// between, and each partial is a rotating phasor rather than a `sin` call, so a note of
+/// a dozen partials costs little. Partials above 9 kHz are skipped (#457).
+fn additive(n: usize, freqs: &[f32], mut f: impl FnMut(f32, &mut [f32]) -> f32) -> Vec<f32> {
+    let m = freqs.len();
+    let rot: Vec<(f32, f32)> = freqs
+        .iter()
+        .map(|&h| {
+            let w = TAU * h / RATE as f32;
+            (w.cos(), w.sin())
+        })
+        .collect();
+    let live: Vec<bool> = freqs.iter().map(|&h| h < 9000.0).collect();
+    let mut z: Vec<(f32, f32)> = vec![(1.0, 0.0); m];
+    let (mut a0, mut a1) = (vec![0.0f32; m], vec![0.0f32; m]);
+    let mut g0 = f(0.0, &mut a0);
+    let mut g1 = g0;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = i % CONTROL;
+        if r == 0 {
+            a0.copy_from_slice(&a1);
+            g0 = g1;
+            if i == 0 {
+                f(0.0, &mut a0);
+            }
+            g1 = f(secs(i + CONTROL), &mut a1);
+            if i == 0 {
+                g0 = g1.min(g0);
+            }
+        }
+        let u = r as f32 / CONTROL as f32;
+        let mut v = 0.0;
+        for k in 0..m {
+            if !live[k] {
+                continue;
+            }
+            let (c, s) = z[k];
+            let (rc, rs) = rot[k];
+            z[k] = (c * rc - s * rs, c * rs + s * rc);
+            v += z[k].1 * (a0[k] + (a1[k] - a0[k]) * u);
+        }
+        // Renormalise the phasors now and then so rounding can't grow them.
+        if r == 0 {
+            for q in z.iter_mut() {
+                let len = (q.0 * q.0 + q.1 * q.1).sqrt();
+                *q = (q.0 / len, q.1 / len);
+            }
+        }
+        out.push(v * (g0 + (g1 - g0) * u));
+    }
+    out
+}
+
+/// Samples between control-rate updates in [`additive`].
+const CONTROL: usize = 32;
 
 /// A band-limited saw step (PolyBLEP).
 fn blep_saw(phase: f32, dt: f32) -> f32 {
@@ -339,13 +436,24 @@ fn note(inst: Inst, hz: f32, hold: f32, rng: &mut Rng) -> Vec<f32> {
             })
         }
         Inst::Marimba => {
-            let n = len_s(0.9);
-            samples(n, |t| {
-                let w = TAU * hz * t;
-                let click = if t < 0.004 { rng.signed() * 0.2 } else { 0.0 };
-                (w.sin() * (-t * 6.5).exp() + 0.35 * (w * 4.0).sin() * (-t * 28.0).exp()) * 0.6
-                    + click
-            })
+            // Rosewood bars (#457): the fundamental, the tuned overtone near 3.9× and one
+            // near 9.2×, the low notes ringing longer, a yarn mallet's thump.
+            let n = len_s(1.2);
+            let freqs = [hz, hz * 3.93, hz * 9.2];
+            let mut mallet = Svf::new();
+            let ring = 2.2 + hz / 180.0;
+            let mut out = additive(n, &freqs, |t, amps| {
+                amps[0] = (-t * ring).exp();
+                amps[1] = 0.28 * (-t * ring * 4.0).exp();
+                amps[2] = 0.07 * (-t * ring * 9.0).exp();
+                (t / 0.002).min(1.0) * 0.6
+            });
+            for (i, v) in out.iter_mut().enumerate().take(len_s(0.008)) {
+                *v += mallet.low(rng.signed(), 900.0, 1.0)
+                    * 0.25
+                    * (1.0 - i as f32 / len_s(0.008) as f32);
+            }
+            out
         }
         Inst::SawBass => {
             let n = len_s(hold + 0.08);
@@ -423,75 +531,225 @@ fn note(inst: Inst, hz: f32, hold: f32, rng: &mut Rng) -> Vec<f32> {
             })
         }
         Inst::Strings => {
+            // A section (#457): five players, each a band-limited saw with their own tuning,
+            // drifting pitch and vibrato that comes in after the bow settles; the bow's hiss
+            // on the attack; then the instrument bodies (three wooden resonances) and a
+            // tone that opens as the bow presses in.
             let n = len_s(hold + 0.7);
-            let det = [0.992f32, 0.997, 1.0, 1.004, 1.009];
-            let mut ph: Vec<f32> = det.iter().map(|_| rng.unit()).collect();
-            let rates: Vec<f32> = det.iter().map(|_| 4.6 + rng.unit() * 1.4).collect();
-            let (mut f, mut body) = (Svf::new(), Svf::new());
-            samples(n, |t| {
-                let mut v = 0.0;
-                for k in 0..det.len() {
-                    let vib =
-                        1.0 + 0.0035 * (TAU * rates[k] * t + k as f32).sin() * (t * 2.5).min(1.0);
-                    let d = dt * det[k] * vib;
-                    ph[k] = (ph[k] + d) % 1.0;
-                    v += blep_saw(ph[k], d);
+            let players = 5;
+            let tune: Vec<f32> = (0..players).map(|_| 1.0 + rng.signed() * 0.004).collect();
+            let rates: Vec<f32> = (0..players).map(|_| 4.8 + rng.unit() * 1.2).collect();
+            let starts: Vec<f32> = (0..players).map(|_| rng.unit() * 0.04).collect();
+            let mut ph: Vec<f32> = (0..players).map(|_| rng.unit()).collect();
+            let mut drift: Vec<Drift> = (0..players).map(|_| Drift::new(rng)).collect();
+            let (mut tone, mut b1, mut b2, mut b3, mut hiss, mut hp) = (
+                Svf::new(),
+                Svf::new(),
+                Svf::new(),
+                Svf::new(),
+                Svf::new(),
+                Svf::new(),
+            );
+            let mut out = Vec::with_capacity(n);
+            let mut wander = vec![0.0f32; players];
+            for i in 0..n {
+                let t = secs(i);
+                if i % CONTROL == 0 {
+                    for k in 0..players {
+                        wander[k] = drift[k].next(rng, 75);
+                    }
                 }
-                let env = adsr(t, hold, 0.22, 0.3, 0.85, 0.6);
-                let bright = body.low(v / det.len() as f32, (hz * 6.0).min(3200.0), 1.4);
-                f.low(bright, 900.0 + 1400.0 * env, 1.6) * env * 0.55
-            })
+                let mut v = 0.0;
+                for k in 0..players {
+                    if t < starts[k] {
+                        continue;
+                    }
+                    let tk = t - starts[k];
+                    let vib = 0.0045
+                        * (TAU * rates[k] * tk + k as f32).sin()
+                        * ((tk - 0.25).max(0.0) * 2.0).min(1.0);
+                    let d = dt * tune[k] * (1.0 + vib + 0.002 * wander[k]);
+                    ph[k] = (ph[k] + d) % 1.0;
+                    // Each player's bow lands a moment apart.
+                    v += blep_saw(ph[k], d) * (tk / 0.12).min(1.0);
+                }
+                v /= players as f32;
+                let env = adsr(t, hold, 0.18, 0.3, 0.85, 0.55);
+                let bow =
+                    hiss.band(rng.signed(), 3200.0, 0.7) * (0.05 + 0.25 * (-t * 12.0).exp()) * env;
+                let x = v + bow;
+                let body = 0.6 * b1.band(x, 290.0, 0.6)
+                    + 0.5 * b2.band(x, 520.0, 0.7)
+                    + 0.35 * b3.band(x, 2600.0, 0.9);
+                let warm = tone.low(x, (hz * 5.0).clamp(900.0, 3000.0) * (0.6 + 0.5 * env), 1.2);
+                let y = 0.55 * warm + 0.6 * body;
+                // Take off the rumble below the instruments.
+                out.push((y - hp.low(y, 70.0, 1.4)) * 0.7);
+            }
+            out
         }
         Inst::Piano => {
+            // Up to 14 partials below 8 kHz, stretched like a real string's, each from two
+            // strings a hair apart (the beating of a piano's unisons), the upper ones bright
+            // for the hammer's first instant; a felt thump; dampers on release (#457).
             let n = len_s(hold + 1.4);
-            let damp = |t: f32| {
-                if t < hold {
+            let top = ((8000.0 / hz) as usize).clamp(4, 14);
+            let mut freqs = Vec::with_capacity(top * 2);
+            let mut base = Vec::with_capacity(top * 2);
+            let mut decays = Vec::with_capacity(top * 2);
+            for k in 1..=top {
+                let kf = k as f32;
+                let fk = hz * kf * (1.0 + 0.0004 * kf * kf).sqrt();
+                for detune in [1.0, 1.0 + 0.0007 / kf.sqrt()] {
+                    freqs.push(fk * detune);
+                    base.push(0.5 / kf.powf(1.3));
+                    decays.push(0.8 + 0.5 * kf + hz / 400.0);
+                }
+            }
+            let mut out = additive(n, &freqs, |t, amps| {
+                let strike = (-t * 30.0).exp();
+                for k in 0..amps.len() {
+                    let kf = (k / 2 + 1) as f32;
+                    amps[k] = base[k]
+                        * (-t * decays[k]).exp()
+                        * (1.0 + 0.8 * (kf / 6.0).min(1.0) * strike);
+                }
+                let damp = if t < hold {
                     1.0
                 } else {
                     (-(t - hold) * 7.0).exp()
-                }
-            };
-            let mut hammer = Svf::new();
-            samples(n, |t| {
-                let mut v = 0.0;
-                for k in 1..=8 {
-                    let kf = k as f32;
-                    let fk = hz * kf * (1.0 + 0.0004 * kf * kf).sqrt();
-                    let decay = 0.8 + 0.5 * kf + hz / 400.0;
-                    let beat = (TAU * 0.6 * kf * t).cos() * 0.15 + 0.85;
-                    v += (TAU * fk * t).sin() * (-t * decay).exp() * beat / kf.powf(1.3);
-                }
-                let thump = if t < 0.012 {
-                    hammer.low(rng.signed(), 1800.0, 1.2) * (1.0 - t / 0.012)
-                } else {
-                    0.0
                 };
-                (v * damp(t) + thump * 0.3) * (t / 0.002).min(1.0) * 0.45
-            })
+                damp * 0.45
+            });
+            let mut hammer = Svf::new();
+            let thump = len_s(0.012);
+            for (i, v) in out.iter_mut().enumerate() {
+                if i < thump {
+                    *v += hammer.low(rng.signed(), 1800.0, 1.2)
+                        * (1.0 - i as f32 / thump as f32)
+                        * 0.135;
+                }
+                *v *= (secs(i) / 0.002).min(1.0);
+            }
+            out
         }
         Inst::Horn => {
-            let n = len_s(hold + 0.3);
-            let mut ph = 0.0f32;
-            let mut f = Svf::new();
-            samples(n, |t| {
-                let vib = 1.0 + 0.004 * (TAU * 5.0 * t).sin() * ((t - 0.3).max(0.0) * 3.0).min(1.0);
-                ph = (ph + dt * vib) % 1.0;
-                let env = adsr(t, hold, 0.12, 0.25, 0.85, 0.25);
-                f.low(blep_saw(ph, dt), 350.0 + 1000.0 * env, 1.8) * env * 0.55
-            })
+            // A French horn (#457): harmonics falling steeply (a dark tone), the upper ones
+            // blooming in as the note swells, a breath of air, late vibrato.
+            let n = len_s(hold + 0.35);
+            let freqs: Vec<f32> = (1..=12).map(|k| hz * k as f32).collect();
+            let mut air = Svf::new();
+            let mut drift = Drift::new(rng);
+            let wander = 1.0 + 0.0015 * drift.next(rng, 1);
+            let mut out = additive(n, &freqs, |t, amps| {
+                let env = adsr(t, hold, 0.09, 0.25, 0.8, 0.28);
+                let bloom = env * env;
+                for (k, a) in amps.iter_mut().enumerate() {
+                    let kf = (k + 1) as f32;
+                    let f = hz * kf;
+                    let dark = if f > 700.0 {
+                        (-(f - 700.0) / 900.0).exp()
+                    } else {
+                        1.0
+                    };
+                    *a = dark / kf.powf(1.1) * if k < 2 { 1.0 } else { bloom };
+                }
+                env * 0.45 * wander
+            });
+            for (i, v) in out.iter_mut().enumerate() {
+                let t = secs(i);
+                let env = adsr(t, hold, 0.09, 0.25, 0.8, 0.28);
+                *v += air.band(rng.signed(), hz * 2.0, 1.0) * 0.03 * env;
+            }
+            out
         }
         Inst::Clarinet => {
+            // A clarinet (#457): odd harmonics strong, even ones faint, all rolling off above
+            // 1.5 kHz, the upper ones arriving a moment after the reed speaks; breath; a
+            // gentle late vibrato.
             let n = len_s(hold + 0.2);
-            let mut ph = 0.0f32;
-            let (mut f, mut breath) = (Svf::new(), Svf::new());
-            samples(n, |t| {
-                let vib = 1.0 + 0.003 * (TAU * 5.2 * t).sin() * (t * 2.0).min(1.0);
-                ph = (ph + dt * vib) % 1.0;
-                let sq = blep_saw(ph, dt) - blep_saw((ph + 0.5) % 1.0, dt);
-                let env = adsr(t, hold, 0.05, 0.1, 0.85, 0.15);
-                let air = breath.low(rng.signed(), hz * 3.0, 1.5) * 0.08;
-                (f.low(sq, hz * 3.5, 1.4) + air) * env * 0.4
-            })
+            let vib_rate = 4.8 + rng.unit() * 0.8;
+            let freqs: Vec<f32> = (1..=14).map(|k| hz * k as f32).collect();
+            let mut breath = Svf::new();
+            let mut out = additive(n, &freqs, |t, amps| {
+                for (k, a) in amps.iter_mut().enumerate() {
+                    let kf = (k + 1) as f32;
+                    let f = hz * kf;
+                    let odd = if k % 2 == 0 {
+                        1.0 / kf.powf(0.9)
+                    } else {
+                        0.06 / kf
+                    };
+                    let roll = if f > 1500.0 {
+                        (-(f - 1500.0) / 1100.0).exp()
+                    } else {
+                        1.0
+                    };
+                    let speak = (t / (0.015 * kf.sqrt())).min(1.0);
+                    *a = odd * roll * speak;
+                }
+                let vib =
+                    1.0 + 0.04 * (TAU * vib_rate * t).sin() * ((t - 0.35).max(0.0) * 2.0).min(1.0);
+                adsr(t, hold, 0.045, 0.1, 0.85, 0.15) * 0.4 * vib
+            });
+            for (i, v) in out.iter_mut().enumerate() {
+                let t = secs(i);
+                *v += breath.band(rng.signed(), hz * 2.5, 0.8)
+                    * 0.05
+                    * adsr(t, hold, 0.03, 0.1, 0.7, 0.1);
+            }
+            out
+        }
+        Inst::Harp => {
+            // Karplus–Strong with a soft, finger-plucked excitation (low-passed noise, with
+            // the pluck point's comb), a gentle loss filter, and a wooden soundboard.
+            let period = (RATE as f32 / hz).max(2.0);
+            let len = period.floor() as usize;
+            let frac = period - len as f32;
+            let mut ex = Svf::new();
+            let raw: Vec<f32> = (0..len)
+                .map(|_| ex.low(rng.signed(), hz * 6.0, 1.4))
+                .collect();
+            let pick = (len / 7).max(1);
+            let mut line: Vec<f32> = (0..len)
+                .map(|i| 0.9 * (raw[i] - raw[(i + len - pick) % len]))
+                .collect();
+            let n = len_s(hold.max(0.6) + 2.2);
+            let decay = 0.9985 - hz / 400_000.0;
+            let mut prev = 0.0f32;
+            let (mut b1, mut b2) = (Svf::new(), Svf::new());
+            (0..n)
+                .map(|i| {
+                    let j = i % len;
+                    let v = line[j];
+                    // Linear-interpolated fractional delay keeps the pitch in tune.
+                    let s = v * (1.0 - frac * 0.5) + prev * frac * 0.5;
+                    line[j] = (0.5 * (v + prev)) * decay;
+                    prev = v;
+                    let body = 0.4 * b1.band(s, 240.0, 0.8) + 0.25 * b2.band(s, 1100.0, 1.0);
+                    (s + body) * 0.7
+                })
+                .collect()
+        }
+        Inst::Celesta => {
+            // Struck steel bars over resonators: a clear fundamental, the octave and a
+            // high, quickly fading partial; a felt hammer's tick.
+            let n = len_s(2.4);
+            let freqs = [hz, hz * 2.0, hz * 4.0, hz * 6.1];
+            let mut hammer = Svf::new();
+            let mut out = additive(n, &freqs, |t, amps| {
+                amps[0] = (-t * (1.4 + hz / 1500.0)).exp();
+                amps[1] = 0.22 * (-t * 3.5).exp();
+                amps[2] = 0.12 * (-t * 9.0).exp();
+                amps[3] = 0.05 * (-t * 22.0).exp();
+                (t / 0.0015).min(1.0) * 0.55
+            });
+            for (i, v) in out.iter_mut().enumerate().take(len_s(0.006)) {
+                *v += hammer.low(rng.signed(), 2500.0, 1.3)
+                    * 0.15
+                    * (1.0 - i as f32 / len_s(0.006) as f32);
+            }
+            out
         }
         Inst::Upright => {
             // A muted Karplus–Strong pluck over a round fundamental.
@@ -545,8 +803,10 @@ fn note(inst: Inst, hz: f32, hold: f32, rng: &mut Rng) -> Vec<f32> {
                 let vib = 1.0 + 0.006 * (TAU * 5.0 * t).sin() * (t * 2.0).min(1.0);
                 pc += TAU * hz * vib / RATE as f32;
                 let env = adsr(t, hold, 0.07, 0.1, 0.85, 0.2);
-                let air = breath.low(rng.signed(), hz * 2.0, 1.5) * 0.15;
-                (pc.sin() + 0.1 * (2.0 * pc).sin() + air) * env * 0.45
+                // Breath all through, and a chiff of air as the note speaks (#457).
+                let air =
+                    breath.band(rng.signed(), hz * 2.0, 0.9) * (0.06 + 0.35 * (-t * 25.0).exp());
+                (pc.sin() + 0.12 * (2.0 * pc).sin() + 0.04 * (3.0 * pc).sin() + air) * env * 0.45
             })
         }
     }
@@ -1365,34 +1625,56 @@ fn compose(song: &Song, lead: &Lead, rng: &mut Rng) -> Vec<(usize, usize, i32)> 
     notes
 }
 
-/// Freeverb-ish: per channel, four combs in parallel then two all-passes. The loop is run
-/// through twice and the second pass kept, so the tail from the end rings into the start.
+/// A hall (#457): a short pre-delay, a few early reflections off near walls, then
+/// Freeverb's tail (eight damped combs in parallel, four all-passes in series) per channel,
+/// the right channel's lines a little longer for width. The loop is run through twice and
+/// the second pass kept, so the tail from the end rings into the start.
+#[allow(clippy::needless_range_loop)] // reads behind `i` around the loop's end
 fn reverb(buf: &mut [Stereo], wet: f32) {
     if wet <= 0.0 {
         return;
     }
-    let combs = [1116usize, 1188, 1277, 1356];
-    let alls = [556usize, 441];
+    let n = buf.len();
+    let combs = [1116usize, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+    let alls = [556usize, 441, 341, 225];
+    let pre = len_s(0.018);
+    // Early reflections: (delay s, gain, which channel's input).
+    let early: [(f32, f32, usize); 6] = [
+        (0.011, 0.55, 0),
+        (0.017, 0.5, 1),
+        (0.023, 0.42, 1),
+        (0.031, 0.38, 0),
+        (0.043, 0.3, 0),
+        (0.057, 0.24, 1),
+    ];
     let out: Vec<Stereo> = {
-        let mut out = vec![[0.0f32; 2]; buf.len()];
+        let mut out = vec![[0.0f32; 2]; n];
         for ch in 0..2 {
             let spread = ch * 23;
             let mut c: Vec<(Vec<f32>, usize, f32)> = combs
                 .iter()
-                .map(|&n| (vec![0.0; n + spread], 0usize, 0.0f32))
+                .map(|&l| (vec![0.0; l + spread], 0usize, 0.0f32))
                 .collect();
             let mut a: Vec<(Vec<f32>, usize)> = alls
                 .iter()
-                .map(|&n| (vec![0.0; n + spread], 0usize))
+                .map(|&l| (vec![0.0; l + spread], 0usize))
                 .collect();
+            let mut hp = Svf::new();
             for pass in 0..2 {
-                for (i, s) in buf.iter().enumerate() {
-                    let x = s[ch] * 0.15;
+                for i in 0..n {
+                    let src = |d: usize, c: usize| buf[(i + n * 2 - d) % n][c];
+                    // Dry input after the pre-delay, low end trimmed so the tail stays clear.
+                    let dry = src(pre, ch);
+                    let x = (dry - hp.low(dry, 180.0, 1.4)) * 0.06;
+                    let mut er = 0.0;
+                    for &(d, g, from) in &early {
+                        er += src(len_s(d), if ch == 0 { from } else { 1 - from }) * g;
+                    }
                     let mut y = 0.0;
                     for (line, pos, lp) in c.iter_mut() {
                         let v = line[*pos];
-                        *lp = v * 0.6 + *lp * 0.4;
-                        line[*pos] = x + *lp * 0.84;
+                        *lp = v * 0.55 + *lp * 0.45;
+                        line[*pos] = x + *lp * 0.86;
                         *pos += 1;
                         if *pos == line.len() {
                             *pos = 0;
@@ -1409,7 +1691,7 @@ fn reverb(buf: &mut [Stereo], wet: f32) {
                         y = v - y;
                     }
                     if pass == 1 {
-                        out[i][ch] = y;
+                        out[i][ch] = y + er * 0.12;
                     }
                 }
             }
@@ -1563,7 +1845,12 @@ pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
     let step_s = song.step_s();
     // A note repeats with the progression, so each (instrument, pitch, length) is rendered
     // once: it is most of the cost of a track.
-    let mut notes: BTreeMap<(Inst, i32, u32), Rc<Vec<f32>>> = BTreeMap::new();
+    let mut notes: BTreeMap<(Inst, i32, u32, usize), Rc<Vec<f32>>> = BTreeMap::new();
+    // Players (#457): in the hall, each note is one of two takes, a few ms off the grid
+    // and a little louder or softer, so nothing repeats like a machine.
+    let takes = if voicing == Voicing::Orchestral { 2 } else { 1 };
+    let human = voicing == Voicing::Orchestral;
+    let loop_n = len;
     let mut play = |inst: Inst, midi: f32, hold: f32, rng: &mut Rng| -> Rc<Vec<f32>> {
         let inst = voicing.inst(inst);
         notes
@@ -1571,14 +1858,28 @@ pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
             .entry((
                 inst,
                 midi as i32,
-                if matches!(inst, Inst::Bell | Inst::Marimba) {
+                if matches!(
+                    inst,
+                    Inst::Bell | Inst::Marimba | Inst::Celesta | Inst::Harp
+                ) {
                     0
                 } else {
                     hold.to_bits()
                 },
+                rng.below(takes),
             ))
             .or_insert_with(|| Rc::new(note(inst, midi_hz(midi), hold, rng)))
             .clone()
+    };
+    let feel = |at: usize, rng: &mut Rng| -> (usize, f32) {
+        if !human {
+            return (at, 1.0);
+        }
+        let off = (rng.signed() * 0.006 * RATE as f32) as i64;
+        (
+            (at as i64 + off).rem_euclid(loop_n as i64) as usize,
+            0.9 + 0.2 * rng.unit(),
+        )
     };
     let steps = 16 * song.bars;
     for part in &song.parts {
@@ -1629,7 +1930,8 @@ pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
             }
             for d in degs {
                 let s = play(part.inst, song.pitch(d, part.octave), hold, &mut rng);
-                mix.add(song.at(step), &s, part.gain * accent, part.pan);
+                let (at, g) = feel(song.at(step), &mut rng);
+                mix.add(at, &s, part.gain * accent * g, part.pan);
             }
         }
     }
@@ -1637,7 +1939,10 @@ pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
         for (step, len, deg) in compose(&song, lead, &mut rng) {
             let hold = len as f32 * step_s * 0.92;
             let s = play(lead.inst, song.pitch(deg, lead.octave), hold, &mut rng);
-            mix.add(song.at(step), &s, lead.gain, lead.pan);
+            // Phrasing: a note on the beat leans in, the ones between are lighter.
+            let lean = if step % 4 == 0 { 1.0 } else { 0.88 };
+            let (at, g) = feel(song.at(step), &mut rng);
+            mix.add(at, &s, lead.gain * lean * g, lead.pan);
         }
     }
     for (index, &(drum, pattern, gain)) in song.drums.iter().enumerate() {
