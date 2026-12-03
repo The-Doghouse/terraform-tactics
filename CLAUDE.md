@@ -26,10 +26,22 @@ document in the same change.
 | Determinism | Non-negotiable. See §3. Any `f32` in `sim-core` is a bug. |
 | Build | `cargo xtask` for anything beyond `cargo build` |
 | Coordination | GitHub issues via `gh`. **Start every session at §20** — claim an issue before writing code. |
+| Direction | `docs/direction.md`: where the owner wants the look, sound and feel to go |
 
 Golden rule: **the simulation is a pure function.**
 `fn step(state: &State, inputs: &Inputs) -> State` — no clock, no RNG source outside the
 state, no filesystem, no GPU, no allocations whose count depends on pointer values.
+
+### Cold start (every session, new or resumed)
+
+1. Read `docs/direction.md` for the owner's standing direction (a "remastered" look, one
+   coherent vibe across art, music and animation, quiet atmosphere) and what not to do.
+2. See where things stand: `git log --oneline -15` and the open issues (§20.2). Issues
+   labelled `status:in-progress` are someone else's.
+3. Look at the game before changing anything a player sees or hears: render the review
+   screenshots (`docs/direction.md`, "Reviewing"), and again after.
+4. When the owner gives new direction, record it in `docs/direction.md` in the same session,
+   and open issues for the work it implies.
 
 ---
 
