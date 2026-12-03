@@ -35,6 +35,9 @@ use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{Buttons, DamageSource, SimEvent, WormId};
 use tt_terrain::Terrain;
 
+/// How long before landing a `JUMP` press still counts, ticks (#481).
+pub const JUMP_BUFFER_TICKS: u8 = 8;
+
 /// Tunable movement constants. Part of [`crate::Rules`] (state); schemes set them (#34).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MovementParams {
@@ -183,6 +186,11 @@ pub struct Motion {
     pub windup: u16,
     /// The current airtime is a high jump, steerable with ←/→.
     pub steer: bool,
+    /// Ticks left in which landing starts a jump: `JUMP` pressed just before touching down
+    /// still counts.
+    pub jump_buffer: u8,
+    /// Ticks ↑/↓ have been held while aiming (aim speeds up as it's held).
+    pub aim_hold: u16,
     /// Active movement tool's state.
     pub tool: Tool,
     /// Bungee armed: cord rest length, px (attaches when the worm next leaves the ground).
@@ -497,7 +505,13 @@ fn land(
     worm.motion.mode = MovementMode::Walk;
     worm.motion.walk_accum = Fx::ZERO;
     worm.motion.steer = false;
-    worm.motion.windup = 0;
+    // A Jump pressed just before landing crouches now.
+    worm.motion.windup = if worm.motion.jump_buffer > 0 && !parked {
+        p.jump_windup_ticks.max(1)
+    } else {
+        0
+    };
+    worm.motion.jump_buffer = 0;
     if !parked {
         worm.motion.tool = Tool::None;
     }
@@ -644,7 +658,11 @@ pub fn step(
                 return;
             }
         }
-        MovementMode::Air => {}
+        MovementMode::Air => {
+            if intent.jump && controlled.is_some() {
+                worm.motion.jump_buffer = JUMP_BUFFER_TICKS;
+            }
+        }
         MovementMode::Rope | MovementMode::Jetpack => {
             // No controller (turn over): let go.
             if controlled.is_none() || intent.jump {
@@ -660,6 +678,7 @@ pub fn step(
     }
 
     // --- Airborne ---
+    worm.motion.jump_buffer = worm.motion.jump_buffer.saturating_sub(1);
     let mut v = worm.vel + Vec2Fx::new(Fx::ZERO, p.gravity);
     // A high jump steers a little with ←/→ while its owner still controls it.
     let steering = worm.motion.mode == MovementMode::Air && worm.motion.steer;
@@ -1079,6 +1098,53 @@ mod tests {
             y0 - peak
         );
         assert_eq!(j.health, Fx::from_int(100), "no fall damage on flat ground");
+    }
+
+    #[test]
+    fn jump_pressed_just_before_landing_still_counts() {
+        let t = flat();
+        let p = MovementParams::default();
+        // Dropped from 30 px up: Jump a few ticks before touching down.
+        let mut w = worm_at(60, 170);
+        w.motion.mode = MovementMode::Air;
+        let mut prev = Buttons::empty();
+        let mut ev = EventQueue::default();
+        let mut pressed_at = None;
+        for i in 0..60 {
+            // Press once, ~4 ticks above the ground.
+            let low = w.pos.y > Fx::from_int(186) && pressed_at.is_none();
+            let now = if low { Buttons::JUMP } else { Buttons::empty() };
+            if low {
+                pressed_at = Some(i);
+            }
+            step(
+                &mut w,
+                wid(0),
+                &t,
+                Some(&Intent::from_buttons(now, prev)),
+                &p,
+                &mut ev,
+            );
+            prev = now;
+            if w.motion.mode == MovementMode::Walk {
+                break;
+            }
+        }
+        assert!(pressed_at.is_some());
+        assert_eq!(w.motion.mode, MovementMode::Walk);
+        assert!(w.motion.windup > 0, "landing went straight into the crouch");
+        // Too early (well over the buffer before landing) doesn't count.
+        let mut e = worm_at(60, 100);
+        e.motion.mode = MovementMode::Air;
+        drive(&mut e, &t, 120, |i| {
+            if i == 0 {
+                Buttons::JUMP
+            } else {
+                Buttons::empty()
+            }
+        });
+        assert_eq!(e.motion.mode, MovementMode::Walk);
+        assert_eq!(e.motion.windup, 0);
     }
 
     #[test]
