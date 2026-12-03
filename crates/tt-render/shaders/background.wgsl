@@ -4,7 +4,7 @@
 struct Layer {
     color: vec4<f32>, // linear rgb, a = opacity
     shape: vec4<f32>, // x: shape id, y: parallax, z: base_y, w: amplitude
-    noise: vec4<f32>, // x: wavelength, y: seed, z: drift px/s
+    noise: vec4<f32>, // x: wavelength, y: seed, z: drift px/s, w: snow on peaks (0..1)
 };
 
 struct Background {
@@ -34,6 +34,14 @@ fn fs_sky(in: FullscreenOut) -> @location(0) vec4<f32> {
         t = floor(t * 4.0) / 3.0; // four solid bands (#124)
     }
     var c = mix(bg.sky_top.rgb, bg.sky_bottom.rgb, t);
+    // A luminous horizon (#460): the band above the land glows in the sun's colour, most
+    // of all beneath the sun, as in a low-sun painting. Not in flat or vector.
+    if (bg.sun.z > 0.0 && !is_flat() && !is_vector()) {
+        let sc = bg.sun_color.rgb / max(max(bg.sun_color.r, bg.sun_color.g), max(bg.sun_color.b, 1e-3));
+        let band = exp(-abs(in.uv.y - 0.72) * 5.0) * smoothstep(0.25, 0.65, in.uv.y);
+        let under = 0.3 + 0.7 * exp(-abs(in.uv.x - bg.sun.x) * 2.2);
+        c = mix(c, c * 0.6 + sc * 0.55, band * under * 0.45);
+    }
     if (bg.sun.z > 0.0) {
         let aspect = g.viewport.x / g.viewport.y;
         let rel = (in.uv - bg.sun.xy) * vec2<f32>(aspect, 1.0);
@@ -90,6 +98,22 @@ fn noise2(p: vec2<f32>, seed: u32) -> f32 {
     let c = hash2(i + vec2<i32>(0, 1), seed);
     let d = hash2(i + vec2<i32>(1, 1), seed);
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Cloud density at warped layer-space q, row v (-1 top .. 1 bottom) (#460): billowing on
+// top, flatter beneath.
+fn cloud_density(q: vec2<f32>, v: f32, seed: u32) -> f32 {
+    let n = noise2(q, seed) * 0.5 + noise2(q * 2.1, seed + 1u) * 0.25
+        + noise2(q * 4.3, seed + 2u) * 0.15 + noise2(q * 9.1, seed + 3u) * 0.1;
+    let shape = select(abs(v) * 0.9, v * 1.8, v > 0.0);
+    return n * 1.1 - shape * 0.55 + 0.05;
+}
+
+// Ridged 2D noise in [0, 1]: sharp crests, for gullies on mountain faces.
+fn ridged2(p: vec2<f32>, seed: u32) -> f32 {
+    let a = 1.0 - abs(noise2(p, seed) * 2.0 - 1.0);
+    let b = 1.0 - abs(noise2(p * 2.2, seed + 1u) * 2.0 - 1.0);
+    return a * 0.65 + b * 0.35;
 }
 
 // Normalised height in [0, 1] of a silhouette at layer-space x (in wavelengths).
@@ -196,18 +220,31 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
     let lx = lp.x + l.noise.z * g.time;
     var a: f32;
     var c = l.color.rgb;
+    // Toward the sun, in layer space: the side clouds and slopes are lit from (#460).
+    let sun_side = select(-1.0, 1.0, bg.sun.x >= 0.5);
+    let sun_tint = bg.sun_color.rgb / max(max(bg.sun_color.r, bg.sun_color.g), max(bg.sun_color.b, 1e-3));
     if (shape == SHAPE_CLOUDS) {
+        // Cumulus (#460): domain-warped fBm with flat-ish bellies and billowing tops, lit
+        // where the density toward the sun thins, shaded in the belly with the sky's colour.
         let q = vec2<f32>(lx / wl, (lp.y - base) / (wl * 0.35));
-        let n = noise2(q, seed) * 0.6 + noise2(q * 2.3, seed + 1u) * 0.3
-              + noise2(q * 5.1, seed + 2u) * 0.1;
-        let band = 1.0 - smoothstep(0.4, 1.0, abs(lp.y - base) / amp);
-        a = smoothstep(0.5, 0.68, n * band + band * 0.1);
+        let v = (lp.y - base) / amp; // -1 top .. 1 bottom
+        let warp = vec2<f32>(noise2(q * 0.7, seed + 9u), noise2(q * 0.7 + 3.1, seed + 10u)) - 0.5;
+        let qw = q + warp * 0.6;
+        let dens = cloud_density(qw, v, seed);
+        let toward = vec2<f32>(sun_side * 0.12, -0.1);
+        let dens_t = cloud_density(qw + toward, v - 0.15, seed);
+        a = smoothstep(0.42, 0.6, dens);
         if (is_flat()) {
-            a = smoothstep(0.585, 0.595, n * band + band * 0.1); // hard-edged (#124)
+            a = smoothstep(0.505, 0.515, dens); // hard-edged (#124)
         }
-        // Lit tops, shaded bellies (flat: one solid colour, #124).
         if (!is_flat()) {
-            c = c * mix(1.08, 0.82, clamp((lp.y - base) / amp * 0.5 + 0.5, 0.0, 1.0));
+            let lit = clamp(0.5 + (dens - dens_t) * 4.0, 0.0, 1.0);
+            let belly = smoothstep(-0.2, 0.8, v);
+            let bright = mix(c * 1.05, mix(vec3<f32>(1.0), sun_tint, 0.35) * max(c.r, max(c.g, c.b)) * 1.12, lit);
+            let shadowed = mix(c * 0.72, bg.sky_top.rgb * 0.9, 0.35);
+            c = mix(bright, shadowed, clamp(belly * 0.7 + (1.0 - lit) * 0.35, 0.0, 1.0));
+            // Thin edges glow with the light behind them.
+            c = c + sun_tint * (1.0 - smoothstep(0.42, 0.52, dens)) * 0.12;
         }
     } else {
         let surface = base - amp * silhouette(shape, lx / wl, seed);
@@ -223,6 +260,36 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
             a = max(a, line);
         } else if (!is_flat()) {
             c = c * (1.0 + 0.12 * rim) * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0));
+            // Painted light on the slopes (#460): the silhouette's own slope, and on
+            // mountains gullies running down from the crest, lit on the sun's side.
+            let dx = 0.02;
+            let slope = (silhouette(shape, lx / wl + dx, seed) - silhouette(shape, lx / wl - dx, seed)) / (2.0 * dx);
+            var facing = clamp(slope * sun_side * 0.5, -1.0, 1.0) * (1.0 - smoothstep(0.0, amp * 0.8, depth));
+            if (shape == SHAPE_MOUNTAINS) {
+                let gq = vec2<f32>(lx / wl * 6.0, depth / max(amp, 1.0) * 1.6);
+                let gl = ridged2(gq, seed + 40u);
+                let gr = ridged2(gq + vec2<f32>(0.05, 0.0), seed + 40u);
+                facing = clamp(facing * 0.6 + (gr - gl) * sun_side * 9.0, -1.0, 1.0)
+                    * (1.0 - smoothstep(amp * 0.6, amp * 2.0, depth));
+                // Snow on the peaks, holding to the lit faces and gullies.
+                let snow = l.noise.w;
+                if (snow > 0.0) {
+                    let line = amp * (0.15 + 0.3 * snow) * (0.6 + 0.8 * gl);
+                    let s_amt = (1.0 - smoothstep(line * 0.6, line, depth)) * snow;
+                    let white = mix(vec3<f32>(0.85, 0.88, 0.95), sun_tint, 0.25);
+                    c = mix(c, white * max(c.r, max(c.g, c.b)) * 1.6, s_amt * (0.6 + 0.4 * clamp(facing + 0.5, 0.0, 1.0)));
+                }
+            }
+            if (shape == SHAPE_CANOPY) {
+                // Round crowns: lit on the sun side of each.
+                let cx = fract(lx / wl * 3.0) * 2.0 - 1.0;
+                facing = clamp(facing + cx * sun_side * 0.6, -1.0, 1.0) * (1.0 - smoothstep(0.0, amp * 0.5, depth));
+            }
+            let lit_c = mix(c, c * 0.8 + sun_tint * max(c.r, max(c.g, c.b)) * 0.45, clamp(facing, 0.0, 1.0));
+            c = mix(lit_c, c * 0.62 + bg.sky_top.rgb * 0.08, clamp(-facing, 0.0, 1.0) * 0.85);
+            // Broad brush texture, so far planes aren't flat cut-outs.
+            let br = noise2(vec2<f32>(lx / wl * 4.0, depth / max(amp, 1.0) * 10.0), seed + 50u);
+            c = c * (0.95 + 0.1 * br);
         }
     }
     // Aerial perspective (#439): the further a layer (the less it moves with the camera),

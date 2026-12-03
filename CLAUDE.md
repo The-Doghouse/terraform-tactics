@@ -811,7 +811,10 @@ through `gpu::color_pass`.
     on the Overlay layer (at most 24 at once).
 - **Atmosphere** (#439; classic, pixel8 and mono): parallax layers fade into the sky's
   colour by distance (1 − parallax), most of all low down, and glow on the sun's side; the
-  sun has a wide halo and faint, slowly turning shafts. Classic's tonemap adds a light split
+  sun has a wide halo and faint, slowly turning shafts. The band above the horizon glows in
+  the sun's colour (#460). Clouds are domain-warped cumulus lit on the sun's side with
+  shaded bellies; slopes are lit by the silhouette's slope (mountains add ridged gullies and,
+  in grassland and arctic, snow on the peaks), with a broad brush texture. Classic's tonemap adds a light split
   tone (cool shadows, warm highlights) and a soft vignette.
 - **Weather motes** (#440, `tt_render::motes`): the theme's motes (leaves, snow, sand,
   embers, dust, spores, bubbles) drift with the snapshot's wind, drawn procedurally by
