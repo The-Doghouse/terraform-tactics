@@ -1396,15 +1396,17 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   sections, #454: A is a motif and its answer ending on the dominant, A' ornamented and
   closing on the tonic, B a contrasting idea over its own progression with the climax and a
   lighter kit, drum fills into B and the loop point)
-  rendered to a seamless 30–45 s stereo loop with reverb. Rendering takes 70–200 ms, so
+  rendered to a seamless 30–45 s stereo loop with reverb. Rendering takes 150–400 ms, so
   natively a worker thread does it; `set_music` cross-fades over 2 s and `update` starts a
   track once ready. `music::sting` renders the `ui/intro` and `ui/fanfare` stings with the
   same instruments. `cargo run --release -p tt-audio --example music_wav -- DIR` writes WAVs
   in every voicing; `--example sound_check` auditions the rest.
 - **Voicing follows the graphics style** (#441, `music::Voicing::for_style`). The same song
   plays in each:
-  - classic and mono: `Orchestral` (strings, piano, clarinet, horn, upright bass, orchestral
-    and hand percussion, a hall);
+  - classic and mono: `Orchestral` (#457: modelled instruments, a string section of drifting
+    players with bow noise and body resonances, piano with unison strings, additive clarinet
+    and horn, harp, celesta, marimba, flute, upright bass; orchestral and hand percussion;
+    two takes per note played a few ms off the grid; a hall with early reflections);
   - pixel8: `Chip` (pulse leads, a stepped triangle bass, noise drums, chords as fast
     arpeggios, dry); its sound effects are also crushed to 6 bits at a quarter rate;
   - vector and flat: `Synth`.
