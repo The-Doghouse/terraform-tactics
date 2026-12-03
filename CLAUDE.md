@@ -807,6 +807,13 @@ through `gpu::color_pass`.
   colour by distance (1 − parallax), most of all low down, and glow on the sun's side; the
   sun has a wide halo and faint, slowly turning shafts. Classic's tonemap adds a light split
   tone (cool shadows, warm highlights) and a soft vignette.
+- **Weather motes** (#440, `tt_render::motes`): the theme's motes (leaves, snow, sand,
+  embers, dust, spores, bubbles) drift with the snapshot's wind, drawn procedurally by
+  `motes.wgsl` from a scroll offset per depth layer (no particles, no RNG). Two layers sit
+  behind the terrain (small, faint, hazed toward the sky, with parallax) and a sparse, fainter
+  one in front. Running rain, snow and sandstorms (`SceneSnapshot::weather`) replace them,
+  fading across; a strong wind thickens snow and sand and draws snow into blizzard streaks.
+  `cargo run -p tt-render --example weather_gallery` writes them all.
 - **Lighting and post:** `LightState` turns events into up to 64 point lights in one
   instanced draw blending `scene × (1 + light × coverage)`. Coverage is the HDR alpha, which
   sky and parallax write as 0, so blasts never light the sky (#162). On the terrain, lights

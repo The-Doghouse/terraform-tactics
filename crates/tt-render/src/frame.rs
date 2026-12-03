@@ -140,6 +140,7 @@ pub struct Renderer {
     scene: SceneGpu,
     hud: HudGpu,
     lights: LightGpuPass,
+    motes: crate::motes::MotesGpu,
     lighting: LightState,
     bloom: Bloom,
     water: WaterGpu,
@@ -361,6 +362,7 @@ impl Renderer {
         let water = WaterGpu::new(device, &globals_layout, common);
         let targets = Self::make_targets(device, &hdr_layout, &bloom, &water, size);
         let mut lights = LightGpuPass::new(gpu, &globals_layout, common, HDR_FORMAT);
+        let motes = crate::motes::MotesGpu::new(gpu, &globals_layout, common, HDR_FORMAT);
         lights.set_scene(device, targets.scene_copy.create_view(&Default::default()));
         let scene = SceneGpu::new(gpu, &globals_layout, common, HDR_FORMAT);
         let hud = HudGpu::new(gpu, &globals_layout, common, output_format);
@@ -368,6 +370,7 @@ impl Renderer {
             scene,
             hud,
             lights,
+            motes,
             lighting: LightState::default(),
             bloom,
             water,
@@ -501,6 +504,7 @@ impl Renderer {
     pub fn set_background(&mut self, theme: &BackgroundTheme) {
         self.bg_theme = theme.clone();
         self.bg_dirty = true;
+        self.scene.state.motes.set_theme(&theme.id);
     }
 
     /// The current background theme.
@@ -641,6 +645,8 @@ impl Renderer {
         }
         let (sky_top, sky_bottom) = (self.bg_theme.sky_top, self.bg_theme.sky_bottom);
         let lights = self.lighting.gather(frame.time);
+        self.motes.upload(gpu, &self.scene.state.motes);
+        let motes_on = self.scene.state.motes.kind() != crate::motes::MoteKind::None;
         self.lights.upload(gpu, &lights);
         let post = frame.post;
         let aberration = self.lighting.aberration(frame.time)
@@ -716,6 +722,9 @@ impl Renderer {
                 pass.set_pipeline(&self.layers);
                 pass.draw(0..6, 0..n);
             }
+            if motes_on {
+                self.motes.draw_back(&mut pass, &self.globals_bind);
+            }
         }
         // --- Terrain ---
         if let Some(terrain) = &self.terrain {
@@ -771,7 +780,7 @@ impl Renderer {
             }
         }
         // --- Entities (one draw per sprite layer) ---
-        if self.scene.has_sprites() {
+        if self.scene.has_sprites() || motes_on {
             let ts = self
                 .timer
                 .as_mut()
@@ -783,7 +792,13 @@ impl Renderer {
                 wgpu::LoadOp::Load,
                 ts,
             );
-            self.scene.draw_sprites(&mut pass, &self.globals_bind);
+            if self.scene.has_sprites() {
+                self.scene.draw_sprites(&mut pass, &self.globals_bind);
+            }
+            // The near motes drift in front of everything in the world (#440).
+            if motes_on {
+                self.motes.draw_front(&mut pass, &self.globals_bind);
+            }
         }
         // --- Particles ---
         if particles {
