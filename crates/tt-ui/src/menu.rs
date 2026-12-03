@@ -340,7 +340,16 @@ impl Menu {
         }
         let keys = self.settings.bindings.0.entry(action).or_default();
         match slot {
-            Some(i) if i < keys.len() => keys[i] = key,
+            Some(i) if i < keys.len() => {
+                // Replacing with a key the action already has: drop the other copy.
+                keys[i] = key.clone();
+                let mut seen = false;
+                keys.retain(|k| {
+                    let dup = *k == key && seen;
+                    seen |= *k == key;
+                    !dup
+                });
+            }
             _ if !keys.contains(&key) => keys.push(key),
             _ => {}
         }

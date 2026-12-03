@@ -100,7 +100,7 @@ weapon-desc-smg = A burst of bullets straight ahead.
 # Loading tips (#424), shown while a match is built.
 tip-1 = Hold Enter to charge a shot; let go to fire.
 tip-2 = The wind bar shows which way, and how hard, the wind is blowing.
-tip-3 = Press Space twice quickly to leap straight up a wall, steering with the arrows.
+tip-3 = Press Space twice quickly to leap straight up a wall, steering with A and D.
 tip-4 = Tab opens the weapon grid. The digits jump straight to a row.
 tip-5 = Grenades have a fuse: press 1 to 5 to set it before you throw.
 tip-6 = A mole that falls a long way gets hurt. Use a parachute or a rope.

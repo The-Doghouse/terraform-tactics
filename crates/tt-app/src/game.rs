@@ -2703,6 +2703,13 @@ impl Game {
             self.grid.open = false;
         }
         self.input.set_grid_open(self.grid.open);
+        let riding = self.world.active.is_some_and(|a| {
+            self.world
+                .worms
+                .get(a.worm)
+                .is_some_and(|w| w.motion.mode == tt_sim::worm::MovementMode::Riding)
+        });
+        self.input.set_riding(riding);
         let ctx = Self::map_context(&self.world, &self.content);
         let actions = self.input.take_ui_actions(&ctx);
         // Weapon keys that will do nothing say why (#253).
@@ -4023,12 +4030,12 @@ pub(crate) mod tests {
         g.update(STEP_S);
         assert_eq!(
             g.tutorial_text().as_deref(),
-            Some("Tip 1/6: Walk with Left / Right")
+            Some("Tip 1/6: Walk with A / D")
         );
         key(&mut g, "ArrowRight", 5);
         assert_eq!(
             g.tutorial_text().as_deref(),
-            Some("Tip 2/6: Aim with Up / Down")
+            Some("Tip 2/6: Aim with W / S")
         );
         key(&mut g, "Escape", 1);
         assert!(g.paused);

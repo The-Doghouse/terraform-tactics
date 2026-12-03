@@ -54,15 +54,15 @@ headless Chromium, if you have it.
 
 Each team takes turns. On your turn you control one mole:
 
-1. **Move.** Walk (← →), climbing small steps, or jump: Space crouches for a moment, then
-   leaps forward; press it again while crouching to leap straight up instead, steering a
-   little with ← →. Backspace jumps backwards. Falling
+1. **Move.** Walk with A and D (or ← →), climbing small steps, or jump: Space crouches for a
+   moment, then leaps forward; press it again while crouching to leap straight up instead,
+   steering a little with A and D. Backspace jumps backwards. Falling
    too far hurts, and **water drowns**: the sea along the bottom of the map kills any mole
    that falls or walks into it.
 2. **Pick a weapon.** Use Tab for the weapon grid, 1–9 for a category, or F1–F3 for quick
    slots (bazooka, grenade, shotgun). Q and E cycle within a category.
 3. **Aim and fire.**
-   - Aim with ↑ ↓ (hold Shift for fine steps).
+   - Aim with W and S, or ↑ ↓ (hold Shift for fine steps).
    - Charged weapons fill a power bar while you hold Enter. Release to fire.
    - Timed weapons take a fuse of 1–5 s from the digit keys before you fire.
    - **Wind** (the bar at the bottom of the screen) pushes rockets, grenades and other
@@ -110,8 +110,8 @@ names:
 
 | Action | Default keys |
 | --- | --- |
-| Walk left / right | `ArrowLeft` / `ArrowRight` |
-| Aim up / down | `ArrowUp` / `ArrowDown` |
+| Walk left / right | `KeyA` / `KeyD`, `ArrowLeft` / `ArrowRight` |
+| Aim up / down (in a vehicle, W and S drive it and the arrows aim) | `KeyW` / `KeyS`, `ArrowUp` / `ArrowDown` |
 | Careful step, fine aim, fine cursor | `ShiftLeft`, `ShiftRight` |
 | Jump (again while crouching: high jump) | `Space` |
 | Back-jump | `Backspace` |
@@ -120,7 +120,7 @@ names:
 | Quick weapon slots | `F1` … `F10` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
 | Cycle weapon variant (vehicle weapons when riding) | `KeyR` |
-| Fire (hold to charge, release to fire) | `Enter`, `NumpadEnter` |
+| Fire (hold to charge, release to fire) | `Enter`, `KeyF`, `NumpadEnter` |
 | Fuse 1–5 s (with a timed weapon selected) | `Digit1` … `Digit5` |
 | Targeting cursor (with the arrows) | `ControlLeft`, `ControlRight` |
 | Confirm a target | left click, or `Enter` |
