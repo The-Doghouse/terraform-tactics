@@ -3,7 +3,6 @@
 //! `classic_hills` map, with a blast's light, rendered in one style.
 
 use glam::Vec2;
-use std::path::Path;
 use tt_proto::{Fx, SimEvent, Vec2Fx};
 use tt_render::background::BackgroundTheme;
 use tt_render::camera::Camera;
@@ -14,8 +13,7 @@ use tt_render::{FrameParams, Gpu, Renderer};
 
 /// Every theme, by id.
 pub fn themes() -> Vec<tt_content::theme::Theme> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    let (c, _) = tt_content::load::load_dir(&root).expect("content");
+    let c = tt_content::load::workspace_content();
     c.themes.into_values().collect()
 }
 
@@ -59,7 +57,7 @@ pub fn render(
             Vec2::new(size.0 as f32, size.1 as f32),
         ),
         time: 0.1,
-        water_level: Some(t.water_level.raw() as f32 / 4_294_967_296.0),
+        water_level: Some(tt_render::scene::to_f32(t.water_level)),
         ..FrameParams::default()
     };
     r.lighting().on_events(

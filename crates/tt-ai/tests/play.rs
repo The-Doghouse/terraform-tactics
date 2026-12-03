@@ -1,6 +1,5 @@
 //! #53: the AI plays real turns through the sim.
 
-use std::path::Path;
 use std::time::Instant;
 use tt_ai::{AiPlayer, Profile};
 use tt_fixed::Fx;
@@ -10,10 +9,7 @@ use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World};
 
 fn content() -> Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root)
-        .expect("content")
-        .0
+    tt_content::load::workspace_content()
         .for_preset("intermediate")
         .expect("scheme")
 }

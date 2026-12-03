@@ -14,8 +14,7 @@ fn fixture(name: &str) -> tt_replay::Replay {
 }
 
 fn content() -> tt_sim::Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root).expect("content").0
+    tt_content::load::workspace_content()
 }
 
 #[test]

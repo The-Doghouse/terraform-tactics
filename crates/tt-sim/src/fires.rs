@@ -10,6 +10,7 @@
 //! Presentation draws flames from the snapshot (bright HDR sprites plus spark particles);
 //! cosmetic flicker uses the presentation RNG, never this state.
 
+use crate::body;
 use crate::World;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
@@ -81,25 +82,13 @@ pub(crate) fn step_all(world: &mut World) {
             world.fires.remove(id);
             continue;
         }
-        if f.stuck
-            && !world
-                .terrain
-                .circle_overlaps(f.pos + Vec2Fx::new(Fx::ZERO, Fx::ONE), RADIUS + Fx::ONE)
-        {
+        if f.stuck && !body::supported(world, f.pos, RADIUS + Fx::ONE) {
             f.stuck = false; // the ground burned/blew away
         }
         if !f.stuck {
             f.vel.y += world.rules.movement.gravity;
             f.vel = f.vel - f.vel / 32; // a little air drag
-            let to = f.pos + f.vel;
-            match world.terrain.swept_circle(f.pos, to, RADIUS) {
-                Some(hit) => {
-                    f.pos = hit.pos;
-                    f.vel = Vec2Fx::ZERO;
-                    f.stuck = true;
-                }
-                None => f.pos = to,
-            }
+            f.stuck = body::sweep(world, &mut f.pos, &mut f.vel, RADIUS);
         }
         let t = &world.terrain;
         if f.pos.y >= t.water_level || f.pos.y > Fx::from_int(t.height() as i32) {
@@ -132,14 +121,12 @@ mod tests {
     use crate::effects::{self, EffectCtx};
     use crate::turn::TeamSetup;
     use crate::Content;
-    use std::path::Path;
     use tt_content::weapon::{BeamSpec, EffectSpec};
     use tt_proto::{Command, IVec2, PlayerId, SimEvent, TeamId, TickInput};
     use tt_terrain::{materials as m, MaterialTable, Terrain};
 
     fn content() -> Content {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        tt_content::load::load_dir(&root).expect("content").0
+        tt_content::load::workspace_content()
     }
 
     fn world(c: &Content) -> World {

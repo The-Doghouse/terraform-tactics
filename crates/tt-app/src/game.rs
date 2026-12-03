@@ -271,12 +271,7 @@ impl Game {
             &world,
             crate::playback::read_bookmarks(path),
         );
-        let (w, h) = (world.terrain.width() as f32, world.terrain.height() as f32);
-        let zoom = map_zoom(viewport, Vec2::new(w, h));
-        let mut camera = CameraController::new(Camera::new(Vec2::new(w, h) * 0.5, zoom, viewport));
-        camera.bounds = Some((Vec2::new(-64.0, -400.0), Vec2::new(w + 64.0, h + 64.0)));
-        camera.zoom_limits = (zoom * 0.9, 6.0);
-        camera.target_zoom = zoom;
+        let camera = map_camera(&world, viewport);
         g.audio_ctx = audio_context_for(&content, &world);
         g.names = team_names(&world, &load_teams());
         g.world = world;
@@ -324,11 +319,13 @@ impl Game {
         stats
     }
 
-    /// After a played-back tick: camera reactions, the frame's events and the next snapshot.
+    /// After a tick, live or played back: camera reactions, the frame's events and the
+    /// next snapshot.
     fn after_tick(&mut self) {
         for e in self.world.events.drain() {
-            let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+            let f = tt_render::scene::to_f32;
             match e {
+                // A shot hands a panned camera back to the follow (§10.4).
                 tt_proto::SimEvent::Fired { .. } => self.camera.release(),
                 tt_proto::SimEvent::Explosion { pos, shake, .. } => self
                     .camera
@@ -658,6 +655,17 @@ type OwedPlan = (std::sync::mpsc::Sender<tt_ai::AiPlayer>, Vec<u8>);
 /// World px shown top to bottom at the play zoom (#260, #411).
 pub const PLAY_ZOOM_HEIGHT: f32 = 720.0;
 const ESTABLISH_S: f64 = 1.0;
+
+/// A camera showing the whole of `world`'s map, kept within it.
+fn map_camera(world: &World, viewport: Vec2) -> CameraController {
+    let size = Vec2::new(world.terrain.width() as f32, world.terrain.height() as f32);
+    let zoom = map_zoom(viewport, size);
+    let mut camera = CameraController::new(Camera::new(size * 0.5, zoom, viewport));
+    camera.bounds = Some((Vec2::new(-64.0, -400.0), size + Vec2::splat(64.0)));
+    camera.zoom_limits = (zoom * 0.9, 6.0);
+    camera.target_zoom = zoom;
+    camera
+}
 
 /// The zoom that fits a `map` (world px) in `viewport` (screen px), with a small margin.
 fn map_zoom(viewport: Vec2, map: Vec2) -> f32 {
@@ -1130,13 +1138,8 @@ impl Game {
             .collect();
         let mut recorder = ReplayWriter::new(Vec::new(), &header)?;
         recorder.checksum(0, world.checksum())?;
-        let (w, h) = (world.terrain.width() as f32, world.terrain.height() as f32);
         // Open on the whole map (the establishing shot, #260), then ease to play zoom.
-        let zoom = map_zoom(viewport, Vec2::new(w, h));
-        let mut camera = CameraController::new(Camera::new(Vec2::new(w, h) * 0.5, zoom, viewport));
-        camera.bounds = Some((Vec2::new(-64.0, -400.0), Vec2::new(w + 64.0, h + 64.0)));
-        camera.zoom_limits = (zoom * 0.9, 6.0);
-        camera.target_zoom = zoom;
+        let camera = map_camera(&world, viewport);
         let audio_ctx = audio_context_for(&content, &world);
         let settings = load_settings();
         let strings = tt_ui::i18n::Strings::new(&settings.language);
@@ -1433,24 +1436,7 @@ impl Game {
             }
             stats.sim_ms += t0.elapsed().as_secs_f64() * 1e3;
             stats.ticks += 1;
-            for e in self.world.events.drain() {
-                let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
-                match e {
-                    // A shot hands a panned camera back to the follow (§10.4).
-                    tt_proto::SimEvent::Fired { .. } => self.camera.release(),
-                    tt_proto::SimEvent::Explosion { pos, shake, .. } => self
-                        .camera
-                        .on_explosion(Vec2::new(f(pos.x), f(pos.y)), f(shake)),
-                    tt_proto::SimEvent::Quake { strength } => {
-                        self.camera.add_trauma((f(strength) * 0.12).min(0.5))
-                    }
-                    _ => {}
-                }
-                self.frame_events.push(e);
-            }
-            let mut next = SceneSnapshot::capture(&self.world, &self.content);
-            self.label(&mut next);
-            self.snapshots.0 = std::mem::replace(&mut self.snapshots.1, next);
+            self.after_tick();
             // The input just sent lets the authority close the next tick.
             self.pump();
         }
@@ -1729,7 +1715,7 @@ impl Game {
         let Some(worm) = self.world.worms.get(a.worm) else {
             return Vec::new();
         };
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let echo = self.echo();
         let aim = echo.aim_deg.unwrap_or(f(worm.aim));
         let facing = echo
@@ -2034,7 +2020,7 @@ impl Game {
     fn follow(&mut self) {
         // Match over (#264): frame the survivors.
         if self.is_over() && !self.camera.manual {
-            let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+            let f = tt_render::scene::to_f32;
             let alive: Vec<(Vec2, Vec2)> = self
                 .world
                 .worms
@@ -2074,7 +2060,7 @@ impl Game {
             self.camera.release();
             self.focus = None;
         }
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let v2 = |v: tt_proto::Vec2Fx| Vec2::new(f(v.x), f(v.y));
         // Remember what the shot did: the last blast, and every worm it hurt (#254).
         for e in &self.frame_events {
@@ -2145,7 +2131,7 @@ impl Game {
         if !matches!(self.world.turn.phase, TurnPhase::Interlude { .. }) {
             return None;
         }
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         self.world
             .crates
             .iter()
@@ -2170,7 +2156,7 @@ impl Game {
             self.focus = None;
             return None;
         }
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let v2 = |v: tt_proto::Vec2Fx| Vec2::new(f(v.x), f(v.y));
         let fastest = hurt
             .iter()
@@ -2527,7 +2513,7 @@ impl Game {
     /// Advance the targeting cursor by `dt` seconds (Ctrl + arrows), starting on the active
     /// worm. Call once per frame before [`Game::update`].
     pub fn update_cursor(&mut self, dt: f32) {
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let anchor = self
             .world
             .active
@@ -2567,7 +2553,7 @@ impl Game {
         let Some(team) = self.world.turn.team else {
             return;
         };
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let enemies: Vec<Vec2> = self
             .world
             .worms
@@ -2598,7 +2584,7 @@ impl Game {
         ) else {
             return Vec::new();
         };
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let terrain = &self.world.terrain;
         let mut out = Vec::new();
         for e in &w.effects {
@@ -2806,7 +2792,7 @@ impl Game {
                 self.camera.release();
                 if let Some(w) = self.world.active.and_then(|a| self.world.worms.get(a.worm)) {
                     let p = w.pos;
-                    let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+                    let f = tt_render::scene::to_f32;
                     self.camera.camera.center = Vec2::new(f(p.x), f(p.y));
                 }
             }
@@ -3040,7 +3026,7 @@ impl Game {
 
     /// Frame parameters for the renderer.
     pub fn frame_params(&self) -> tt_render::FrameParams {
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         tt_render::FrameParams {
             camera: self.camera.render_camera(),
             time: self.time as f32,
@@ -3528,7 +3514,7 @@ pub(crate) mod tests {
         }
         let worm = |g: &Game| {
             let w = g.world.worms.get(g.world.turn.worm.unwrap()).unwrap();
-            let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+            let f = tt_render::scene::to_f32;
             Vec2::new(f(w.pos.x), f(w.pos.y))
         };
         let far = (worm(&g) + Vec2::new(400.0, -50.0)).round();
@@ -3606,7 +3592,7 @@ pub(crate) mod tests {
         assert!(arc.len() > 10, "{}", arc.len());
         // It starts at the worm and, at full power, goes somewhere.
         let w = g.world.worms.get(g.world.active.unwrap().worm).unwrap();
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let at = Vec2::new(f(w.pos.x), f(w.pos.y));
         assert!((arc[0] - at).length() < 30.0);
         assert!((arc[arc.len() - 1] - at).length() > 30.0);
@@ -3834,7 +3820,7 @@ pub(crate) mod tests {
         }
         assert_eq!(g.world.turn.weapon, Some(girder));
         g.update_cursor(STEP_S as f32);
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let me = g.world.worms.get(g.world.active.unwrap().worm).unwrap().pos;
         let me = Vec2::new(f(me.x), f(me.y));
         let ctx = Game::map_context(&g.world, &g.content);
@@ -4774,7 +4760,7 @@ pub(crate) mod tests {
         );
         // Walk away for a second: the camera chases the worm, not the dynamite (#155).
         key(&mut g, "ArrowLeft", 60);
-        let f = |v: tt_proto::Fx| v.raw() as f32 / 4_294_967_296.0;
+        let f = tt_render::scene::to_f32;
         let worm = g
             .world
             .active

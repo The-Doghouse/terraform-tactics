@@ -22,6 +22,7 @@
 //!
 //! Crates never hold a turn: they can still be floating down when the next turn starts.
 
+use crate::body;
 use crate::effects::{self, EffectCtx};
 use crate::World;
 use alloc::vec::Vec;
@@ -280,47 +281,21 @@ pub(crate) fn step_all(world: &mut World, content: &Content) {
         let Some(mut c) = world.crates.get(id).cloned() else {
             continue;
         };
-        if c.resting
-            && !world
-                .terrain
-                .circle_overlaps(c.pos + Vec2Fx::new(Fx::ZERO, Fx::ONE), RADIUS)
-        {
+        if c.resting && !body::supported(world, c.pos, RADIUS) {
             c.resting = false;
         }
         if !c.resting {
             if c.parachute {
                 c.vel = Vec2Fx::new(Fx::ZERO, PARACHUTE_SPEED);
             } else {
-                c.vel.y += world.rules.movement.gravity;
-                let max = world.rules.movement.max_speed;
-                let s = c.vel.length();
-                if s > max {
-                    c.vel *= max / s;
-                }
+                body::fall(world, &mut c.vel);
             }
-            let to = c.pos + c.vel;
-            match world.terrain.swept_circle(c.pos, to, RADIUS) {
-                Some(hit) => {
-                    c.pos = hit.pos;
-                    c.vel = Vec2Fx::ZERO;
-                    c.resting = true;
-                    c.parachute = false;
-                }
-                None => c.pos = to,
+            if body::sweep(world, &mut c.pos, &mut c.vel, RADIUS) {
+                c.resting = true;
+                c.parachute = false;
             }
         }
-        let t = &world.terrain;
-        let (w, h) = (
-            Fx::from_int(t.width() as i32),
-            Fx::from_int(t.height() as i32),
-        );
-        if c.pos.y >= t.water_level || c.pos.y > h || c.pos.x < -w || c.pos.x > w * 2 {
-            if c.pos.y >= t.water_level {
-                world.events.push(SimEvent::Splash {
-                    pos: c.pos,
-                    strength: Fx::HALF,
-                });
-            }
+        if body::lost(world, c.pos) {
             world.crates.remove(id);
             continue;
         }
@@ -462,13 +437,11 @@ fn refuel(world: &mut World, content: &Content, worm: tt_proto::WormId, team: tt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use tt_proto::{IVec2, TeamId, TickInput};
     use tt_terrain::{materials as m, MaterialTable, Terrain};
 
     fn base() -> Content {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        tt_content::load::load_dir(&root).expect("content").0
+        tt_content::load::workspace_content()
     }
 
     fn world(c: &Content) -> World {
@@ -781,14 +754,8 @@ mod tests {
         let mut w = world(&c);
         let worm = w.spawn_worm(TeamId(0), IVec2::new(500, 299), Fx::from_int(100));
         w.teams.push(crate::entities::Team {
-            id: TeamId(0),
-            palette_index: 0,
-            player: tt_proto::PlayerId(0),
-            next_worm: 0,
-            surrendered: false,
             worms: alloc::vec![worm],
-            ammo: Vec::new(),
-            boons: Vec::new(),
+            ..crate::entities::Team::new(0, tt_proto::PlayerId(0))
         });
         run(&mut w, &c, 20);
         let at = w.worms.get(worm).expect("w").pos;
@@ -827,14 +794,8 @@ mod tests {
         let mut w = world(&c);
         let worm = w.spawn_worm(TeamId(0), IVec2::new(500, 299), Fx::from_int(100));
         w.teams.push(crate::entities::Team {
-            id: TeamId(0),
-            palette_index: 0,
-            player: tt_proto::PlayerId(0),
-            next_worm: 0,
-            surrendered: false,
             worms: alloc::vec![worm],
-            ammo: Vec::new(),
-            boons: Vec::new(),
+            ..crate::entities::Team::new(0, tt_proto::PlayerId(0))
         });
         w.rules.crates.jetpack = CrateRules::jetpack(&c);
         run(&mut w, &c, 20);

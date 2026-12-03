@@ -1,6 +1,5 @@
 //! #129: the `imported` map type builds terrain from a content mask (§6.1).
 
-use std::path::Path;
 use tt_fixed::Fx;
 use tt_mapgen::{MapGenError, Rejection, Requirements};
 use tt_proto::{MapParams, MapSize, MapTypeId, ParamValue, ThemeId};
@@ -8,10 +7,7 @@ use tt_sim::{Content, World};
 use tt_terrain::materials as m;
 
 fn content() -> Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root)
-        .expect("content")
-        .0
+    tt_content::load::workspace_content()
         .for_preset("intermediate")
         .expect("scheme")
 }

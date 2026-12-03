@@ -25,13 +25,13 @@
 //! [`WtEndpoint::connect`] is the native client, for tests and tools. The browser client
 //! is `crate::wtweb::WtWebClient` (wasm32, #399), on the same wire.
 
-use crate::transport::{check_size, Channel, Packet, PeerId, PeerIds, Transport, TransportError};
+use crate::threaded::{runtime, Out};
+use crate::transport::{Channel, Packet, PeerId, PeerIds};
 use crate::wtcode::WtLobbyCode;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::sync::mpsc as amsc;
 use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
@@ -64,13 +64,6 @@ impl fmt::Display for WtError {
 
 impl std::error::Error for WtError {}
 
-/// One message for the network thread.
-struct Out {
-    to: PeerId,
-    channel: Channel,
-    bytes: Vec<u8>,
-}
-
 /// A session the network thread can write to.
 struct Link {
     conn: wtransport::Connection,
@@ -79,31 +72,7 @@ struct Link {
 
 /// A WebTransport endpoint: the host, or a native client connected to it. See the
 /// [module docs](self).
-pub struct WtEndpoint {
-    id: PeerId,
-    out: amsc::UnboundedSender<Out>,
-    inbox: mpsc::Receiver<Packet>,
-    peers: Arc<Mutex<Vec<PeerId>>>,
-    local_addr: SocketAddr,
-    lobby: Option<WtLobbyCode>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl fmt::Debug for WtEndpoint {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WtEndpoint")
-            .field("id", &self.id)
-            .field("local_addr", &self.local_addr)
-            .finish()
-    }
-}
-
-fn runtime() -> Result<tokio::runtime::Runtime, WtError> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| WtError::Setup(e.to_string()))
-}
+pub type WtEndpoint = crate::threaded::Threaded<WtLobbyCode>;
 
 impl WtEndpoint {
     /// Listen on `bind` as the host (`PeerId(0)`), numbering sessions from `first_id`, with
@@ -141,7 +110,7 @@ impl WtEndpoint {
         let thread = std::thread::Builder::new()
             .name("tt-wt-host".into())
             .spawn(move || {
-                let rt = match runtime() {
+                let rt = match runtime().map_err(|e| WtError::Setup(e.to_string())) {
                     Ok(rt) => rt,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -206,7 +175,7 @@ impl WtEndpoint {
         let thread = std::thread::Builder::new()
             .name("tt-wt-client".into())
             .spawn(move || {
-                let rt = match runtime() {
+                let rt = match runtime().map_err(|e| WtError::Setup(e.to_string())) {
                     Ok(rt) => rt,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -273,56 +242,6 @@ impl WtEndpoint {
             lobby: None,
             thread: Some(thread),
         })
-    }
-
-    /// What browsers need to join (hosts only).
-    pub fn lobby_code(&self) -> Option<WtLobbyCode> {
-        self.lobby
-    }
-
-    /// The bound address.
-    pub fn local_addr(&self) -> SocketAddr {
-        self.local_addr
-    }
-
-    /// Peers connected right now.
-    pub fn peers(&self) -> Vec<PeerId> {
-        self.peers.lock().map(|p| p.clone()).unwrap_or_default()
-    }
-}
-
-impl Drop for WtEndpoint {
-    fn drop(&mut self) {
-        // Closing the outbox ends the network loop, which closes the sessions.
-        let (dead, _) = amsc::unbounded_channel();
-        self.out = dead;
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-impl Transport for WtEndpoint {
-    fn local_id(&self) -> PeerId {
-        self.id
-    }
-
-    fn send(&mut self, to: PeerId, channel: Channel, bytes: &[u8]) -> Result<(), TransportError> {
-        check_size(channel, bytes.len())?;
-        if !self.peers().contains(&to) {
-            return Err(TransportError::UnknownPeer(to));
-        }
-        self.out
-            .send(Out {
-                to,
-                channel,
-                bytes: bytes.to_vec(),
-            })
-            .map_err(|_| TransportError::Closed(to))
-    }
-
-    fn recv(&mut self) -> Option<Packet> {
-        self.inbox.try_recv().ok()
     }
 }
 
@@ -477,6 +396,7 @@ async fn host_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transport::{Transport, TransportError};
 
     fn loopback() -> SocketAddr {
         "127.0.0.1:0".parse().unwrap()

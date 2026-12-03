@@ -225,22 +225,7 @@ impl Bloom {
                 w.beginning_of_pass_write_index.is_some() || w.end_of_pass_write_index.is_some()
             });
             n += 1;
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("post: bloom"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: ts,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = crate::gpu::color_pass(encoder, "post: bloom", target, load, ts);
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, globals, &[]);
             pass.set_bind_group(1, input, &[]);

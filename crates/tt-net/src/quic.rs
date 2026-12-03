@@ -18,7 +18,8 @@
 //!   one. Each endpoint runs `quinn` on its own current-thread tokio runtime in a background
 //!   thread and talks to it over channels. Dropping the endpoint shuts it down.
 
-use crate::transport::{check_size, Channel, Packet, PeerId, PeerIds, Transport, TransportError};
+use crate::threaded::{runtime, Out};
+use crate::transport::{Channel, Packet, PeerId, PeerIds};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
@@ -28,7 +29,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::sync::mpsc as amsc;
 
@@ -204,13 +204,6 @@ fn transport_config() -> Arc<quinn::TransportConfig> {
     Arc::new(t)
 }
 
-/// One message for the network thread.
-struct Out {
-    to: PeerId,
-    channel: Channel,
-    bytes: Vec<u8>,
-}
-
 /// A connection the network thread can write to.
 struct Link {
     conn: quinn::Connection,
@@ -218,24 +211,7 @@ struct Link {
 }
 
 /// A QUIC endpoint: the host, or a client connected to it. See the [module docs](self).
-pub struct QuicEndpoint {
-    id: PeerId,
-    out: amsc::UnboundedSender<Out>,
-    inbox: mpsc::Receiver<Packet>,
-    peers: Arc<Mutex<Vec<PeerId>>>,
-    local_addr: SocketAddr,
-    lobby: Option<LobbyCode>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl fmt::Debug for QuicEndpoint {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("QuicEndpoint")
-            .field("id", &self.id)
-            .field("local_addr", &self.local_addr)
-            .finish()
-    }
-}
+pub type QuicEndpoint = crate::threaded::Threaded<LobbyCode>;
 
 impl QuicEndpoint {
     /// Listen on `bind` as the host (`PeerId(0)`) with a fresh self-signed certificate.
@@ -294,7 +270,7 @@ impl QuicEndpoint {
         let thread = std::thread::Builder::new()
             .name("tt-quic-host".into())
             .spawn(move || {
-                let rt = match runtime() {
+                let rt = match runtime().map_err(|e| QuicError::Setup(e.to_string())) {
                     Ok(rt) => rt,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -366,7 +342,7 @@ impl QuicEndpoint {
         let thread = std::thread::Builder::new()
             .name("tt-quic-client".into())
             .spawn(move || {
-                let rt = match runtime() {
+                let rt = match runtime().map_err(|e| QuicError::Setup(e.to_string())) {
                     Ok(rt) => rt,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -400,63 +376,6 @@ impl QuicEndpoint {
             thread: Some(thread),
         })
     }
-
-    /// The host's lobby code (`None` on a client).
-    pub fn lobby_code(&self) -> Option<LobbyCode> {
-        self.lobby
-    }
-
-    /// The bound UDP address.
-    pub fn local_addr(&self) -> SocketAddr {
-        self.local_addr
-    }
-
-    /// Peers connected right now (the host's clients; a client's only peer is the host).
-    pub fn peers(&self) -> Vec<PeerId> {
-        self.peers.lock().map(|p| p.clone()).unwrap_or_default()
-    }
-}
-
-impl Drop for QuicEndpoint {
-    fn drop(&mut self) {
-        // Closing the outbox ends the network loop, which closes the connections.
-        let (dead, _) = amsc::unbounded_channel();
-        self.out = dead;
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-impl Transport for QuicEndpoint {
-    fn local_id(&self) -> PeerId {
-        self.id
-    }
-
-    fn send(&mut self, to: PeerId, channel: Channel, bytes: &[u8]) -> Result<(), TransportError> {
-        check_size(channel, bytes.len())?;
-        if !self.peers().contains(&to) {
-            return Err(TransportError::UnknownPeer(to));
-        }
-        self.out
-            .send(Out {
-                to,
-                channel,
-                bytes: bytes.to_vec(),
-            })
-            .map_err(|_| TransportError::Closed(to))
-    }
-
-    fn recv(&mut self) -> Option<Packet> {
-        self.inbox.try_recv().ok()
-    }
-}
-
-fn runtime() -> Result<tokio::runtime::Runtime, QuicError> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| QuicError::Setup(e.to_string()))
 }
 
 async fn write_frame(s: &mut quinn::SendStream, bytes: &[u8]) -> bool {
@@ -726,6 +645,7 @@ async fn client_loop(
 mod tests {
     use super::*;
     use crate::transport::MAX_DATAGRAM;
+    use crate::transport::{Transport, TransportError};
     use std::time::Instant;
 
     fn loopback() -> SocketAddr {

@@ -566,7 +566,7 @@ impl HudState {
                 ),
                 SimEvent::MineDud { pos, .. } => {
                     // Presentation only: Q32.32 to f32 for drawing.
-                    let f = |v: tt_fixed::Fx| v.raw() as f32 / 4_294_967_296.0;
+                    let f = tt_render::scene::to_f32;
                     let at = Vec2::new(f(pos.x), f(pos.y) - 6.0);
                     self.float_text(None, at, "Dud!".to_owned(), [0.8, 0.8, 0.8, 1.0], time);
                     continue;
@@ -1459,6 +1459,29 @@ mod tests {
         }
     }
 
+    /// One HUD frame of `s`: no interpolation, the default style.
+    fn frame(
+        st: &mut HudState,
+        s: &SceneSnapshot,
+        cam: &Camera,
+        aim: Option<f32>,
+        time: f32,
+    ) -> HudBatch {
+        let mut b = HudBatch::default();
+        st.build(
+            &mut b,
+            s,
+            s,
+            1.0,
+            cam,
+            aim,
+            time,
+            0.016,
+            HudStyle::default(),
+        );
+        b
+    }
+
     fn texts(b: &HudBatch) -> Vec<String> {
         b.items
             .iter()
@@ -1472,20 +1495,9 @@ mod tests {
     #[test]
     fn overlays_present_with_glyphs_and_timer() {
         let mut st = HudState::default();
-        let mut b = HudBatch::default();
         let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         let s = snap();
-        st.build(
-            &mut b,
-            &s,
-            &s,
-            1.0,
-            &cam,
-            Some(30.0),
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
+        let b = frame(&mut st, &s, &cam, Some(30.0), 0.0);
         let t = texts(&b);
         assert!(t.contains(&"Team 1".to_string()) && t.contains(&"Team 2".to_string()));
         assert!(t.contains(&"4".to_string()), "timer rounds up: {t:?}");
@@ -1498,18 +1510,7 @@ mod tests {
         if let Some(a) = c.active.as_mut() {
             a.aiming = false;
         }
-        let mut b2 = HudBatch::default();
-        HudState::default().build(
-            &mut b2,
-            &c,
-            &c,
-            1.0,
-            &cam,
-            Some(30.0),
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
+        let b2 = frame(&mut HudState::default(), &c, &cam, Some(30.0), 0.0);
         let t2 = texts(&b2);
         assert!(t2.contains(&"Bazooka".to_string()));
         assert!(!t2.iter().any(|x| x.starts_with("AIM")), "{t2:?}");
@@ -1524,20 +1525,9 @@ mod tests {
     #[test]
     fn text_never_below_14px_at_1080p() {
         let mut st = HudState::default();
-        let mut b = HudBatch::default();
         let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         let s = snap();
-        st.build(
-            &mut b,
-            &s,
-            &s,
-            1.0,
-            &cam,
-            None,
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
+        let b = frame(&mut st, &s, &cam, None, 0.0);
         for i in &b.items {
             if let HudItem::Text { size, .. } = i {
                 assert!(*size >= 14.0, "{size}");
@@ -1548,50 +1538,19 @@ mod tests {
     #[test]
     fn health_bars_ease_after_damage() {
         let mut st = HudState::default();
-        let mut b = HudBatch::default();
         let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         let s = snap();
-        st.build(
-            &mut b,
-            &s,
-            &s,
-            1.0,
-            &cam,
-            None,
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
+        frame(&mut st, &s, &cam, None, 0.0);
         let mut hurt = s.clone();
         hurt.teams[0].health = 100.0;
-        st.build(
-            &mut b,
-            &hurt,
-            &hurt,
-            1.0,
-            &cam,
-            None,
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
+        frame(&mut st, &hurt, &cam, None, 0.0);
         assert!(
             st.shown_health[0] < 400.0 && st.shown_health[0] > 100.0,
             "{}",
             st.shown_health[0]
         );
         for _ in 0..200 {
-            st.build(
-                &mut b,
-                &hurt,
-                &hurt,
-                1.0,
-                &cam,
-                None,
-                0.0,
-                0.016,
-                HudStyle::default(),
-            );
+            frame(&mut st, &hurt, &cam, None, 0.0);
         }
         assert_eq!(st.shown_health[0], 100.0);
     }
@@ -1599,24 +1558,13 @@ mod tests {
     #[test]
     fn environment_banner_telegraphs_and_lists_running_events() {
         let mut st = HudState::default();
-        let mut b = HudBatch::default();
         let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         let s = SceneSnapshot {
             env_incoming: Some(("Earthquake!".into(), 0)),
             env_active: vec!["Rain".into()],
             ..snap()
         };
-        st.build(
-            &mut b,
-            &s,
-            &s,
-            1.0,
-            &cam,
-            None,
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
+        let mut b = frame(&mut st, &s, &cam, None, 0.0);
         let t = texts(&b);
         assert!(t.contains(&"Earthquake! next turn".to_string()), "{t:?}");
         assert!(t.contains(&"Rain".to_string()));
@@ -1624,40 +1572,19 @@ mod tests {
             env_incoming: Some(("High Tide".into(), 2)),
             ..snap()
         };
-        st.build(
-            &mut b,
-            &s2,
-            &s2,
-            1.0,
-            &cam,
-            None,
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
+        b = frame(&mut st, &s2, &cam, None, 0.0);
         assert!(texts(&b).contains(&"High Tide in 2 turns".to_string()));
     }
 
     #[test]
     fn weather_haze_is_drawn_first_under_the_hud() {
         let mut st = HudState::default();
-        let mut b = HudBatch::default();
         let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         let s = SceneSnapshot {
             env_haze: Some(([0.7, 0.72, 0.75], 0.5)),
             ..snap()
         };
-        st.build(
-            &mut b,
-            &s,
-            &s,
-            1.0,
-            &cam,
-            None,
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
+        let b = frame(&mut st, &s, &cam, None, 0.0);
         assert!(matches!(
             b.items.first(),
             Some(HudItem::Rect { size, color, .. }) if *size == Vec2::new(1920.0, 1080.0) && color[3] == 0.5
@@ -1675,19 +1602,7 @@ mod tests {
                 others_turn: others,
                 ..HudState::default()
             };
-            let mut b = HudBatch::default();
-            st.build(
-                &mut b,
-                s,
-                s,
-                1.0,
-                &cam,
-                Some(10.0),
-                0.0,
-                0.016,
-                HudStyle::default(),
-            );
-            b
+            frame(&mut st, s, &cam, Some(10.0), 0.0)
         };
         let s = snap();
         let mine = texts(&run(false, &s));
@@ -1717,19 +1632,7 @@ mod tests {
     }
 
     fn build(s: &SceneSnapshot, cam: &Camera) -> HudBatch {
-        let mut b = HudBatch::default();
-        HudState::default().build(
-            &mut b,
-            s,
-            s,
-            1.0,
-            cam,
-            None,
-            0.0,
-            0.016,
-            HudStyle::default(),
-        );
-        b
+        frame(&mut HudState::default(), s, cam, None, 0.0)
     }
 
     #[test]
@@ -1873,21 +1776,7 @@ mod tests {
         assert_eq!(h.floating(1.7).count(), 2);
         assert_eq!(h.floating(3.5).count(), 0, "gone after 1.2 s");
 
-        let ys = |t: f32, h: &mut HudState| {
-            let mut b = HudBatch::default();
-            h.build(
-                &mut b,
-                &s,
-                &s,
-                1.0,
-                &cam,
-                None,
-                t,
-                0.016,
-                HudStyle::default(),
-            );
-            b
-        };
+        let ys = |t: f32, h: &mut HudState| frame(h, &s, &cam, None, t);
         let b = ys(1.75, &mut h);
         let y_of = |b: &HudBatch, text: &str| {
             b.items.iter().rev().find_map(|i| match i {
@@ -1995,18 +1884,7 @@ mod tests {
         assert_eq!(h.kill_feed(5.5).count(), 0, "gone after 4 s");
         // Drawn: the feed sits in the bottom-left quarter.
         let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
-        let mut b = HudBatch::default();
-        h.build(
-            &mut b,
-            &s,
-            &s,
-            1.0,
-            &cam,
-            None,
-            1.5,
-            0.016,
-            HudStyle::default(),
-        );
+        let b = frame(&mut h, &s, &cam, None, 1.5);
         let at = b.items.iter().find_map(|i| match i {
             HudItem::Text { text, pos, .. } if text.ends_with("drowned") => Some(*pos),
             _ => None,
@@ -2098,8 +1976,7 @@ mod tests {
     fn nameplate_text_contrasts_on_every_theme() {
         // #259 / §11.4: on the plate, white names and lightened team-colour health keep
         // WCAG contrast over the brightest colour of every theme (sky, layers, materials).
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let (content, _) = tt_content::load::load_dir(&dir).expect("content");
+        let content = tt_content::load::workspace_content();
         assert_eq!(content.themes.len(), 8, "every theme is checked");
         let lin = |c: f32| {
             if c <= 0.04045 {
@@ -2214,18 +2091,7 @@ mod tests {
                 1.0,
                 &|_| String::new(),
             );
-            let mut b = HudBatch::default();
-            h.build(
-                &mut b,
-                &s,
-                &s,
-                1.0,
-                &cam,
-                Some(10.0),
-                1.1,
-                0.016,
-                HudStyle::default(),
-            );
+            let b = frame(&mut h, &s, &cam, Some(10.0), 1.1);
             let sizes: Vec<(String, f32)> = b
                 .items
                 .iter()

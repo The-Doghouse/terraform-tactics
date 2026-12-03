@@ -5,7 +5,6 @@
 //! If this fails after an **intentional** sim change: bump `SIM_VERSION`, update `GOLDEN`, and
 //! explain why in the PR (CLAUDE.md §19). Replay fixtures with firing arrive with weapons (#20).
 
-use std::path::Path;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{MapParams, MapSize, MapTypeId, SimEvent, TeamId, ThemeId, TickInput};
 use tt_sim::{Content, MapRequirements, World};
@@ -13,8 +12,7 @@ use tt_sim::{Content, MapRequirements, World};
 const GOLDEN: u128 = 0xceda4d814385ed00dfc385d52b3bb325;
 
 fn content() -> Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root).expect("content").0
+    tt_content::load::workspace_content()
 }
 
 fn run() -> (World, Vec<SimEvent>) {

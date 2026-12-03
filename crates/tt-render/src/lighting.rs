@@ -130,7 +130,7 @@ pub struct LightState {
 const PULSE_S: f32 = 0.35;
 
 fn v2(v: tt_proto::Vec2Fx) -> Vec2 {
-    let f = |x: tt_proto::Fx| x.raw() as f32 / 4_294_967_296.0;
+    let f = crate::scene::to_f32;
     Vec2::new(f(v.x), f(v.y))
 }
 
@@ -140,8 +140,8 @@ impl LightState {
         for e in events {
             match e {
                 SimEvent::Explosion { pos, radius, shake } => {
-                    let r = (radius.raw() as f32 / 4_294_967_296.0).clamp(4.0, 400.0);
-                    let s = (shake.raw() as f32 / 4_294_967_296.0).clamp(0.0, 1.0);
+                    let r = crate::scene::to_f32(*radius).clamp(4.0, 400.0);
+                    let s = crate::scene::to_f32(*shake).clamp(0.0, 1.0);
                     // A hot white core plus a wider, longer orange wash.
                     self.push(PointLight {
                         pos: v2(*pos),

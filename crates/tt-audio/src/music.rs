@@ -165,6 +165,11 @@ fn secs(n: usize) -> f32 {
     n as f32 / RATE as f32
 }
 
+/// `n` samples of `f(t)`, `t` in seconds.
+fn samples(n: usize, f: impl FnMut(f32) -> f32) -> Vec<f32> {
+    (0..n).map(secs).map(f).collect()
+}
+
 fn len_s(seconds: f32) -> usize {
     (seconds * RATE as f32) as usize
 }
@@ -177,15 +182,12 @@ fn note(inst: Inst, hz: f32, hold: f32, rng: &mut Rng) -> Vec<f32> {
             let n = len_s(hold + 0.12);
             let mut ph = 0.0f32;
             let mut f = Svf::new();
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    ph = (ph + dt) % 1.0;
-                    let sq = blep_saw(ph, dt) - blep_saw((ph + 0.5) % 1.0, dt);
-                    let env = adsr(t, hold, 0.004, 0.12, 0.45, 0.1);
-                    f.low(sq, 900.0 + 3500.0 * env, 1.2) * env * 0.5
-                })
-                .collect()
+            samples(n, |t| {
+                ph = (ph + dt) % 1.0;
+                let sq = blep_saw(ph, dt) - blep_saw((ph + 0.5) % 1.0, dt);
+                let env = adsr(t, hold, 0.004, 0.12, 0.45, 0.1);
+                f.low(sq, 900.0 + 3500.0 * env, 1.2) * env * 0.5
+            })
         }
         Inst::Pluck => {
             // Karplus–Strong: a noise burst circulating through a damped delay line.
@@ -207,138 +209,108 @@ fn note(inst: Inst, hz: f32, hold: f32, rng: &mut Rng) -> Vec<f32> {
         Inst::Bell => {
             let n = len_s(2.6);
             let (mut pc, mut pm) = (0.0f32, 0.0f32);
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    pc += TAU * hz / RATE as f32;
-                    pm += TAU * hz * 3.5 / RATE as f32;
-                    let index = 2.6 * (-t * 3.0).exp();
-                    (pc + index * pm.sin()).sin() * (-t * 2.2).exp() * 0.5
-                })
-                .collect()
+            samples(n, |t| {
+                pc += TAU * hz / RATE as f32;
+                pm += TAU * hz * 3.5 / RATE as f32;
+                let index = 2.6 * (-t * 3.0).exp();
+                (pc + index * pm.sin()).sin() * (-t * 2.2).exp() * 0.5
+            })
         }
         Inst::Marimba => {
             let n = len_s(0.9);
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    let w = TAU * hz * t;
-                    let click = if t < 0.004 { rng.signed() * 0.2 } else { 0.0 };
-                    (w.sin() * (-t * 6.5).exp() + 0.35 * (w * 4.0).sin() * (-t * 28.0).exp()) * 0.6
-                        + click
-                })
-                .collect()
+            samples(n, |t| {
+                let w = TAU * hz * t;
+                let click = if t < 0.004 { rng.signed() * 0.2 } else { 0.0 };
+                (w.sin() * (-t * 6.5).exp() + 0.35 * (w * 4.0).sin() * (-t * 28.0).exp()) * 0.6
+                    + click
+            })
         }
         Inst::SawBass => {
             let n = len_s(hold + 0.08);
             let mut ph = 0.0f32;
             let mut f = Svf::new();
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    ph = (ph + dt) % 1.0;
-                    let env = adsr(t, hold, 0.005, 0.15, 0.7, 0.06);
-                    f.low(blep_saw(ph, dt), 260.0 + 900.0 * (-t * 9.0).exp(), 1.0) * env * 0.8
-                })
-                .collect()
+            samples(n, |t| {
+                ph = (ph + dt) % 1.0;
+                let env = adsr(t, hold, 0.005, 0.15, 0.7, 0.06);
+                f.low(blep_saw(ph, dt), 260.0 + 900.0 * (-t * 9.0).exp(), 1.0) * env * 0.8
+            })
         }
         Inst::SubBass => {
             let n = len_s(hold + 0.1);
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    let w = TAU * hz * t;
-                    let env = adsr(t, hold, 0.01, 0.2, 0.8, 0.08);
-                    (w.sin() + 0.25 * (2.0 * w).sin()) * env * 0.8
-                })
-                .collect()
+            samples(n, |t| {
+                let w = TAU * hz * t;
+                let env = adsr(t, hold, 0.01, 0.2, 0.8, 0.08);
+                (w.sin() + 0.25 * (2.0 * w).sin()) * env * 0.8
+            })
         }
         Inst::FunkBass => {
             let n = len_s(hold + 0.05);
             let mut ph = 0.0f32;
             let mut f = Svf::new();
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    ph = (ph + dt) % 1.0;
-                    let env = adsr(t, hold, 0.003, 0.1, 0.6, 0.04);
-                    let cut = 300.0 + 2400.0 * (-t * 14.0).exp();
-                    f.low(blep_saw(ph, dt), cut, 0.35) * env * 0.6
-                })
-                .collect()
+            samples(n, |t| {
+                ph = (ph + dt) % 1.0;
+                let env = adsr(t, hold, 0.003, 0.1, 0.6, 0.04);
+                let cut = 300.0 + 2400.0 * (-t * 14.0).exp();
+                f.low(blep_saw(ph, dt), cut, 0.35) * env * 0.6
+            })
         }
         Inst::Pad => {
             let n = len_s(hold + 1.2);
             let det = [0.995f32, 1.0, 1.006];
             let mut ph = [rng.unit(), rng.unit(), rng.unit()];
             let mut f = Svf::new();
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    let mut v = 0.0;
-                    for k in 0..3 {
-                        let d = dt * det[k];
-                        ph[k] = (ph[k] + d) % 1.0;
-                        v += blep_saw(ph[k], d);
-                    }
-                    let env = adsr(t, hold, 0.6, 0.5, 0.8, 1.1);
-                    f.low(v / 3.0, 500.0 + 700.0 * env, 1.3) * env * 0.5
-                })
-                .collect()
+            samples(n, |t| {
+                let mut v = 0.0;
+                for k in 0..3 {
+                    let d = dt * det[k];
+                    ph[k] = (ph[k] + d) % 1.0;
+                    v += blep_saw(ph[k], d);
+                }
+                let env = adsr(t, hold, 0.6, 0.5, 0.8, 1.1);
+                f.low(v / 3.0, 500.0 + 700.0 * env, 1.3) * env * 0.5
+            })
         }
         Inst::Keys => {
             let n = len_s(hold + 0.6);
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    let w = TAU * hz * t;
-                    let index = 1.2 * (-t * 4.0).exp();
-                    let env = adsr(t, hold, 0.004, 0.8, 0.35, 0.5);
-                    let trem = 1.0 + 0.15 * (TAU * 5.0 * t).sin();
-                    (w + index * w.sin()).sin() * env * trem * 0.45
-                })
-                .collect()
+            samples(n, |t| {
+                let w = TAU * hz * t;
+                let index = 1.2 * (-t * 4.0).exp();
+                let env = adsr(t, hold, 0.004, 0.8, 0.35, 0.5);
+                let trem = 1.0 + 0.15 * (TAU * 5.0 * t).sin();
+                (w + index * w.sin()).sin() * env * trem * 0.45
+            })
         }
         Inst::Fm => {
             let n = len_s(hold + 0.3);
             let mut pc = 0.0f32;
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    let vib = 1.0 + 0.012 * (TAU * 5.5 * t).sin() * (t * 3.0).min(1.0);
-                    pc += TAU * hz * vib / RATE as f32;
-                    let env = adsr(t, hold, 0.03, 0.2, 0.7, 0.25);
-                    (pc + (1.5 + env) * (pc * 1.414).sin()).sin() * env * 0.4
-                })
-                .collect()
+            samples(n, |t| {
+                let vib = 1.0 + 0.012 * (TAU * 5.5 * t).sin() * (t * 3.0).min(1.0);
+                pc += TAU * hz * vib / RATE as f32;
+                let env = adsr(t, hold, 0.03, 0.2, 0.7, 0.25);
+                (pc + (1.5 + env) * (pc * 1.414).sin()).sin() * env * 0.4
+            })
         }
         Inst::Brass => {
             let n = len_s(hold + 0.2);
             let mut ph = 0.0f32;
             let mut f = Svf::new();
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    ph = (ph + dt) % 1.0;
-                    let env = adsr(t, hold, 0.08, 0.2, 0.8, 0.15);
-                    f.low(blep_saw(ph, dt), 300.0 + 1800.0 * env, 1.1) * env * 0.5
-                })
-                .collect()
+            samples(n, |t| {
+                ph = (ph + dt) % 1.0;
+                let env = adsr(t, hold, 0.08, 0.2, 0.8, 0.15);
+                f.low(blep_saw(ph, dt), 300.0 + 1800.0 * env, 1.1) * env * 0.5
+            })
         }
         Inst::Flute => {
             let n = len_s(hold + 0.25);
             let mut pc = 0.0f32;
             let mut breath = Svf::new();
-            (0..n)
-                .map(|i| {
-                    let t = secs(i);
-                    let vib = 1.0 + 0.006 * (TAU * 5.0 * t).sin() * (t * 2.0).min(1.0);
-                    pc += TAU * hz * vib / RATE as f32;
-                    let env = adsr(t, hold, 0.07, 0.1, 0.85, 0.2);
-                    let air = breath.low(rng.signed(), hz * 2.0, 1.5) * 0.15;
-                    (pc.sin() + 0.1 * (2.0 * pc).sin() + air) * env * 0.45
-                })
-                .collect()
+            samples(n, |t| {
+                let vib = 1.0 + 0.006 * (TAU * 5.0 * t).sin() * (t * 2.0).min(1.0);
+                pc += TAU * hz * vib / RATE as f32;
+                let env = adsr(t, hold, 0.07, 0.1, 0.85, 0.2);
+                let air = breath.low(rng.signed(), hz * 2.0, 1.5) * 0.15;
+                (pc.sin() + 0.1 * (2.0 * pc).sin() + air) * env * 0.45
+            })
         }
     }
 }
@@ -358,15 +330,12 @@ fn hit(d: Drum, rng: &mut Rng) -> Vec<f32> {
     };
     let mut noise = |n: usize, decay: f32, hp: bool| {
         let mut lp = 0.0f32;
-        (0..n)
-            .map(|i| {
-                let t = secs(i);
-                let x = rng.signed();
-                lp += 0.25 * (x - lp);
-                let v = if hp { x - lp } else { lp };
-                v * (-t * decay).exp()
-            })
-            .collect::<Vec<f32>>()
+        samples(n, |t| {
+            let x = rng.signed();
+            lp += 0.25 * (x - lp);
+            let v = if hp { x - lp } else { lp };
+            v * (-t * decay).exp()
+        })
     };
     let add = |a: Vec<f32>, b: Vec<f32>, gb: f32| {
         let n = a.len().max(b.len());

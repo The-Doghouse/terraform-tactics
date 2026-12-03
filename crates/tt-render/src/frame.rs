@@ -698,22 +698,13 @@ impl Renderer {
                 .timer
                 .as_mut()
                 .and_then(|t| t.pass(PassId::Background.name()));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(PassId::Background.name()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.targets.hdr_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: ts,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = crate::gpu::color_pass(
+                &mut encoder,
+                PassId::Background.name(),
+                &self.targets.hdr_view,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                ts,
+            );
             pass.set_pipeline(&self.sky);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &self.bg_bind, &[]);
@@ -731,22 +722,13 @@ impl Renderer {
                 .timer
                 .as_mut()
                 .and_then(|t| t.pass(PassId::Terrain.name()));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(PassId::Terrain.name()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.targets.hdr_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: ts,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = crate::gpu::color_pass(
+                &mut encoder,
+                PassId::Terrain.name(),
+                &self.targets.hdr_view,
+                wgpu::LoadOp::Load,
+                ts,
+            );
             pass.set_pipeline(&self.terrain_pipeline);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &terrain.bind, &[]);
@@ -774,22 +756,13 @@ impl Renderer {
                     .timer
                     .as_mut()
                     .and_then(|t| t.pass(PassId::Water.name()));
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some(PassId::Water.name()),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &self.targets.hdr_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: ts,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
+                let mut pass = crate::gpu::color_pass(
+                    &mut encoder,
+                    PassId::Water.name(),
+                    &self.targets.hdr_view,
+                    wgpu::LoadOp::Load,
+                    ts,
+                );
                 pass.set_pipeline(&self.water.pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, &self.targets.water_bind, &[]);
@@ -802,22 +775,13 @@ impl Renderer {
                 .timer
                 .as_mut()
                 .and_then(|t| t.pass(PassId::Entities.name()));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(PassId::Entities.name()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.targets.hdr_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: ts,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = crate::gpu::color_pass(
+                &mut encoder,
+                PassId::Entities.name(),
+                &self.targets.hdr_view,
+                wgpu::LoadOp::Load,
+                ts,
+            );
             self.scene.draw_sprites(&mut pass, &self.globals_bind);
         }
         // --- Particles ---
@@ -826,22 +790,13 @@ impl Renderer {
                 .timer
                 .as_mut()
                 .and_then(|t| t.pass(PassId::Particles.name()));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(PassId::Particles.name()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.targets.hdr_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: ts,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = crate::gpu::color_pass(
+                &mut encoder,
+                PassId::Particles.name(),
+                &self.targets.hdr_view,
+                wgpu::LoadOp::Load,
+                ts,
+            );
             self.scene.draw_particles(&mut pass, &self.globals_bind);
         }
         // --- Lighting (one instanced draw, scene × (1 + light × coverage)) ---
@@ -860,22 +815,13 @@ impl Renderer {
                 .timer
                 .as_mut()
                 .and_then(|t| t.pass(PassId::Lighting.name()));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(PassId::Lighting.name()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.targets.hdr_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: ts,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = crate::gpu::color_pass(
+                &mut encoder,
+                PassId::Lighting.name(),
+                &self.targets.hdr_view,
+                wgpu::LoadOp::Load,
+                ts,
+            );
             self.lights.draw(&mut pass, &self.globals_bind);
         }
         // --- Post: bloom pyramid (aberration and composite happen in tonemap) ---
@@ -893,22 +839,13 @@ impl Renderer {
                 .timer
                 .as_mut()
                 .and_then(|t| t.pass(PassId::Tonemap.name()));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(PassId::Tonemap.name()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: output,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: ts,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = crate::gpu::color_pass(
+                &mut encoder,
+                PassId::Tonemap.name(),
+                output,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                ts,
+            );
             pass.set_pipeline(&self.tonemap);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &self.targets.tonemap_bind, &[]);
@@ -917,22 +854,13 @@ impl Renderer {
         // --- UI: HUD (sRGB output, after tonemap: shake and exposure never touch it) ---
         if self.hud.has_quads() {
             let ts = self.timer.as_mut().and_then(|t| t.pass(PassId::Ui.name()));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(PassId::Ui.name()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: output,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: ts,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = crate::gpu::color_pass(
+                &mut encoder,
+                PassId::Ui.name(),
+                output,
+                wgpu::LoadOp::Load,
+                ts,
+            );
             self.hud.draw(&mut pass, &self.globals_bind);
         }
         let used = self.timer.as_mut().and_then(|t| t.resolve(&mut encoder));

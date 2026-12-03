@@ -90,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let events: Vec<_> = world.events.drain().collect();
         for e in &events {
             if let tt_proto::SimEvent::Explosion { pos, .. } = e {
-                let f = |v: Fx| v.raw() as f32 / 4_294_967_296.0;
+                let f = tt_render::scene::to_f32;
                 boom_at = Some(Vec2::new(f(pos.x), f(pos.y)));
             }
         }
@@ -175,7 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         prev = cur;
     }
     // The sea: a view straddling the water line.
-    let f = |v: Fx| v.raw() as f32 / 4_294_967_296.0;
+    let f = tt_render::scene::to_f32;
     let level = f(world.terrain.water_level);
     let sea = FrameParams {
         camera: Camera::new(

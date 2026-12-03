@@ -388,6 +388,13 @@ fn read_all<T>(
     Ok(out)
 }
 
+/// The repository's own `content/`, for tests, benches and tools (the path is fixed when
+/// this crate is built, so it means nothing in a shipped binary).
+pub fn workspace_content() -> Content {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    load_dir(&root).expect("the repository's content loads").0
+}
+
 /// Load, validate, resolve and hash a content directory (e.g. the repo's `content/`).
 pub fn load_dir(root: &Path) -> Result<(Content, Report), LoadError> {
     load_from(&DirSource(root))

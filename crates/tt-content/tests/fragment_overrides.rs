@@ -1,13 +1,11 @@
 //! Scheme weapon overrides reach fragment and blast weapons (#174).
 
-use std::path::Path;
 use tt_content::scheme::{apply_layers, OverrideLayer, WeaponOverride};
 use tt_content::weapon::{EffectSpec, ImpactBehaviour, LaunchKind, WeaponDef};
 use tt_content::Content;
 
 fn base() -> Content {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    tt_content::load::load_dir(&root).expect("content").0
+    tt_content::load::workspace_content()
 }
 
 fn def<'a>(defs: &'a [WeaponDef], id: &str) -> &'a WeaponDef {

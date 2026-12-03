@@ -646,16 +646,7 @@ mod tests {
     fn populated(seed: u64) -> World {
         let mut w = World::new(seed, &content());
         for t in 0..2u8 {
-            w.teams.push(Team {
-                id: TeamId(t),
-                palette_index: t,
-                player: PlayerId(t),
-                next_worm: 0,
-                surrendered: false,
-                worms: Vec::new(),
-                ammo: Vec::new(),
-                boons: Vec::new(),
-            });
+            w.teams.push(Team::new(t, PlayerId(t)));
             for i in 0..4 {
                 w.worms.insert(Worm::new(
                     TeamId(t),

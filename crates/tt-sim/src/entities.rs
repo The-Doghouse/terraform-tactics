@@ -32,6 +32,22 @@ pub struct Team {
     pub boons: Vec<tt_proto::Boon>,
 }
 
+impl Team {
+    /// Team `index` (also its palette entry), played by `player`, with no worms yet.
+    pub fn new(index: u8, player: PlayerId) -> Team {
+        Team {
+            id: TeamId(index),
+            palette_index: index,
+            player,
+            next_worm: 0,
+            surrendered: false,
+            worms: Vec::new(),
+            ammo: Vec::new(),
+            boons: Vec::new(),
+        }
+    }
+}
+
 /// A worm (§4.4). Movement lives in [`crate::worm`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Worm {

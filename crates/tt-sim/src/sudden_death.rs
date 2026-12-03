@@ -95,13 +95,11 @@ mod tests {
     use super::*;
     use crate::turn::TurnPhase;
     use alloc::vec::Vec;
-    use std::path::Path;
     use tt_content::Content;
     use tt_proto::TickInput;
 
     fn content(preset: &str) -> Content {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let base = tt_content::load::load_dir(&root).expect("content").0;
+        let base = tt_content::load::workspace_content();
         base.for_preset(preset).expect("scheme")
     }
 

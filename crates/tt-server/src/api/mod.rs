@@ -1116,8 +1116,7 @@ mod tests {
         let (s, _, b) = call(&app, get_req("/version", Some("secret"))).await;
         assert_eq!(s, StatusCode::OK);
         let v: Version = serde_json::from_slice(&b).expect("version");
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let loaded = tt_content::load::load_dir(&root).expect("content").0;
+        let loaded = tt_content::load::workspace_content();
         assert_eq!(
             v.content_hash,
             format!("{:032x}", loaded.hash),

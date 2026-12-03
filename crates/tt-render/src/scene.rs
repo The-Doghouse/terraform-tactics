@@ -22,12 +22,13 @@ use tt_proto::{ProjectileId, SimEvent, WormId};
 use tt_sim::worm::MovementMode;
 use tt_sim::World;
 
-fn fx(v: tt_fixed::Fx) -> f32 {
+/// A fixed-point sim value as an `f32`, for presentation only (never back into the sim).
+pub fn to_f32(v: tt_fixed::Fx) -> f32 {
     v.raw() as f32 / 4_294_967_296.0
 }
 
 fn v2(v: tt_fixed::Vec2Fx) -> Vec2 {
-    Vec2::new(fx(v.x), fx(v.y))
+    Vec2::new(to_f32(v.x), to_f32(v.y))
 }
 
 /// Colour-blind-safe team colours (Okabe–Ito, §11.4), as **sRGB** values: right for the HUD,
@@ -382,9 +383,9 @@ impl SceneSnapshot {
                 vel: v2(w.vel),
                 facing: w.motion.facing.sign() as f32,
                 mode: w.motion.mode,
-                aim_deg: fx(w.aim),
+                aim_deg: to_f32(w.aim),
                 palette: palette(w.team),
-                health: fx(w.health),
+                health: to_f32(w.health),
                 frozen: w.frozen_turns > 0,
                 poisoned: w.poison > tt_fixed::Fx::ZERO,
                 shielded: w.shield_turns > 0 && w.is_alive(),
@@ -397,9 +398,9 @@ impl SceneSnapshot {
                     .then(|| {
                         grave_floor(
                             &world.terrain,
-                            fx(w.pos.x),
-                            fx(w.pos.y) + fx(world.rules.movement.radius),
-                            fx(world.terrain.water_level),
+                            to_f32(w.pos.x),
+                            to_f32(w.pos.y) + to_f32(world.rules.movement.radius),
+                            to_f32(world.terrain.water_level),
                         )
                     })
                     .flatten(),
@@ -439,7 +440,7 @@ impl SceneSnapshot {
             let weapon = world.turn.weapon.and_then(|w| content.weapons.get(w));
             let aim_range = match weapon.map(|w| &w.aim) {
                 Some(tt_content::weapon::AimMode::Angular { min_deg, max_deg }) => {
-                    (fx(*min_deg), fx(*max_deg))
+                    (to_f32(*min_deg), to_f32(*max_deg))
                 }
                 _ => (-90.0, 90.0),
             };
@@ -472,7 +473,7 @@ impl SceneSnapshot {
                     .collect();
                 TeamSnap {
                     palette: t.palette_index,
-                    health: living.iter().map(|w| fx(w.health)).sum(),
+                    health: living.iter().map(|w| to_f32(w.health)).sum(),
                     alive: !t.surrendered && !living.is_empty(),
                     name: String::new(),
                 }
@@ -499,7 +500,7 @@ impl SceneSnapshot {
             fuse: weapon
                 .and_then(|w| w.fuse.as_ref())
                 .map(|f| match world.turn.fuse_seconds {
-                    0 => fx(f.seconds).round() as u8,
+                    0 => to_f32(f.seconds).round() as u8,
                     s => s,
                 }),
             charge: match (world.turn.phase, weapon.and_then(|w| w.charge.as_ref())) {
@@ -595,20 +596,20 @@ impl SceneSnapshot {
                     dud: o.dud,
                 })
                 .collect(),
-            object_radius: fx(tt_sim::objects::RADIUS),
+            object_radius: to_f32(tt_sim::objects::RADIUS),
             vehicles: world
                 .vehicles
                 .iter()
                 .map(|(id, v)| VehSnap {
                     id,
                     pos: v2(v.pos),
-                    radius: fx(v.radius),
+                    radius: to_f32(v.radius),
                     facing: f32::from(v.facing.signum()),
                     sprite: content
                         .vehicles
                         .get(v.kind.0 as usize)
                         .map_or_else(|| "veh/tank".into(), |k| k.sprite.clone()),
-                    fuel: fx(v.fuel),
+                    fuel: to_f32(v.fuel),
                     fuel_max: content
                         .vehicles
                         .get(v.kind.0 as usize)
@@ -654,7 +655,7 @@ impl SceneSnapshot {
                     }
                 })
                 .collect(),
-            crate_radius: fx(tt_sim::crates::RADIUS),
+            crate_radius: to_f32(tt_sim::crates::RADIUS),
             fires: world.fires.iter().map(|(_, f)| v2(f.pos)).collect(),
             env_incoming: world
                 .env
@@ -671,7 +672,7 @@ impl SceneSnapshot {
                         .then(|| ("Sudden death".to_string(), n - 1))
                 }),
             env_haze: {
-                let vis = fx(world.env_visibility());
+                let vis = to_f32(world.env_visibility());
                 (vis < 0.999).then(|| {
                     let sandy = world.env_wind_bias() != tt_fixed::Fx::ZERO;
                     let c = if sandy {
@@ -690,11 +691,11 @@ impl SceneSnapshot {
                 .chain(world.turn.sudden_death.then(|| "SUDDEN DEATH".to_string()))
                 .collect(),
             active,
-            sea_y: Some(fx(world.terrain.water_level))
+            sea_y: Some(to_f32(world.terrain.water_level))
                 .filter(|y| *y < world.terrain.height() as f32),
-            worm_radius: fx(world.rules.movement.radius),
-            wind: fx(world.wind.current),
-            wind_range: fx(world.rules.wind.range),
+            worm_radius: to_f32(world.rules.movement.radius),
+            wind: to_f32(world.wind.current),
+            wind_range: to_f32(world.rules.wind.range),
             teams,
             turn,
         }
@@ -1098,7 +1099,7 @@ impl SceneState {
         for e in events {
             match e {
                 SimEvent::Explosion { pos, radius, .. } => {
-                    let (p, r) = (v2(*pos), fx(*radius).clamp(4.0, 400.0));
+                    let (p, r) = (v2(*pos), to_f32(*radius).clamp(4.0, 400.0));
                     if self.blasts.len() >= MAX_BLASTS {
                         self.blasts.remove(0);
                     }
@@ -1166,7 +1167,7 @@ impl SceneState {
                     );
                 }
                 SimEvent::Splash { pos, strength } => {
-                    let n = (8.0 + 16.0 * fx(*strength)) as u32;
+                    let n = (8.0 + 16.0 * to_f32(*strength)) as u32;
                     self.burst(
                         Droplet,
                         v2(*pos),
@@ -2413,8 +2414,7 @@ mod tests {
 
     #[test]
     fn debris_and_dust_take_the_theme_tint() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let (content, _) = tt_content::load::load_dir(&root).expect("content");
+        let content = tt_content::load::workspace_content();
         let arctic = particle_tint(&content.themes["arctic"]);
         let volcanic = particle_tint(&content.themes["volcanic"]);
         assert!(
