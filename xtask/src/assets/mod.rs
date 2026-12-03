@@ -38,6 +38,8 @@ fn encode_png(img: &canvas::Canvas) -> Result<Vec<u8>> {
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         enc.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        // The browser build embeds every atlas (#374): spend the time to keep them small.
+        enc.set_compression(png::Compression::High);
         enc.write_header()?.write_image_data(&img.to_rgba8())?;
     }
     Ok(out)
@@ -65,8 +67,12 @@ fn flatten(c: canvas::Rgba) -> canvas::Rgba {
 const VECTOR_INK: canvas::Rgba = [0.07, 0.07, 0.09, 1.0];
 
 /// The vector style's sprite atlas: every sprite outlined in its own cell, then packed (#123).
+/// Texels per world px of the flat and vector sprites: their clean shapes stay sharp at 2,
+/// and the browser build carries every style's atlas.
+const CLEAN_SCALE: u32 = 2;
+
 fn build_vector() -> Result<Vec<Output>> {
-    let (mut sprites, anims) = art::sprites();
+    let (mut sprites, anims) = art::sprites_at(CLEAN_SCALE);
     for it in &mut sprites {
         // Tinted sprites (team colour, particles) are tinted by multiplication, so a dark ink
         // stays dark under any tint.
@@ -84,7 +90,8 @@ fn build_vector() -> Result<Vec<Output>> {
 
 /// The 8-bit style's sprite atlas: every sprite pixelated in its own cell, then packed (#122).
 fn build_pixel8() -> Result<Vec<Output>> {
-    let (mut sprites, anims) = art::sprites();
+    // Drawn at one texel per world px, then blocked: 8-bit art has no use for more.
+    let (mut sprites, anims) = art::sprites_at(1);
     for it in &mut sprites {
         it.img.pixelate(2);
     }
@@ -100,7 +107,7 @@ fn build_pixel8() -> Result<Vec<Output>> {
 
 /// The flat style's sprite atlas: classic's, flattened (same regions).
 fn build_flat() -> Result<Vec<Output>> {
-    let (sprites, anims) = art::sprites();
+    let (sprites, anims) = art::sprites_at(CLEAN_SCALE);
     let (mut img, atlas) = pack::pack("sprites.png", &sprites, anims)?;
     img.map_px(flatten);
     let ron = ron::ser::to_string_pretty(&atlas, ron::ser::PrettyConfig::default())?;
@@ -252,10 +259,13 @@ mod tests {
         let flat = build_flat().unwrap();
         let (c, f) = (&classic[0], &flat[0]);
         assert_eq!((c.stem, f.stem), ("sprites", "sprites"));
-        assert_eq!(
-            c.atlas.regions, f.atlas.regions,
-            "same regions: a drop-in atlas"
-        );
+        // A drop-in atlas: the same regions at the same world sizes, if fewer texels.
+        assert!(c.atlas.regions.keys().eq(f.atlas.regions.keys()));
+        for (name, r) in &c.atlas.regions {
+            let q = &f.atlas.regions[name];
+            let world = |r: &tt_proto::atlas::AtlasRegion| r.w as f32 / r.scale as f32;
+            assert!((world(r) - world(q)).abs() <= 1.0, "{name}");
+        }
         // Every opaque pixel's brightness is one of the tones.
         for p in [
             [0.9, 0.5, 0.1, 1.0],
@@ -299,7 +309,12 @@ mod tests {
             .iter()
             .find(|i| i.name == "crate/parachute")
             .expect("canopy");
-        assert_eq!(canopy.pivot, [20, 35], "hangs from the bottom centre");
+        let k = canopy.img.scale() as i32;
+        assert_eq!(
+            canopy.pivot,
+            [20 * k, 35 * k],
+            "hangs from the bottom centre"
+        );
         let blast = &anims["fx/blast"];
         assert_eq!(blast.frames.len(), 10);
         assert_eq!(anims["worm/walk"].frames.len(), 8, "#409");

@@ -12,11 +12,31 @@ use tt_proto::atlas::Animation;
 
 const INK: Rgba = hex(0x1c1410);
 
+thread_local! {
+    /// Pixels per world px for the sprites being drawn (#438): set by [`sprites_at`].
+    static SCALE: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+}
+
+/// A `w` × `h` world-px sprite canvas at the current [`SCALE`].
+fn canvas(w: u32, h: u32) -> Canvas {
+    Canvas::scaled(w, h, SCALE.with(|s| s.get()))
+}
+
+/// Run `f` with sprites drawn at `scale` pixels per world px.
+fn at_scale<T>(scale: u32, f: impl FnOnce() -> T) -> T {
+    let before = SCALE.with(|s| s.replace(scale));
+    let out = f();
+    SCALE.with(|s| s.set(before));
+    out
+}
+
+/// A packed image; `pivot` is in drawing units (world px), scaled with the canvas.
 fn item(name: &str, img: Canvas, pivot: [i32; 2]) -> Item {
+    let k = img.scale() as i32;
     Item {
         name: name.into(),
         img,
-        pivot,
+        pivot: [pivot[0] * k, pivot[1] * k],
         tint: false,
         tile: false,
     }
@@ -60,7 +80,7 @@ enum Eyes {
 /// a big pink digging paw in front, a pink foot and a stubby tail. The pose bends and
 /// squashes it the way it did the worm, so every frame keeps its meaning.
 fn mole(p: Pose) -> Canvas {
-    mole_at(p, 1)
+    mole_at(p, SCALE.with(|s| s.get()))
 }
 
 /// [`mole`] at `scale` pixels per unit.
@@ -165,8 +185,8 @@ pub fn splash() -> Vec<Item> {
         ..rest
     };
     vec![
-        item("splash/mole", mole_at(rest, 6), [96, 192]),
-        item("splash/blink", mole_at(blink, 6), [96, 192]),
+        item("splash/mole", mole_at(rest, 6), [16, 32]),
+        item("splash/blink", mole_at(blink, 6), [16, 32]),
     ]
 }
 
@@ -400,7 +420,7 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
 // -------------------------------------------------------------------------- projectiles
 
 fn rocket(body: Rgba, nose: Rgba) -> Canvas {
-    let mut c = Canvas::new(24, 12);
+    let mut c = canvas(24, 12);
     // Fins.
     c.shape(
         |x, y| rbox(4.5, 6.0, 3.0, 5.0, 1.0)(x, y),
@@ -419,7 +439,7 @@ fn rocket(body: Rgba, nose: Rgba) -> Canvas {
 }
 
 fn ball(r: f32, size: u32, light: Rgba, dark: Rgba) -> Canvas {
-    let mut c = Canvas::new(size, size);
+    let mut c = canvas(size, size);
     let m = size as f32 / 2.0;
     c.shape(circle(m, m, r), INK, 0.9, move |x, y| {
         mix(light, dark, ((x - m + r) + (y - m + r)) / (4.0 * r))
@@ -461,7 +481,7 @@ fn projectiles(items: &mut Vec<Item>) {
         ball(1.6, 6, hex(0xf0e0a0), hex(0xa08040)),
         [3, 3],
     ));
-    let mut d = Canvas::new(12, 24);
+    let mut d = canvas(12, 24);
     d.shape(
         rbox(6.0, 14.0, 3.5, 8.0, 1.5),
         INK,
@@ -496,7 +516,7 @@ fn poly(pts: &'static [(f32, f32)]) -> impl Fn(f32, f32) -> f32 {
 fn more_projectiles(items: &mut Vec<Item>) {
     // Turnip: a white bulb blushing purple at the top, with a green leaf tuft and a root.
     let turnip = |w: u32, h: u32, s: f32| {
-        let mut c = Canvas::new(w, h);
+        let mut c = canvas(w, h);
         let (cx, cy) = (w as f32 / 2.0, h as f32 * 0.58);
         for d in [-1.0f32, 0.0, 1.0] {
             c.fill(
@@ -532,7 +552,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/turnip_small", turnip(11, 10, 0.6), [5, 6]));
 
     // Thunder grenade: a steel-blue orb with a yellow lightning band and a short fuse cap.
-    let mut h = Canvas::new(16, 20);
+    let mut h = canvas(16, 20);
     h.shape(circle(8.0, 13.0, 6.0), INK, 0.9, |x, y| {
         mix(hex(0xa8c8ec), hex(0x2a4a7a), ((x - 2.0) + (y - 7.0)) / 20.0)
     });
@@ -550,7 +570,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/thunder", h, [8, 13]));
 
     // Acid flask: round green glass with a cork.
-    let mut f = Canvas::new(14, 18);
+    let mut f = canvas(14, 18);
     f.shape(
         |x, y| circle(7.0, 12.0, 5.0)(x, y).min(rbox(7.0, 5.0, 2.0, 3.5, 0.6)(x, y)),
         INK,
@@ -562,7 +582,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/flask", f, [7, 11]));
 
     // Sticky bomb: a green blob with drips.
-    let mut st = Canvas::new(16, 16);
+    let mut st = canvas(16, 16);
     st.shape(
         |x, y| {
             circle(8.0, 7.0, 5.5)(x, y)
@@ -577,7 +597,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/sticky", st, [8, 7]));
 
     // Flame fist: a glowing fireball.
-    let mut fb = Canvas::new(18, 18);
+    let mut fb = canvas(18, 18);
     fb.fill(circle(9.0, 9.0, 8.5), |x, y| {
         let d = ((x - 9.0).powi(2) + (y - 9.0).powi(2)).sqrt() / 8.5;
         [
@@ -597,7 +617,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/fireball", fb, [9, 9]));
 
     // Lava bomb: dark rock with glowing cracks.
-    let mut lb = Canvas::new(16, 16);
+    let mut lb = canvas(16, 16);
     lb.shape(circle(8.0, 8.0, 6.0), INK, 0.8, |x, y| {
         mix(hex(0x5a4a44), hex(0x2a201c), (x + y) / 26.0)
     });
@@ -611,7 +631,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/lavabomb", lb, [8, 8]));
 
     // Arrow (faces +x): shaft, head and fletching.
-    let mut ar = Canvas::new(24, 8);
+    let mut ar = canvas(24, 8);
     ar.fill(capsule(3.0, 4.0, 18.0, 4.0, 0.8), |_, _| hex(0x8a5a2a));
     ar.shape(
         poly(&[(17.0, 1.2), (23.0, 4.0), (17.0, 6.8)]),
@@ -628,7 +648,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/arrow", ar, [12, 4]));
 
     // Brick strike: a red clay brick with mortar lines.
-    let mut le = Canvas::new(16, 12);
+    let mut le = canvas(16, 12);
     le.shape(rbox(8.0, 6.0, 6.5, 4.0, 0.6), INK, 0.8, |x, y| {
         mix(hex(0xd8684a), hex(0x8a2e1e), (x + y) / 26.0)
     });
@@ -639,7 +659,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/brick", le, [8, 6]));
 
     // Mortar shell (faces +x): brass body, dark nose.
-    let mut sh = Canvas::new(20, 10);
+    let mut sh = canvas(20, 10);
     sh.shape(
         |x, y| rbox(8.0, 5.0, 6.0, 3.2, 0.8)(x, y).min(circle(13.5, 5.0, 3.2)(x, y).max(x - 17.5)),
         INK,
@@ -651,7 +671,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
 
     // Air-strike bomb (faces +x, nose first): olive teardrop, tail fins.
     let airbomb = |body: Rgba, stripe: Rgba| {
-        let mut c = Canvas::new(22, 14);
+        let mut c = canvas(22, 14);
         // Tail fins stick out above and below the body.
         c.shape(rbox(3.4, 7.0, 2.6, 6.2, 0.8), INK, 0.6, |_, _| {
             hex(0x9aa090)
@@ -693,7 +713,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/drill", dr, [12, 6]));
 
     // Heli bomb: a round black bomb with fins.
-    let mut bo = Canvas::new(14, 18);
+    let mut bo = canvas(14, 18);
     bo.fill(rbox(7.0, 3.0, 4.0, 2.2, 0.6), |_, _| hex(0x50585e));
     bo.shape(circle(7.0, 11.0, 5.5), INK, 0.8, |x, y| {
         mix(hex(0x6a7078), hex(0x1a1c20), ((x - 2.0) + (y - 6.0)) / 18.0)
@@ -702,7 +722,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/bomb", bo, [7, 11]));
 
     // Landmine cluster canister.
-    let mut ca = Canvas::new(14, 16);
+    let mut ca = canvas(14, 16);
     ca.shape(
         rbox(7.0, 8.0, 5.0, 6.5, 1.6),
         INK,
@@ -714,7 +734,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/canister", ca, [7, 8]));
 
     // Meteor (faces +x, flying right): a big rock with a burning edge and a fiery tail.
-    let mut me = Canvas::new(40, 32);
+    let mut me = canvas(40, 32);
     me.fill(capsule(2.0, 16.0, 22.0, 16.0, 9.0), |x, _| {
         let t = (x / 22.0).clamp(0.0, 1.0);
         [1.0, 0.45 + 0.4 * t, 0.08, 0.15 + 0.55 * t]
@@ -739,7 +759,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     items.push(item("proj/meteor", me, [26, 16]));
 
     // Anvil drop: a huge iron anvil.
-    let mut dk = Canvas::new(44, 36);
+    let mut dk = canvas(44, 36);
     let anvil = |x: f32, y: f32| {
         rbox(18.0, 9.0, 14.0, 3.5, 1.0)(x, y) // face
             .min(poly(&[(31.0, 5.5), (43.0, 8.5), (31.0, 12.5)])(x, y)) // horn
@@ -762,7 +782,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
 // ------------------------------------------------------------------------------ objects
 
 fn crate_box(face: Rgba, edge: Rgba, mark: impl Fn(&mut Canvas)) -> Canvas {
-    let mut c = Canvas::new(28, 28);
+    let mut c = canvas(28, 28);
     c.shape(rbox(14.0, 14.0, 12.0, 12.0, 2.0), INK, 1.0, move |_, y| {
         mix(face, edge, (y - 2.0) / 30.0)
     });
@@ -808,7 +828,7 @@ fn objects(items: &mut Vec<Item>) {
         }),
         [14, 27],
     ));
-    let mut m = Canvas::new(20, 12);
+    let mut m = canvas(20, 12);
     m.shape(
         |x, y| circle(10.0, 11.0, 7.5)(x, y).max(y - 10.5),
         INK,
@@ -817,7 +837,7 @@ fn objects(items: &mut Vec<Item>) {
     );
     m.fill(circle(10.0, 5.0, 1.8), |_, _| hex(0xff3020));
     items.push(item("obj/mine", m, [10, 11]));
-    let mut b = Canvas::new(20, 26);
+    let mut b = canvas(20, 26);
     b.shape(
         rbox(10.0, 13.0, 8.0, 11.5, 2.0),
         INK,
@@ -830,7 +850,7 @@ fn objects(items: &mut Vec<Item>) {
     b.fill(circle(10.0, 13.0, 3.2), |_, _| hex(0xf0d040));
     items.push(item("obj/barrel", b, [10, 25]));
     // Vehicles (§9.2), pivot at the base; drawn facing right.
-    let mut tank = Canvas::new(32, 24);
+    let mut tank = canvas(32, 24);
     tank.shape(
         rbox(16.0, 18.5, 14.0, 4.0, 3.5),
         INK,
@@ -853,7 +873,7 @@ fn objects(items: &mut Vec<Item>) {
         tank.fill(circle(x, 18.5, 2.0), |_, _| hex(0x6a6e64));
     }
     items.push(item("veh/tank", tank, [16, 23]));
-    let mut heli = Canvas::new(34, 24);
+    let mut heli = canvas(34, 24);
     heli.shape(
         |x, y| {
             circle(13.0, 14.0, 7.0)(x, y)
@@ -870,7 +890,7 @@ fn objects(items: &mut Vec<Item>) {
     heli.fill(rbox(13.0, 22.5, 8.0, 0.7, 0.3), |_, _| INK);
     items.push(item("veh/helicopter", heli, [13, 23]));
     // Hovercraft: a rubber skirt under a deck, with a fan at the back.
-    let mut hover = Canvas::new(32, 20);
+    let mut hover = canvas(32, 20);
     hover.shape(
         rbox(16.0, 16.0, 14.0, 3.0, 3.0),
         INK,
@@ -893,7 +913,7 @@ fn objects(items: &mut Vec<Item>) {
     hover.fill(circle(20.0, 9.5, 2.2), |_, _| hex(0x9fd8ff));
     items.push(item("veh/hovercraft", hover, [16, 19]));
     // Mech: a boxy body with a visor on two legs.
-    let mut mech = Canvas::new(28, 32);
+    let mut mech = canvas(28, 32);
     for x in [9.0, 19.0] {
         mech.shape(
             rbox(x, 24.0, 2.5, 6.5, 1.0),
@@ -913,7 +933,7 @@ fn objects(items: &mut Vec<Item>) {
     mech.fill(rbox(25.0, 14.0, 2.5, 1.5, 0.5), |_, _| hex(0x3a3e44));
     items.push(item("veh/mech", mech, [14, 31]));
     // Submarine: a long hull with a conning tower and a porthole.
-    let mut sub = Canvas::new(36, 18);
+    let mut sub = canvas(36, 18);
     sub.shape(
         |x, y| {
             rbox(17.0, 12.0, 15.0, 4.5, 4.5)(x, y)
@@ -928,7 +948,7 @@ fn objects(items: &mut Vec<Item>) {
     sub.fill(rbox(16.0, 2.5, 0.6, 1.5, 0.3), |_, _| INK);
     items.push(item("veh/submarine", sub, [17, 17]));
     // Drill rig: tracks, a cab, and a cone-shaped bit at the front.
-    let mut rig = Canvas::new(36, 24);
+    let mut rig = canvas(36, 24);
     rig.shape(
         rbox(15.0, 19.0, 12.0, 3.5, 3.0),
         INK,
@@ -956,7 +976,7 @@ fn objects(items: &mut Vec<Item>) {
         rig.fill(circle(x, 19.0, 1.8), |_, _| hex(0x6a6e64));
     }
     items.push(item("veh/drill_rig", rig, [15, 23]));
-    let mut gs = Canvas::new(20, 26);
+    let mut gs = canvas(20, 26);
     gs.shape(
         |x, y| rbox(10.0, 15.0, 7.5, 10.0, 1.0)(x, y).min(circle(10.0, 9.0, 7.5)(x, y)),
         INK,
@@ -1002,12 +1022,12 @@ fn glyphs(items: &mut Vec<Item>) {
         }),
     ];
     for (i, s) in shapes.iter().enumerate() {
-        let mut c = Canvas::new(16, 16);
+        let mut c = canvas(16, 16);
         c.shape(s, [0.0, 0.0, 0.0, 0.8], 1.0, |_, _| hex(0xffffff));
         items.push(tinted(item(&format!("glyph/{i}"), c, [8, 8])));
     }
     // The active worm's marker (#250): a down-pointing arrow, tinted by team.
-    let mut arrow = Canvas::new(16, 18);
+    let mut arrow = canvas(16, 18);
     arrow.shape(
         |x: f32, y: f32| {
             // A triangle pointing down (tip at y = 16) on a short stem.
@@ -1024,7 +1044,7 @@ fn glyphs(items: &mut Vec<Item>) {
 }
 
 fn hud_and_particles(items: &mut Vec<Item>) {
-    let mut x = Canvas::new(24, 24);
+    let mut x = canvas(24, 24);
     let ring = |px: f32, py: f32| circle(12.0, 12.0, 7.0)(px, py).abs() - 1.0;
     x.shape(ring, [0.0, 0.0, 0.0, 0.6], 1.0, |_, _| hex(0xffffff));
     for a in 0..4 {
@@ -1046,11 +1066,11 @@ fn hud_and_particles(items: &mut Vec<Item>) {
     items.push(tinted(item("hud/crosshair", x, [12, 12])));
 
     // Solid white for HUD rectangles (bars, panels): sample its centre.
-    let mut white = Canvas::new(8, 8);
+    let mut white = canvas(8, 8);
     white.fill(|_, _| -1.0, |_, _| hex(0xffffff));
     items.push(tinted(item("hud/white", white, [4, 4])));
     // Right-pointing arrow (wind indicator; flip for left).
-    let mut arrow = Canvas::new(20, 16);
+    let mut arrow = canvas(20, 16);
     arrow.shape(
         |px, py| {
             let tri = (py - 8.0).abs() * 0.9 + (px - 17.0);
@@ -1062,20 +1082,33 @@ fn hud_and_particles(items: &mut Vec<Item>) {
     );
     items.push(tinted(item("hud/arrow", arrow, [10, 8])));
 
-    let mut smoke = Canvas::new(32, 32);
+    // A soft contact shadow (#438): a blurred black ellipse, drawn under things on the
+    // ground and stretched to their width.
+    let mut shadow = canvas(32, 10);
+    shadow.fill(
+        |_, _| -1.0,
+        |x, y| {
+            let (u, v) = ((x - 16.0) / 16.0, (y - 5.0) / 5.0);
+            let r2 = u * u + v * v;
+            [0.0, 0.0, 0.0, ((1.0 - r2).max(0.0)).powf(1.6)]
+        },
+    );
+    items.push(item("fx/shadow", shadow, [16, 5]));
+
+    let mut smoke = canvas(32, 32);
     smoke.fill(circle(16.0, 16.0, 15.0), |px, py| {
         let d = (((px - 16.0).powi(2) + (py - 16.0).powi(2)).sqrt() / 15.0).min(1.0);
         let n = tile_fbm(px, py, 32.0, 3, 3, 77);
         [1.0, 1.0, 1.0, (1.0 - d * d) * (0.55 + 0.45 * n)]
     });
     items.push(tinted(item("fx/smoke", smoke, [16, 16])));
-    let mut spark = Canvas::new(8, 8);
+    let mut spark = canvas(8, 8);
     spark.fill(circle(4.0, 4.0, 3.5), |px, py| {
         let d = ((px - 4.0).powi(2) + (py - 4.0).powi(2)).sqrt() / 3.5;
         [1.0, 1.0, 1.0, (1.0 - d).clamp(0.0, 1.0).powf(1.5)]
     });
     items.push(tinted(item("fx/spark", spark, [4, 4])));
-    let mut chunk = Canvas::new(8, 8);
+    let mut chunk = canvas(8, 8);
     chunk.shape(
         rotate(rbox(4.0, 4.0, 2.5, 2.0, 0.6), 4.0, 4.0, 0.4),
         [0.0, 0.0, 0.0, 0.7],
@@ -1084,7 +1117,7 @@ fn hud_and_particles(items: &mut Vec<Item>) {
     );
     items.push(tinted(item("fx/debris", chunk, [4, 4])));
     // Team shield bubble (#363): a bright rim, a faint fill and a highlight, white for tinting.
-    let mut bubble = Canvas::new(32, 32);
+    let mut bubble = canvas(32, 32);
     bubble.fill(circle(16.0, 16.0, 15.5), |px, py| {
         let d = ((px - 16.0).powi(2) + (py - 16.0).powi(2)).sqrt() / 15.0;
         let rim = (1.0 - ((d - 0.92) / 0.1).abs()).clamp(0.0, 1.0);
@@ -1097,16 +1130,34 @@ fn hud_and_particles(items: &mut Vec<Item>) {
 }
 
 /// All sprites plus their animations.
+/// Texels per world px of the classic sprites (#438): sharp at play zoom on a 4K screen.
+pub const SPRITE_SCALE: u32 = 3;
+
+/// Every sprite at [`SPRITE_SCALE`].
 pub fn sprites() -> (Vec<Item>, BTreeMap<String, Animation>) {
+    sprites_at(SPRITE_SCALE)
+}
+
+/// Every sprite at `scale` texels per world px. Big, soft effects (blasts, smoke) are
+/// drawn at most at 2, which they don't need more than.
+pub fn sprites_at(scale: u32) -> (Vec<Item>, BTreeMap<String, Animation>) {
     let mut items = Vec::new();
     let mut anims = BTreeMap::new();
-    worm_frames(&mut items, &mut anims);
-    projectiles(&mut items);
-    more_projectiles(&mut items);
-    objects(&mut items);
-    effects(&mut items, &mut anims);
-    glyphs(&mut items);
-    hud_and_particles(&mut items);
+    at_scale(scale, || {
+        worm_frames(&mut items, &mut anims);
+        projectiles(&mut items);
+        more_projectiles(&mut items);
+        objects(&mut items);
+    });
+    // Solid things get volume (#438); glyphs, effects and the HUD's art stay flat.
+    for it in &mut items {
+        it.img.relight(3.0, 0.35);
+    }
+    at_scale(scale, || glyphs(&mut items));
+    at_scale(scale.min(2), || {
+        effects(&mut items, &mut anims);
+        hud_and_particles(&mut items);
+    });
     // Weapon icons (#421) last: some reuse the sprites above.
     let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
     let icons = super::icons::weapon_icons(&super::icons::roster(&content), &items);
@@ -1128,7 +1179,7 @@ fn effects(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
     // Canopy: a striped dome with a scalloped hem, and four lines down to the crate's top
     // (the pivot).
     let (w, h) = (40u32, 36u32);
-    let mut c = Canvas::new(w, h);
+    let mut c = canvas(w, h);
     let (cx, top) = (20.0, 15.0);
     for x in [-14.0f32, -5.0, 5.0, 14.0] {
         c.fill(capsule(cx + x, top, cx + x * 0.25, 35.0, 0.45), |_, _| {
@@ -1164,7 +1215,7 @@ fn effects(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
         let t = i as f32 / (N - 1) as f32;
         // Ease out: most of the growth happens early, as a blast does.
         let grow = 1.0 - (1.0 - t).powf(2.5);
-        let mut c = Canvas::new(64, 64);
+        let mut c = canvas(64, 64);
         let ring_r = 8.0 + 23.0 * grow;
         let ring_a = (1.0 - t).powf(1.5) * 0.85;
         if ring_a > 0.04 {

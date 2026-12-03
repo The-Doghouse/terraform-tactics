@@ -918,6 +918,8 @@ struct WormAnim {
     last_mode: Option<MovementMode>,
     /// When the current backflip started, while it lasts.
     flip_from: Option<f32>,
+    /// Feet height when it last stood (#438): its shadow stays there while it's in the air.
+    ground: Option<Vec2>,
 }
 
 impl Default for WormAnim {
@@ -933,6 +935,7 @@ impl Default for WormAnim {
             grave: None,
             last_mode: None,
             flip_from: None,
+            ground: None,
         }
     }
 }
@@ -1062,6 +1065,26 @@ impl SceneState {
         let a = self.spins.entry(id).or_insert(0.0);
         *a = (*a + vel.x * 2.0 * dt) % core::f32::consts::TAU;
         *a
+    }
+
+    /// A soft contact shadow (#438) centred on `at`, `width` world px wide, under whatever is
+    /// drawn next. Only in the lit styles: flat and vector keep their clean shapes.
+    fn contact_shadow(&mut self, atlas: &GpuAtlas, at: Vec2, width: f32, alpha: f32) {
+        if alpha <= 0.01
+            || !atlas.has("fx/shadow")
+            || matches!(self.style, GraphicsStyle::Flat | GraphicsStyle::Vector)
+        {
+            return;
+        }
+        let shadow = SpriteInstance::new(
+            atlas.region("fx/shadow"),
+            at,
+            0.0,
+            1.0,
+            [1.0, 1.0, 1.0, alpha],
+        )
+        .sized(Vec2::new(width, width * 0.32));
+        self.instances[Layer::Back as usize].push(shadow);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1260,6 +1283,14 @@ impl SceneState {
             let anim = self.anims.entry(w.id).or_default();
             let moved = anim.last_pos.map_or(0.0, |l| (pos - l).length());
             anim.last_pos = Some(pos);
+            // Where its contact shadow lies (#438): under its feet while it stands, left on
+            // that ground while it's in the air.
+            match w.mode {
+                MovementMode::Walk => anim.ground = Some(feet),
+                MovementMode::Dead | MovementMode::Riding => anim.ground = None,
+                _ => {}
+            }
+            let ground = anim.ground;
             let hurt = anim.hurt_until > time;
             let is_active = cur.active.is_some_and(|a| a.worm == w.id);
             let facing = if is_active {
@@ -1470,6 +1501,20 @@ impl SceneState {
             };
             // A rider is inside its vehicle: only its nameplate and crosshair show.
             if w.mode != MovementMode::Riding {
+                if let (Some(g), true) = (ground, sink == 0.0) {
+                    // Fainter and smaller the higher it is above the ground it left, and gone
+                    // once it's well to the side of it (the ground there is unknown).
+                    let h = g.y - (pos.y + cur.worm_radius);
+                    let k = (1.0 - h / 60.0).clamp(0.0, 1.0)
+                        * (1.0 - (pos.x - g.x).abs() / 40.0).clamp(0.0, 1.0)
+                        * f32::from(h > -2.0);
+                    self.contact_shadow(
+                        atlas,
+                        Vec2::new(pos.x, g.y + 0.5),
+                        13.0 * (0.6 + 0.4 * k),
+                        0.55 * k,
+                    );
+                }
                 self.instances[Layer::Main as usize]
                     .push(SpriteInstance::new(region, feet, rot, facing, tint));
                 // Team marker over the head, always on: the nameplate hides while things fly
@@ -1568,6 +1613,7 @@ impl SceneState {
             };
             let region = atlas.region(&v.sprite);
             let size = vehicle_draw_size(Vec2::from(region.size), v.radius);
+            self.contact_shadow(atlas, base + Vec2::new(0.0, 0.5), size.x * 0.9, 0.5);
             self.instances[Layer::Main as usize]
                 .push(SpriteInstance::new(region, base, 0.0, v.facing, tint).sized(size));
         }
@@ -1584,6 +1630,8 @@ impl SceneState {
                 [1.0; 4]
             };
             let region = if o.mine { "obj/mine" } else { "obj/barrel" };
+            let width = if o.mine { 16.0 } else { 18.0 };
+            self.contact_shadow(atlas, base + Vec2::new(0.0, 0.5), width, 0.5);
             self.instances[Layer::Main as usize].push(SpriteInstance::new(
                 atlas.region(region),
                 base,
@@ -1630,6 +1678,9 @@ impl SceneState {
                     1.0,
                     [1.0; 4],
                 ));
+            }
+            if !c.parachute {
+                self.contact_shadow(atlas, base + Vec2::new(0.0, 0.5), 30.0, 0.5);
             }
             self.instances[Layer::Main as usize].push(SpriteInstance::new(
                 atlas.region(c.sprite),
@@ -1798,6 +1849,7 @@ impl SceneGpu {
             label: Some("atlas"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()

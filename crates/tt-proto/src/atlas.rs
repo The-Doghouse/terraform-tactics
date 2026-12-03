@@ -47,6 +47,18 @@ pub struct AtlasRegion {
     pub tint: bool,
     /// Seamlessly tileable; the border is extruded by wrapping, so sample with `fract`.
     pub tile: bool,
+    /// Texels per world px (#438): high-resolution art is drawn at its pixel size over
+    /// this. 1 when absent.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+fn is_one(v: &u32) -> bool {
+    *v == 1
 }
 
 /// A named frame sequence.
@@ -65,7 +77,12 @@ impl Atlas {
     /// Check every region lies inside the image and every animation frame exists.
     pub fn validate(&self) -> Result<(), String> {
         for (name, r) in &self.regions {
-            if r.w == 0 || r.h == 0 || r.x + r.w > self.width || r.y + r.h > self.height {
+            if r.w == 0
+                || r.h == 0
+                || r.scale == 0
+                || r.x + r.w > self.width
+                || r.y + r.h > self.height
+            {
                 return Err(alloc::format!("region {name:?} outside the image"));
             }
         }
@@ -101,6 +118,7 @@ mod tests {
                 pivot: [2, 4],
                 tint: true,
                 tile: false,
+                scale: 1,
             },
         );
         let mut animations = BTreeMap::new();
