@@ -114,9 +114,9 @@ impl TerrainPalette {
             };
         let mut looks = [MaterialLook::zeroed(); PALETTE_SLOTS];
         looks[m::SOIL.0 as usize] =
-            look(0x9a6a3c, 0x5e3b1f, 0x5fae2e, pattern::SOIL, 0.0, 6.0, 1.0);
+            look(0x8a5a34, 0x4b2e1b, 0x79b245, pattern::SOIL, 0.0, 6.0, 1.0);
         looks[m::ROCK.0 as usize] =
-            look(0x8c8577, 0x4f4a42, 0x6b9e3a, pattern::ROCK, 0.0, 4.0, 1.0);
+            look(0x857b6d, 0x4a443d, 0x6b9e3a, pattern::ROCK, 0.0, 4.0, 1.0);
         looks[m::BEDROCK.0 as usize] = look(
             0x4a4e5c,
             0x23252d,
@@ -132,7 +132,7 @@ impl TerrainPalette {
         looks[m::LAVA.0 as usize] =
             look(0xff6a10, 0xa01800, 0xffd040, pattern::LAVA, 2.2, 0.0, 0.0);
         looks[m::WATER.0 as usize] =
-            look(0x2f7fc0, 0x123a66, 0x9fd8ff, pattern::WATER, 0.0, 0.0, 0.0);
+            look(0x4f86b0, 0x1a3a5c, 0xbfe0f5, pattern::WATER, 0.0, 0.0, 0.0);
         looks[m::GIRDER.0 as usize] =
             look(0xc0603a, 0x6a2e18, 0xe89a70, pattern::GIRDER, 0.0, 0.0, 0.0);
         looks[m::CONCRETE.0 as usize] = look(
@@ -147,9 +147,9 @@ impl TerrainPalette {
         TerrainPalette {
             looks,
             light: [-0.45, -0.89, 0.38, 1.0],
-            outline: srgb(0x1c120a),
-            rim: srgb(0xfff0c8),
-            shade: srgb(0x2a5fa8),
+            outline: srgb(0x2a1a0e),
+            rim: srgb(0xfff1c9),
+            shade: srgb(0x3b6db3),
         }
     }
 }

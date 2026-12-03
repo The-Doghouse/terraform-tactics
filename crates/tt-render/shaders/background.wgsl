@@ -300,7 +300,7 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
         let uv = in.pos.xy / g.viewport;
         let sky = mix(bg.sky_top.rgb, bg.sky_bottom.rgb, smoothstep(0.0, 1.0, uv.y));
         let low = smoothstep(0.35, 1.0, uv.y);
-        let haze = clamp(far * (0.28 + 0.3 * low), 0.0, 0.7);
+        let haze = clamp(far * (0.2 + 0.25 * low), 0.0, 0.6);
         c = mix(c, sky, haze);
         if (bg.sun.z > 0.0) {
             let aspect = g.viewport.x / g.viewport.y;
