@@ -1003,7 +1003,7 @@ fn song(id: &str) -> Option<Song> {
             scale: MAJOR,
             chords: &[0, 3, 5, 3],
             sevenths: true,
-            bars: 10,
+            bars: 8,
             swing: 0.0,
             parts: vec![
                 p(Pad, "X---------------", -1, 0.5, 0.0),
@@ -1038,9 +1038,24 @@ impl Song {
         let n = self.scale.len() as i32;
         (self.root + 12 * (oct + deg.div_euclid(n)) + self.scale[deg.rem_euclid(n) as usize]) as f32
     }
-    /// The chord degrees in bar `bar`.
+    /// The song's section at `bar` (#454): bars run A, A', B, A'' in fours, so 0..=3.
+    fn section(&self, bar: usize) -> usize {
+        (bar / 4) % 4
+    }
+
+    /// The chord degrees in bar `bar`. The B section leaves home for its own progression,
+    /// ending on the dominant to lead back in: vi IV ii V in a major key, VI III iv v in a
+    /// minor one (#454).
     fn chord(&self, bar: usize) -> Vec<i32> {
-        let d = self.chords[bar % self.chords.len()];
+        let d = if self.section(bar) == 2 {
+            match (self.scale.len(), self.scale.get(2)) {
+                (7, Some(4)) => [5, 3, 1, 4][bar % 4],
+                (7, _) => [5, 2, 3, 4][bar % 4],
+                _ => self.chords[(bar + 2) % self.chords.len()],
+            }
+        } else {
+            self.chords[bar % self.chords.len()]
+        };
         let mut c = vec![d, d + 2, d + 4];
         if self.sevenths {
             c.push(d + 6);
@@ -1078,73 +1093,273 @@ impl Mix {
     }
 }
 
-/// The lead melody: `(step, length in steps, scale degree)` over the whole song.
+/// Two-bar melodic rhythms (#454): note starts and lengths in 16th steps. Lyrical ones for
+/// sparse leads, busier dance and march figures for dense ones; every one ends on a long note
+/// so phrases breathe.
+const SPARSE_RHYTHMS: &[&[(usize, usize)]] = &[
+    &[(0, 6), (6, 2), (8, 4), (12, 4), (16, 8), (24, 8)],
+    &[(0, 8), (8, 4), (12, 4), (16, 12), (28, 4)],
+    &[(0, 6), (6, 2), (8, 6), (14, 2), (16, 6), (22, 2), (24, 8)],
+    &[(0, 4), (4, 2), (6, 2), (8, 8), (16, 4), (20, 4), (24, 8)],
+];
+const DENSE_RHYTHMS: &[&[(usize, usize)]] = &[
+    &[
+        (0, 2),
+        (2, 2),
+        (4, 4),
+        (8, 2),
+        (10, 2),
+        (12, 4),
+        (16, 2),
+        (18, 2),
+        (20, 2),
+        (22, 2),
+        (24, 8),
+    ],
+    &[
+        (0, 3),
+        (3, 3),
+        (6, 2),
+        (8, 4),
+        (14, 2),
+        (16, 3),
+        (19, 3),
+        (22, 2),
+        (24, 8),
+    ],
+    &[
+        (0, 2),
+        (4, 2),
+        (6, 2),
+        (8, 2),
+        (10, 4),
+        (14, 2),
+        (16, 2),
+        (20, 2),
+        (22, 2),
+        (24, 6),
+        (30, 2),
+    ],
+    &[
+        (0, 4),
+        (4, 4),
+        (8, 3),
+        (11, 1),
+        (12, 4),
+        (16, 4),
+        (20, 4),
+        (24, 8),
+    ],
+    &[
+        (0, 3),
+        (3, 1),
+        (4, 2),
+        (6, 2),
+        (8, 4),
+        (12, 3),
+        (15, 1),
+        (16, 4),
+        (20, 4),
+        (24, 8),
+    ],
+];
+
+/// A melodic line: pitches (scale degrees) on a rhythm, written so it sings. It starts on a
+/// chord tone, a leap is answered by a step back the other way (gap fill), it leans toward
+/// `peak` in its middle and comes down to `end`, repeated notes are rare, and every strong
+/// beat lands on a chord tone of its bar.
+fn line(
+    song: &Song,
+    rhythm: &[(usize, usize)],
+    bar0: usize,
+    start: i32,
+    peak: i32,
+    end: i32,
+    rng: &mut Rng,
+) -> Vec<i32> {
+    let n = song.scale.len() as i32;
+    let snap = |deg: i32, bar: usize| {
+        let chord = song.chord(bar);
+        (deg - 3..=deg + 3)
+            .filter(|d| chord.iter().any(|c| (d - c).rem_euclid(n) == 0))
+            .min_by_key(|d| ((d - deg).abs(), *d))
+            .unwrap_or(deg)
+    };
+    let last = rhythm.len().saturating_sub(1).max(1);
+    let mut out: Vec<i32> = Vec::with_capacity(rhythm.len());
+    let mut prev_step = 0i32;
+    let mut deg = snap(start, bar0);
+    for (i, &(s, _)) in rhythm.iter().enumerate() {
+        let bar = bar0 + s / 16;
+        if i > 0 {
+            // Where the line is heading: up to the peak through its middle, then down to the
+            // end note.
+            let t = i as f32 / last as f32;
+            let goal = if t < 0.55 { peak } else { end };
+            let pull = (goal - deg).signum();
+            let step = if prev_step.abs() >= 2 {
+                // Gap fill: after a leap, a step back.
+                -prev_step.signum()
+            } else {
+                let r = rng.unit();
+                if r < 0.24 {
+                    // A leap of a third or fourth toward the goal (or a surprise away).
+                    let dir = if pull != 0 && rng.unit() < 0.8 {
+                        pull
+                    } else {
+                        -pull.max(1)
+                    };
+                    dir * (2 + rng.below(2) as i32)
+                } else if r < 0.27 && prev_step != 0 {
+                    0
+                } else if pull != 0 && rng.unit() < 0.6 {
+                    pull
+                } else if rng.unit() < 0.5 {
+                    1
+                } else {
+                    -1
+                }
+            };
+            deg += step;
+            prev_step = step;
+        }
+        deg = deg.clamp(-3, 2 * n + 2);
+        if s % 8 == 0 {
+            let to = snap(deg, bar);
+            // Snapping onto the note just played would stall the line: take the next chord
+            // tone the way it was going instead.
+            deg = if out.last() == Some(&to) {
+                let dir = if prev_step < 0 { -1 } else { 1 };
+                let chord = song.chord(bar);
+                (1..=4)
+                    .map(|k| to + dir * k)
+                    .find(|d| chord.iter().any(|c| (d - c).rem_euclid(n) == 0))
+                    .unwrap_or(to)
+            } else {
+                to
+            };
+        }
+        out.push(deg);
+    }
+    // The phrase lands on its end note.
+    if let Some(l) = out.last_mut() {
+        *l = snap(end, bar0 + rhythm.last().map_or(0, |r| r.0) / 16);
+    }
+    out
+}
+
+/// `rhythm` with its second bar cut to a cadence: what fits before step 24, then one long note.
+fn cadence(rhythm: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = rhythm
+        .iter()
+        .filter(|r| r.0 < 24)
+        .map(|&(s, l)| (s, l.min(24 - s)))
+        .collect();
+    out.push((24, 8));
+    out
+}
+
+/// Passing tones (#454): where a melody leaps a third over a note of 4 steps or more, split
+/// that note and step through the gap on the off-beat.
+fn ornament(notes: &mut Vec<(usize, usize, i32)>) {
+    let mut out = Vec::with_capacity(notes.len() * 2);
+    for i in 0..notes.len() {
+        let (s, l, d) = notes[i];
+        match notes.get(i + 1) {
+            Some(&(_, _, next)) if l >= 4 && (next - d).abs() == 2 => {
+                let half = l / 2;
+                out.push((s, half, d));
+                out.push((s + half, l - half, d + (next - d).signum()));
+            }
+            _ => out.push((s, l, d)),
+        }
+    }
+    *notes = out;
+}
+
+/// The lead melody: `(step, length in steps, scale degree)` over the whole song (#454).
+///
+/// Each four-bar section is a question and an answer: a two-bar motif, then the motif again
+/// (sequenced) ending on a long cadence note. A ends on the dominant (a half cadence), A' on
+/// the tonic, and A' is ornamented with passing tones. B is a contrasting motif higher up,
+/// climbing to the song's highest note before falling back to the dominant. A'' brings the
+/// opening back and closes on the tonic.
 fn compose(song: &Song, lead: &Lead, rng: &mut Rng) -> Vec<(usize, usize, i32)> {
     let n = song.scale.len() as i32;
-    // A rhythm for a two-bar phrase: per beat, one of these cells (in steps), or a rest.
-    let cells: &[&[usize]] = &[
-        &[4],
-        &[2, 2],
-        &[3, 1],
-        &[1, 1, 2],
-        &[2, 1, 1],
-        &[1, 1, 1, 1],
-    ];
-    let rhythm = |rng: &mut Rng| -> Vec<(usize, usize)> {
-        let mut out = Vec::new();
-        for beat in 0..8 {
-            // The phrase's first beat always plays; its last rests to breathe.
-            let play = beat == 0 || (beat < 7 && rng.unit() < lead.density);
-            if !play {
-                continue;
-            }
-            let pool = if lead.max_len >= 4 { cells.len() } else { 4 };
-            let cell = cells[rng.below(pool)];
-            let mut s = beat * 4;
-            for &len in cell {
-                out.push((s, len));
-                s += len;
-            }
-        }
-        // Long notes ring until the next one where the lead is sparse.
-        for i in 0..out.len() {
-            let next = out.get(i + 1).map_or(32, |n| n.0);
-            let room = next - out[i].0;
-            out[i].1 = out[i].1.max(room.min(lead.max_len));
-        }
-        out
+    let (mine, other) = if lead.max_len >= 6 || lead.density < 0.5 {
+        (SPARSE_RHYTHMS, DENSE_RHYTHMS)
+    } else {
+        (DENSE_RHYTHMS, SPARSE_RHYTHMS)
     };
-    let contour = |rng: &mut Rng, k: usize| -> Vec<i32> {
-        (0..k)
-            .map(|_| [-2, -1, -1, 1, 1, 2, 0, 3][rng.below(8)])
-            .collect()
-    };
-    let (ra, rb) = (rhythm(rng), rhythm(rng));
-    let (ca, cb) = (contour(rng, ra.len()), contour(rng, rb.len()));
+    let ra = mine[rng.below(mine.len())];
+    // B contrasts: from the other family, so a busy song opens up and a lyrical one moves.
+    let rb = other[rng.below(other.len())];
+    let home = n; // the tonic, an octave up: the middle of the lead's range
+    let dominant = home + 4;
+    // The motif's pitches, made once and reused, so A is recognisable each time.
+    let rise = 3 + rng.below(3) as i32;
+    let motif = line(song, ra, 0, home, home + rise, home + 2, rng);
     let mut notes = Vec::new();
-    let mut deg = song.chord(0)[0] + n; // around the middle of the lead's range
-    for block in 0..song.bars / 2 {
-        // A A' B A form over eight bars.
-        let (r, c) = if block % 4 == 2 {
-            (&rb, &cb)
+    for section in 0..song.bars / 4 {
+        let bar0 = section * 4;
+        let kind = section % 4;
+        let base = bar0 * 16;
+        let mut sec: Vec<(usize, usize, i32)> = Vec::new();
+        if kind == 2 {
+            // B: a new idea, higher, reaching the climax in its third bar.
+            let q = line(song, rb, bar0, home + 2, home + rise + 2, home + 4, rng);
+            let ans = cadence(rb);
+            let a = line(
+                song,
+                &ans,
+                bar0 + 2,
+                home + 4,
+                home + rise + 3,
+                dominant,
+                rng,
+            );
+            sec.extend(rb.iter().zip(&q).map(|(&(st, l), &d)| (st, l, d)));
+            sec.extend(ans.iter().zip(&a).map(|(&(st, l), &d)| (st + 32, l, d)));
         } else {
-            (&ra, &ca)
-        };
-        for (i, &(s, len)) in r.iter().enumerate() {
-            let step = block * 32 + s;
-            let bar = step / 16;
-            deg += c[i] + if block % 4 == 1 && i == 0 { 1 } else { 0 };
-            // Keep it in a two-octave window.
-            deg = deg.clamp(-2, 2 * n);
-            if s % 8 == 0 {
-                // Strong beats land on the nearest chord tone.
-                let chord = song.chord(bar);
-                deg = (deg - 3..=deg + 3)
-                    .filter(|d| chord.iter().any(|c| (d - c).rem_euclid(n) == 0))
-                    .min_by_key(|d| (d - deg).abs())
-                    .unwrap_or(deg);
+            // A, A', A'': the motif, then its answer a step higher or lower, ending on the
+            // dominant (A) or the tonic.
+            let shift = if rng.unit() < 0.5 { 1 } else { -1 };
+            let end = if kind == 0 { dominant } else { home };
+            let ans = cadence(ra);
+            let a = line(
+                song,
+                &ans,
+                bar0 + 2,
+                home + shift,
+                home + rise + shift,
+                end,
+                rng,
+            );
+            // Keep the motif's opening notes (its identity), let the rest follow the chords.
+            sec.extend(ra.iter().zip(&motif).map(|(&(st, l), &d)| (st, l, d)));
+            sec.extend(ans.iter().zip(&a).map(|(&(st, l), &d)| (st + 32, l, d)));
+            if kind == 1 {
+                ornament(&mut sec);
             }
-            notes.push((step, len, deg));
+        }
+        // Strong beats sit on the section's own chords (the motif was written over A's).
+        for note in &mut sec {
+            if note.0 % 8 == 0 {
+                let chord = song.chord(bar0 + note.0 / 16);
+                if !chord.iter().any(|c| (note.2 - c).rem_euclid(n) == 0) {
+                    note.2 = (note.2 - 3..=note.2 + 3)
+                        .filter(|d| chord.iter().any(|c| (d - c).rem_euclid(n) == 0))
+                        .min_by_key(|d| ((d - note.2).abs(), *d))
+                        .unwrap_or(note.2);
+                }
+            }
+        }
+        notes.extend(sec.into_iter().map(|(st, l, d)| (base + st, l, d)));
+    }
+    // Long notes may not run into the next.
+    for i in 0..notes.len() {
+        if let Some(&(next, _, _)) = notes.get(i + 1) {
+            notes[i].1 = notes[i].1.min(next - notes[i].0).max(1);
         }
     }
     notes
@@ -1425,16 +1640,30 @@ pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
             mix.add(song.at(step), &s, lead.gain, lead.pan);
         }
     }
-    for &(drum, pattern, gain) in &song.drums {
+    for (index, &(drum, pattern, gain)) in song.drums.iter().enumerate() {
         let drum = voicing.drum(drum);
         let pat: Vec<char> = pattern.chars().collect();
         // Four takes of each drum, picked at random, so repeats don't sound identical.
         let takes: Vec<Vec<f32>> = (0..4).map(|_| hit(drum, &mut rng)).collect();
         for step in 0..steps {
             let ch = pat[step % pat.len()];
-            if ch == '.' {
+            let bar = step / 16;
+            // Arrangement (#454): a fill on the second drum in the bar before the B section
+            // and before the loop comes round, and a lighter kit through B.
+            let fill = index == 1.min(song.drums.len() - 1)
+                && bar % 4 == 3
+                && (song.section(bar + 1) == 2 || bar + 1 == song.bars)
+                && matches!(step % 16, 10 | 12 | 13 | 14 | 15);
+            if ch == '.' && !fill {
                 continue;
             }
+            let gain = if fill {
+                gain * (0.7 + 0.06 * (step % 16) as f32 / 4.0)
+            } else if song.section(bar) == 2 && index != 0 {
+                gain * 0.75
+            } else {
+                gain
+            };
             let s = &takes[rng.below(takes.len())];
             let g = gain
                 * voicing.drum_gain(drum)

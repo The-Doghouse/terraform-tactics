@@ -1392,7 +1392,10 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   `tt-app` supplies the `Context` (fire cue per weapon, worm → team), since `tt-audio` sees
   only `tt-proto`. Speech banks (`content/teams/*/speech.ron`) are spoken as babble.
 - **Music** (#408, `music`): one track per theme plus `menu`, each a small song (tempo,
-  scale, chords, bass, drum and chord patterns, instruments, and a seeded A A' B A melody)
+  scale, chords, bass, drum and chord patterns, instruments, and a seeded melody in four-bar
+  sections, #454: A is a motif and its answer ending on the dominant, A' ornamented and
+  closing on the tonic, B a contrasting idea over its own progression with the climax and a
+  lighter kit, drum fills into B and the loop point)
   rendered to a seamless 30–45 s stereo loop with reverb. Rendering takes 70–200 ms, so
   natively a worker thread does it; `set_music` cross-fades over 2 s and `update` starts a
   track once ready. `music::sting` renders the `ui/intro` and `ui/fanfare` stings with the
