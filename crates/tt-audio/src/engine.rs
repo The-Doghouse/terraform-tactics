@@ -59,11 +59,34 @@ fn data(samples: Vec<f32>) -> StaticSoundData {
     }
 }
 
-/// Placeholder bank: cue → variations.
-fn bank() -> BTreeMap<&'static str, Vec<StaticSoundData>> {
+/// The chip voicing's sound effects (#441): held at a quarter of the rate and quantized to
+/// 6 bits, like an old console's sampler.
+fn crush(samples: Vec<f32>) -> Vec<f32> {
+    let mut held = 0.0;
+    samples
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            if i % 4 == 0 {
+                held = (v * 31.0).round() / 31.0;
+            }
+            held
+        })
+        .collect()
+}
+
+/// Placeholder bank in `voicing`: cue → variations. The stings follow the voicing, and the
+/// chip crushes every effect.
+fn bank(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<StaticSoundData>> {
     let mut b: BTreeMap<&'static str, Vec<StaticSoundData>> = BTreeMap::new();
+    let chip = voicing == music::Voicing::Chip;
     let mut add = |cue, v: Vec<Vec<f32>>| {
-        b.insert(cue, v.into_iter().map(data).collect());
+        b.insert(
+            cue,
+            v.into_iter()
+                .map(|s| data(if chip { crush(s) } else { s }))
+                .collect(),
+        );
     };
     for (i, cue) in [
         "explode/small",
@@ -94,8 +117,14 @@ fn bank() -> BTreeMap<&'static str, Vec<StaticSoundData>> {
     add("ui/select", vec![synth::select()]);
     add("ui/hover", vec![synth::hover()]);
     add("ui/click", vec![synth::click()]);
-    add("ui/intro", music::sting("intro").into_iter().collect());
-    add("ui/fanfare", music::sting("fanfare").into_iter().collect());
+    add(
+        "ui/intro",
+        music::sting("intro", voicing).into_iter().collect(),
+    );
+    add(
+        "ui/fanfare",
+        music::sting("fanfare", voicing).into_iter().collect(),
+    );
     add("ui/crate", vec![synth::crate_drop()]);
     add("fire/charge", vec![synth::charge()]);
     add("mine/fizzle", vec![synth::fizzle(10)]);
@@ -193,12 +222,20 @@ pub struct AudioEngine {
     /// The music track wanted (one of [`music::TRACKS`]), and its loop while it plays.
     music: Option<&'static str>,
     music_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
-    /// Tracks rendered so far.
+    /// Tracks rendered so far, in [`AudioEngine::voicing`].
     tracks: BTreeMap<&'static str, StaticSoundData>,
+    /// How the music and stings are voiced (#441): follows the graphics style.
+    voicing: music::Voicing,
     /// Tracks being rendered on a worker thread (native only; a track takes a few hundred
     /// milliseconds, too long for the window thread).
     #[cfg(not(target_arch = "wasm32"))]
-    rendering: BTreeMap<&'static str, std::sync::mpsc::Receiver<Vec<music::Stereo>>>,
+    rendering: BTreeMap<
+        &'static str,
+        (
+            music::Voicing,
+            std::sync::mpsc::Receiver<Vec<music::Stereo>>,
+        ),
+    >,
 }
 
 /// How long one music track fades into the next.
@@ -266,7 +303,7 @@ impl AudioEngine {
         }
         AudioEngine {
             live: None,
-            bank: bank(),
+            bank: bank(music::Voicing::default()),
             speech,
             voice,
             rng: 0x2545_F491_4F6C_DD1D,
@@ -280,6 +317,7 @@ impl AudioEngine {
             music: None,
             music_loop: None,
             tracks: BTreeMap::new(),
+            voicing: music::Voicing::default(),
             #[cfg(not(target_arch = "wasm32"))]
             rendering: BTreeMap::new(),
         }
@@ -321,18 +359,21 @@ impl AudioEngine {
         }
         let Some(sound) = self.tracks.get(track) else {
             #[cfg(not(target_arch = "wasm32"))]
-            self.rendering.entry(track).or_insert_with(|| {
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let _ = tx.send(music::render(track).unwrap_or_default());
+            {
+                let voicing = self.voicing;
+                self.rendering.entry(track).or_insert_with(|| {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(music::render(track, voicing).unwrap_or_default());
+                    });
+                    (voicing, rx)
                 });
-                rx
-            });
+            }
             // No threads in the browser: render now. The output opens on the player's first
             // click, so that's when the menu track is made.
             #[cfg(target_arch = "wasm32")]
             {
-                let data = stereo_data(music::render(track).unwrap_or_default());
+                let data = stereo_data(music::render(track, self.voicing).unwrap_or_default());
                 self.tracks.insert(track, data);
                 self.play_music();
             }
@@ -346,17 +387,48 @@ impl AudioEngine {
         self.music_loop = l.buses[bus_index(Bus::Music)].play(s).ok();
     }
 
+    /// How the music and stings are voiced.
+    pub fn voicing(&self) -> music::Voicing {
+        self.voicing
+    }
+
+    /// Voice the music, stings and effects for the graphics style (#441,
+    /// [`music::Voicing::for_style`]). A change re-synthesizes the bank and re-renders the
+    /// playing track, which cross-fades in over [`MUSIC_FADE`]; the same voicing again does
+    /// nothing.
+    pub fn set_voicing(&mut self, voicing: music::Voicing) {
+        if voicing == self.voicing {
+            return;
+        }
+        self.voicing = voicing;
+        self.bank = bank(voicing);
+        self.tracks.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.rendering.clear();
+        if let Some(mut old) = self.music_loop.take() {
+            old.stop(Tween {
+                duration: MUSIC_FADE,
+                ..Tween::default()
+            });
+        }
+        self.play_music();
+    }
+
     /// Collect tracks that finished rendering, and start the wanted one. Call once a frame
     /// ([`AudioEngine::on_events`] does).
     pub fn update(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let voicing = self.voicing;
             let done: Vec<&'static str> = self
                 .rendering
                 .iter()
-                .filter_map(|(t, rx)| rx.try_recv().ok().map(|s| (*t, s)))
-                .map(|(t, s)| {
-                    self.tracks.insert(t, stereo_data(s));
+                .filter_map(|(t, (v, rx))| rx.try_recv().ok().map(|s| (*t, *v, s)))
+                .map(|(t, v, s)| {
+                    // A track rendered for a voicing since replaced is dropped.
+                    if v == voicing {
+                        self.tracks.insert(t, stereo_data(s));
+                    }
                     t
                 })
                 .collect();
@@ -554,15 +626,31 @@ mod tests {
 
     #[test]
     fn keys_list_exactly_the_bank() {
-        let b = bank();
         let mut keys: Vec<&str> = KEYS.to_vec();
         keys.sort_unstable();
-        assert_eq!(b.keys().copied().collect::<Vec<_>>(), keys);
+        for v in [music::Voicing::Orchestral, music::Voicing::Chip] {
+            let b = bank(v);
+            assert_eq!(b.keys().copied().collect::<Vec<_>>(), keys);
+        }
+    }
+
+    #[test]
+    fn the_chip_crushes_effects_and_a_silent_engine_follows_the_style() {
+        let c = crush((0..64).map(|i| (i as f32 * 0.37).sin()).collect());
+        // Held for four samples, on 6-bit steps.
+        assert!(c.chunks(4).all(|q| q.iter().all(|v| *v == q[0])));
+        assert!(c
+            .iter()
+            .all(|v| ((v * 31.0).round() - v * 31.0).abs() < 1e-4));
+        let mut e = AudioEngine::without_output(Vec::new(), Volumes::default());
+        assert_eq!(e.voicing(), music::Voicing::Orchestral);
+        e.set_voicing(music::Voicing::Chip);
+        assert_eq!(e.voicing(), music::Voicing::Chip);
     }
 
     #[test]
     fn every_cue_family_resolves_into_the_bank() {
-        let b = bank();
+        let b = bank(music::Voicing::default());
         for cue in [
             "explode/small",
             "explode/huge",

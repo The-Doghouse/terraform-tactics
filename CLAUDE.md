@@ -841,6 +841,8 @@ instant.
 | `mono` | one hue at each colour's luminance (user tint, sepia by default), high contrast |
 
 Rules:
+- **The sound follows the style** (§16, #441): orchestral for classic and mono, chiptune
+  for pixel8, synth for vector and flat, so the look and the sound never mix eras.
 - **One renderer.** `tt_render::style::GraphicsStyle` drives the `g.style` uniform (index plus
   the mono tint); passes branch on it or pick a pipeline variant cached per style.
   `Renderer::set_style` takes effect next frame.
@@ -1378,8 +1380,17 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   rendered to a seamless 30–45 s stereo loop with reverb. Rendering takes 70–200 ms, so
   natively a worker thread does it; `set_music` cross-fades over 2 s and `update` starts a
   track once ready. `music::sting` renders the `ui/intro` and `ui/fanfare` stings with the
-  same instruments. `cargo run --release -p tt-audio --example music_wav -- DIR` writes WAVs;
-  `--example sound_check` auditions the rest.
+  same instruments. `cargo run --release -p tt-audio --example music_wav -- DIR` writes WAVs
+  in every voicing; `--example sound_check` auditions the rest.
+- **Voicing follows the graphics style** (#441, `music::Voicing::for_style`). The same song
+  plays in each:
+  - classic and mono: `Orchestral` (strings, piano, clarinet, horn, upright bass, orchestral
+    and hand percussion, a hall);
+  - pixel8: `Chip` (pulse leads, a stepped triangle bass, noise drums, chords as fast
+    arpeggios, dry); its sound effects are also crushed to 6 bits at a quarter rate;
+  - vector and flat: `Synth`.
+  `AudioEngine::set_voicing` re-synthesizes the bank (stings included) and cross-fades the
+  re-rendered track; the app sets it at start and on a style change.
 - **Interface cues** (#261, `Game::ui_audio` → `play_ui`): `ui/turn`, the last 5 s
   `ui/tick`s, `ui/select`, `ui/deny`, `ui/crate`, the end `ui/fanfare`, menu
   `ui/hover`/`ui/click`, and a rising `fire/charge` whine while charging.

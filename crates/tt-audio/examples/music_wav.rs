@@ -1,5 +1,6 @@
-//! Write every music track (#408) as a WAV file, to listen to without a sound device in the
-//! loop: `cargo run --release -p tt-audio --example music_wav -- OUT_DIR [TRACK...]`.
+//! Write every music track (#408) as a WAV file in every voicing (#441), to listen to without
+//! a sound device in the loop: `cargo run --release -p tt-audio --example music_wav -- OUT_DIR
+//! [TRACK...]`. Files are `<track>-<voicing>.wav`.
 
 use std::io::Write;
 use tt_audio::music;
@@ -14,9 +15,24 @@ fn main() -> std::io::Result<()> {
         if !pick.is_empty() && !pick.iter().any(|p| p == id) {
             continue;
         }
-        let Some(s) = music::render(id) else { continue };
-        let path = out.join(format!("{id}.wav"));
-        let mut f = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        for (name, v) in [
+            ("orchestral", music::Voicing::Orchestral),
+            ("chip", music::Voicing::Chip),
+            ("synth", music::Voicing::Synth),
+        ] {
+            let Some(s) = music::render(id, v) else {
+                continue;
+            };
+            let path = out.join(format!("{id}-{name}.wav"));
+            write_wav(&path, &s)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_wav(path: &std::path::Path, s: &[music::Stereo]) -> std::io::Result<()> {
+    {
+        let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
         let data = (s.len() * 4) as u32;
         f.write_all(b"RIFF")?;
         f.write_all(&(36 + data).to_le_bytes())?;
@@ -30,7 +46,7 @@ fn main() -> std::io::Result<()> {
         f.write_all(&16u16.to_le_bytes())?;
         f.write_all(b"data")?;
         f.write_all(&data.to_le_bytes())?;
-        for [l, r] in s {
+        for &[l, r] in s {
             for v in [l, r] {
                 f.write_all(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())?;
             }
