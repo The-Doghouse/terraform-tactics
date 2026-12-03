@@ -2292,7 +2292,7 @@ mod tests {
     #[test]
     fn pause_card_and_end_screen_render_offscreen() {
         // #423: the pause card mid-surrender, then the end screen with its confetti, for
-        // review (target/screenshots/pause.png, end.png). Skipped without a GPU adapter.
+        // review (target/screenshots/play.png, pause.png, end.png). Skipped without a GPU adapter.
         let Ok(gpu) = Gpu::new_headless() else {
             eprintln!("skipped: no GPU adapter");
             return;
@@ -2317,6 +2317,14 @@ mod tests {
             }
         };
         frame(&mut game, &mut renderer, 180);
+        // The match at play zoom, no overlay: the art review shot (#437).
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("play.png"),
+        )
+        .expect("png");
         game.pause();
         game.overlay_key("KeyS");
         frame(&mut game, &mut renderer, 2);

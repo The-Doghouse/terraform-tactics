@@ -59,20 +59,28 @@ fn fbm(p: vec2<f32>) -> f32 {
     return v;
 }
 
-// Distance to the nearest jittered cell point (cellular noise): pebbles, blocks.
-fn cells(p: vec2<f32>) -> vec2<f32> {
+// Cellular noise: x = distance to the nearest jittered cell point, y = that cell's id,
+// z = distance to the second nearest (z - x is small on cell borders): pebbles, blocks.
+fn cells(p: vec2<f32>) -> vec3<f32> {
     let i = floor(p);
     var best = 9.0;
+    var second = 9.0;
     var id = 0.0;
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
             let c = i + vec2<f32>(f32(x), f32(y));
             let o = vec2<f32>(hash2(c), hash2(c + 7.3));
             let d = length(c + o - p);
-            if (d < best) { best = d; id = hash2(c + 3.1); }
+            if (d < best) {
+                second = best;
+                best = d;
+                id = hash2(c + 3.1);
+            } else if (d < second) {
+                second = d;
+            }
         }
     }
-    return vec2<f32>(best, id);
+    return vec3<f32>(best, id, second);
 }
 
 // Painterly brush strokes (#332): noise stretched along a direction that drifts slowly
@@ -151,10 +159,11 @@ fn pattern_color(look: MaterialLook, w: vec2<f32>, t: f32) -> vec3<f32> {
             return c;
         }
         case 2: { // rock: blocky with cracks
-            let cl = cells(w * 0.05);
+            let cl = rock_cells(w);
             let crack = smoothstep(0.0, 0.08, abs(fbm(w * 0.09) - 0.5));
+            let seam = smoothstep(0.0, 0.1 + 0.25 * fbm(w * 0.04), cl.z - cl.x);
             var c = mix(dark, base, 0.45 + 0.55 * cl.y);
-            c = c * (0.75 + 0.25 * crack) * (0.85 + 0.15 * fbm(w * 0.3));
+            c = c * (0.75 + 0.25 * crack) * (0.85 + 0.15 * fbm(w * 0.3)) * (0.7 + 0.3 * seam);
             return c;
         }
         case 3: { // bedrock: dark diagonal hatching
@@ -189,6 +198,80 @@ fn pattern_color(look: MaterialLook, w: vec2<f32>, t: f32) -> vec3<f32> {
             return mix(base * (0.9 + 0.15 * hash2(floor(b))), dark, clamp(mortar, 0.0, 1.0) * 0.7);
         }
         default: { return base; }
+    }
+}
+
+// ---------------------------------------------------------------- relief (#437)
+
+// Rock's blocks: cells stretched along the strata and warped, so they read as broken rock
+// rather than paving. Shared by the colour and the relief.
+fn rock_cells(w: vec2<f32>) -> vec3<f32> {
+    let warp = vec2<f32>(fbm(w * 0.013), fbm(w * 0.013 + 5.2)) - 0.5;
+    return cells(w * vec2<f32>(0.03, 0.055) + warp * 2.2);
+}
+
+// A height field per pattern, in world px, matching the colour pattern's features (pebbles
+// and stones stand proud of soil, rock breaks into chunky blocks with grooved seams, ice into
+// facets). Only its slope is used: it tilts the lighting normal so the fill reads as a
+// sculpted surface rather than a flat cut-out.
+fn relief(kind: i32, w: vec2<f32>) -> f32 {
+    // Broad lumps under every natural material, so even the bulk has volume.
+    let macro_h = fbm(w * 0.02) * 14.0;
+    switch kind {
+        case 1: { // soil: lumpy earth, raised pebbles and stones
+            var h = macro_h + fbm(w * 0.045) * 4.0 + fbm(w * 0.2) * 1.2 + vnoise(w * 0.7) * 0.5;
+            let pc = cells(w * 0.16);
+            if (pc.y < 0.35) { h = h + (1.0 - smoothstep(0.05, 0.30, pc.x)) * 1.6; }
+            let st = cells(w * 0.055);
+            if (st.y < 0.14) {
+                let k = 1.0 - smoothstep(0.0, 0.27, st.x);
+                h = h + sqrt(k) * 5.0;
+            }
+            return h;
+        }
+        case 2: { // rock: blocks with bevelled seams, each at its own height
+            let cl = rock_cells(w);
+            let seam = smoothstep(0.0, 0.16 + 0.3 * fbm(w * 0.04), cl.z - cl.x);
+            return macro_h + seam * (3.0 + 3.0 * cl.y) + fbm(w * 0.3) * 1.5 + fbm(w * 0.09) * 2.0;
+        }
+        case 3: { // bedrock: ridged strata
+            let r = abs(fract((w.x + w.y) * 0.04) - 0.5);
+            return macro_h + smoothstep(0.0, 0.25, r) * 2.0 + fbm(w * 0.1) * 1.5;
+        }
+        case 4: { // ice: faceted
+            let cl = cells(w * 0.03);
+            return macro_h * 0.5 + smoothstep(0.0, 0.08, cl.z - cl.x) * (2.0 + 4.0 * cl.y);
+        }
+        case 5: { // snow: soft drifts
+            return macro_h + fbm(w * 0.08) * 1.5;
+        }
+        case 8: { // girder: raised flanges and rivet heads
+            let fy = fract(w.y / 12.0);
+            let flange = 1.0 - smoothstep(0.1, 0.18, min(fy, 1.0 - fy));
+            let rv = length(vec2<f32>(fract(w.x / 10.0) * 10.0 - 5.0, fy * 12.0 - 6.0));
+            return flange * 2.0 + sqrt(max(1.0 - rv / 1.6, 0.0)) * 1.5;
+        }
+        case 9: { // concrete: blocks proud of recessed mortar
+            let b = vec2<f32>(w.x / 24.0 + step(1.0, fract(w.y / 24.0) * 2.0) * 0.5, w.y / 12.0);
+            let fx = min(fract(b.x), 1.0 - fract(b.x)) * 24.0;
+            let fy = min(fract(b.y), 1.0 - fract(b.y)) * 12.0;
+            return smoothstep(0.3, 1.8, min(fx, fy)) * 2.0 + fbm(w * 0.2) * 0.5;
+        }
+        default: { return 0.0; }
+    }
+}
+
+// Specular strength and shininess per pattern: wet rock and ice glint, soil barely does.
+fn shine(kind: i32) -> vec2<f32> {
+    switch kind {
+        case 1: { return vec2<f32>(0.05, 12.0); }
+        case 2: { return vec2<f32>(0.22, 24.0); }
+        case 3: { return vec2<f32>(0.18, 20.0); }
+        case 4: { return vec2<f32>(0.85, 70.0); }
+        case 5: { return vec2<f32>(0.20, 10.0); }
+        case 8: { return vec2<f32>(0.55, 40.0); }
+        case 9: { return vec2<f32>(0.08, 12.0); }
+        default: { return vec2<f32>(0.0, 1.0); }
     }
 }
 
@@ -249,10 +332,29 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     let aa = max(px, 0.6) * 0.75;     // edge softness
     let coverage = smoothstep(-aa, aa, d);
 
-    // Drop shadow cast onto the background (light from the upper left).
+    // Shadow cast onto the background (light from the upper left), so the land stands in
+    // front of it. Past flat and vector's crisp drop shadow (#437), it reaches further and
+    // softer, and the backdrop darkens inside caves and under overhangs (occlusion: how much
+    // of the surrounding ring is solid, the ring above counting most).
     let ldir = normalize(pal.light.xy);
-    let sd_shadow = sd_at(w + ldir * 5.0);
-    let shadow = smoothstep(-6.0, 1.5, sd_shadow) * pal.light.z * (1.0 - coverage);
+    var drop = smoothstep(-6.0, 1.5, sd_at(w + ldir * 5.0));
+    var cave = 0.0;
+    if (coverage < 0.999 && !is_flat() && !is_vector()) {
+        drop = max(drop, smoothstep(-8.0, 2.0, sd_at(w + ldir * 12.0)) * 0.75);
+        drop = max(drop, smoothstep(-10.0, 2.0, sd_at(w + ldir * 22.0)) * 0.5);
+        var occ = 0.0;
+        var wsum = 0.0;
+        for (var k = 0; k < 8; k = k + 1) {
+            let a = f32(k) * 0.7854;
+            let dir = vec2<f32>(cos(a), sin(a));
+            let wt = 1.0 - 0.6 * dir.y;
+            occ = occ + wt * (smoothstep(-2.0, 2.0, sd_at(w + dir * 14.0))
+                + smoothstep(-2.0, 2.0, sd_at(w + dir * 34.0)));
+            wsum = wsum + 2.0 * wt;
+        }
+        cave = smoothstep(0.3, 0.8, occ / wsum) * 0.5;
+    }
+    let shadow = max(drop * pal.light.z, cave) * (1.0 - coverage);
 
     if (coverage <= 0.001 && !is_vector()) {
         // Grass tufts (#332): irregular clumps of blades standing up to ~7 px proud of
@@ -386,21 +488,52 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
             let g_col = look.accent.rgb * shade * mix(1.15, 0.8, depth / max(grass_depth, 0.01));
             c = mix(c, g_col, grass_w);
         }
-        // Rim: darker band along every edge, strongest on faces that don't hold grass.
+        // Rim: a darker band along faces that don't hold grass; the lighting below does
+        // most of the edge definition now.
         let rim = (1.0 - smoothstep(0.0, crust_px * 0.6, depth)) * (1.0 - grass_w * 0.8);
-        c = mix(c, look.dark.rgb * 0.8, rim * 0.55);
+        c = mix(c, look.dark.rgb * 0.8, rim * 0.3);
     }
 
-    // Bevel lighting near edges, fading to flat inside.
-    let bevel = 1.0 - smoothstep(0.0, 7.0, depth);
-    let lambert = dot(n, ldir);
-    c = c * (1.0 + bevel * 0.35 * lambert);
-    // Gentle darkening with depth gives the bulk some volume.
-    c = c * mix(1.0, 0.82, smoothstep(4.0, info.sdf_range, depth));
+    // Lighting (#437): the terrain is a slab with rounded edges, lit from the upper left
+    // front. Across the bevel the normal turns from facing the viewer to the 2D edge
+    // normal, so tops catch the light and undersides fall into shade; inside, the relief
+    // height field tilts it.
+    if (kind != 6 && kind != 7) {
+        let u = 1.0 - clamp(depth / 16.0, 0.0, 1.0);
+        var nrm = vec3<f32>(n * u, sqrt(max(1.0 - u * u, 0.0)) + 0.1);
+        let detail = smoothstep(0.15, 0.6, g.cam.z) * (1.0 - u * 0.6);
+        if (detail > 0.01) {
+            let re = clamp(px, 0.6, 2.0);
+            let h0 = relief(kind, w);
+            let hg = vec2<f32>(relief(kind, w + vec2<f32>(re, 0.0)) - h0,
+                               relief(kind, w + vec2<f32>(0.0, re)) - h0) / re;
+            nrm = nrm + vec3<f32>(-hg * 0.7 * detail, 0.0);
+        }
+        nrm = normalize(nrm);
+        let l3 = normalize(vec3<f32>(ldir * 0.85, 0.5));
+        let amb = 0.36;
+        let kd = 1.0;
+        let lit = (amb + kd * max(dot(nrm, l3), 0.0)) / (amb + kd * l3.z);
+        // Cavity: the SDF's local average against its own value is positive in crevices
+        // and under overhangs, negative on exposed lips.
+        var ring = 0.0;
+        for (var k = 0; k < 6; k = k + 1) {
+            let a = f32(k) * 1.0472 + 0.3;
+            ring = ring + sd_at(w + vec2<f32>(cos(a), sin(a)) * 8.0);
+        }
+        let cavity = ring / 6.0 - d;
+        let ao = clamp(1.0 - cavity * 0.05, 0.6, 1.1);
+        c = c * lit * ao;
+        let sh = shine(kind);
+        let hv = normalize(l3 + vec3<f32>(0.0, 0.0, 1.0));
+        c = c + vec3<f32>(1.0, 0.96, 0.88) * sh.x * pow(max(dot(nrm, hv), 0.0), sh.y) * 0.6;
+    }
+    // Depth: the bulk darkens a little towards its middle.
+    c = c * mix(1.0, 0.85, smoothstep(4.0, info.sdf_range, depth));
 
-    // Outline just inside the edge.
+    // A soft outline just inside the edge, for readability at any zoom (pillar 6).
     let ol = (1.0 - smoothstep(0.4, 0.4 + 1.2 * max(px, 0.75), depth)) * pal.light.w;
-    c = mix(c, pal.outline.rgb, ol * 0.85);
+    c = mix(c, pal.outline.rgb, ol * 0.6);
 
     // Premultiplied: terrain over shadow.
     let a = coverage + shadow * (1.0 - coverage);

@@ -332,7 +332,11 @@ distance-from-edge field computed on dirty chunks only. Falling debris is stampe
 chunks it overlaps for drawing only. `terrain.wgsl` colours by material and theme
 procedurally (`pattern_color`, no atlas): the classic-family styles add brush streaks,
 embedded stones, roots under the grass and grass tufts that re-grow on every upward crater
-rim (#332); flat and vector keep clean silhouettes.
+rim (#332); flat and vector keep clean silhouettes. They also light the terrain as a slab
+with rounded edges (#437): the normal turns from the viewer to the edge normal across a
+16 px bevel, and `relief` gives each pattern a height field (raised pebbles, rock blocks,
+ice facets) that tilts it. There is a specular term per pattern (`shine`), cavity occlusion
+from the SDF, and a longer cast shadow, and the backdrop darkens inside caves.
 
 ---
 
