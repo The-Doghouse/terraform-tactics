@@ -13,6 +13,7 @@
 
 use crate::atlas::{GpuAtlas, SpriteRegion};
 use crate::gpu::Gpu;
+use crate::rig::PoseKind;
 use crate::style::GraphicsStyle;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
@@ -920,6 +921,8 @@ struct WormAnim {
     flip_from: Option<f32>,
     /// Feet height when it last stood (#438): its shadow stays there while it's in the air.
     ground: Option<Vec2>,
+    /// The rig's springs and gait (#442).
+    rig: crate::rig::RigState,
 }
 
 impl Default for WormAnim {
@@ -936,6 +939,7 @@ impl Default for WormAnim {
             last_mode: None,
             flip_from: None,
             ground: None,
+            rig: Default::default(),
         }
     }
 }
@@ -1337,20 +1341,28 @@ impl SceneState {
                 && moved <= 0.05
                 && cur.turn.match_over == Some(Some(w.palette));
             let mut hop = 0.0;
+            // What the rig should do (#442), judged alongside the frame. The 8-bit style keeps
+            // the stepped frames, which suit it; so do atlases without the rig's parts.
+            let rigged = atlas.has("mole/body") && self.style != GraphicsStyle::Pixel8;
+            let mut kind = PoseKind::Idle;
             let region = match w.mode {
                 MovementMode::Dead if anim.drowned => {
                     let t = (time - anim.died_at) / DROWN_S;
-                    if !(0.0..1.0).contains(&t) || !atlas.has("worm/drown/0") {
+                    if !(0.0..1.0).contains(&t) || !(rigged || atlas.has("worm/drown/0")) {
                         continue;
                     }
                     sink = DROWN_PX * t;
                     fade = 1.0 - t * t;
+                    kind = PoseKind::Drown(t);
                     if self.rng.unit() < 0.25 {
                         bubble = Some(pos + Vec2::new(0.0, sink - cur.worm_radius));
                     }
                     atlas.frame("worm/drown", time - anim.died_at, "worm/drown/0")
                 }
-                MovementMode::Dead if time - anim.died_at < DIE_S && atlas.has("worm/die/0") => {
+                MovementMode::Dead
+                    if time - anim.died_at < DIE_S && (rigged || atlas.has("worm/die/0")) =>
+                {
+                    kind = PoseKind::Die((time - anim.died_at) / DIE_S);
                     atlas.frame("worm/die", time - anim.died_at, "worm/die/0")
                 }
                 MovementMode::Dead => {
@@ -1389,11 +1401,24 @@ impl SceneState {
                     }
                     continue;
                 }
-                _ if hurt && w.mode != MovementMode::Riding => pick("worm/hurt", "worm/fall"),
-                MovementMode::Rope => pick("worm/rope", "worm/fall"),
-                MovementMode::Jetpack => pick("worm/jetpack", "worm/jump"),
-                MovementMode::Parachute => pick("worm/parachute", "worm/fall"),
+                _ if hurt && w.mode != MovementMode::Riding => {
+                    kind = PoseKind::Hurt;
+                    pick("worm/hurt", "worm/fall")
+                }
+                MovementMode::Rope => {
+                    kind = PoseKind::Rope;
+                    pick("worm/rope", "worm/fall")
+                }
+                MovementMode::Jetpack => {
+                    kind = PoseKind::Jetpack;
+                    pick("worm/jetpack", "worm/jump")
+                }
+                MovementMode::Parachute => {
+                    kind = PoseKind::Parachute;
+                    pick("worm/parachute", "worm/fall")
+                }
                 MovementMode::Walk if moved > 0.05 => {
+                    kind = PoseKind::Walk;
                     anim.walked += moved;
                     // The cycle is stepped by distance, so the feet keep pace with the ground
                     // at any speed (#409): eight frames over 20 px, or four on older atlases.
@@ -1402,21 +1427,25 @@ impl SceneState {
                     atlas.region(&format!("worm/walk/{}", (anim.walked / step) as usize % n))
                 }
                 MovementMode::Walk if time - anim.landed_at < LAND_S => {
+                    kind = PoseKind::Land;
                     pick("worm/land", "worm/idle/0")
                 }
                 MovementMode::Walk if time - anim.fired_at < RECOIL_S => {
+                    kind = PoseKind::Recoil;
                     pick("worm/recoil", "worm/idle/0")
                 }
                 MovementMode::Walk
                     if is_active
                         && cur.active.is_some_and(|a| a.aiming)
-                        && atlas.has("worm/aim/0") =>
+                        && (rigged || atlas.has("worm/aim/0")) =>
                 {
                     let aim = echo.aim_deg.unwrap_or(w.aim_deg);
+                    kind = PoseKind::Aim(aim);
                     atlas.region(&format!("worm/aim/{}", aim_frame(aim)))
                 }
                 MovementMode::Walk if cheering => {
                     hop = hop_height(time, w.id.0.index);
+                    kind = PoseKind::Cheer(hop);
                     if hop > 0.5 {
                         pick("worm/jump", "worm/idle/0")
                     } else {
@@ -1436,12 +1465,37 @@ impl SceneState {
                         // Backwards: counter-clockwise on screen when facing right.
                         rot = -w.facing * (((time - t0) / FLIP_S).min(1.0) * std::f32::consts::TAU);
                     }
+                    kind = PoseKind::Air {
+                        rising: w.vel.y < 0.0,
+                    };
                     if w.vel.y < 0.0 {
                         atlas.region("worm/jump")
                     } else {
                         atlas.region("worm/fall")
                     }
                 }
+            };
+            // The rig (#442): posed every frame, springs and all.
+            let rig_parts = rigged.then(|| {
+                crate::rig::pose(
+                    &mut anim.rig,
+                    crate::rig::Frame {
+                        kind,
+                        walked: anim.walked,
+                        dt,
+                        time,
+                        index: w.id.0.index,
+                    },
+                )
+            });
+            // Whole-pixel steps and step-ups glide (#442).
+            let feet = if rig_parts.is_some() {
+                let y = anim
+                    .rig
+                    .smooth_feet(feet.y, w.mode == MovementMode::Walk, dt);
+                Vec2::new(feet.x, y)
+            } else {
+                feet
             };
             // A flip turns about the body's centre, not the feet.
             let feet = if rot != 0.0 {
@@ -1499,6 +1553,9 @@ impl SceneState {
                 let c = team_color_linear(w.palette, self.style);
                 [c[0], c[1], c[2], 1.0]
             };
+            // Its paw, for the weapon in its hands (#442): where it is, and the sprite, drawn
+            // again over the weapon so the paw grips it.
+            let mut hand: Option<(Vec2, SpriteInstance)> = None;
             // A rider is inside its vehicle: only its nameplate and crosshair show.
             if w.mode != MovementMode::Riding {
                 if let (Some(g), true) = (ground, sink == 0.0) {
@@ -1515,8 +1572,30 @@ impl SceneState {
                         0.55 * k,
                     );
                 }
-                self.instances[Layer::Main as usize]
-                    .push(SpriteInstance::new(region, feet, rot, facing, tint));
+                match &rig_parts {
+                    Some(parts) => {
+                        for p in parts {
+                            let r = atlas.region(p.name);
+                            let local = Vec2::new(p.at.x * facing, p.at.y);
+                            let at = feet + Vec2::from_angle(rot).rotate(local);
+                            let shade = [
+                                tint[0] * p.shade,
+                                tint[1] * p.shade,
+                                tint[2] * p.shade,
+                                tint[3],
+                            ];
+                            let inst =
+                                SpriteInstance::new(r, at, rot + facing * p.rot, facing, shade)
+                                    .sized(Vec2::from(r.size) * p.scale);
+                            if p.name == "mole/paw" {
+                                hand = Some((at, inst));
+                            }
+                            self.instances[Layer::Main as usize].push(inst);
+                        }
+                    }
+                    None => self.instances[Layer::Main as usize]
+                        .push(SpriteInstance::new(region, feet, rot, facing, tint)),
+                }
                 // Team marker over the head, always on: the nameplate hides while things fly
                 // and when zoomed out, and team must never rest on colour alone (§11.4).
                 // A team shield (#363): a pale bubble round the worm, pulsing gently.
@@ -1565,13 +1644,16 @@ impl SceneState {
                 // The weapon in its hands (#267): the round it fires, pointed along the aim.
                 if let Some(held) = cur.turn.held.as_deref().filter(|h| atlas.has(h)) {
                     let rot = dir.y.atan2(dir.x);
-                    self.instances[Layer::Overlay as usize].push(SpriteInstance::new(
-                        atlas.region(held),
-                        pos + dir * (cur.worm_radius + 3.0),
-                        rot,
-                        1.0,
-                        [1.0; 4],
-                    ));
+                    // Gripped in the paw, reaching forward along the aim.
+                    let region = atlas.region(held);
+                    let reach = (region.size[0] * 0.3).max(3.0);
+                    let grip =
+                        hand.map_or(pos + dir * (cur.worm_radius + 3.0), |h| h.0 + dir * reach);
+                    self.instances[Layer::Overlay as usize]
+                        .push(SpriteInstance::new(region, grip, rot, 1.0, [1.0; 4]));
+                    if let Some((_, paw)) = hand {
+                        self.instances[Layer::Overlay as usize].push(paw);
+                    }
                 }
                 for (p, size, tint) in aim_dots(pos, dir, cur.turn.charge) {
                     let ov = &mut self.instances[Layer::Overlay as usize];

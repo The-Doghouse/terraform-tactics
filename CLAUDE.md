@@ -787,10 +787,17 @@ through `gpu::color_pass`.
     shadow (`fx/shadow`; not in flat or vector). Pointed projectiles (`faces_velocity`) fly nose
     first and the rest spin. `trail: Some("fire" | "spark")` leaves sparks instead of smoke.
     A test fails if a weapon names a sprite the atlas lacks.
-  - Mole poses (#331, #409, chosen in `SceneState::build`): an 8-frame walk stepped by
-    distance (`WALK_STRIDE`), breathing and blinking when idle (`idle_frame`), leaning with
-    the aim, recoil, landing squash, flinch, tool poses, a backflip, `worm/die` before the
-    gravestone, and drowning (`worm/drown`, sinking and fading, no gravestone).
+  - Moles are rigged (#442, `tt_render::rig`): body, tail, two feet, paw, eyes and mouth
+    are separate `mole/*` parts placed every frame by `rig::pose`. Its inputs are a
+    `PoseKind` (judged in `SceneState::build`), a gait phase from distance walked
+    (`rig::STRIDE`) and damped springs (lean; squash kicked by landings, jumps, hits and
+    recoil). Feet step on arcs, the body bobs and breathes, blinks are staggered, and the paw
+    reaches along the aim and grips the held weapon. `RigState::smooth_feet` eases the
+    sim's whole-pixel steps and step-ups. `cargo run -p tt-render --example mole_motion`
+    writes a contact sheet of it moving.
+  - pixel8 keeps whole frames (#331, #409; `art::Mole::Frames`): an 8-frame walk stepped by
+    distance (`WALK_STRIDE`), `idle_frame` breathing, aim, tool, `worm/die` and `worm/drown`
+    frames. Drowning sinks and fades and leaves no gravestone.
   - Gravestones are presentation: they fall onto the ground found under the dead worm
     (`grave_floor`, `step_grave`), fall again when it's carved away, and sink in the sea.
   - Winners hop at the end (`hop_height`, #423).

@@ -72,7 +72,7 @@ const VECTOR_INK: canvas::Rgba = [0.07, 0.07, 0.09, 1.0];
 const CLEAN_SCALE: u32 = 2;
 
 fn build_vector() -> Result<Vec<Output>> {
-    let (mut sprites, anims) = art::sprites_at(CLEAN_SCALE);
+    let (mut sprites, anims) = art::sprites_at(CLEAN_SCALE, art::Mole::Rig);
     for it in &mut sprites {
         // Tinted sprites (team colour, particles) are tinted by multiplication, so a dark ink
         // stays dark under any tint.
@@ -91,7 +91,7 @@ fn build_vector() -> Result<Vec<Output>> {
 /// The 8-bit style's sprite atlas: every sprite pixelated in its own cell, then packed (#122).
 fn build_pixel8() -> Result<Vec<Output>> {
     // Drawn at one texel per world px, then blocked: 8-bit art has no use for more.
-    let (mut sprites, anims) = art::sprites_at(1);
+    let (mut sprites, anims) = art::sprites_at(1, art::Mole::Frames);
     for it in &mut sprites {
         it.img.pixelate(2);
     }
@@ -107,7 +107,7 @@ fn build_pixel8() -> Result<Vec<Output>> {
 
 /// The flat style's sprite atlas: classic's, flattened (same regions).
 fn build_flat() -> Result<Vec<Output>> {
-    let (sprites, anims) = art::sprites_at(CLEAN_SCALE);
+    let (sprites, anims) = art::sprites_at(CLEAN_SCALE, art::Mole::Rig);
     let (mut img, atlas) = pack::pack("sprites.png", &sprites, anims)?;
     img.map_px(flatten);
     let ron = ron::ser::to_string_pretty(&atlas, ron::ser::PrettyConfig::default())?;
@@ -285,8 +285,8 @@ mod tests {
 
     #[test]
     fn worms_have_expressive_poses() {
-        // #331: the renderer picks these by name.
-        let (items, anims) = art::sprites();
+        // #331: the 8-bit style's renderer picks these by name.
+        let (items, anims) = art::sprites_at(1, art::Mole::Frames);
         let mut want: Vec<String> = (0..5).map(|i| format!("worm/aim/{i}")).collect();
         want.extend((0..4).map(|i| format!("worm/die/{i}")));
         want.extend((0..4).map(|i| format!("worm/drown/{i}")));
@@ -317,9 +317,26 @@ mod tests {
         );
         let blast = &anims["fx/blast"];
         assert_eq!(blast.frames.len(), 10);
+        // The classic mole is a rig (#442): every part the scene's rig names, and the
+        // resting frame the weapon icons and art checks use.
+        for n in [
+            "mole/body",
+            "mole/tail",
+            "mole/foot",
+            "mole/paw",
+            "mole/mouth",
+            "mole/eyes/open",
+            "mole/eyes/blink",
+            "mole/eyes/squint",
+            "mole/eyes/cross",
+            "worm/idle/0",
+        ] {
+            assert!(items.iter().any(|i| i.name == n), "{n}");
+        }
+        let (frames, anims) = art::sprites_at(1, art::Mole::Frames);
         assert_eq!(anims["worm/walk"].frames.len(), 8, "#409");
         for n in ["worm/breathe/0", "worm/breathe/5", "worm/blink"] {
-            assert!(items.iter().any(|i| i.name == n), "{n}");
+            assert!(frames.iter().any(|i| i.name == n), "{n}");
         }
         assert!(!blast.looping);
         for f in &blast.frames {
