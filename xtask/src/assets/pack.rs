@@ -162,6 +162,7 @@ pub fn pack(
                 pivot: it.pivot,
                 tint: it.tint,
                 tile: it.tile,
+                scale: it.img.scale(),
             },
         );
     }

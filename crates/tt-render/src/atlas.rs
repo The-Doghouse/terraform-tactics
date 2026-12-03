@@ -31,10 +31,72 @@ pub enum AtlasError {
 pub struct SpriteRegion {
     /// `(u0, v0, u1, v1)`.
     pub uv: [f32; 4],
-    /// Size in texels (= world px at scale 1).
+    /// Size in world px: texels over the region's scale (#438).
     pub size: [f32; 2],
     /// Pivot as a fraction of the size, `(0, 0)` = top-left.
     pub pivot: [f32; 2],
+}
+
+/// Mip levels of a sprite atlas (#438): enough to shrink art drawn at 3 texels per world
+/// px down to a zoomed-out view, few enough that the packer's 2-px extrusion still keeps
+/// neighbours from bleeding in.
+pub const MIP_LEVELS: u32 = 3;
+
+/// The atlas and its mip levels, each half the last: `(width, height, RGBA8)`. Averaged in
+/// linear light with premultiplied alpha, so edges don't darken.
+pub fn mip_chain(rgba: &[u8], width: u32, height: u32) -> Vec<(u32, u32, Vec<u8>)> {
+    let to_lin: Vec<f32> = (0..256)
+        .map(|v| {
+            let c = v as f32 / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        })
+        .collect();
+    let to_srgb = |l: f32| {
+        let c = if l <= 0.003_130_8 {
+            l * 12.92
+        } else {
+            1.055 * l.powf(1.0 / 2.4) - 0.055
+        };
+        (c.clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    let mut out = vec![(width, height, rgba.to_vec())];
+    while out.len() < MIP_LEVELS as usize {
+        let (w, h, src) = out
+            .last()
+            .map(|(w, h, p)| (*w, *h, p.as_slice()))
+            .unwrap_or_default();
+        if w < 2 || h < 2 {
+            break;
+        }
+        let (nw, nh) = (w / 2, h / 2);
+        let mut px = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                let (mut sum, mut a) = ([0.0f32; 3], 0.0f32);
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let i = (((y * 2 + dy) * w + x * 2 + dx) * 4) as usize;
+                    let pa = src[i + 3] as f32 / 255.0;
+                    for k in 0..3 {
+                        sum[k] += to_lin[src[i + k] as usize] * pa;
+                    }
+                    a += pa;
+                }
+                let o = ((y * nw + x) * 4) as usize;
+                if a > 0.0 {
+                    for k in 0..3 {
+                        px[o + k] = to_srgb(sum[k] / a);
+                    }
+                }
+                px[o + 3] = (a / 4.0 * 255.0).round() as u8;
+            }
+        }
+        out.push((nw, nh, px));
+    }
+    out
 }
 
 /// Reads a named asset file (`sprites.ron`, `sprites.png`, …) into memory.
@@ -83,7 +145,7 @@ pub struct GpuAtlas {
 }
 
 fn region_uv(r: &AtlasRegion, w: u32, h: u32) -> SpriteRegion {
-    let (w, h) = (w as f32, h as f32);
+    let (w, h, s) = (w as f32, h as f32, r.scale.max(1) as f32);
     SpriteRegion {
         uv: [
             r.x as f32 / w,
@@ -91,7 +153,7 @@ fn region_uv(r: &AtlasRegion, w: u32, h: u32) -> SpriteRegion {
             (r.x + r.w) as f32 / w,
             (r.y + r.h) as f32 / h,
         ],
-        size: [r.w as f32, r.h as f32],
+        size: [r.w as f32 / s, r.h as f32 / s],
         pivot: [
             r.pivot[0] as f32 / r.w as f32,
             r.pivot[1] as f32 / r.h as f32,
@@ -116,8 +178,10 @@ impl GpuAtlas {
         Ok(Self::from_rgba(gpu, &meta, &rgba))
     }
 
-    /// Build from decoded RGBA8 (straight alpha, sRGB) and metadata.
+    /// Build from decoded RGBA8 (straight alpha, sRGB) and metadata. The texture carries
+    /// [`MIP_LEVELS`] mip levels (#438), so high-resolution art shrinks without aliasing.
     pub fn from_rgba(gpu: &Gpu, meta: &Atlas, rgba: &[u8]) -> GpuAtlas {
+        let levels = mip_chain(rgba, meta.width, meta.height);
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sprite atlas"),
             size: wgpu::Extent3d {
@@ -125,32 +189,34 @@ impl GpuAtlas {
                 height: meta.height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: levels.len() as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        gpu.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(meta.width * 4),
-                rows_per_image: Some(meta.height),
-            },
-            wgpu::Extent3d {
-                width: meta.width,
-                height: meta.height,
-                depth_or_array_layers: 1,
-            },
-        );
+        for (level, (w, h, px)) in levels.iter().enumerate() {
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                px,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(*h),
+                },
+                wgpu::Extent3d {
+                    width: *w,
+                    height: *h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         let regions = meta
             .regions
             .iter()

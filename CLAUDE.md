@@ -768,7 +768,11 @@ through `gpu::color_pass`.
   from `SimEvent`s through the presentation RNG.
 - **Sprites** come from the generated atlas `assets/generated/sprites.*`
   (`xtask/src/assets/art.rs`; a built-in fallback draws tinted boxes):
-  - A sprite's pixel size is its world size. Pointed projectiles (`faces_velocity`) fly nose
+  - Art is drawn at `art::SPRITE_SCALE` (3) texels per world px (#438; effects and the HUD's
+    art at 2, pixel8 at 1), recorded as `AtlasRegion::scale`, so a sprite's world size is its
+    pixel size over that. Solid things are lit as rounded solids (`Canvas::relight`), the
+    atlas is mipmapped (`atlas::MIP_LEVELS`), and anything on the ground casts a soft contact
+    shadow (`fx/shadow`; not in flat or vector). Pointed projectiles (`faces_velocity`) fly nose
     first and the rest spin. `trail: Some("fire" | "spark")` leaves sparks instead of smoke.
     A test fails if a weapon names a sprite the atlas lacks.
   - Mole poses (#331, #409, chosen in `SceneState::build`): an 8-frame walk stepped by

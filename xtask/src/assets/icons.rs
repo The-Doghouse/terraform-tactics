@@ -88,6 +88,13 @@ fn sprite(c: &mut Canvas, src: &Canvas, angle: f32, fill: f32, at: (f32, f32)) {
     let (w, h) = (src.w as f32, src.h as f32);
     let (bw, bh) = (w * co + h * s, w * s + h * co);
     let scale = (SIZE as f32 * fill / bw.max(bh)).min(3.0);
+    // High-resolution sprites (#438) shrink by a box filter first, so thin parts don't
+    // alias.
+    let k = (1.0 / scale).floor() as u32;
+    if k >= 2 {
+        let small = src.downsample(k);
+        return blit(c, &small, at.0, at.1, scale * k as f32, angle);
+    }
     blit(c, src, at.0, at.1, scale, angle);
 }
 

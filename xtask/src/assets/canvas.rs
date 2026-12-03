@@ -56,6 +56,41 @@ impl Canvas {
         }
     }
 
+    /// Pixels per drawing unit.
+    pub fn scale(&self) -> u32 {
+        self.scale as u32
+    }
+
+    /// Box-filter down by a whole factor `k` (straight alpha, colour weighted by alpha):
+    /// shrinks high-resolution art without aliasing. The scale divides too, to at least 1.
+    pub fn downsample(&self, k: u32) -> Canvas {
+        let k = k.max(1);
+        let mut out = Canvas::new(self.w.div_ceil(k), self.h.div_ceil(k));
+        out.scale = (self.scale / k as f32).max(1.0);
+        for oy in 0..out.h {
+            for ox in 0..out.w {
+                let (mut sum, mut a, mut n) = ([0.0f32; 3], 0.0f32, 0.0f32);
+                for y in oy * k..((oy + 1) * k).min(self.h) {
+                    for x in ox * k..((ox + 1) * k).min(self.w) {
+                        let p = self.get(x, y);
+                        for i in 0..3 {
+                            sum[i] += p[i] * p[3];
+                        }
+                        a += p[3];
+                        n += 1.0;
+                    }
+                }
+                let c = if a > 0.0 {
+                    [sum[0] / a, sum[1] / a, sum[2] / a, a / n]
+                } else {
+                    [0.0; 4]
+                };
+                out.set(ox, oy, c);
+            }
+        }
+        out
+    }
+
     pub fn get(&self, x: u32, y: u32) -> Rgba {
         self.px[(y * self.w + x) as usize]
     }
@@ -154,6 +189,108 @@ impl Canvas {
                 if edge {
                     self.px[(y * w + x) as usize] = color;
                 }
+            }
+        }
+    }
+
+    /// Light the sprite as a rounded solid (#438): across a bevel `bevel` drawing units wide
+    /// the surface normal turns from facing the viewer to the silhouette's edge normal, and
+    /// it's lit from above and in front with a soft specular glint and a cool rim on the far
+    /// side. Flat drawings gain volume without redrawing them; a fully lit face keeps its
+    /// colour.
+    pub fn relight(&mut self, bevel: f32, gloss: f32) {
+        let (w, h) = (self.w as i32, self.h as i32);
+        let idx = |x: i32, y: i32| (y * w + x) as usize;
+        // Distance to the nearest mostly transparent pixel (or the canvas edge), two-pass
+        // chamfer with 1 and √2 steps.
+        let mut d: Vec<f32> = self
+            .px
+            .iter()
+            .map(|p| if p[3] >= 0.5 { 1e6 } else { 0.0 })
+            .collect();
+        let diag = std::f32::consts::SQRT_2;
+        for y in 0..h {
+            for x in 0..w {
+                let mut v = d[idx(x, y)];
+                if v == 0.0 {
+                    continue;
+                }
+                for (dx, dy, k) in [(-1, 0, 1.0), (0, -1, 1.0), (-1, -1, diag), (1, -1, diag)] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    let n = if nx < 0 || ny < 0 || nx >= w {
+                        0.0
+                    } else {
+                        d[idx(nx, ny)]
+                    };
+                    v = v.min(n + k);
+                }
+                d[idx(x, y)] = v;
+            }
+        }
+        for y in (0..h).rev() {
+            for x in (0..w).rev() {
+                let mut v = d[idx(x, y)];
+                if v == 0.0 {
+                    continue;
+                }
+                for (dx, dy, k) in [(1, 0, 1.0), (0, 1, 1.0), (1, 1, diag), (-1, 1, diag)] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    let n = if nx >= w || ny >= h || nx < 0 {
+                        0.0
+                    } else {
+                        d[idx(nx, ny)]
+                    };
+                    v = v.min(n + k);
+                }
+                d[idx(x, y)] = v;
+            }
+        }
+        let at = |x: i32, y: i32| d[idx(x.clamp(0, w - 1), y.clamp(0, h - 1))];
+        let r = (bevel * self.scale).max(1.0);
+        let l = {
+            let v = [-0.3f32, -0.75, 0.6];
+            let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            [v[0] / n, v[1] / n, v[2] / n]
+        };
+        let (amb, kd) = (0.45f32, 0.8f32);
+        let flat = amb + kd * l[2];
+        let half = {
+            let v = [l[0], l[1], l[2] + 1.0];
+            let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            [v[0] / n, v[1] / n, v[2] / n]
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let i = idx(x, y);
+                let p = self.px[i];
+                if p[3] <= 0.0 {
+                    continue;
+                }
+                // Outward edge normal: down the distance gradient.
+                let g = [at(x - 1, y) - at(x + 1, y), at(x, y - 1) - at(x, y + 1)];
+                let gl = (g[0] * g[0] + g[1] * g[1]).sqrt();
+                let n2 = if gl > 1e-4 {
+                    [g[0] / gl, g[1] / gl]
+                } else {
+                    [0.0, 0.0]
+                };
+                let u = 1.0 - (d[i] / r).clamp(0.0, 1.0);
+                let nz = (1.0 - u * u).max(0.0).sqrt() + 0.15;
+                let nl = (n2[0] * u * n2[0] * u + n2[1] * u * n2[1] * u + nz * nz).sqrt();
+                let n = [n2[0] * u / nl, n2[1] * u / nl, nz / nl];
+                let dot = n[0] * l[0] + n[1] * l[1] + n[2] * l[2];
+                let lit = (amb + kd * dot.max(0.0)) / flat;
+                let nh = (n[0] * half[0] + n[1] * half[1] + n[2] * half[2]).max(0.0);
+                let spec = gloss * nh.powf(28.0);
+                // A cool rim of sky light on the edges turned away from the sun.
+                let rim = 0.18 * u.powi(3) * (n2[0] * 0.5 + n2[1] * 0.85).max(0.0);
+                let c = [
+                    p[0] * lit + spec + rim * 0.75,
+                    p[1] * lit + spec + rim * 0.85,
+                    p[2] * lit + spec + rim,
+                    p[3],
+                ];
+                self.px[i] = c.map(|v| v.clamp(0.0, 1.0));
             }
         }
     }
