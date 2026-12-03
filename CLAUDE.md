@@ -803,9 +803,15 @@ through `gpu::color_pass`.
   - Winners hop at the end (`hop_height`, #423).
   - Every explosion plays the ten-frame `fx/blast` flipbook scaled to its radius, HDR-bright
     on the Overlay layer (at most 24 at once).
+- **Atmosphere** (#439; classic, pixel8 and mono): parallax layers fade into the sky's
+  colour by distance (1 − parallax), most of all low down, and glow on the sun's side; the
+  sun has a wide halo and faint, slowly turning shafts. Classic's tonemap adds a light split
+  tone (cool shadows, warm highlights) and a soft vignette.
 - **Lighting and post:** `LightState` turns events into up to 64 point lights in one
   instanced draw blending `scene × (1 + light × coverage)`. Coverage is the HDR alpha, which
-  sky and parallax write as 0, so blasts never light the sky (#162). `post` is dual-filter
+  sky and parallax write as 0, so blasts never light the sky (#162). On the terrain, lights
+  read its edge distance field and shade by the same rounded-slab normal as `terrain.wgsl`,
+  so faces turned to a blast catch it (#439). `post` is dual-filter
   bloom (½ to 1/32 resolution, soft threshold at 1.0); tonemap adds it and the
   aberration pulse. `PostParams::OFF` turns it all off.
 

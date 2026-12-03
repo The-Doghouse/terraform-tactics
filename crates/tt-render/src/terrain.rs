@@ -206,6 +206,11 @@ pub(crate) fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 impl TerrainRenderer {
+    /// A view of the edge distance field (for the lights, #439).
+    pub(crate) fn sdf_view(&self) -> wgpu::TextureView {
+        self.sdf_tex.create_view(&Default::default())
+    }
+
     pub(crate) fn new(
         gpu: &Gpu,
         layout: &wgpu::BindGroupLayout,

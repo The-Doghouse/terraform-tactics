@@ -361,7 +361,7 @@ impl Renderer {
         let water = WaterGpu::new(device, &globals_layout, common);
         let targets = Self::make_targets(device, &hdr_layout, &bloom, &water, size);
         let mut lights = LightGpuPass::new(gpu, &globals_layout, common, HDR_FORMAT);
-        lights.set_scene(device, &targets.scene_copy.create_view(&Default::default()));
+        lights.set_scene(device, targets.scene_copy.create_view(&Default::default()));
         let scene = SceneGpu::new(gpu, &globals_layout, common, HDR_FORMAT);
         let hud = HudGpu::new(gpu, &globals_layout, common, output_format);
         Renderer {
@@ -480,7 +480,7 @@ impl Renderer {
             );
             self.lights.set_scene(
                 &gpu.device,
-                &self.targets.scene_copy.create_view(&Default::default()),
+                self.targets.scene_copy.create_view(&Default::default()),
             );
         }
     }
@@ -530,6 +530,7 @@ impl Renderer {
         ));
         let mut tr = TerrainRenderer::new(gpu, &self.terrain_layout, terrain, palette);
         let stats = tr.sync(gpu, terrain);
+        self.lights.set_terrain_sdf(&gpu.device, tr.sdf_view());
         self.terrain = Some(tr);
         stats
     }

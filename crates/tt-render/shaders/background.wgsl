@@ -36,10 +36,21 @@ fn fs_sky(in: FullscreenOut) -> @location(0) vec4<f32> {
     var c = mix(bg.sky_top.rgb, bg.sky_bottom.rgb, t);
     if (bg.sun.z > 0.0) {
         let aspect = g.viewport.x / g.viewport.y;
-        let d = length((in.uv - bg.sun.xy) * vec2<f32>(aspect, 1.0)) / bg.sun.z;
+        let rel = (in.uv - bg.sun.xy) * vec2<f32>(aspect, 1.0);
+        let d = length(rel) / bg.sun.z;
         let disc = 1.0 - smoothstep(0.92, 1.0, d);
         let glow = select(exp(-d * 0.9) * 0.35, 0.0, is_flat());
         c = c + bg.sun_color.rgb * (disc + glow);
+        // A wide, soft halo and faint light shafts fanning out from the sun (#439), turning
+        // slowly. Not in the flat or vector looks.
+        if (!is_flat() && !is_vector()) {
+            let halo = exp(-d * 0.2) * 0.08;
+            let ang = atan2(rel.y, rel.x);
+            let rays = noise1(ang * 6.0 + g.time * 0.03, 91u) * 0.7
+                + noise1(ang * 15.0 - g.time * 0.05, 92u) * 0.3;
+            let shafts = smoothstep(0.5, 1.0, rays) * exp(-d * 0.35) * smoothstep(1.0, 3.0, d) * 0.035;
+            c = c + bg.sun_color.rgb * (halo + shafts);
+        }
     }
     // Dither against banding in the long gradient.
     c = c + (ign(in.pos.xy) - 0.5) / 255.0;
@@ -212,6 +223,22 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
             a = max(a, line);
         } else if (!is_flat()) {
             c = c * (1.0 + 0.12 * rim) * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0));
+        }
+    }
+    // Aerial perspective (#439): the further a layer (the less it moves with the camera),
+    // the more it fades into the sky's colour behind it, most of all low down where the air
+    // is thickest, and the warmer it glows on the sun's side. Not in flat or vector.
+    if (!is_flat() && !is_vector()) {
+        let far = 1.0 - clamp(l.shape.y, 0.0, 1.0);
+        let uv = in.pos.xy / g.viewport;
+        let sky = mix(bg.sky_top.rgb, bg.sky_bottom.rgb, smoothstep(0.0, 1.0, uv.y));
+        let low = smoothstep(0.35, 1.0, uv.y);
+        let haze = clamp(far * (0.28 + 0.3 * low), 0.0, 0.7);
+        c = mix(c, sky, haze);
+        if (bg.sun.z > 0.0) {
+            let aspect = g.viewport.x / g.viewport.y;
+            let ds = length((uv - bg.sun.xy) * vec2<f32>(aspect, 1.0));
+            c = c + bg.sun_color.rgb * exp(-ds * 2.2) * 0.18 * far;
         }
     }
     a = a * l.color.a;
