@@ -59,6 +59,10 @@ pub struct TerrainPalette {
     pub light: [f32; 4],
     /// Outline colour.
     pub outline: [f32; 4],
+    /// Warm rim light on edges facing the sun: the sun's colour, linear (#459).
+    pub rim: [f32; 4],
+    /// Cool fill on edges turned from it: the sky's colour, linear (#459).
+    pub shade: [f32; 4],
 }
 
 impl TerrainPalette {
@@ -83,6 +87,17 @@ impl TerrainPalette {
             }
         }
         p.outline = c(&t.outline);
+        // The light comes from the sun's side of the sky (#459): a sun on the right lights
+        // the terrain from the upper right.
+        if let Some(sun) = &t.sky.sun {
+            let x = ((sun.x as f32 - 0.5) * 1.6).clamp(-0.8, 0.8);
+            let y = -(1.0 - (sun.y as f32).clamp(0.0, 0.8) * 0.6);
+            let l = (x * x + y * y).sqrt();
+            p.light[0] = x / l;
+            p.light[1] = y / l;
+            p.rim = c(&sun.color);
+        }
+        p.shade = c(&t.sky.top);
         p
     }
 
@@ -133,6 +148,8 @@ impl TerrainPalette {
             looks,
             light: [-0.45, -0.89, 0.38, 1.0],
             outline: srgb(0x1c120a),
+            rim: srgb(0xfff0c8),
+            shade: srgb(0x2a5fa8),
         }
     }
 }
