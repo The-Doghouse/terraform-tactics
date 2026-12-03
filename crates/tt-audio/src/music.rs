@@ -9,6 +9,11 @@
 //!
 //! [`TRACKS`] are the menu track plus one per theme. A theme names its own
 //! (`music: "music/<id>"`, §6.4) and `AudioEngine::set_music` cross-fades to it.
+//!
+//! The same song plays in a [`Voicing`] chosen by the graphics style (#441), so the sound
+//! matches the look: acoustic and orchestral instruments in a hall for the "remastered"
+//! classic look, a chiptune with pulse leads, a triangle bass and noise drums for 8-bit,
+//! and the clean synth palette for vector and flat.
 
 use crate::synth::RATE;
 use std::collections::BTreeMap;
@@ -30,6 +35,95 @@ pub const TRACKS: &[&str] = &[
 
 /// One stereo sample.
 pub type Stereo = [f32; 2];
+
+/// How a song is voiced (#441): which instruments play its parts, and the room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Voicing {
+    /// Strings, piano, woodwinds, horns, an upright bass and orchestral or hand
+    /// percussion, in a hall: the classic ("remastered") and mono looks.
+    #[default]
+    Orchestral,
+    /// Pulse leads, a stepped triangle bass, noise drums and fast chord arpeggios, dry:
+    /// the 8-bit look.
+    Chip,
+    /// The clean synth palette (squares, saws, FM, pads): the vector and flat looks.
+    Synth,
+}
+
+impl Voicing {
+    /// The voicing for a graphics style id (`tt_render::style::IDS`).
+    pub fn for_style(id: &str) -> Voicing {
+        match id {
+            "pixel8" => Voicing::Chip,
+            "vector" | "flat" => Voicing::Synth,
+            _ => Voicing::Orchestral,
+        }
+    }
+
+    /// The instrument that plays a part written for `inst`.
+    fn inst(self, inst: Inst) -> Inst {
+        use Inst::*;
+        match self {
+            Voicing::Synth => inst,
+            Voicing::Orchestral => match inst {
+                Square | Keys => Piano,
+                Pad => Strings,
+                Fm => Clarinet,
+                Brass => Horn,
+                SawBass | SubBass | FunkBass => Upright,
+                other => other,
+            },
+            Voicing::Chip => match inst {
+                Square | Pluck | Keys | Marimba => Pulse25,
+                Fm | Flute | Bell => Pulse12,
+                Pad | Brass => Pulse50,
+                SawBass | SubBass | FunkBass | Upright => Triangle,
+                Strings | Piano | Horn | Clarinet => Pulse25,
+                other => other,
+            },
+        }
+    }
+
+    /// The drum that plays a part written for `d`.
+    fn drum(self, d: Drum) -> Drum {
+        use Drum::*;
+        match self {
+            Voicing::Synth => d,
+            Voicing::Orchestral => match d {
+                Kick => GranCassa,
+                Snare | Clap => Brush,
+                Hat | OpenHat => Shaker,
+                other => other,
+            },
+            Voicing::Chip => match d {
+                Kick | Taiko | HandLo | GranCassa => ChipKick,
+                Tom(f) => ChipTom(f),
+                HandHi => ChipTom(330.0),
+                Snare | Clap | Brush => ChipNoise(0.16),
+                Hat | Shaker | Block => ChipNoise(0.035),
+                OpenHat => ChipNoise(0.12),
+                other => other,
+            },
+        }
+    }
+
+    /// Level of a (voiced) drum: the hall's brushes and shakers sit back under the strings.
+    fn drum_gain(self, d: Drum) -> f32 {
+        match (self, d) {
+            (Voicing::Orchestral, Drum::Shaker | Drum::Brush) => 0.55,
+            _ => 1.0,
+        }
+    }
+
+    /// Reverb send for a song written with `wet`.
+    fn reverb(self, wet: f32) -> f32 {
+        match self {
+            Voicing::Orchestral => (wet * 1.3).clamp(0.3, 0.6),
+            Voicing::Chip => 0.0,
+            Voicing::Synth => wet,
+        }
+    }
+}
 
 struct Rng(u32);
 
@@ -84,6 +178,24 @@ enum Inst {
     Brass,
     /// A breathy sine with vibrato.
     Flute,
+    /// A bowed string section: detuned saws, slow bow, vibrato, a warm body (#441).
+    Strings,
+    /// A piano: slightly inharmonic partials, two strings a note, a felt hammer.
+    Piano,
+    /// A French horn: a dark, swelling brass tone.
+    Horn,
+    /// A clarinet: odd harmonics and breath.
+    Clarinet,
+    /// An upright bass, plucked.
+    Upright,
+    /// Chip pulse waves, 12.5%, 25% and 50% duty, with stepped volume.
+    Pulse12,
+    /// See [`Inst::Pulse12`].
+    Pulse25,
+    /// See [`Inst::Pulse12`].
+    Pulse50,
+    /// The chip's 4-bit stepped triangle (bass).
+    Triangle,
 }
 
 /// A drum.
@@ -104,6 +216,16 @@ enum Drum {
     HandHi,
     /// A wooden click.
     Block,
+    /// The orchestra's bass drum (gran cassa): low, soft, long (#441).
+    GranCassa,
+    /// Brushes on a snare.
+    Brush,
+    /// Chip kick: a triangle diving in pitch.
+    ChipKick,
+    /// Chip tom: a triangle falling from a pitch, Hz.
+    ChipTom(f32),
+    /// Chip noise burst, s long.
+    ChipNoise(f32),
 }
 
 /// A two-pole state-variable filter (Chamberlin), low-pass output.
@@ -300,6 +422,121 @@ fn note(inst: Inst, hz: f32, hold: f32, rng: &mut Rng) -> Vec<f32> {
                 f.low(blep_saw(ph, dt), 300.0 + 1800.0 * env, 1.1) * env * 0.5
             })
         }
+        Inst::Strings => {
+            let n = len_s(hold + 0.7);
+            let det = [0.992f32, 0.997, 1.0, 1.004, 1.009];
+            let mut ph: Vec<f32> = det.iter().map(|_| rng.unit()).collect();
+            let rates: Vec<f32> = det.iter().map(|_| 4.6 + rng.unit() * 1.4).collect();
+            let (mut f, mut body) = (Svf::new(), Svf::new());
+            samples(n, |t| {
+                let mut v = 0.0;
+                for k in 0..det.len() {
+                    let vib =
+                        1.0 + 0.0035 * (TAU * rates[k] * t + k as f32).sin() * (t * 2.5).min(1.0);
+                    let d = dt * det[k] * vib;
+                    ph[k] = (ph[k] + d) % 1.0;
+                    v += blep_saw(ph[k], d);
+                }
+                let env = adsr(t, hold, 0.22, 0.3, 0.85, 0.6);
+                let bright = body.low(v / det.len() as f32, (hz * 6.0).min(3200.0), 1.4);
+                f.low(bright, 900.0 + 1400.0 * env, 1.6) * env * 0.55
+            })
+        }
+        Inst::Piano => {
+            let n = len_s(hold + 1.4);
+            let damp = |t: f32| {
+                if t < hold {
+                    1.0
+                } else {
+                    (-(t - hold) * 7.0).exp()
+                }
+            };
+            let mut hammer = Svf::new();
+            samples(n, |t| {
+                let mut v = 0.0;
+                for k in 1..=8 {
+                    let kf = k as f32;
+                    let fk = hz * kf * (1.0 + 0.0004 * kf * kf).sqrt();
+                    let decay = 0.8 + 0.5 * kf + hz / 400.0;
+                    let beat = (TAU * 0.6 * kf * t).cos() * 0.15 + 0.85;
+                    v += (TAU * fk * t).sin() * (-t * decay).exp() * beat / kf.powf(1.3);
+                }
+                let thump = if t < 0.012 {
+                    hammer.low(rng.signed(), 1800.0, 1.2) * (1.0 - t / 0.012)
+                } else {
+                    0.0
+                };
+                (v * damp(t) + thump * 0.3) * (t / 0.002).min(1.0) * 0.45
+            })
+        }
+        Inst::Horn => {
+            let n = len_s(hold + 0.3);
+            let mut ph = 0.0f32;
+            let mut f = Svf::new();
+            samples(n, |t| {
+                let vib = 1.0 + 0.004 * (TAU * 5.0 * t).sin() * ((t - 0.3).max(0.0) * 3.0).min(1.0);
+                ph = (ph + dt * vib) % 1.0;
+                let env = adsr(t, hold, 0.12, 0.25, 0.85, 0.25);
+                f.low(blep_saw(ph, dt), 350.0 + 1000.0 * env, 1.8) * env * 0.55
+            })
+        }
+        Inst::Clarinet => {
+            let n = len_s(hold + 0.2);
+            let mut ph = 0.0f32;
+            let (mut f, mut breath) = (Svf::new(), Svf::new());
+            samples(n, |t| {
+                let vib = 1.0 + 0.003 * (TAU * 5.2 * t).sin() * (t * 2.0).min(1.0);
+                ph = (ph + dt * vib) % 1.0;
+                let sq = blep_saw(ph, dt) - blep_saw((ph + 0.5) % 1.0, dt);
+                let env = adsr(t, hold, 0.05, 0.1, 0.85, 0.15);
+                let air = breath.low(rng.signed(), hz * 3.0, 1.5) * 0.08;
+                (f.low(sq, hz * 3.5, 1.4) + air) * env * 0.4
+            })
+        }
+        Inst::Upright => {
+            // A muted Karplus–Strong pluck over a round fundamental.
+            let period = ((RATE as f32 / hz) as usize).max(2);
+            let mut line: Vec<f32> = (0..period).map(|_| rng.signed() * 0.5).collect();
+            let n = len_s(hold.max(0.3) + 0.4);
+            let mut prev = 0.0f32;
+            (0..n)
+                .map(|i| {
+                    let t = secs(i);
+                    let j = i % period;
+                    let v = line[j];
+                    line[j] = 0.5 * (v + prev) * 0.993;
+                    prev = v;
+                    let env = adsr(t, hold, 0.004, 0.4, 0.5, 0.12);
+                    (0.5 * v + 0.6 * (TAU * hz * t).sin() * (-t * 3.0).exp()) * env * 0.8
+                })
+                .collect()
+        }
+        Inst::Pulse12 | Inst::Pulse25 | Inst::Pulse50 => {
+            let duty = match inst {
+                Inst::Pulse12 => 0.125,
+                Inst::Pulse25 => 0.25,
+                _ => 0.5,
+            };
+            let n = len_s(hold + 0.05);
+            let mut ph = 0.0f32;
+            samples(n, |t| {
+                ph = (ph + dt) % 1.0;
+                let p = blep_saw(ph, dt) - blep_saw((ph + 1.0 - duty) % 1.0, dt);
+                // The chip's 4-bit volume: the envelope moves in steps.
+                let env = (adsr(t, hold, 0.002, 0.25, 0.6, 0.04) * 15.0).round() / 15.0;
+                p * env * 0.3
+            })
+        }
+        Inst::Triangle => {
+            let n = len_s(hold + 0.02);
+            let mut ph = 0.0f32;
+            samples(n, |t| {
+                ph = (ph + dt) % 1.0;
+                let tri = 4.0 * (ph - 0.5).abs() - 1.0;
+                let stepped = (tri * 7.5).round() / 7.5;
+                stepped * if t < hold { 1.0 } else { 0.0 } * 0.55
+            })
+        }
         Inst::Flute => {
             let n = len_s(hold + 0.25);
             let mut pc = 0.0f32;
@@ -417,6 +654,51 @@ fn hit(d: Drum, rng: &mut Rng) -> Vec<f32> {
             .into_iter()
             .map(|v| v * 0.4)
             .collect(),
+        Drum::GranCassa => add(
+            tone(len_s(1.0), 70.0, 48.0, 3.5, 8.0),
+            noise(len_s(0.08), 40.0, false),
+            0.4,
+        )
+        .into_iter()
+        .map(|v| v * 0.8)
+        .collect(),
+        Drum::Brush => {
+            let n = noise(len_s(0.22), 12.0, true);
+            n.iter()
+                .enumerate()
+                .map(|(i, v)| v * (secs(i) / 0.015).min(1.0) * 0.3)
+                .collect()
+        }
+        Drum::ChipKick | Drum::ChipTom(_) => {
+            let (f0, f1, len) = match d {
+                Drum::ChipTom(f) => (f * 1.6, f, 0.18),
+                _ => (220.0, 40.0, 0.12),
+            };
+            let mut ph = 0.0f32;
+            samples(len_s(len), |t| {
+                let f = f1 + (f0 - f1) * (-t * 30.0).exp();
+                ph = (ph + f / RATE as f32) % 1.0;
+                let tri = 4.0 * (ph - 0.5).abs() - 1.0;
+                (tri * 7.5).round() / 7.5 * 0.7
+            })
+        }
+        Drum::ChipNoise(len) => {
+            // A 15-bit LFSR, sampled and held at a chip-ish rate, in 4-bit volume steps.
+            let mut lfsr: u16 = 1;
+            let mut v = 0.0f32;
+            let hold = (RATE / 11_025).max(1) as usize;
+            (0..len_s(len))
+                .map(|i| {
+                    if i % hold == 0 {
+                        let bit = (lfsr ^ (lfsr >> 1)) & 1;
+                        lfsr = (lfsr >> 1) | (bit << 14);
+                        v = if lfsr & 1 == 1 { 1.0 } else { -1.0 };
+                    }
+                    let env = ((1.0 - secs(i) / len).max(0.0) * 15.0).round() / 15.0;
+                    v * env * 0.3
+                })
+                .collect()
+        }
     }
 }
 
@@ -932,8 +1214,8 @@ pub const STINGS: &[&str] = &["intro", "fanfare"];
 /// A sting's note: `(at s, instrument, midi, hold s, gain, pan)`.
 type StingNote = (f32, Inst, f32, f32, f32, f32);
 
-/// Sting `id` (one of [`STINGS`]), mono at [`RATE`], peaking near 0.6.
-pub fn sting(id: &str) -> Option<Vec<f32>> {
+/// Sting `id` (one of [`STINGS`]) in `voicing`, mono at [`RATE`], peaking near 0.6.
+pub fn sting(id: &str, voicing: Voicing) -> Option<Vec<f32>> {
     let mut rng = Rng(0x5eed_1234);
     // Notes, then drums `(at s, drum, gain)`, then the length in s.
     let (notes, drums, len): (Vec<StingNote>, Vec<(f32, Drum, f32)>, f32) = match id {
@@ -1014,16 +1296,16 @@ pub fn sting(id: &str) -> Option<Vec<f32>> {
     for (at, inst, m, hold, gain, pan) in notes {
         mix.add(
             len_s(at),
-            &note(inst, midi_hz(m), hold, &mut rng),
+            &note(voicing.inst(inst), midi_hz(m), hold, &mut rng),
             gain,
             pan,
         );
     }
     for (at, d, gain) in drums {
-        mix.add(len_s(at), &hit(d, &mut rng), gain, 0.0);
+        mix.add(len_s(at), &hit(voicing.drum(d), &mut rng), gain, 0.0);
     }
     // The buffer ends in silence, so the reverb's wrap-around adds nothing at the start.
-    reverb(&mut mix.buf, 0.35);
+    reverb(&mut mix.buf, voicing.reverb(0.35));
     let mut out: Vec<f32> = mix.buf.iter().map(|s| (s[0] + s[1]) * 0.5).collect();
     // Fade the last 0.3 s, so nothing that rings past the end clicks.
     let fade = len_s(0.3).min(out.len());
@@ -1039,9 +1321,24 @@ pub fn sting(id: &str) -> Option<Vec<f32>> {
     Some(out)
 }
 
-/// The loop for track `id` (one of [`TRACKS`]), stereo at [`RATE`], peaking near 0.5; `None`
-/// for an unknown track.
-pub fn render(id: &str) -> Option<Vec<Stereo>> {
+/// The chip's way to play a chord on one voice (#441): a pulse cycling through its notes
+/// every 1/30 s.
+fn chip_arp(hzs: &[f32], hold: f32) -> Vec<f32> {
+    let n = len_s(hold + 0.03);
+    let mut ph = 0.0f32;
+    samples(n, |t| {
+        let hz = hzs[((t * 30.0) as usize) % hzs.len().max(1)];
+        let dt = hz / RATE as f32;
+        ph = (ph + dt) % 1.0;
+        let p = blep_saw(ph, dt) - blep_saw((ph + 0.5) % 1.0, dt);
+        let env = (adsr(t, hold, 0.002, 0.3, 0.55, 0.03) * 15.0).round() / 15.0;
+        p * env * 0.22
+    })
+}
+
+/// The loop for track `id` (one of [`TRACKS`]) in `voicing`, stereo at [`RATE`], peaking
+/// near 0.5; `None` for an unknown track.
+pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
     let song = song(id)?;
     let len = song.loop_len();
     let mut mix = Mix {
@@ -1053,6 +1350,7 @@ pub fn render(id: &str) -> Option<Vec<Stereo>> {
     // once: it is most of the cost of a track.
     let mut notes: BTreeMap<(Inst, i32, u32), Rc<Vec<f32>>> = BTreeMap::new();
     let mut play = |inst: Inst, midi: f32, hold: f32, rng: &mut Rng| -> Rc<Vec<f32>> {
+        let inst = voicing.inst(inst);
         notes
             // Struck instruments ring the same whatever the hold.
             .entry((
@@ -1101,6 +1399,19 @@ pub fn render(id: &str) -> Option<Vec<Stereo>> {
                 _ => continue,
             };
             let accent = if step % 4 == 0 { 1.0 } else { 0.85 };
+            if voicing == Voicing::Chip && degs.len() > 1 {
+                let hzs: Vec<f32> = degs
+                    .iter()
+                    .map(|&d| midi_hz(song.pitch(d, part.octave)))
+                    .collect();
+                mix.add(
+                    song.at(step),
+                    &chip_arp(&hzs, hold),
+                    part.gain * accent,
+                    part.pan,
+                );
+                continue;
+            }
             for d in degs {
                 let s = play(part.inst, song.pitch(d, part.octave), hold, &mut rng);
                 mix.add(song.at(step), &s, part.gain * accent, part.pan);
@@ -1115,6 +1426,7 @@ pub fn render(id: &str) -> Option<Vec<Stereo>> {
         }
     }
     for &(drum, pattern, gain) in &song.drums {
+        let drum = voicing.drum(drum);
         let pat: Vec<char> = pattern.chars().collect();
         // Four takes of each drum, picked at random, so repeats don't sound identical.
         let takes: Vec<Vec<f32>> = (0..4).map(|_| hit(drum, &mut rng)).collect();
@@ -1124,7 +1436,10 @@ pub fn render(id: &str) -> Option<Vec<Stereo>> {
                 continue;
             }
             let s = &takes[rng.below(takes.len())];
-            let g = gain * if ch == 'X' { 1.2 } else { 1.0 } * (0.9 + 0.1 * rng.unit());
+            let g = gain
+                * voicing.drum_gain(drum)
+                * if ch == 'X' { 1.2 } else { 1.0 }
+                * (0.9 + 0.1 * rng.unit());
             let pan = match drum {
                 Drum::Hat | Drum::OpenHat | Drum::Shaker => 0.3,
                 Drum::HandHi | Drum::Block => -0.25,
@@ -1134,7 +1449,7 @@ pub fn render(id: &str) -> Option<Vec<Stereo>> {
             mix.add(song.at(step), s, g, pan);
         }
     }
-    reverb(&mut mix.buf, song.reverb);
+    reverb(&mut mix.buf, voicing.reverb(song.reverb));
     // Soft-clip, then bring every track to the same peak.
     let mut buf: Vec<Stereo> = mix.buf.iter().map(|s| [s[0].tanh(), s[1].tanh()]).collect();
     let peak = buf
@@ -1154,32 +1469,91 @@ pub fn render(id: &str) -> Option<Vec<Stereo>> {
 mod tests {
     use super::*;
 
+    const VOICINGS: [Voicing; 3] = [Voicing::Orchestral, Voicing::Chip, Voicing::Synth];
+
+    #[test]
+    fn each_style_has_its_own_sound() {
+        assert_eq!(Voicing::for_style("classic"), Voicing::Orchestral);
+        assert_eq!(Voicing::for_style("mono"), Voicing::Orchestral);
+        assert_eq!(Voicing::for_style("pixel8"), Voicing::Chip);
+        assert_eq!(Voicing::for_style("vector"), Voicing::Synth);
+        assert_eq!(Voicing::for_style("flat"), Voicing::Synth);
+        // The remastered voicing plays no synth or chip voices; the chip plays only chip.
+        let all = [
+            Inst::Square,
+            Inst::Pluck,
+            Inst::Bell,
+            Inst::Marimba,
+            Inst::SawBass,
+            Inst::SubBass,
+            Inst::FunkBass,
+            Inst::Pad,
+            Inst::Keys,
+            Inst::Fm,
+            Inst::Brass,
+            Inst::Flute,
+        ];
+        for i in all {
+            let o = Voicing::Orchestral.inst(i);
+            assert!(!matches!(
+                o,
+                Inst::Square
+                    | Inst::SawBass
+                    | Inst::FunkBass
+                    | Inst::Pad
+                    | Inst::Fm
+                    | Inst::Brass
+                    | Inst::Keys
+                    | Inst::Pulse12
+                    | Inst::Pulse25
+                    | Inst::Pulse50
+                    | Inst::Triangle
+            ));
+            assert!(matches!(
+                Voicing::Chip.inst(i),
+                Inst::Pulse12 | Inst::Pulse25 | Inst::Pulse50 | Inst::Triangle
+            ));
+        }
+        for d in [
+            Drum::Kick,
+            Drum::Snare,
+            Drum::Hat,
+            Drum::Taiko,
+            Drum::Tom(100.0),
+        ] {
+            assert!(matches!(
+                Voicing::Chip.drum(d),
+                Drum::ChipKick | Drum::ChipTom(_) | Drum::ChipNoise(_)
+            ));
+        }
+    }
+
     #[test]
     fn stings_are_short_audible_and_end_quietly() {
-        for id in STINGS {
-            let s = sting(id).unwrap();
+        for (id, v) in STINGS.iter().flat_map(|id| VOICINGS.map(|v| (id, v))) {
+            let s = sting(id, v).unwrap();
             let secs = s.len() as f32 / RATE as f32;
-            assert!((2.0..4.0).contains(&secs), "{id}: {secs} s");
+            assert!((2.0..4.0).contains(&secs), "{id} {v:?}: {secs} s");
             let peak = s.iter().fold(0.0f32, |p, v| p.max(v.abs()));
-            assert!((0.5..=0.61).contains(&peak), "{id}: peak {peak}");
+            assert!((0.5..=0.61).contains(&peak), "{id} {v:?}: peak {peak}");
             assert!(
                 s[s.len() - 10..].iter().all(|v| v.abs() < 0.01),
-                "{id} clicks"
+                "{id} {v:?} clicks"
             );
         }
-        assert!(sting("nope").is_none());
+        assert!(sting("nope", Voicing::Synth).is_none());
     }
 
     #[test]
     fn every_track_loops_seamlessly_and_lasts_half_a_minute() {
-        for id in TRACKS {
-            let s = render(id).unwrap_or_else(|| panic!("{id} has no song"));
+        for (id, v) in TRACKS.iter().flat_map(|id| VOICINGS.map(|v| (id, v))) {
+            let s = render(id, v).unwrap_or_else(|| panic!("{id} has no song"));
             let secs = s.len() as f32 / RATE as f32;
-            assert!((25.0..=65.0).contains(&secs), "{id}: {secs} s");
+            assert!((25.0..=65.0).contains(&secs), "{id} {v:?}: {secs} s");
             let rms =
                 |ch: usize| (s.iter().map(|v| v[ch] * v[ch]).sum::<f32>() / s.len() as f32).sqrt();
             for ch in 0..2 {
-                assert!(rms(ch) > 0.03, "{id}: nearly silent ({})", rms(ch));
+                assert!(rms(ch) > 0.03, "{id} {v:?}: nearly silent ({})", rms(ch));
             }
             // The wrap is no bigger a jump than the track's ordinary sample-to-sample steps.
             for ch in 0..2 {
@@ -1188,20 +1562,20 @@ mod tests {
                     .map(|w| (w[1][ch] - w[0][ch]).abs())
                     .fold(0.0, f32::max);
                 let wrap = (s[0][ch] - s[s.len() - 1][ch]).abs();
-                assert!(wrap <= max_step, "{id}: wrap {wrap} > {max_step}");
+                assert!(wrap <= max_step, "{id} {v:?}: wrap {wrap} > {max_step}");
             }
         }
-        assert!(render("polka").is_none());
+        assert!(render("polka", Voicing::Synth).is_none());
     }
 
     #[test]
     #[ignore = "timing: cargo test --release -p tt-audio music::tests::timing -- --ignored --nocapture"]
     fn timing() {
-        for id in TRACKS {
+        for (id, v) in TRACKS.iter().flat_map(|id| VOICINGS.map(|v| (id, v))) {
             let t = std::time::Instant::now();
-            let s = render(id).unwrap();
+            let s = render(id, v).unwrap();
             println!(
-                "{id}: {:.0} ms for {:.1} s",
+                "{id} {v:?}: {:.0} ms for {:.1} s",
                 t.elapsed().as_secs_f32() * 1e3,
                 s.len() as f32 / RATE as f32
             );

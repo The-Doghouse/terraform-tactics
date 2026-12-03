@@ -73,7 +73,8 @@ Look at the game before and after every visual change; descriptions aren't enoug
 - `cargo run -p tt-render --example mole_motion` writes a contact sheet of a mole walking,
   jumping, landing and aiming: check that its motion is smooth.
 - `every_menu_screen_renders_offscreen` writes the menus.
-- `cargo run --release -p tt-audio --example music_wav -- DIR` renders the music to WAV.
+- `cargo run --release -p tt-audio --example music_wav -- DIR` renders the music to WAV in
+  every voicing (`<track>-orchestral.wav`, `-chip`, `-synth`).
 - The browser build (`cargo xtask web --serve`) runs the real game; drive it with headless
   Chrome for screenshots of motion.
 
@@ -83,4 +84,3 @@ Before starting, check the tracker for these issues, and for anything newer labe
 
 - #439: atmosphere
 - #440: weather motes
-- #441: music by style

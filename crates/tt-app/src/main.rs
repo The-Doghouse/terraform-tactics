@@ -1308,6 +1308,9 @@ impl ApplicationHandler for App {
                     };
                     let next = st.renderer.style().next(tint);
                     st.renderer.set_style(next);
+                    // The sound follows the look (#441).
+                    st.audio
+                        .set_voicing(tt_audio::music::Voicing::for_style(next.id()));
                     game.graphics = next;
                     files::load_sprites(&mut st.renderer, &st.gpu);
                     game.toast =
@@ -2144,15 +2147,22 @@ fn game_settings_audio() -> Volumes {
     }
 }
 
-/// The audio engine with the shipped team speech banks.
+/// The audio engine with the shipped team speech banks, voiced for the player's graphics
+/// style (#441).
 fn new_audio(volumes: &Volumes) -> AudioEngine {
     let speech = files::speech_banks();
+    let voicing = tt_audio::music::Voicing::for_style(game_settings().graphics.style().id());
     // The browser starts sound on the player's first key or click (#371).
     #[cfg(target_arch = "wasm32")]
-    return AudioEngine::without_output(speech, *volumes);
+    {
+        let mut engine = AudioEngine::without_output(speech, *volumes);
+        engine.set_voicing(voicing);
+        engine
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let engine = AudioEngine::new(speech, *volumes);
+        let mut engine = AudioEngine::new(speech, *volumes);
+        engine.set_voicing(voicing);
         if !engine.is_live() {
             eprintln!("audio: no output device, running silent");
         }
