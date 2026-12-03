@@ -11,10 +11,15 @@
 //! 3. **Features** ([`crate::sculpt`]), scaled by `features`: winding cave systems with
 //!    chambers (some opening onto the surface), undercut overhangs below cliffs, natural
 //!    arch windows through narrow ridges, a bridge over every chasm (a stone arch, or girders
-//!    in the city), lakes in basins (lava in volcanic lands, ice in the arctic), floating
-//!    islands with bedrock cores, hoodoos (crystal or ice spires on alien and arctic
-//!    worlds), half-buried boulders, sea stacks off the shores, icicles under arctic
-//!    ledges, and ruins (a ruined city in the urban theme).
+//!    in the city), lakes in basins (lava in volcanic lands, ice in the arctic) with
+//!    stepping stones across, floating islands with bedrock cores, hoodoos (crystal or ice
+//!    spires on alien and arctic worlds), half-buried boulders, sea stacks off the shores,
+//!    icicles under arctic ledges, and ruins (a ruined city in the urban theme).
+//!
+//! 0. **Layout** (`layout`, #475): the whole map's silhouette. A continent; an archipelago
+//!    of islands joined by sea arches over the straits; highlands rising to a central
+//!    massif; a valley between two high ends, spanned by an arch; or a coast whose
+//!    plateau ends in a sheer sea cliff on one side.
 //!
 //! Everything scales with the map, and is a pure function of the parameters and the RNG.
 
@@ -45,6 +50,16 @@ static SCHEMA: ParamSchema = ParamSchema {
                 min: Fx::ZERO,
                 max: Fx::ONE,
                 default: Fx::from_raw(3_006_477_107), // 0.7
+            },
+        },
+        ParamDef {
+            key: "layout",
+            description: "The whole map's silhouette: 0 = random, 1 = continent, \
+                          2 = archipelago, 3 = highlands, 4 = valley, 5 = coast.",
+            kind: ParamKind::Int {
+                min: 0,
+                max: 5,
+                default: 0,
             },
         },
         ParamDef {
@@ -84,6 +99,64 @@ const KINDS: [Kind; 9] = [
     Kind::Chasm,
     Kind::Arch,
 ];
+
+/// The whole map's silhouette (#475).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Continent,
+    Archipelago,
+    Highlands,
+    Valley,
+    /// A plateau ending in a sea cliff; `true` puts the cliff on the right.
+    Coast(bool),
+}
+
+impl Layout {
+    /// The layout `param` names, or a weighted random one for 0.
+    fn pick(param: i64, rng: &mut Pcg64) -> Layout {
+        let k = if param == 0 {
+            let w = [3, 3, 2, 2, 2].map(Fx::from_i64);
+            rng.weighted_index(&w).unwrap_or(0) as i64 + 1
+        } else {
+            param
+        };
+        match k {
+            2 => Layout::Archipelago,
+            3 => Layout::Highlands,
+            4 => Layout::Valley,
+            5 => Layout::Coast(rng.chance(Fx::HALF)),
+            _ => Layout::Continent,
+        }
+    }
+
+    /// The land's mean height at `u` (0..1 across the map), as a fraction of the land
+    /// band. Regions vary about it by [`Layout::jitter`]; archipelago straits are dug by
+    /// the caller.
+    fn mean(self, u: Fx) -> Fx {
+        let c = (u * 2 - Fx::ONE).abs(); // 0 in the middle, 1 at the ends
+        match self {
+            Layout::Continent => fx(48, 100),
+            Layout::Archipelago => fx(44, 100),
+            Layout::Highlands => {
+                let bell = Fx::ONE - c * c;
+                fx(10, 100) + bell * bell.sqrt() * fx(66, 100)
+            }
+            Layout::Valley => fx(22, 100) + c * c * fx(54, 100),
+            Layout::Coast(right) => {
+                let k = if right { u } else { Fx::ONE - u };
+                fx(6, 100) + crate::noise::fade(k) * fx(72, 100)
+            }
+        }
+    }
+
+    /// How far a region's level strays from the mean.
+    fn jitter(self) -> Fx {
+        match self {
+            Layout::Continent => fx(22, 100),
+            _ => fx(11, 100),
+        }
+    }
+}
 
 /// The look of the land, from the theme id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,6 +367,12 @@ impl MapGenerator for Wildlands {
         }
         cuts[0] = 0;
         cuts[n as usize] = w;
+        let layout = Layout::pick(ctx.custom.int("layout"), rng);
+        // Archipelago straits: every other (or third) inner region, never the ends.
+        let stride = if n >= 7 { 3 } else { 2 };
+        let strait = |i: usize| {
+            layout == Layout::Archipelago && i > 0 && i + 1 < n as usize && i % stride == stride - 1
+        };
         let weights: Vec<Fx> = look.weights().iter().map(|&p| Fx::from_i64(p)).collect();
         let mut regions: Vec<Region> = Vec::with_capacity(n as usize);
         let mut chasms = 0;
@@ -304,10 +383,17 @@ impl MapGenerator for Wildlands {
                 kind = KINDS[rng.weighted_index(&weights).unwrap_or(0)];
                 let edge = i == 0 || i + 1 == n as usize;
                 let repeat = regions.last().is_some_and(|r| r.kind == kind);
-                let chasm_ok = !edge && chasms < max_chasms;
+                let chasm_ok = !edge && chasms < max_chasms && layout != Layout::Archipelago;
                 if !repeat && (kind != Kind::Chasm || chasm_ok) {
                     break;
                 }
+            }
+            if strait(i) {
+                kind = Kind::Chasm;
+            } else if layout == Layout::Valley && i == n as usize / 2 && n >= 3 {
+                // A landmark arch spans the valley floor (a lake there would cut the map
+                // in two: moles can't swim).
+                kind = Kind::Arch;
             }
             if kind == Kind::Chasm {
                 chasms += 1;
@@ -316,14 +402,31 @@ impl MapGenerator for Wildlands {
                 kind,
                 x0: cuts[i],
                 x1: cuts[i + 1],
-                level: rng.fx_in(fx(25, 100), fx(72, 100)),
+                level: rng.fx_in(-layout.jitter(), layout.jitter()),
                 seed: rng.next_u64(),
                 flip: rng.chance(Fx::HALF),
-                gap: rng.int_in(sc(45) as i64, sc(80) as i64) as i32,
+                gap: if strait(i) {
+                    rng.int_in(sc(80) as i64, sc(120) as i64) as i32
+                } else {
+                    rng.int_in(sc(45) as i64, sc(80) as i64) as i32
+                },
             });
         }
 
         // ---- Surface: each region's landform, blended across boundaries.
+        // Where the straits are, so the islands slope down to them.
+        let straits: Vec<(i32, i32)> = regions
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| strait(i))
+            .map(|(_, r)| ((r.x0 + r.x1) / 2, (r.x1 - r.x0) * 9 / 10))
+            .collect();
+        // A coast's cliff side meets the sea almost at once.
+        let (shore_l, shore_r) = match layout {
+            Layout::Coast(true) => (shore, sc(16).max(10)),
+            Layout::Coast(false) => (sc(16).max(10), shore),
+            _ => (shore, shore),
+        };
         let blend = sc(70);
         let crater_r = sc(60);
         let mut surface: Vec<Option<i32>> = Vec::with_capacity(w as usize);
@@ -348,15 +451,28 @@ impl MapGenerator for Wildlands {
                     v = Some(own.lerp(ov, crate::noise::fade(t)));
                 }
             }
+            let mut lift = layout.mean(fx(x as i64, w as i64));
+            // Straits dig down below the sea, so the islands slope into it.
+            for &(mx, reach) in &straits {
+                let d = (x - mx).abs();
+                if d < reach {
+                    let t = crate::noise::fade(Fx::ONE - fx(d as i64, reach as i64));
+                    lift -= t * fx(85, 100);
+                }
+            }
             surface.push(v.map(|f| {
-                let f = f.clamp(Fx::ZERO, Fx::ONE);
+                let f = (f + lift).clamp(fx(-40, 100), Fx::ONE);
                 let mut y = low_y - (f * band).floor_int() as i32;
                 if reg.kind == Kind::Terraces {
                     let step = sc(18).min(20);
                     y = y.div_euclid(step) * step;
                 }
                 // Taper into the sea at both ends.
-                let edge = x.min(w - 1 - x);
+                let (edge, shore) = if x < w / 2 {
+                    (x, shore_l)
+                } else {
+                    (w - 1 - x, shore_r)
+                };
                 if edge < shore {
                     let t = crate::noise::fade(fx(edge as i64, shore as i64));
                     let sea_floor = water_y + sc(40);
@@ -638,9 +754,22 @@ impl MapGenerator for Wildlands {
                 continue;
             };
             let (rl, rr) = (c.top(g0 - sc(30)), c.top(g1 + sc(30)));
-            let deck = rl.max(rr) - sc(4);
-            let half = (g1 - g0) / 2 + sc(40);
-            let cx = (g0 + g1) / 2;
+            // Clear of the sea even where the rims slope down into it (straits).
+            let deck = (rl.max(rr) - sc(4)).min(water_y - sc(36));
+            // Span from wall to wall at deck height.
+            let mid = (g0 + g1) / 2;
+            let lim = (reg.x1 - reg.x0).max(sc(200));
+            let wall = |dir: i32| {
+                let mut x = mid;
+                while (x - mid).abs() < lim && !c.solid(x, deck + 4) {
+                    x += dir;
+                }
+                x
+            };
+            let (l, r) = (wall(-1), wall(1));
+            let half = (r - l) / 2 + sc(14);
+            let cx = (l + r) / 2;
+            let (g0, g1) = (l, r);
             if look == Look::Urban {
                 for x in g0 - sc(24)..=g1 + sc(24) {
                     c.column(x, deck, deck + sc(9).max(6), Op::Fill(m::GIRDER));
@@ -679,6 +808,7 @@ impl MapGenerator for Wildlands {
             }
             let fill = look.lake();
             let fill_from = |range: &mut dyn Iterator<Item = i32>, c: &mut Canvas| {
+                let mut last = xm;
                 for x in range {
                     let t = top_of(x);
                     if t <= level {
@@ -687,14 +817,42 @@ impl MapGenerator for Wildlands {
                     c.column(x, level, t, Op::Fill(fill));
                     // Seal the lake bed over any shaft or cave beneath, so it can't drain.
                     c.column(x, t, t + sc(24), Op::Add(m::ROCK));
+                    last = x;
                 }
+                last
             };
-            fill_from(&mut (xm..x1), &mut c);
-            fill_from(&mut (x0..xm).rev(), &mut c);
+            let right = fill_from(&mut (xm..x1), &mut c);
+            let left = fill_from(&mut (x0..xm).rev(), &mut c);
+            // Stepping stones across a liquid lake too wide to jump, so it doesn't cut the
+            // map in two. The pitch is in world px: a mole's jump, not the map's scale.
+            if fill != m::ICE && right - left > 60 {
+                let count = (right - left) / 50;
+                let pitch = (right - left) / (count + 1);
+                for k in 1..=count {
+                    let sx = left + pitch * k + rng.int_in(-4, 4) as i32;
+                    let half = rng.int_in(6, 11) as i32;
+                    // Alternately low and high: reachability counts a jump up (8-26 px)
+                    // or a drop, not a hop between equal heights.
+                    let top = level
+                        - if k % 2 == 0 {
+                            rng.int_in(16, 22)
+                        } else {
+                            rng.int_in(3, 6)
+                        } as i32;
+                    for x in sx - half..=sx + half {
+                        let e = (x - sx).abs();
+                        let y = top + e * e / (half * 2);
+                        c.column(x, y, top_of(x).max(y), Op::Fill(m::ROCK));
+                    }
+                }
+            }
         }
 
         // Floating islands, anchored by bedrock cores.
         let islands = amount(w / 450 + if look == Look::Alien { 3 } else { 1 });
+        // Islands are their own reach areas, so their spawn points count against the
+        // main one: keep their total width to about a tenth of the map.
+        let mut island_budget = w / 10;
         for _ in 0..islands {
             let x = rng.int_in(
                 (inner.0 + sc(120)) as i64,
@@ -702,6 +860,9 @@ impl MapGenerator for Wildlands {
             ) as i32;
             let half = rng.int_in(sc(60) as i64, sc(140) as i64) as i32;
             let thick = rng.int_in(sc(26) as i64, sc(48) as i64) as i32;
+            if 2 * half > island_budget {
+                continue;
+            }
             let ground = (x - half..=x + half).map(top_of).min().unwrap_or(h);
             let lo = (h / 9).max(ground - sc(320));
             let hi = ground - sc(110) - thick;
@@ -722,6 +883,7 @@ impl MapGenerator for Wildlands {
                 _ => (m::SOIL, m::ROCK),
             };
             sculpt::floating_island(&mut c, rng, x, top, half, thick, skin, body);
+            island_budget -= 2 * half;
         }
 
         // Hoodoos and spires on rugged ground.
