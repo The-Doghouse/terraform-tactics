@@ -171,6 +171,9 @@ pub struct ProjSnap {
     pub waiting: bool,
     /// Seconds left on its fuse, if it has one (#261: shown above it).
     pub fuse_left: Option<f32>,
+    /// A walking bomb (#490): its direction (−1 or 1) and whether it is in steered flight.
+    /// It faces its way and waddles instead of spinning.
+    pub walker: Option<(f32, bool)>,
 }
 
 /// A mine or barrel as the renderer sees it.
@@ -452,6 +455,7 @@ impl SceneSnapshot {
                     fuse_left: p
                         .fuse_ticks
                         .map(|t| t as f32 / tt_sim::TICKS_PER_SECOND as f32),
+                    walker: p.walker.map(|w| (w.dir as f32, w.flight.is_some())),
                 }
             })
             .collect();
@@ -1869,19 +1873,33 @@ impl SceneState {
                 .find(|q| q.id == p.id)
                 .map(|q| q.pos);
             let pos = lerp(before, p.pos);
-            let rot = if faces_velocity(&p.sprite) {
-                p.vel.y.atan2(p.vel.x)
-            } else {
-                self.spin(p.id, p.vel, dt)
+            let rot = match p.walker {
+                // Flying (#490): nose first, mirrored rather than upside down going left.
+                Some((_, true)) if p.vel.x < 0.0 => (-p.vel.y).atan2(-p.vel.x),
+                Some((_, true)) => p.vel.y.atan2(p.vel.x),
+                // Walking: upright with a waddle; thrown before it lands, upright too.
+                Some(_) => (time * 14.0 + p.id.0.index as f32).sin() * 0.18,
+                None if p.sprite.contains("mole_bomb") || p.sprite.contains("super_mole") => 0.0,
+                None if faces_velocity(&p.sprite) => p.vel.y.atan2(p.vel.x),
+                None => self.spin(p.id, p.vel, dt),
             };
+            // Mirrored going left: the art faces +x.
+            let left = match p.walker {
+                Some((_, true)) => p.vel.x < 0.0,
+                Some((dir, false)) => dir < 0.0,
+                None => p.vel.x < 0.0 && p.sprite.contains("mole"),
+            };
+            let flip = if left { -1.0 } else { 1.0 };
             self.instances[Layer::Main as usize].push(SpriteInstance::new(
                 atlas.region(&p.sprite),
                 pos,
                 rot,
-                1.0,
+                flip,
                 [1.0; 4],
             ));
-            if p.trail && emit_trail && p.fiery {
+            // A walking bomb in flight trails smoke (#490).
+            let trail = p.trail || p.walker.is_some_and(|w| w.1);
+            if trail && emit_trail && p.fiery {
                 // Burning trail: hot sparks plus a little dark smoke.
                 let back = pos - p.vel.normalize_or_zero() * 8.0;
                 self.burst(
@@ -1904,7 +1922,7 @@ impl SceneState {
                     [0.35, 0.3, 0.28, 0.55],
                     Vec2::ZERO,
                 );
-            } else if p.trail && emit_trail {
+            } else if trail && emit_trail {
                 let back = pos - p.vel.normalize_or_zero() * 10.0;
                 self.burst(
                     ParticleKind::Smoke,

@@ -152,6 +152,11 @@ Each one has its own weapons, cycled with R:
 | Submarine | Launched into the nearest open sea. It moves freely under water (W up, S down) and fires torpedoes. You can't get out while submerged. |
 | Drill rig | Tunnels through any wall in its way, or straight down while S is held. Drilling uses fuel. |
 
+**Walking bombs.** The mole bomb (Placed row) marches off along the ground, climbing steps
+and hopping over bumps, and goes off when it touches a mole, when its fuse runs out, or when
+you press Fire again. The super mole (Super row) walks too; press Fire to launch it into the
+air, steer it with Left/Right, and press Fire again to blow it up.
+
 **Movement tools** are in the Movement row. Using one doesn't end your turn, so you can still
 fire afterwards. The weapon panel shows each tool's controls with your own keys:
 

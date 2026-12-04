@@ -23,7 +23,7 @@
 //!   projectile expires after [`MAX_AGE_TICKS`], so Flight always ends.
 
 use crate::effects::{self, EffectCtx};
-use crate::entities::Projectile;
+use crate::entities::{Projectile, Walker};
 use crate::World;
 use alloc::vec::Vec;
 use tt_content::weapon::{
@@ -110,6 +110,7 @@ impl World {
             target: None,
             placed: false,
             weather: false,
+            walker: None,
         });
         self.events.push(SimEvent::ProjectileSpawned { id, weapon });
         id
@@ -143,16 +144,187 @@ pub(crate) fn segment_disk(a: Vec2Fx, d: Vec2Fx, c: Vec2Fx, r: Fx) -> Option<Fx>
     Some((t - back).max(Fx::ZERO))
 }
 
+/// The turn's player steering their own walking bombs this tick (#490).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Remote {
+    /// The turn's worm: its bombs listen.
+    pub owner: Option<WormId>,
+    /// FIRE was pressed this tick.
+    pub fire: bool,
+    /// ←/→ held: −1, 0 or 1.
+    pub dir: i32,
+}
+
+/// Highest step a walking bomb climbs, px.
+const WALK_STEP: i32 = 5;
+/// Hops in about the same place before a walking bomb turns round.
+const WALK_TURN_HOPS: u8 = 3;
+/// Hops closer than this to the last one count as "the same place", px.
+const WALK_SAME_PLACE: Fx = Fx::from_int(6);
+/// Share of speed kept off a wall by a thrown walking bomb before it first lands.
+const WALK_WALL_BOUNCE: Fx = Fx::from_raw((3i64 << 32) / 10);
+
 /// Advance every projectile one tick, in index order. `wind` is the current wind
 /// acceleration in px/tick² (0 until #21).
-pub(crate) fn step_all(world: &mut World, content: &Content, wind: Fx) {
+pub(crate) fn step_all(world: &mut World, content: &Content, wind: Fx, remote: Remote) {
     let ids: Vec<ProjectileId> = world.projectiles.iter().map(|(id, _)| id).collect();
     for id in ids {
-        step_one(world, content, id, wind);
+        if remote.owner.is_some() && command_walker(world, content, id, remote) {
+            continue; // set off by its owner
+        }
+        step_one(world, content, id, wind, remote.dir);
     }
 }
 
-fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
+/// The owner's FIRE for walking bomb `id`: launch it into flight, or set it off. Returns
+/// whether it went off.
+fn command_walker(world: &mut World, content: &Content, id: ProjectileId, r: Remote) -> bool {
+    let Some(p) = world.projectiles.get(id).cloned() else {
+        return false;
+    };
+    let Some(ProjectileSpec {
+        impact: ImpactBehaviour::Walk { fly, .. },
+        ..
+    }) = spec(content, p.weapon)
+    else {
+        return false;
+    };
+    if !r.fire || p.owner != r.owner || p.age_ticks == 0 {
+        return false;
+    }
+    let mut w = p
+        .walker
+        .unwrap_or(Walker::new(if p.vel.x < Fx::ZERO { -1 } else { 1 }));
+    match fly {
+        Some(f) if !w.flew => {
+            // Up and forward, or on along its flight path.
+            let heading = if w.grounded || p.vel.length() < Fx::HALF {
+                Vec2Fx::new(Fx::from_int(w.dir as i32), -Fx::ONE).normalize_or_zero()
+            } else {
+                p.vel.normalize_or_zero()
+            };
+            w.flew = true;
+            w.grounded = false;
+            w.flight = Some(0);
+            if let Some(slot) = world.projectiles.get_mut(id) {
+                slot.walker = Some(w);
+                slot.vel = heading * f.speed;
+            }
+            false
+        }
+        _ => {
+            detonate(world, content, id, &p, p.pos);
+            true
+        }
+    }
+}
+
+/// One tick of a walking bomb (#490), once it has landed: on the ground it walks on,
+/// climbing small steps and following the ground down; blocked, it hops straight up and
+/// keeps walking forward in the air, so it lands on the obstacle or back where it was;
+/// after hopping in place a few times it turns round. It moves one axis at a time in
+/// whole-pixel steps, so corners can't snag it. Returns `true` when it touched a worm and
+/// went off.
+fn walk(
+    world: &mut World,
+    content: &Content,
+    id: ProjectileId,
+    p: &mut Projectile,
+    speed: Fx,
+    hop: Fx,
+    gravity: Fx,
+) -> bool {
+    let Some(mut w) = p.walker else {
+        return false;
+    };
+    // Any worm but its owner sets it off on touch.
+    let reach = world.rules.movement.radius + RADIUS;
+    let touched = world.worms.iter().any(|(wid, o)| {
+        o.is_alive()
+            && Some(wid) != p.owner
+            && o.motion.mode != crate::worm::MovementMode::Riding
+            && (o.pos - p.pos).length() <= reach
+    });
+    if touched {
+        detonate(world, content, id, p, p.pos);
+        return true;
+    }
+    let t = &world.terrain;
+    let free = |c: Vec2Fx| !t.circle_overlaps(c, RADIUS);
+    let fwd = speed * w.dir as i32;
+    if w.grounded {
+        let ahead = p.pos + Vec2Fx::new(fwd, Fx::ZERO);
+        let step = (0..=WALK_STEP)
+            .map(|up| ahead - Vec2Fx::from_ints(0, up))
+            .find(|c| free(*c));
+        match step {
+            None => {
+                // Blocked: hop, and after hopping in place a few times, turn round.
+                w.blocked = if (p.pos.x - w.hop_x).abs() < WALK_SAME_PLACE {
+                    w.blocked + 1
+                } else {
+                    1
+                };
+                w.hop_x = p.pos.x;
+                if w.blocked >= WALK_TURN_HOPS {
+                    w.dir = -w.dir;
+                    w.blocked = 0;
+                } else {
+                    w.grounded = false;
+                    p.vel = Vec2Fx::new(Fx::ZERO, -hop);
+                }
+            }
+            Some(mut next) => {
+                // Follow the ground down small steps; past them, walk off and fall.
+                for _ in 0..=WALK_STEP {
+                    if !free(next + Vec2Fx::from_ints(0, 1)) {
+                        break;
+                    }
+                    next.y += Fx::ONE;
+                }
+                if free(next + Vec2Fx::from_ints(0, 1)) {
+                    w.grounded = false;
+                }
+                p.vel = Vec2Fx::new(fwd, Fx::ZERO);
+                p.pos = next;
+            }
+        }
+    } else {
+        // In the air: fall, still walking forward.
+        p.vel = Vec2Fx::new(fwd, p.vel.y + gravity);
+        let max = world.rules.movement.max_speed * 2;
+        p.vel.y = p.vel.y.clamp(-max, max);
+        // Vertical, then horizontal, each in steps of at most a pixel.
+        let steps = |d: Fx| d.abs().ceil_int().max(1) as i32;
+        let n = steps(p.vel.y);
+        let dy = p.vel.y / n;
+        for _ in 0..n {
+            let c = p.pos + Vec2Fx::new(Fx::ZERO, dy);
+            if free(c) {
+                p.pos = c;
+            } else {
+                if dy > Fx::ZERO {
+                    w.grounded = true; // landed
+                }
+                p.vel.y = Fx::ZERO;
+                break;
+            }
+        }
+        let n = steps(fwd);
+        let dx = fwd / n;
+        for _ in 0..n {
+            let c = p.pos + Vec2Fx::new(dx, Fx::ZERO);
+            if !free(c) {
+                break;
+            }
+            p.pos = c;
+        }
+    }
+    p.walker = Some(w);
+    false
+}
+
+fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, steer: i32) {
     let Some(p) = world.projectiles.get(id).cloned() else {
         return;
     };
@@ -183,11 +355,39 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
     {
         p.resting = false; // ground removed underneath
     }
-    if !(p.stuck || p.resting) {
+    // A walking bomb, once landed and not flying, walks (#490).
+    let walking = p.walker.is_some_and(|w| w.flight.is_none());
+    if let (true, ImpactBehaviour::Walk { speed, hop, .. }) = (walking, &sp.impact) {
+        let g = world.rules.movement.gravity * sp.gravity_scale * world.env_gravity();
+        if walk(world, content, id, &mut p, *speed, *hop, g) {
+            return;
+        }
+    }
+    // In steered flight: no forces, ←/→ turn it, until its fuel runs out.
+    let mut flying = false;
+    if let (Some(mut w), ImpactBehaviour::Walk { fly: Some(f), .. }) = (p.walker, &sp.impact) {
+        if let Some(flown) = w.flight {
+            if f.fuel_ticks > 0 && flown >= f.fuel_ticks {
+                w.flight = None; // out of fuel: falls, then walks again
+            } else {
+                w.flight = Some(flown + 1);
+                flying = true;
+                let (s, c) = f.turn_deg.deg_to_rad().sin_cos();
+                let (s, c) = (s * steer, c);
+                let h = p.vel.normalize_or_zero();
+                let h = Vec2Fx::new(h.x * c - h.y * s, h.x * s + h.y * c);
+                p.vel = h * f.speed;
+            }
+            p.walker = Some(w);
+        }
+    }
+    if !(p.stuck || p.resting || walking) {
         // Semi-implicit Euler: forces → velocity → position.
         let g = world.rules.movement.gravity * sp.gravity_scale * world.env_gravity();
-        p.vel += Vec2Fx::new(wind * sp.wind_factor, g);
-        p.vel = p.vel - p.vel * sp.drag;
+        if !flying {
+            p.vel += Vec2Fx::new(wind * sp.wind_factor, g);
+            p.vel = p.vel - p.vel * sp.drag;
+        }
         if let (Some(h), Some(target)) = (homing(content, p.weapon), p.target) {
             if p.age_ticks > h.delay_ticks {
                 // Turn `strength` of the velocity towards the target, keeping speed.
@@ -348,6 +548,29 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx) {
                             detonate(world, content, id, &p, at);
                             return;
                         }
+                    }
+                    ImpactBehaviour::Walk { .. } => {
+                        let owner = matches!(contact, Contact::Worm(w) if Some(w) == p.owner);
+                        let n = normal.unwrap_or(Vec2Fx::new(Fx::ZERO, -Fx::ONE));
+                        if flying || !(matches!(contact, Contact::Terrain(_)) || owner) {
+                            detonate(world, content, id, &p, at);
+                            return;
+                        }
+                        let floor = matches!(contact, Contact::Terrain(_)) && n.y <= -Fx::HALF;
+                        let dir = if p.vel.x < Fx::ZERO { -1 } else { 1 };
+                        let mut w = p.walker.unwrap_or(Walker::new(dir));
+                        if floor {
+                            // Landed: walk on from here.
+                            w.grounded = true;
+                            p.vel = Vec2Fx::ZERO;
+                        } else {
+                            // A wall, ceiling or its owner: glance off.
+                            let vn = p.vel.dot(n);
+                            if vn < Fx::ZERO {
+                                p.vel -= n * (vn * (Fx::ONE + WALK_WALL_BOUNCE));
+                            }
+                        }
+                        p.walker = Some(w);
                     }
                     ImpactBehaviour::Detonate
                     | ImpactBehaviour::Dig { .. }

@@ -1764,6 +1764,7 @@ mod tests {
                 fiery: false,
                 waiting: false,
                 fuse_left: None,
+                walker: None,
             }],
             ..snap()
         };

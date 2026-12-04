@@ -25,6 +25,8 @@
     "weapon-doomsday": "--seed 13 --players 2 --ticks 5200 --match --weapon doomsday",
     "weapon-drill": "--seed 13 --players 2 --ticks 2400 --match --weapon drill",
     "weapon-dynamite": "--seed 13 --players 2 --ticks 2400 --match --weapon dynamite",
+    "weapon-mole-bomb": "--seed 13 --players 2 --ticks 2400 --match --weapon mole_bomb",
+    "weapon-super-mole": "--seed 13 --players 2 --ticks 4400 --match --weapon super_mole",
     "weapon-earthquake-in-a-can": "--seed 13 --players 2 --ticks 5200 --match --weapon earthquake_in_a_can",
     "weapon-flame-fist": "--seed 13 --players 2 --ticks 2400 --match --weapon flame_fist",
     "weapon-flamethrower": "--seed 13 --players 2 --ticks 2400 --match --weapon flamethrower",

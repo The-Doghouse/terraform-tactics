@@ -425,6 +425,35 @@ pub enum ImpactBehaviour<N> {
         /// Worms passed through.
         count: u32,
     },
+    /// A walking bomb (#490): on landing it marches along the ground, climbing small steps,
+    /// hopping when blocked and turning back after hopping in place. Touching a worm, the
+    /// fuse running out or its owner pressing FIRE sets it off. With `fly`, that first FIRE
+    /// instead launches it into flight steered with ←/→, and FIRE again sets it off.
+    #[serde(rename_all = "camelCase")]
+    Walk {
+        /// Walking speed, px/tick.
+        speed: N,
+        /// Upward speed of a hop, px/tick.
+        hop: N,
+        /// Steered flight on the first FIRE.
+        #[serde(default)]
+        fly: Option<FlySpec<N>>,
+    },
+}
+
+/// Steered flight for a [`ImpactBehaviour::Walk`] bomb.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FlySpec<N> {
+    /// Flight speed, px/tick.
+    pub speed: N,
+    /// Turn rate while ←/→ is held, degrees per tick.
+    #[serde(alias = "turn_deg")]
+    pub turn_deg: N,
+    /// Ticks of flight before it drops and walks again (0 = until it goes off).
+    #[serde(default, alias = "fuel_ticks")]
+    pub fuel_ticks: u32,
 }
 
 /// What a weapon does where it lands (§7.2), applied in list order.
@@ -798,6 +827,15 @@ impl<N: Copy> ProjectileSpec<N> {
                 },
                 ImpactBehaviour::Pierce { count } => ImpactBehaviour::Pierce { count: *count },
                 ImpactBehaviour::Smash { count } => ImpactBehaviour::Smash { count: *count },
+                ImpactBehaviour::Walk { speed, hop, fly } => ImpactBehaviour::Walk {
+                    speed: f(&at(p, "impact.speed"), *speed),
+                    hop: f(&at(p, "impact.hop"), *hop),
+                    fly: fly.as_ref().map(|x| FlySpec {
+                        speed: f(&at(p, "impact.fly.speed"), x.speed),
+                        turn_deg: f(&at(p, "impact.fly.turnDeg"), x.turn_deg),
+                        fuel_ticks: x.fuel_ticks,
+                    }),
+                },
             },
             trail: self.trail.clone(),
             underwater: self.underwater,

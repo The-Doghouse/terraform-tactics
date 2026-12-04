@@ -12,8 +12,8 @@ use tt_content::Content;
 use tt_fixed::Fx;
 use tt_mapgen::{generate_map_with, GeneratedMap, MapGenError, Registry, Requirements};
 use tt_proto::{
-    Command, IVec2, MapParams, PlayerId, ProjectileId, SimEvent, TeamId, TickInput, WormId,
-    SIM_VERSION,
+    Buttons, Command, IVec2, MapParams, PlayerId, ProjectileId, SimEvent, TeamId, TickInput,
+    WormId, SIM_VERSION,
 };
 use tt_rng::Pcg64;
 use tt_terrain::{AffectedRegion, DebrisConfig, MaterialTable, Terrain};
@@ -535,7 +535,28 @@ impl World {
         // Sandstorms push the wind one way.
         let wind =
             self.wind.accel(&self.rules.wind) + self.env_wind_bias() * self.rules.wind.max_accel;
-        crate::projectile::step_all(self, content, wind);
+        // The turn's player steers and sets off their own walking bombs (#490).
+        let remote = match (self.turn.phase, self.turn.worm) {
+            (TurnPhase::Flight, Some(owner)) => {
+                let player = self
+                    .worms
+                    .get(owner)
+                    .and_then(|w| self.teams.get(w.team.0 as usize))
+                    .map(|t| t.player);
+                player.map_or_else(Default::default, |pl| {
+                    let now = input.get(pl).buttons;
+                    let was = self.prev_input.get(pl).buttons;
+                    crate::projectile::Remote {
+                        owner: Some(owner),
+                        fire: now.contains(Buttons::FIRE) && !was.contains(Buttons::FIRE),
+                        dir: now.contains(Buttons::RIGHT) as i32
+                            - now.contains(Buttons::LEFT) as i32,
+                    }
+                })
+            }
+            _ => Default::default(),
+        };
+        crate::projectile::step_all(self, content, wind, remote);
 
         // Mines and barrels.
         crate::objects::step_all(self, content);

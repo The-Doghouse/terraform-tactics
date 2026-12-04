@@ -879,6 +879,51 @@ fn more_projectiles(items: &mut Vec<Item>) {
     });
     dk.fill(capsule(4.0, 7.2, 38.0, 8.4, 0.7), |_, _| hex(0xc8d0d8));
     items.push(item("proj/anvil", dk, [22, 18]));
+
+    // Walking bombs (#490): a little mole marching with a bomb strapped to its back, facing
+    // +x (the renderer mirrors it going left). The super mole wears a cape and goggles.
+    let mole_bomb = |hero: bool| {
+        let mut c = canvas(22, 18);
+        if hero {
+            c.shape(
+                poly(&[(13.0, 7.5), (15.0, 9.5), (4.0, 15.5), (0.5, 9.5)]),
+                INK,
+                0.6,
+                |x, y| mix(hex(0xf04a3a), hex(0x9a1a1a), (x + y) / 26.0),
+            );
+        }
+        for fx in [7.5f32, 13.5] {
+            c.shape(capsule(fx, 16.4, fx + 1.6, 16.9, 1.0), INK, 0.5, |_, _| {
+                hex(0xe8a0a0)
+            });
+        }
+        c.shape(ellipse(11.0, 12.0, 8.0, 5.0), INK, 0.8, |x, y| {
+            mix(hex(0x9a6a46), hex(0x4a2e1e), ((x - 4.0) + (y - 8.0)) / 20.0)
+        });
+        c.shape(ellipse(18.4, 12.6, 2.7, 2.0), INK, 0.6, |_, _| {
+            hex(0xd8b08a)
+        });
+        c.fill(circle(20.6, 12.2, 1.1), |_, _| hex(0xf07a96));
+        if hero {
+            c.shape(rbox(16.4, 10.0, 1.8, 1.3, 0.6), INK, 0.5, |_, _| {
+                hex(0x9ad8ff)
+            });
+        }
+        c.fill(circle(16.5, 10.0, 0.8), |_, _| INK);
+        c.fill(circle(16.8, 9.7, 0.3), |_, _| [1.0, 1.0, 1.0, 0.9]);
+        // The bomb, its strap and its lit fuse.
+        c.fill(capsule(5.0, 9.4, 13.0, 8.0, 0.7), |_, _| hex(0x3a2418));
+        c.shape(circle(8.0, 6.4, 4.2), INK, 0.7, |x, y| {
+            mix(hex(0x5a5e6a), hex(0x15171c), ((x - 4.0) + (y - 2.0)) / 10.0)
+        });
+        c.fill(circle(6.7, 5.1, 1.0), |_, _| [1.0, 1.0, 1.0, 0.45]);
+        c.fill(capsule(5.4, 3.3, 3.8, 1.5, 0.45), |_, _| hex(0xc8a06a));
+        c.fill(circle(3.5, 1.3, 1.0), |_, _| hex(0xffd23a));
+        c.fill(circle(3.5, 1.3, 0.5), |_, _| hex(0xfff6d0));
+        c
+    };
+    items.push(item("proj/mole_bomb", mole_bomb(false), [11, 12]));
+    items.push(item("proj/super_mole", mole_bomb(true), [11, 12]));
 }
 
 // ------------------------------------------------------------------------------ objects

@@ -417,6 +417,17 @@ fn projectile(v: &mut V<'_>, p: &str, s: &ProjectileSpec<f64>, id: &str, fused: 
                 v.error(&f("impact.count"), "must be at least 1");
             }
         }
+        ImpactBehaviour::Walk { speed, hop, fly } => {
+            v.range(&f("impact.speed"), *speed, 0.05, 8.0);
+            v.range(&f("impact.hop"), *hop, 0.0, 16.0);
+            if let Some(x) = fly {
+                v.range(&f("impact.fly.speed"), x.speed, 0.1, 16.0);
+                v.range(&f("impact.fly.turnDeg"), x.turn_deg, 0.0, 45.0);
+            }
+            if !fused {
+                v.error(&f("impact"), "Walk without a fuse may never detonate");
+            }
+        }
     }
 }
 

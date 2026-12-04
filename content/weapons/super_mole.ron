@@ -1,0 +1,38 @@
+// The mole bomb with a cape. It walks like the mole bomb; press Fire to launch it into the
+// air, steer it with Left/Right, and press Fire again to blow it up where you want. After
+// 8 s of flight it drops and walks again.
+Weapon(
+    id: "super_mole",
+    name: "Super Mole",
+    category: Super,
+    icon: "weapons/super_mole",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.25,
+    delay_turns: 3,
+    aim: DirectionOnly,
+    fuse: Some(Fuse(seconds: 15.0, adjustable: false)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/super_mole",
+        mass: 1.0,
+        drag: 0.0,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        launch_speed: Some(2.0),
+        impact: Walk(
+            speed: 0.9,
+            hop: 3.2,
+            fly: Some(FlySpec(speed: 3.4, turn_deg: 4.0, fuel_ticks: 480)),
+        ),
+        trail: None,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 75, radius_px: 60, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 60, shake: 0.9,
+        )),
+    ],
+    sounds: (fire: "place/mole", impact: "explode/large"),
+    tags: [Super],
+)
