@@ -30,6 +30,7 @@
 //! Everything is integer/fixed-point and iterates in a fixed order.
 
 use crate::world::EventQueue;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{Buttons, DamageSource, SimEvent, WormId};
