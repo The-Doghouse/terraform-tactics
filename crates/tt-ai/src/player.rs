@@ -659,6 +659,28 @@ impl AiPlayer {
                 ticks += used;
                 simulated += 1;
                 any_fired |= fired;
+                // A bouncing weapon: try it on the other bounce setting too, and keep the
+                // better (#502).
+                if tt_sim::firing::bounces(content, s.shot.weapon)
+                    && ticks < self.profile.sim_budget
+                    && !self.expired()
+                {
+                    let low_now = world
+                        .teams
+                        .get(team.0 as usize)
+                        .is_some_and(|t| t.low_bounce);
+                    let alt = Shot {
+                        bounce: Some(!low_now),
+                        ..s.shot
+                    };
+                    let (score, used, _) =
+                        search::simulate(world, content, player, players, me, &alt);
+                    ticks += used;
+                    if score > s.score {
+                        s.shot = alt;
+                        s.score = score;
+                    }
+                }
             }
             // Not one shot even fires (the worm can't act): skip rather than re-planning
             // all turn (#181).

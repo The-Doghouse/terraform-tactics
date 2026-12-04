@@ -19,6 +19,9 @@ pub struct Shot {
     pub target: Option<IVec2>,
     /// Fuse seconds for weapons with an adjustable fuse (`None` = the weapon's default).
     pub fuse: Option<u8>,
+    /// The bounce setting to fire with: `Some(true)` low (#502). `None` keeps the team's.
+    #[serde(default)]
+    pub bounce: Option<bool>,
 }
 
 /// One input step of a plan.
@@ -35,6 +38,9 @@ pub enum Step {
     /// Walk until the worm's x is within 3 px of this, it stops making progress, or 300
     /// ticks pass.
     WalkTo(i32),
+    /// Set the team's bounce setting (low when `true`): `CycleVariant` if it differs, after
+    /// the weapon is selected (#502).
+    Bounce(bool),
 }
 
 /// Ticks to wait for a facing tap to show in the world (more than the largest input
@@ -52,6 +58,9 @@ impl Shot {
         ];
         if let Some(seconds) = self.fuse {
             s.push(Step::Cmd(Command::SetFuse { seconds }));
+        }
+        if let Some(low) = self.bounce {
+            s.push(Step::Bounce(low));
         }
         if let Some(at) = self.target {
             s.push(Step::Cmd(Command::Target { at }));
@@ -117,6 +126,21 @@ impl Executor {
             Step::Cmd(c) => {
                 out.command = Some(c);
                 done = true;
+            }
+            Step::Bounce(low) => {
+                // Toggle once if the team's setting differs; then wait for it to show.
+                let team = world.worms.get(worm).map(|w| w.team);
+                let now = team
+                    .and_then(|t| world.teams.get(t.0 as usize))
+                    .map(|t| t.low_bounce);
+                if now == Some(low) || self.progress >= FACE_WAIT {
+                    done = true;
+                } else {
+                    if self.progress == 0 {
+                        out.command = Some(Command::CycleVariant);
+                    }
+                    self.progress += 1;
+                }
             }
             Step::Face(f) => {
                 // Tap once (careful step: turns without moving a pixel), then wait for the

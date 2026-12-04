@@ -1,7 +1,7 @@
 //! Candidate enumeration, the reduced-fidelity filter, the forward model and the pick.
 
 use crate::shot::{power_for, Executor, Shot};
-use tt_content::weapon::{AimMode, EffectSpec, LaunchKind, Tag};
+use tt_content::weapon::{AimMode, EffectSpec, ImpactBehaviour, LaunchKind, Tag};
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{IVec2, PlayerId, TeamId, TickInput, WeaponId, WormId};
@@ -112,14 +112,6 @@ pub fn candidates_with(
         if !usable_with(world, content, team, id, arms) {
             continue;
         }
-        // Walking bombs (#490) play out over seconds, past the forward budget, and need
-        // steering the AI doesn't do yet: it leaves them alone.
-        if w.launch
-            .projectile_spec()
-            .is_some_and(|p| matches!(p.impact, tt_content::weapon::ImpactBehaviour::Walk { .. }))
-        {
-            continue;
-        }
         let (lo, hi) = match w.aim {
             AimMode::Angular { min_deg, max_deg } => (min_deg, max_deg),
             // Level shots only: the angle is ignored, so one is enough.
@@ -155,6 +147,7 @@ pub fn candidates_with(
                                     hold,
                                     target: None,
                                     fuse,
+                                    bounce: None,
                                 });
                             }
                         }
@@ -170,6 +163,7 @@ pub fn candidates_with(
                     hold: 0,
                     target: None,
                     fuse: None,
+                    bounce: None,
                 });
             }
             LaunchKind::Melee(_) | LaunchKind::Placed(_) => {
@@ -181,6 +175,7 @@ pub fn candidates_with(
                         hold: 0,
                         target: None,
                         fuse: None,
+                        bounce: None,
                     });
                 }
             }
@@ -193,6 +188,7 @@ pub fn candidates_with(
                         hold: 0,
                         target: Some(IVec2::new(e.x.floor_int() as i32, e.y.floor_int() as i32)),
                         fuse: None,
+                        bounce: None,
                     });
                 }
             }
@@ -294,6 +290,35 @@ pub fn estimate_from(
             match best {
                 Some((_, false)) => per_ray,
                 Some((_, true)) => -per_ray * 2,
+                None => Fx::ZERO,
+            }
+        }
+        // A walking bomb (#502): it marches along the ground the way it faces and goes off
+        // on the first mole it reaches; the forward model checks the walk itself.
+        LaunchKind::Projectile(p) if matches!(p.impact, ImpactBehaviour::Walk { .. }) => {
+            let ImpactBehaviour::Walk { speed, .. } = p.impact else {
+                return Fx::ZERO;
+            };
+            let ticks = w
+                .fuse
+                .as_ref()
+                .map_or(600, |f| tt_sim::projectile::fuse_ticks(f.seconds));
+            // Hops and turns waste some of the walk: count on two thirds of it.
+            let reach = speed * Fx::from_int(ticks as i32) * 2 / 3;
+            let first = world
+                .worms
+                .iter()
+                .filter(|(id, o)| {
+                    let rel = o.pos - from;
+                    *id != me
+                        && o.is_alive()
+                        && rel.x * Fx::from_int(shot.facing) > Fx::ZERO
+                        && rel.x.abs() <= reach
+                        && rel.y.abs() <= Fx::from_int(60)
+                })
+                .min_by_key(|(_, o)| (o.pos.x - from.x).abs());
+            match first {
+                Some((_, o)) => blast_value(world, team, o.pos, damage, radius),
                 None => Fx::ZERO,
             }
         }

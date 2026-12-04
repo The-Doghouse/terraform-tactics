@@ -1813,6 +1813,7 @@ impl Game {
             hold,
             target: None,
             fuse: (self.world.turn.fuse_seconds > 0).then_some(self.world.turn.fuse_seconds),
+            bounce: None,
         };
         tt_ai::search::arc(&self.world, &self.content, a.worm, &shot, 60)
             .into_iter()
