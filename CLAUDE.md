@@ -1109,8 +1109,10 @@ Movement        A D  (← →)    walk        (hold Shift: careful step)
                 Backspace     back-jump
 Weapons         Tab           weapon grid
                 1–9           category
-                F1–F10        quick slots (F1 bazooka, F2 grenade, F3 shotgun)
+                F1–F10        quick slots (F1 bazooka, F2 grenade, F3 shotgun; in the grid,
+                              pin the highlighted weapon to that key, #501)
                 Q / E         previous / next weapon in the category
+                `             swap back to the weapon held before (#501)
                 R             cycle variant (vehicle weapons when riding; bounce; girder angle)
 Firing          Enter, F      hold to charge, release to fire; tap for fixed power (#407)
                 Space         while charging: cancel (#491)
@@ -1138,7 +1140,11 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
 - `Settings::migrate` updates old saves: the pre-#407 Jump/Fire defaults (#416), the old
   F11/F12 quick slots (#425) and arrows-only movement (#478).
 - Each local human team starts its turn holding the weapon it last picked, or the bazooka
-  (`Game::restore_weapon`, sent as an ordinary `SelectWeapon`).
+  (`Game::restore_weapon`, sent as an ordinary `SelectWeapon`). ` swaps back to the one
+  before (`Game::prev_weapon`); with the grid open, an F-key pins the highlighted weapon
+  to that quick slot and saves it (`UiAction::AssignSlot`), and cells show their slot key.
+- Retreat (#501): on a local player's turn the camera drops the outcome and returns to the
+  shooter at once, and the weapon panel says `RETREAT! 2.4s - get clear`.
 - Cursor weapons (`FreeCursor`, `Trajectory`) show a crosshair starting on the worm, kept on
   the map and followed by the camera. `Game::cursor_preview` draws a `TerrainPaint` footprint
   (green when placeable) or a strike's drop lines. Only `Command::Target` reaches the sim.

@@ -68,6 +68,8 @@ pub enum Action {
     PrevWeapon,
     NextWeapon,
     CycleVariant,
+    /// Swap back to the weapon held before this one (#501).
+    LastWeapon,
     // Firing
     Fire,
     Fuse(u8), // 1–5
@@ -105,9 +107,8 @@ impl Action {
         use Action::*;
         match self {
             WalkLeft | WalkRight | AimUp | AimDown | Fine | Jump | BackJump => Group::Movement,
-            WeaponGrid | Category(_) | QuickSlot(_) | PrevWeapon | NextWeapon | CycleVariant => {
-                Group::Weapons
-            }
+            WeaponGrid | Category(_) | QuickSlot(_) | PrevWeapon | NextWeapon | CycleVariant
+            | LastWeapon => Group::Weapons,
             Fire | Fuse(_) => Group::Firing,
             Cursor | ConfirmTarget => Group::Targeting,
             ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
@@ -146,6 +147,10 @@ pub enum UiAction {
     Category(u8),
     PrevWeapon,
     NextWeapon,
+    /// Swap back to the weapon held before (#501).
+    LastWeapon,
+    /// Weapon grid open: put the highlighted weapon on quick slot `n` (#501).
+    AssignSlot(u8),
     CenterCamera,
     CycleOwnWorms,
     ToggleTrajectory,
@@ -214,6 +219,7 @@ impl Default for Bindings {
             bind(QuickSlot(f), &[&format!("F{}", f + 1)]);
         }
         bind(PrevWeapon, &["KeyQ", "PadLeftTrigger"]);
+        bind(LastWeapon, &["Backquote"]);
         bind(NextWeapon, &["KeyE", "PadRightTrigger"]);
         bind(CycleVariant, &["KeyR"]);
         // Space jumps and Enter fires (#407): jumping is the reflex, so it gets the big key.
@@ -436,6 +442,16 @@ impl Settings {
                 if let Some(k) = new.get(&a) {
                     m.insert(a, k.clone());
                 }
+            }
+        }
+        // Saves from before #501 lack the last-weapon key: give it its default if free.
+        if !m.contains_key(&Action::LastWeapon) {
+            let taken = m
+                .values()
+                .flatten()
+                .any(|k| *k == KeyName::from("Backquote"));
+            if !taken {
+                m.insert(Action::LastWeapon, keys(&["Backquote"]));
             }
         }
         // F11 and F12 were quick slots before F11 became fullscreen (#425).
@@ -731,6 +747,8 @@ impl InputMapper {
                 Action::Category(d) if self.grid_open || !ctx.timed_weapon || d > 5 => {
                     ui.push(UiAction::Category(d))
                 }
+                // With the grid open, F-keys pin the highlighted weapon to that slot (#501).
+                Action::QuickSlot(i) if self.grid_open => ui.push(UiAction::AssignSlot(i)),
                 Action::QuickSlot(i) => {
                     let weapon = self
                         .settings
@@ -753,6 +771,7 @@ impl InputMapper {
                 }
                 Action::WeaponGrid => ui.push(UiAction::WeaponGrid),
                 Action::PrevWeapon => ui.push(UiAction::PrevWeapon),
+                Action::LastWeapon => ui.push(UiAction::LastWeapon),
                 Action::ToggleVehicle if toggling => {
                     self.commands.push_back(Command::ToggleVehicle)
                 }
@@ -1209,6 +1228,25 @@ mod tests {
         });
         assert_eq!(ui, [UiAction::Category(3)]);
         assert_eq!(m.next_tick().input.command, None, "no SetFuse (#159)");
+    }
+
+    #[test]
+    fn the_grid_turns_f_keys_into_pinning_and_backquote_swaps_back() {
+        // #501.
+        let mut m = InputMapper::new(Settings::default());
+        m.set_grid_open(true);
+        m.key_down(KeyName::from("F3"));
+        let ctx = MapContext::default();
+        assert_eq!(m.take_ui_actions(&ctx), [UiAction::AssignSlot(2)]);
+        m.key_up(&KeyName::from("F3"));
+        m.set_grid_open(false);
+        m.key_down(KeyName::from("Backquote"));
+        assert_eq!(m.take_ui_actions(&ctx), [UiAction::LastWeapon]);
+        // An old save without the action gets it.
+        let mut old = Settings::default();
+        old.bindings.0.remove(&Action::LastWeapon);
+        old.migrate();
+        assert!(old.bindings.0.contains_key(&Action::LastWeapon));
     }
 
     #[test]

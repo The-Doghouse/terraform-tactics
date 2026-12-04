@@ -126,8 +126,9 @@ names:
 | Back-jump | `Backspace` |
 | Weapon grid (arrows or the mouse move, Enter, Space or a click selects, Esc closes) | `Tab` |
 | Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |
-| Quick weapon slots | `F1` … `F10` (F1 bazooka, F2 grenade, F3 shotgun) |
+| Quick weapon slots (in the grid: pin the highlighted weapon to that key) | `F1` … `F10` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
+| Swap back to the weapon you held before | `Backquote` |
 | Cycle weapon variant (vehicle weapons when riding; bounce high / low for grenades) | `KeyR` |
 | Fire (hold to charge, release to fire) | `Enter`, `KeyF`, `NumpadEnter` |
 | Fuse 1–5 s (with a timed weapon selected) | `Digit1` … `Digit5` |
@@ -362,7 +363,7 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
 
 Action names are `WalkLeft`, `WalkRight`, `AimUp`, `AimDown`, `Fine`, `Jump`, `BackJump`,
 `WeaponGrid`, `Category(1)`–`Category(9)`, `QuickSlot(0)`–`QuickSlot(11)`, `PrevWeapon`,
-`NextWeapon`, `CycleVariant`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
+`NextWeapon`, `CycleVariant`, `LastWeapon`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
 `ToggleVehicle`, `VehicleUp`, `VehicleDown`, `VehicleLeft`, `VehicleRight`, `CenterCamera`,
 `CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`, `Chat`, `ZoomIn`,
 `ZoomOut`, `MapView`, `Help`. A file that doesn't

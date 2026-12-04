@@ -1342,7 +1342,10 @@ mod tests {
         assert_eq!(a, b, "the same every time");
         let tiny = Fx::from_ratio(1, 10_000); // the sine table's rounding
         for (l, r) in a.iter().zip(a.iter().rev()) {
-            assert!((l.y - r.y).abs() < tiny && (l.x + r.x).abs() < tiny, "symmetric");
+            assert!(
+                (l.y - r.y).abs() < tiny && (l.x + r.x).abs() < tiny,
+                "symmetric"
+            );
         }
     }
 

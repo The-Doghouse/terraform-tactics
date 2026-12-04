@@ -457,6 +457,11 @@ impl HudState {
             Some(n) => format!("{name} x{n}"),
             None => name.clone(),
         }];
+        // Retreat (#501): the one thing that matters now is getting clear.
+        if let (Some(r), true) = (turn.retreat_left, can_act) {
+            lines.push(format!("RETREAT! {r:.1}s - get clear"));
+            return lines;
+        }
         if let Some(a) = aim {
             lines.push(if self.fine_aim {
                 format!("AIM {a:+.1}")
@@ -1997,6 +2002,26 @@ mod tests {
         assert_eq!(
             h.weapon_lines(&charging, None, true),
             ["Grenade", "BOUNCE HIGH [R]", "Space cancels"]
+        );
+    }
+
+    #[test]
+    fn retreat_says_how_long_is_left_to_get_clear() {
+        // #501.
+        let h = HudState::default();
+        let t = TurnSnap {
+            weapon: Some("Bazooka".into()),
+            retreat_left: Some(2.4),
+            ..TurnSnap::default()
+        };
+        assert_eq!(
+            h.weapon_lines(&t, Some(10.0), true),
+            ["Bazooka", "RETREAT! 2.4s - get clear"]
+        );
+        assert_eq!(
+            h.weapon_lines(&t, None, false),
+            ["Bazooka"],
+            "not on others' turns"
         );
     }
 

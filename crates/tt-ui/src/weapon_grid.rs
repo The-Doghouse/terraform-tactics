@@ -69,6 +69,8 @@ pub struct GridEntry {
     pub description: String,
     /// The icon's atlas region (`weapons/<id>`, #421).
     pub icon: String,
+    /// The quick-slot key it's pinned to, if any ("F2", #501): a badge on its cell.
+    pub slot: Option<String>,
 }
 
 /// The weapon `id`'s one-line description in `strings` (`weapon-desc-<id>`, #359), or
@@ -403,7 +405,7 @@ impl WeaponGrid {
                 );
             }
         }
-        let keys = "Arrows or 1-9 move  -  Enter or click picks  -  Esc closes";
+        let keys = "Arrows or 1-9 move  -  Enter or click picks  -  F-key pins  -  Esc closes";
         batch.text_centered(
             keys,
             origin.x + w / 2.0,
@@ -470,6 +472,17 @@ impl WeaponGrid {
                         [0.0, 0.0, 0.0, 0.55],
                     );
                     batch.text(&t, at, small, if n == 0 { LOCK } else { AMMO });
+                }
+                // Its quick-slot key, top left (#501).
+                if let Some(k) = &e.slot {
+                    let at = min + Vec2::new(4.0 * u, 3.0 * u);
+                    let tw = HudBatch::text_width(k, small);
+                    batch.panel(
+                        at - Vec2::new(2.0 * u, 1.0 * u),
+                        Vec2::new(tw + 4.0 * u, small + 2.0 * u),
+                        [0.0, 0.0, 0.0, 0.55],
+                    );
+                    batch.text(k, at, small, ACCENT);
                 }
             }
         }
@@ -549,6 +562,7 @@ mod tests {
             ammo,
             locked_rounds: locked,
             description: String::new(),
+            slot: None,
         }
     }
 
