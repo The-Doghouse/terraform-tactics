@@ -112,6 +112,14 @@ pub fn candidates_with(
         if !usable_with(world, content, team, id, arms) {
             continue;
         }
+        // Walking bombs (#490) play out over seconds, past the forward budget, and need
+        // steering the AI doesn't do yet: it leaves them alone.
+        if w.launch
+            .projectile_spec()
+            .is_some_and(|p| matches!(p.impact, tt_content::weapon::ImpactBehaviour::Walk { .. }))
+        {
+            continue;
+        }
         let (lo, hi) = match w.aim {
             AimMode::Angular { min_deg, max_deg } => (min_deg, max_deg),
             // Level shots only: the angle is ignored, so one is enough.

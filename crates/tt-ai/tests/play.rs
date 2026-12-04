@@ -76,7 +76,7 @@ fn a_strong_ai_hurts_the_enemy_more_than_itself() {
     let c = content();
     let mut dealt = Fx::ZERO;
     let mut taken = Fx::ZERO;
-    for seed in [3, 7] {
+    for seed in [3, 7, 11] {
         let t0 = Instant::now();
         let (d, t, ai) = play(&c, seed, AiPlayer::new(Profile::for_difficulty(5), seed), 4);
         println!(

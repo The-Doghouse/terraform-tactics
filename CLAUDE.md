@@ -309,7 +309,7 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
 steps (nothing tunnels) and tested segment-vs-disk against worms; the shooter is immune for
 6 ticks. Forces are gravity, wind × `wind_factor`, drag and environment (§8). Impacts are the
 weapon's `ImpactBehaviour` (`Detonate`, `Bounce`, `Stick`, `Dig`, `Cluster`, `Pierce`,
-`Smash`). Only impacts faster than 0.5 px/tick count as bounces, so rolling doesn't. Fuses
+`Smash`, `Walk`). Only impacts faster than 0.5 px/tick count as bounces, so rolling doesn't. Fuses
 count ticks. `explode()` carves the crater, detaches islands, then applies falloff damage
 (from the worm's edge) and knockback in worm index order.
 
@@ -585,10 +585,23 @@ to add a node: `docs/behaviour-nodes.md`.
 ### 7.3 Roster
 
 About 60 weapons in `content/weapons/`, by family: ballistic, hitscan, melee/push
-(including self-destruct, `LaunchKind::Dash`), placed charges and mines, air strikes,
+(including self-destruct, `LaunchKind::Dash`), placed charges and mines, walking bombs (mole bomb, super mole), air strikes,
 terrain tools (girder, bridge kit, drills, blowtorch), movement tools, utilities, elemental
 (flamethrower, freeze ray, acid flask, lightning rod, lava bomb) and supers (anvil drop,
 doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
+- **Walking bombs** (#490, `ImpactBehaviour::Walk`, `Projectile::walker`): the mole bomb
+  lands, then marches at `speed`, climbing 5 px steps and following the ground down; blocked,
+  it hops straight up (`hop`) still walking forward, and after three hops in one place it
+  turns round. It moves one axis at a time in whole pixels (`projectile::walk`), so corners
+  can't snag it. Touching any worm but its owner, its fuse, or its owner's FIRE sets it off.
+  With `fly` (the super mole), that first FIRE launches it into flight at `fly.speed` with no
+  gravity, ←/→ turning it `turnDeg` a tick (→ clockwise), for `fuelTicks`; FIRE again or any
+  contact sets it off. It holds Flight, so `World::step` hands the turn's player's FIRE and
+  ←/→ to `projectile::step_all` as a `Remote`, and the app keeps sending that player's held
+  buttons during Flight. The weapon panel says BOMB AWAY and what Fire does now
+  (`TurnSnap::walker`). The AI leaves walking bombs alone for now. Walkers face their way
+  and waddle (`ProjSnap::walker`);
+  `cargo run -p tt-render --example walking_bombs` writes a contact sheet.
 - Placed charges and fused charges at rest don't hold Flight (`Projectile::placed`, #141):
   the shooter retreats while the fuse burns and the final Settle waits for the blast.
 - Supers start content events at once via `SpawnWeather` (no telegraph, since they're player

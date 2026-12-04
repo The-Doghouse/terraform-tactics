@@ -1288,7 +1288,13 @@ impl Game {
     /// a human plays it, and each AI player answers for itself.
     fn feed_local_input(&mut self) {
         let players = self.header.players.len();
-        let active = self.world.active.map(|a| a.player);
+        // While a shot flies, the turn's player still steers it (walking bombs, #490).
+        let flying = (self.world.turn.phase == TurnPhase::Flight)
+            .then_some(self.world.turn.team)
+            .flatten()
+            .and_then(|t| self.world.teams.get(t.0 as usize))
+            .map(|t| t.player);
+        let active = self.world.active.map(|a| a.player).or(flying);
         let mut mine = self.input.next_tick().input;
         self.explain_refusals(&mine);
         if mine.command.is_none() && !self.pending.is_empty() {

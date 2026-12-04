@@ -135,6 +135,8 @@ pub struct KeyHints {
     pub right: String,
     /// Jump / let go ("Space").
     pub jump: String,
+    /// Fine aim, which aims on a rope or jetpack ("Shift").
+    pub fine: String,
 }
 
 impl Default for KeyHints {
@@ -148,6 +150,7 @@ impl Default for KeyHints {
             left: "Left".into(),
             right: "Right".into(),
             jump: "Space".into(),
+            fine: "Shift".into(),
         }
     }
 }
@@ -203,6 +206,7 @@ impl KeyHints {
             left: first(Action::WalkLeft, "Left"),
             right: first(Action::WalkRight, "Right"),
             jump: first(Action::Jump, "Space"),
+            fine: first(Action::Fine, "Shift"),
         }
     }
 }
@@ -449,6 +453,16 @@ impl HudState {
             lines.push(format!("SHOTS LEFT {n}"));
         }
         let k = &self.keys;
+        // A walking bomb out (#490): how to set it off, or launch and steer it.
+        if let Some(can_fly) = turn.walker {
+            lines.push("BOMB AWAY".into());
+            lines.push(if can_fly {
+                format!("{} takes off, then {}/{} steer", k.fire, k.left, k.right)
+            } else {
+                format!("{} blows it up", k.fire)
+            });
+            return lines;
+        }
         // A tool in use (#341): say so, and give its controls rather than the weapon's.
         use tt_render::scene::ToolHint;
         if let Some(t) = turn.tool_on {
@@ -479,6 +493,13 @@ impl HudState {
             lines.push(on.into());
             if can_act {
                 lines.push(how);
+                // Weapons fire from tools (#489).
+                if t != ToolHint::Bungee {
+                    lines.push(format!(
+                        "{}+{}/{} aim, {} fires the weapon",
+                        k.fine, k.up, k.down, k.fire
+                    ));
+                }
             }
             return lines;
         }
@@ -1764,6 +1785,7 @@ mod tests {
                 fiery: false,
                 waiting: false,
                 fuse_left: None,
+                walker: None,
             }],
             ..snap()
         };
@@ -1902,6 +1924,29 @@ mod tests {
     }
 
     #[test]
+    fn a_walking_bomb_out_says_how_to_set_it_off_or_fly_it() {
+        // #490: during the bomb's walk the panel gives Fire's new meaning.
+        let h = HudState::default();
+        let t = |can_fly| TurnSnap {
+            weapon: Some("Super Mole".into()),
+            walker: Some(can_fly),
+            ..TurnSnap::default()
+        };
+        assert_eq!(
+            h.weapon_lines(&t(true), None, false),
+            [
+                "Super Mole",
+                "BOMB AWAY",
+                "Enter takes off, then Left/Right steer"
+            ]
+        );
+        assert_eq!(
+            h.weapon_lines(&t(false), None, false),
+            ["Super Mole", "BOMB AWAY", "Enter blows it up"]
+        );
+    }
+
+    #[test]
     fn weapon_panel_shows_ammo_fuse_keys_shots_and_a_hint_from_bindings() {
         // #255.
         use tt_render::scene::AimHint;
@@ -1972,7 +2017,8 @@ mod tests {
             [
                 "Jetpack x1",
                 "JETPACK ON",
-                "W thrust, A/D steer, Space switch off"
+                "W thrust, A/D steer, Space switch off",
+                "Shift+W/S aim, F fires the weapon"
             ]
         );
     }

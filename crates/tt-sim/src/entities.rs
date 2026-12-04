@@ -134,6 +134,40 @@ pub struct Projectile {
     /// Dropped by an environmental event (meteors), not by anyone's shot: it never holds a
     /// turn, or a shower that lasts until the turn ends would hold it forever (#167).
     pub weather: bool,
+    /// A walking bomb's state (`ImpactBehaviour::Walk`, #490), from its first landing or
+    /// launch into flight.
+    pub walker: Option<Walker>,
+}
+
+/// A walking bomb (#490): see `ImpactBehaviour::Walk`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Walker {
+    /// Walking direction, −1 or 1.
+    pub dir: i8,
+    /// On the ground, walking (else falling or hopping).
+    pub grounded: bool,
+    /// Hops in a row at about the same place; three turn it round.
+    pub blocked: u8,
+    /// Where it last hopped, px.
+    pub hop_x: Fx,
+    /// Ticks flown, while in steered flight.
+    pub flight: Option<u32>,
+    /// Has been launched into flight (a second FIRE then sets it off).
+    pub flew: bool,
+}
+
+impl Walker {
+    /// A walker heading `dir`.
+    pub fn new(dir: i8) -> Walker {
+        Walker {
+            dir,
+            grounded: false,
+            blocked: 0,
+            hop_x: Fx::ZERO,
+            flight: None,
+            flew: false,
+        }
+    }
 }
 
 impl Projectile {
@@ -155,6 +189,7 @@ impl Projectile {
             target: None,
             placed: false,
             weather: false,
+            walker: None,
         }
     }
 }

@@ -1,0 +1,33 @@
+// A wind-up mole with a bomb on its back. It lands, then marches along the ground,
+// climbing small steps, hopping when blocked and turning back at walls. It goes off when
+// it touches a mole, when its fuse runs out, or when you press Fire again.
+Weapon(
+    id: "mole_bomb",
+    name: "Mole Bomb",
+    category: Placed,
+    icon: "weapons/mole_bomb",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.7,
+    aim: DirectionOnly,
+    fuse: Some(Fuse(seconds: 10.0, adjustable: false)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/mole_bomb",
+        mass: 1.0,
+        drag: 0.0,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        launch_speed: Some(2.0),
+        impact: Walk(speed: 0.9, hop: 3.2),
+        trail: None,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 60, radius_px: 54, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 54, shake: 0.7,
+        )),
+    ],
+    sounds: (fire: "place/mole", impact: "explode/large"),
+    tags: [Standard],
+)

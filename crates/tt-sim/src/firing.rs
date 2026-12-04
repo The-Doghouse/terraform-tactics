@@ -917,7 +917,18 @@ mod tests {
 
     impl Pad<'_> {
         fn me(&self) -> usize {
-            self.w.active.map_or(0, |a| a.player.0 as usize)
+            // While a shot flies `active` is cleared: the turn's team still plays.
+            let turn = self
+                .w
+                .turn
+                .team
+                .and_then(|t| self.w.teams.get(t.0 as usize))
+                .map(|t| t.player);
+            self.w
+                .active
+                .map(|a| a.player)
+                .or(turn)
+                .map_or(0, |p| p.0 as usize)
         }
         fn tick(&mut self, buttons: Buttons, command: Option<Command>) {
             let mut i = TickInput::empty(self.w.tick, 2);
@@ -1066,6 +1077,155 @@ mod tests {
             p.w.worms.get(me).expect("me").vel.length() < Fx::from_int(2),
             "the swinger slows"
         );
+    }
+
+    /// Fire walking bomb `weapon` at the enemy 200 px away: the pad, after one tick.
+    fn walking_bomb<'a>(w: &'a mut World, c: &'a Content, weapon: &str) -> Pad<'a> {
+        let mut p = Pad {
+            w,
+            c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        unlock(p.w, c, weapon);
+        p.select(weapon);
+        p.face_enemy();
+        p.tick(Buttons::FIRE, None);
+        p.tick(Buttons::empty(), None);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 1);
+        p
+    }
+
+    fn the_bomb(p: &Pad) -> Option<crate::entities::Projectile> {
+        p.w.projectiles.iter().map(|(_, q)| q.clone()).next()
+    }
+
+    #[test]
+    fn a_mole_bomb_walks_to_the_enemy_and_goes_off_on_touch() {
+        // #490: it lands, marches along the flat towards the enemy and blows up on contact.
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = walking_bomb(&mut w, &c, "mole_bomb");
+        let me = p.w.turn.worm.expect("turn worm");
+        let enemy = p.w.worms.iter().map(|(id, _)| id).find(|&id| id != me);
+        let enemy = enemy.expect("enemy");
+        let start = the_bomb(&p).expect("out").pos.x;
+        let mut walked = false;
+        for _ in 0..400 {
+            let Some(b) = the_bomb(&p) else { break };
+            walked |= b.walker.is_some_and(|w| w.grounded);
+            p.idle(1);
+        }
+        assert!(walked, "it walked");
+        assert!(the_bomb(&p).is_none(), "and went off before its fuse");
+        assert!(
+            p.w.worms.get(enemy).expect("e").health < Fx::from_int(100),
+            "next to the enemy"
+        );
+        assert_eq!(
+            p.w.worms.get(me).expect("me").health,
+            Fx::from_int(100),
+            "far from its owner ({start:?})"
+        );
+    }
+
+    #[test]
+    fn a_mole_bomb_climbs_steps_and_turns_back_at_a_wall() {
+        let c = content();
+        let mut w = duel(&c);
+        // In front of each worm, a 3 px step and then a tall wall (mirrored about x = 500,
+        // whichever worm shoots first).
+        for d in 40..100 {
+            for y in 297..300 {
+                w.terrain.set(400 + d, y, tt_terrain::materials::SOIL);
+                w.terrain.set(600 - d, y, tt_terrain::materials::SOIL);
+            }
+        }
+        for d in 70..80 {
+            for y in 200..300 {
+                w.terrain.set(400 + d, y, tt_terrain::materials::ROCK);
+                w.terrain.set(600 - d, y, tt_terrain::materials::ROCK);
+            }
+        }
+        w.terrain.finish_tick();
+        let mut p = walking_bomb(&mut w, &c, "mole_bomb");
+        let me = p.w.turn.worm.expect("turn worm");
+        let home = p.w.worms.get(me).expect("me").pos.x;
+        let dir0 = if home < Fx::from_int(500) { 1 } else { -1 };
+        let out = |x: Fx| (x - home) * dir0; // distance out from the shooter
+        let mut furthest = Fx::ZERO;
+        let mut turned = false;
+        let mut on_step = false;
+        for _ in 0..400 {
+            let Some(b) = the_bomb(&p) else { break };
+            furthest = furthest.max(out(b.pos.x));
+            on_step |= b.pos.y < Fx::from_int(296) && out(b.pos.x) > Fx::from_int(45);
+            turned |= b.walker.is_some_and(|w| w.dir as i32 != dir0);
+            p.idle(1);
+        }
+        assert!(on_step, "climbed the step");
+        assert!(
+            furthest < Fx::from_int(70),
+            "never through the wall: {furthest:?}"
+        );
+        assert!(turned, "turned back");
+    }
+
+    #[test]
+    fn fire_sets_a_mole_bomb_off_early() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = walking_bomb(&mut w, &c, "mole_bomb");
+        p.idle(60);
+        assert!(the_bomb(&p).is_some());
+        p.tick(Buttons::FIRE, None);
+        assert!(the_bomb(&p).is_none(), "gone off on the press");
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Explosion { .. })), 1);
+    }
+
+    #[test]
+    fn a_super_mole_flies_where_it_is_steered_and_drops_on_fire() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = walking_bomb(&mut w, &c, "super_mole");
+        p.idle(30);
+        p.tick(Buttons::FIRE, None); // take off
+        p.idle(1);
+        let b = the_bomb(&p).expect("flying");
+        assert!(b.walker.is_some_and(|w| w.flight.is_some()), "in flight");
+        let y0 = b.pos.y;
+        p.idle(20);
+        let b = the_bomb(&p).expect("flying");
+        assert!(b.pos.y < y0 - Fx::from_int(20), "climbs, no gravity");
+        // Hold ← or → (whichever turns it): its heading turns.
+        let h0 = b.vel;
+        for _ in 0..20 {
+            p.tick(Buttons::RIGHT, None);
+        }
+        let h1 = the_bomb(&p).expect("flying").vel;
+        let turn = h0.x * h1.y - h0.y * h1.x;
+        assert!(turn > Fx::ZERO, "→ turns it clockwise: {h0:?} → {h1:?}");
+        p.tick(Buttons::FIRE, None);
+        assert!(the_bomb(&p).is_none(), "Fire again sets it off");
+    }
+
+    /// Unlock `weapon` for both teams: ammo, and enough rounds played for its delay.
+    fn unlock(w: &mut World, c: &Content, weapon: &str) {
+        let wid = c.weapons.id_of(weapon).expect(weapon);
+        for t in w.teams.iter_mut() {
+            if t.ammo.len() < c.weapons.len() {
+                t.ammo = c
+                    .weapons
+                    .iter()
+                    .map(|(_, d)| match d.ammo {
+                        Ammo::Infinite => None,
+                        Ammo::Limited(n) => Some(n),
+                    })
+                    .collect();
+            }
+            t.ammo[wid.0 as usize] = Some(5);
+        }
+        w.turn.turn_number += 20;
     }
 
     /// A duel with `weapon` selected and the enemy `gap` px in front of the shooter's centre
