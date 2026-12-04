@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 use tt_content::weapon::{AimMode, Ammo, LaunchKind, ResolvedWeapon};
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
-use tt_proto::{Buttons, Command, SimEvent, TickInput, WeaponId, WormId};
+use tt_proto::{Buttons, Command, RayEnd, SimEvent, TickInput, WeaponId, WormId};
 
 /// How far outside the map a `Command::Target` may point, px (#169).
 pub const TARGET_MARGIN: i32 = 256;
@@ -219,7 +219,21 @@ fn hitscan_rays(
             return;
         };
         let reach = h.range_px + body + MUZZLE_GAP;
-        for at in ray_hits(world, from, ray * reach, worm_id, h.pierce) {
+        let trace = ray_hits(world, from, ray * reach, worm_id, h.pierce);
+        // The tracer starts at the muzzle, unless it stopped short of it (#511).
+        let muzzle = from + ray * (body + MUZZLE_GAP);
+        let start = if (trace.end - from).length() > body + MUZZLE_GAP {
+            muzzle
+        } else {
+            from
+        };
+        world.events.push(SimEvent::Ray {
+            weapon: wid,
+            from: start,
+            to: trace.end,
+            end: trace.on,
+        });
+        for at in trace.hits {
             effects::run(world, content, &ctx, at);
         }
     }
@@ -908,24 +922,39 @@ fn use_tool(
     spend(world, content, team, wid);
 }
 
+/// A traced ray: the points its effects run at, and where and on what it ended (#511).
+struct RayTrace {
+    hits: Vec<Vec2Fx>,
+    end: Vec2Fx,
+    on: RayEnd,
+}
+
 /// Where a ray from `from` along `d` hits: each living worm other than the shooter it passes
 /// (at most `pierce + 1`, nearest first), up to the first terrain or map object. If the ray stops at
 /// terrain before using up its hits, the terrain point is included last.
-fn ray_hits(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId, pierce: u32) -> Vec<Vec2Fx> {
+fn ray_hits(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId, pierce: u32) -> RayTrace {
     let len = d.length();
-    let wall: Option<Fx> = world.terrain.first_solid_along_fx(from, from + d).map(|h| {
-        let p = Vec2Fx::from_ints(h.before.x, h.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF);
-        if len.is_zero() {
-            Fx::ZERO
-        } else {
-            ((p - from).length() / len).min(Fx::ONE)
-        }
-    });
+    let terrain: Option<(Fx, RayEnd)> =
+        world.terrain.first_solid_along_fx(from, from + d).map(|h| {
+            let p = Vec2Fx::from_ints(h.before.x, h.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF);
+            let t = if len.is_zero() {
+                Fx::ZERO
+            } else {
+                ((p - from).length() / len).min(Fx::ONE)
+            };
+            (
+                t,
+                RayEnd::Terrain(world.terrain.material_at(h.pixel.x, h.pixel.y)),
+            )
+        });
     // Objects stop a ray like terrain does (the effects then hit them).
-    let wall = match (wall, crate::objects::first_hit(world, from, d, Fx::ZERO)) {
-        (Some(w), Some((o, _))) => Some(w.min(o)),
-        (w, o) => w.or(o.map(|(t, _)| t)),
+    let object =
+        crate::objects::first_hit(world, from, d, Fx::ZERO).map(|(t, o)| (t, RayEnd::Object(o)));
+    let stop = match (terrain, object) {
+        (Some(w), Some(o)) => Some(if o.0 < w.0 { o } else { w }),
+        (w, o) => w.or(o),
     };
+    let wall = stop.map(|(t, _)| t);
     let r = world.rules.movement.radius;
     let mut worms: Vec<(Fx, u32)> = world
         .worms
@@ -938,12 +967,26 @@ fn ray_hits(world: &World, from: Vec2Fx, d: Vec2Fx, shooter: WormId, pierce: u32
     worms.sort();
     let max = pierce as usize + 1;
     let mut out: Vec<Vec2Fx> = worms.iter().take(max).map(|(t, _)| from + d * *t).collect();
-    if out.len() < max {
-        if let Some(t) = wall {
-            out.push(from + d * t);
+    // Where it ended, for presentation only: its last pierce, else what stopped it.
+    let (mut end, mut on) = (from + d, RayEnd::Nothing);
+    if out.len() == max {
+        if let Some((t, i)) = worms.get(max - 1) {
+            end = from + d * *t;
+            on = world
+                .worms
+                .iter()
+                .find(|(id, _)| id.0.index == *i)
+                .map_or(RayEnd::Nothing, |(id, _)| RayEnd::Worm(id));
         }
     }
-    out
+    if out.len() < max {
+        if let Some((t, what)) = stop {
+            out.push(from + d * t);
+            end = from + d * t;
+            on = what;
+        }
+    }
+    RayTrace { hits: out, end, on }
 }
 
 /// Test hook for [`ray_hits`].
@@ -955,7 +998,7 @@ pub(crate) fn tests_ray_hits(
     shooter: WormId,
     pierce: u32,
 ) -> Vec<Vec2Fx> {
-    ray_hits(world, from, d, shooter, pierce)
+    ray_hits(world, from, d, shooter, pierce).hits
 }
 
 #[cfg(test)]
@@ -1880,6 +1923,71 @@ mod tests {
             1,
             "hit the wall"
         );
+    }
+
+    #[test]
+    fn rays_say_where_they_went_and_what_stopped_them() {
+        // #511: each hitscan ray is a `Ray` from the muzzle to what stopped it.
+        let c = content();
+        let rock = || {
+            let mut w = duel(&c);
+            for x in 495..505 {
+                for y in 200..300 {
+                    w.terrain.set(x, y, m::ROCK);
+                }
+            }
+            w.terrain.finish_tick();
+            w
+        };
+        for (mut w, want_rock) in [(duel(&c), false), (rock(), true)] {
+            let mut p = Pad {
+                w: &mut w,
+                c: &c,
+                events: Vec::new(),
+            };
+            p.idle(30);
+            p.select("shotgun");
+            p.face_enemy();
+            p.tick(Buttons::FIRE, None);
+            p.idle(5);
+            let rays: Vec<_> = p
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    SimEvent::Ray { from, to, end, .. } => Some((*from, *to, *end)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rays.len(), 1, "one ray for one shotgun round");
+            let (from, to, end) = rays[0];
+            let who = p
+                .events
+                .iter()
+                .find_map(|e| match e {
+                    SimEvent::Fired { worm, .. } => Some(*worm),
+                    _ => None,
+                })
+                .expect("fired");
+            let shooter = p.w.worms.get(who).unwrap().pos;
+            let target = if shooter.x < Fx::from_int(500) {
+                600
+            } else {
+                400
+            };
+            assert!(
+                (from - shooter).length() > Fx::from_int(5),
+                "from the muzzle"
+            );
+            if want_rock {
+                assert_eq!(end, RayEnd::Terrain(m::ROCK));
+                let gap = (to.x - Fx::from_int(500)).abs();
+                assert!(gap <= Fx::from_int(6), "{to:?} stops at the wall");
+            } else {
+                assert!(matches!(end, RayEnd::Worm(_)), "{end:?}");
+                let gap = (to.x - Fx::from_int(target)).abs();
+                assert!(gap <= Fx::from_int(6), "{to:?} ends on the target");
+            }
+        }
     }
 
     #[test]

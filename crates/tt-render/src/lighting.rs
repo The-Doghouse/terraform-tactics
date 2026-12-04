@@ -161,6 +161,16 @@ impl LightState {
                     });
                     self.add_pulse(now, 0.35 + 0.65 * s);
                 }
+                // Where a ray struck (#511): a quick small flash.
+                SimEvent::Ray { to, end, .. } if *end != tt_proto::RayEnd::Nothing => {
+                    self.push(PointLight {
+                        pos: v2(*to),
+                        radius: 28.0,
+                        color: [2.2, 1.9, 1.5],
+                        born: now,
+                        life: 0.08,
+                    })
+                }
                 SimEvent::Fired { pos, .. } => self.push(PointLight {
                     pos: v2(*pos),
                     radius: 48.0,

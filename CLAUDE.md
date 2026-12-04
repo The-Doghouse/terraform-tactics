@@ -337,7 +337,8 @@ point. Crates, objects and flames share small-body physics in `tt_sim::body`.
 
 `EventQueue` carries `SimEvent`s (explosion, damage, pickup, death, splash, …). Render and
 audio consume them; the sim never reads them back, so presentation stays downstream and the
-headless server drops them for free.
+headless server drops them for free. Adding an event or a field to one changes no checksum:
+fixtures must verify unchanged, with no `SIM_VERSION` bump.
 
 ---
 
@@ -562,7 +563,9 @@ Firing (`tt_sim::firing`):
   `turn.shots < uses_per_turn` (#170). `uses_per_turn`/`ends_turn` decide Aim or Retreat
   after Settle. An effect-less Utility (pass turn) ends the turn at once.
 - Hitscan rays start at the worm's centre (#177) and use the `WEAPON_SPREAD` stream; a beam
-  skips the worm it starts inside (#171). A `HitscanSpec` with `intervalTicks` fires its rays
+  skips the worm it starts inside (#171). Every ray and beam emits `SimEvent::Ray` (#511):
+  from the muzzle to where it ended, and on what (`RayEnd`: terrain material, mole, object or
+  nothing). A `HitscanSpec` with `intervalTicks` fires its rays
   as a burst (#453): one now, then one per interval (`TurnState::burst`, a `Fired` each),
   along the aim it was fired with, holding Flight until the last (minigun 20 rounds every
   2 ticks, SMG 10 every 3). Without it the rays are one volley. Per-ray damage stays low
@@ -911,6 +914,15 @@ through `gpu::color_pass`.
   - Winners hop at the end (`hop_height`, #423).
   - Every explosion plays the ten-frame `fx/blast` flipbook scaled to its radius, HDR-bright
     on the Overlay layer (at most 24 at once).
+  - **Tracers** (#511, `tt_render::tracers`): every `Ray` draws as strokes (stretched
+    `hud/white` quads, HDR so they bloom), styled from the weapon's content by
+    `TracerStyle::for_weapon`: `Bullet` and `Burst` (a hot head racing out at 7200 px/s over
+    the line it leaves, a muzzle star), `Rail` (pierce ≥ 2: a lingering beam and glow),
+    `Bolt` (`Beam`: a forked, flickering bolt), `Frost` (`Freeze` or `Ice`) and `Flame`
+    (`Beam` + `Fire`: fire particles along the line). The puff where it stopped follows the
+    material (`Impact`: dirt, snow, stone chips and sparks, ice shards, metal sparks, embers).
+    The app calls `Renderer::set_weapons` with the match content. `cargo run -p tt-render
+    --example weapon_gallery` writes every ray weapon's shot as a contact sheet.
 - **Atmosphere** (#439; classic, pixel8 and mono): parallax layers fade into the sky's
   colour by distance (1 − parallax), most of all low down, and glow on the sun's side; the
   sun has a wide halo and faint, slowly turning shafts. The band above the horizon glows in
