@@ -598,7 +598,9 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
   gravity, ←/→ turning it `turnDeg` a tick (→ clockwise), for `fuelTicks`; FIRE again or any
   contact sets it off. It holds Flight, so `World::step` hands the turn's player's FIRE and
   ←/→ to `projectile::step_all` as a `Remote`, and the app keeps sending that player's held
-  buttons during Flight. Walkers face their way and waddle (`ProjSnap::walker`);
+  buttons during Flight. The weapon panel says BOMB AWAY and what Fire does now
+  (`TurnSnap::walker`). The AI leaves walking bombs alone for now. Walkers face their way
+  and waddle (`ProjSnap::walker`);
   `cargo run -p tt-render --example walking_bombs` writes a contact sheet.
 - Placed charges and fused charges at rest don't hold Flight (`Projectile::placed`, #141):
   the shooter retreats while the fuse burns and the final Settle waits for the blast.

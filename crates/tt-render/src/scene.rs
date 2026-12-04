@@ -373,6 +373,9 @@ pub struct TurnSnap {
     pub waiting: bool,
     /// The sprite of the selected weapon's projectile, drawn in the worm's hands (#267).
     pub held: Option<String>,
+    /// The turn's worm has a walking bomb out (#490): `Some(true)` while it can still be
+    /// launched into flight, `Some(false)` once Fire only sets it off.
+    pub walker: Option<bool>,
 }
 
 impl SceneSnapshot {
@@ -568,6 +571,33 @@ impl SceneSnapshot {
                 tt_sim::worm::Tool::Parachute { .. } => Some(ToolHint::Parachute),
                 _ => None,
             }),
+            walker: world
+                .projectiles
+                .iter()
+                .find(|(_, p)| {
+                    p.owner.is_some() && p.owner == world.turn.worm && {
+                        content
+                            .weapons
+                            .get(p.weapon)
+                            .and_then(|w| w.launch.projectile_spec())
+                            .is_some_and(|s| {
+                                matches!(s.impact, tt_content::weapon::ImpactBehaviour::Walk { .. })
+                            })
+                    }
+                })
+                .map(|(_, p)| {
+                    let fly = content
+                        .weapons
+                        .get(p.weapon)
+                        .and_then(|w| w.launch.projectile_spec())
+                        .is_some_and(|s| {
+                            matches!(
+                                s.impact,
+                                tt_content::weapon::ImpactBehaviour::Walk { fly: Some(_), .. }
+                            )
+                        });
+                    fly && !p.walker.is_some_and(|w| w.flew)
+                }),
             jet_fuel: match active_tool {
                 Some(tt_sim::worm::Tool::Jetpack { fuel, .. }) => {
                     // A full tank: the jetpack weapon's fuel (the first one, if several).
