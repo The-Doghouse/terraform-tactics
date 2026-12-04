@@ -90,6 +90,34 @@ const MAX_STEPS_PER_FRAME: u32 = 8;
 /// Extra ticks a frame a client behind the host steps to catch up (#484): with one a frame
 /// due anyway, it runs the backlog at up to 5× speed.
 const CATCH_UP_PER_FRAME: u32 = 4;
+
+/// Weapon damage to one mole in a tick that earns a hit-stop (#497), HP.
+const HIT_STOP_MIN_HP: u16 = 25;
+/// Hit-stop for the smallest such hit and the cap, s.
+const HIT_STOP_S: (f64, f64) = (0.06, 0.10);
+
+/// How long the world freezes after a tick's `events` (#497): 60 ms for a weapon hit of
+/// 25 HP on one mole, rising to 100 ms at 60 HP and over; none for small hits, falls,
+/// drowning or poison.
+pub fn hit_stop_for(events: &[tt_proto::SimEvent]) -> f64 {
+    let worst = events
+        .iter()
+        .filter_map(|e| match e {
+            tt_proto::SimEvent::Damaged {
+                amount,
+                source: tt_proto::DamageSource::Weapon { .. },
+                ..
+            } => Some(*amount),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    if worst < HIT_STOP_MIN_HP {
+        return 0.0;
+    }
+    let t = (f64::from(worst - HIT_STOP_MIN_HP) / 35.0).min(1.0);
+    HIT_STOP_S.0 + (HIT_STOP_S.1 - HIT_STOP_S.0) * t
+}
 /// Frames buffered beyond the input delay before a client counts as behind.
 const CATCH_UP_SLACK: usize = 2;
 /// The browser plans AI turns on the main thread, so each plan gets at most this long
@@ -716,6 +744,8 @@ pub struct Game {
     accumulator: f64,
     pending: Vec<Command>,
     time: f64,
+    /// Seconds of hit-stop left (#497): a heavy hit freezes the world for a beat.
+    hit_stop: f64,
     /// AI-controlled players (§9.4). `None` while that AI is planning on a worker thread.
     ai: Vec<(tt_proto::PlayerId, Option<tt_ai::AiPlayer>)>,
     /// The AI planning on a worker thread: its index in `ai`, and where it comes back.
@@ -1169,6 +1199,7 @@ impl Game {
             accumulator: 0.0,
             pending: Vec::new(),
             time: 0.0,
+            hit_stop: 0.0,
             ai,
             thinking: None,
             worker_log: None,
@@ -1409,6 +1440,17 @@ impl Game {
             self.camera.update(dt as f32);
             return FrameStats::default();
         }
+        // Hit-stop (#497): after a heavy hit the world holds still for a beat, the way a
+        // fighting game sells an impact. Like a pause, nothing steps and no input goes out,
+        // so the authority just waits; only the camera's shake moves. Local matches only:
+        // online, it would stall the other players' turns.
+        if self.hit_stop > 0.0 {
+            self.hit_stop -= dt;
+            self.frame_events.clear();
+            self.last_dt = 0.0;
+            self.camera.update(dt as f32);
+            return FrameStats::default();
+        }
         self.time += dt;
         self.last_dt = dt as f32;
         self.accumulator = (self.accumulator + dt).min(STEP_S * MAX_STEPS_PER_FRAME as f64);
@@ -1465,6 +1507,13 @@ impl Game {
             self.after_tick();
             // The input just sent lets the authority close the next tick.
             self.pump();
+            if self.local_only && self.playback.is_none() {
+                self.hit_stop = hit_stop_for(&self.frame_events);
+                if self.hit_stop > 0.0 {
+                    self.accumulator = 0.0; // the frozen beat isn't made up afterwards
+                    break;
+                }
+            }
         }
         if self.client.desync().is_some() && !self.desync_reported {
             self.desync_reported = true;
@@ -4941,6 +4990,31 @@ pub(crate) mod tests {
             host.world.turn.turn_number >= 2,
             "turns pass between host and guest"
         );
+    }
+
+    #[test]
+    fn heavy_weapon_hits_earn_a_hit_stop_and_small_ones_do_not() {
+        use tt_proto::{DamageSource, SimEvent, WeaponId, WormId};
+        let hit = |amount, source| SimEvent::Damaged {
+            worm: WormId(tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            }),
+            amount,
+            source,
+        };
+        let weapon = DamageSource::Weapon {
+            weapon: WeaponId(0),
+            by: None,
+        };
+        assert_eq!(hit_stop_for(&[hit(10, weapon)]), 0.0);
+        assert_eq!(hit_stop_for(&[hit(40, DamageSource::Fall)]), 0.0);
+        assert!((hit_stop_for(&[hit(25, weapon)]) - 0.06).abs() < 1e-9);
+        assert!((hit_stop_for(&[hit(60, weapon)]) - 0.10).abs() < 1e-9);
+        assert!((hit_stop_for(&[hit(99, weapon)]) - 0.10).abs() < 1e-9);
+        // The heaviest hit of the tick decides.
+        let both = [hit(10, weapon), hit(45, weapon)];
+        assert!(hit_stop_for(&both) > 0.06);
     }
 
     #[test]
