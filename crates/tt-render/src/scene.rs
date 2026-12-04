@@ -373,6 +373,8 @@ pub struct TurnSnap {
     pub waiting: bool,
     /// The sprite of the selected weapon's projectile, drawn in the worm's hands (#267).
     pub held: Option<String>,
+    /// The selected weapon bounces: `Some(true)` on the team's low bounce setting (#491).
+    pub bounce: Option<bool>,
     /// The turn's worm has a walking bomb out (#490): `Some(true)` while it can still be
     /// launched into flight, `Some(false)` once Fire only sets it off.
     pub walker: Option<bool>,
@@ -526,9 +528,16 @@ impl SceneSnapshot {
             fuse: weapon
                 .and_then(|w| w.fuse.as_ref())
                 .map(|f| match world.turn.fuse_seconds {
-                    0 => to_f32(f.seconds).round() as u8,
-                    s => s,
+                    s if s > 0 && f.adjustable => s,
+                    _ => to_f32(f.seconds).round() as u8,
                 }),
+            bounce: world
+                .turn
+                .weapon
+                .filter(|&w| tt_sim::firing::bounces(content, w))
+                .zip(world.turn.team)
+                .and_then(|(_, t)| world.teams.get(t.0 as usize))
+                .map(|t| t.low_bounce),
             charge: match (world.turn.phase, weapon.and_then(|w| w.charge.as_ref())) {
                 (TurnPhase::Charge, Some(c)) => {
                     Some(world.turn.charge_held as f32 / c.charge_ticks.max(1) as f32)

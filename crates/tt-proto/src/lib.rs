@@ -173,6 +173,8 @@ mod tests {
                 from: Vec2Fx::from_ints(1, 2),
                 to: Vec2Fx::from_ints(3, 4),
             },
+            SimEvent::SettingChanged { team: TeamId(1) },
+            SimEvent::ChargeCancelled { team: TeamId(1) },
             SimEvent::Bumped {
                 worm: w,
                 pos: Vec2Fx::from_ints(5, 6),

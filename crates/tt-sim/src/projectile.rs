@@ -111,6 +111,7 @@ impl World {
             placed: false,
             weather: false,
             walker: None,
+            low_bounce: false,
         });
         self.events.push(SimEvent::ProjectileSpawned { id, weapon });
         id
@@ -492,6 +493,12 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
                         let n = normal.unwrap_or(Vec2Fx::new(Fx::ZERO, -Fx::ONE));
                         let vn = p.vel.dot(n);
                         let speed = p.vel.length();
+                        // Low bounce (#491): a dull thud that stays near where it lands.
+                        let restitution = if p.low_bounce {
+                            restitution * crate::entities::LOW_BOUNCE
+                        } else {
+                            restitution
+                        };
                         if vn < Fx::ZERO {
                             p.vel -= n * (vn * (Fx::ONE + restitution));
                             // Rolling friction along the surface.

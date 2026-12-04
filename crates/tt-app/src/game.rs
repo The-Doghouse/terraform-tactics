@@ -1825,6 +1825,11 @@ impl Game {
         for e in &self.frame_events {
             match e {
                 tt_proto::SimEvent::TurnStarted { .. } => self.ui_sounds.push("ui/turn"),
+                // Fuse or bounce set (#491): the same click as picking a weapon.
+                tt_proto::SimEvent::SettingChanged { .. } => self.ui_sounds.push("ui/select"),
+                // A charge taken back (#491): the whine stops (`charge:stop` below) and a
+                // soft click confirms it.
+                tt_proto::SimEvent::ChargeCancelled { .. } => self.ui_sounds.push("ui/click"),
                 tt_proto::SimEvent::MatchEnded { .. } => self.ui_sounds.push("ui/fanfare"),
                 // A crate on its way down between turns (#346): a call and a note; the
                 // camera follows it (`follow`).
