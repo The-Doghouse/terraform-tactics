@@ -467,6 +467,11 @@ impl HudState {
         if let Some(f) = turn.fuse {
             lines.push(format!("FUSE {f}s [{}]", self.keys.fuse));
         }
+        // The team's girder angle (#498).
+        if let Some(step) = turn.girder {
+            let deg = f32::from(step) * 22.5;
+            lines.push(format!("ANGLE {deg} [{}]", self.keys.variant));
+        }
         // The team's bounce setting (#491).
         if let Some(low) = turn.bounce {
             let b = if low { "LOW" } else { "HIGH" };
@@ -1993,6 +1998,17 @@ mod tests {
             h.weapon_lines(&charging, None, true),
             ["Grenade", "BOUNCE HIGH [R]", "Space cancels"]
         );
+    }
+
+    #[test]
+    fn a_girder_shows_its_angle_and_the_key_that_turns_it() {
+        let h = HudState::default();
+        let t = TurnSnap {
+            weapon: Some("Girder".into()),
+            girder: Some(3),
+            ..TurnSnap::default()
+        };
+        assert_eq!(h.weapon_lines(&t, None, false)[1], "ANGLE 67.5 [R]");
     }
 
     #[test]

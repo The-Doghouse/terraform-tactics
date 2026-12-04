@@ -36,6 +36,8 @@ pub struct Team {
     /// The team's bounce setting for bouncing weapons: low keeps them near where they land
     /// (#491).
     pub low_bounce: bool,
+    /// The team's girder angle, in steps of 22.5° up from level (0–7, #498).
+    pub girder_step: u8,
 }
 
 impl Team {
@@ -52,6 +54,7 @@ impl Team {
             boons: Vec::new(),
             fuse_seconds: 0,
             low_bounce: false,
+            girder_step: 0,
         }
     }
 }

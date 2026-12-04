@@ -306,6 +306,15 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
         {
             crate::vehicles::cycle_weapon(world, content, active.worm);
         }
+        // On foot with a girder, R turns it a step (#498).
+        Some(Command::CycleVariant)
+            if world.turn.phase == TurnPhase::Aim
+                && world.turn.weapon.is_some_and(|w| places_bar(content, w)) =>
+        {
+            let t = &mut world.teams[team.0 as usize];
+            t.girder_step = (t.girder_step + 1) % GIRDER_STEPS;
+            world.events.push(SimEvent::SettingChanged { team });
+        }
         // On foot with a bouncing weapon, R toggles the team's bounce (#491).
         Some(Command::CycleVariant)
             if world.turn.phase == TurnPhase::Aim
@@ -500,6 +509,30 @@ fn chosen_fuse(weapon: &tt_content::weapon::Weapon<Fx>, seconds: u8) -> Option<u
     (adjustable && seconds > 0).then(|| seconds as u32 * crate::TICKS_PER_SECOND)
 }
 
+/// Girder angles: steps of 22.5° (#498).
+pub const GIRDER_STEPS: u8 = 8;
+
+/// The direction a girder at `step` lies along: level for 0, tilted up to the right by
+/// 22.5° a step (y down), so step 4 is upright.
+pub fn girder_dir(step: u8) -> Vec2Fx {
+    let deg = Fx::from_ratio(45 * (step % GIRDER_STEPS) as i64, 2);
+    let (s, c) = deg.deg_to_rad().sin_cos();
+    Vec2Fx::new(c, -s)
+}
+
+/// Whether weapon `wid` places a bar (a girder), so R turns it (#498).
+pub fn places_bar(content: &Content, wid: WeaponId) -> bool {
+    content.weapons.get(wid).is_some_and(|w| {
+        w.effects.iter().any(|e| {
+            matches!(
+                e,
+                tt_content::weapon::EffectSpec::TerrainPaint(p)
+                    if matches!(p.shape, tt_content::weapon::PaintShape::Bar { .. })
+            )
+        })
+    })
+}
+
 /// Whether weapon `wid` bounces, so the bounce setting applies to it (#491).
 pub fn bounces(content: &Content, wid: WeaponId) -> bool {
     content
@@ -634,9 +667,11 @@ fn fire(
                 (true, Some(t)) => t,
                 _ => world.worms.get(worm_id).map_or(muzzle, |w| w.pos),
             };
+            // A girder placed at the cursor lies at the team's angle (#498).
+            let step = world.teams[team.0 as usize].girder_step;
             let ctx = EffectCtx {
                 dir: if weapon.aim == AimMode::FreeCursor {
-                    Vec2Fx::ZERO
+                    girder_dir(step)
                 } else {
                     dir
                 },
@@ -1211,6 +1246,36 @@ mod tests {
         p.w.turn.fuse_seconds = 0;
         p.w.deploy_for_test(team);
         assert_eq!(p.w.turn.fuse_seconds, 1);
+    }
+
+    #[test]
+    fn r_turns_a_girder_and_it_is_placed_at_that_angle() {
+        // #498: two presses of R tilt the girder 45° up to the right.
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        p.idle(30);
+        p.select("girder");
+        let team = p.w.turn.team.expect("team");
+        for _ in 0..2 {
+            p.tick(Buttons::empty(), Some(Command::CycleVariant));
+            p.idle(1);
+        }
+        assert_eq!(p.w.teams[team.0 as usize].girder_step, 2);
+        let at = tt_proto::IVec2::new(500, 150);
+        p.tick(Buttons::empty(), Some(Command::Target { at }));
+        p.idle(2);
+        let solid = |dx: i32, dy: i32| p.w.terrain.is_solid(at.x + dx, at.y + dy);
+        assert!(
+            solid(0, 0) && solid(20, -20) && solid(-20, 20),
+            "along 45° up-right"
+        );
+        assert!(!solid(28, 0) && !solid(-28, 0), "not level");
+        assert!(!solid(20, 20), "not the other diagonal");
+        // The angle is kept for the team's next girder; eight steps come round to level.
+        assert_eq!(p.w.teams[team.0 as usize].girder_step, 2);
+        assert_eq!(girder_dir(GIRDER_STEPS), girder_dir(0));
+        assert_eq!(girder_dir(0), Vec2Fx::new(Fx::ONE, Fx::ZERO));
     }
 
     /// Throw a grenade at full power on `low` bounce: how far it rolled on from its first

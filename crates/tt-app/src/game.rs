@@ -2671,7 +2671,8 @@ impl Game {
             let EffectSpec::TerrainPaint(p) = e else {
                 continue;
             };
-            // The painted pixels: a horizontal bar or a disk, sampled every 2 px.
+            // The painted pixels: a bar at the team's girder angle (#498) or a disk,
+            // sampled every 2 px in the shape's own frame.
             let (half, round) = match p.shape {
                 PaintShape::Bar {
                     length_px,
@@ -2679,6 +2680,20 @@ impl Game {
                 } => (Vec2::new(f(length_px), f(thickness_px)) / 2.0, false),
                 PaintShape::Circle { radius_px } => (Vec2::splat(f(radius_px)), true),
             };
+            let step = self
+                .world
+                .turn
+                .team
+                .and_then(|t| self.world.teams.get(t.0 as usize))
+                .map_or(0, |t| t.girder_step);
+            let d = tt_sim::firing::girder_dir(step);
+            let (ax, ay) = if round {
+                (Vec2::X, Vec2::Y)
+            } else {
+                let ax = Vec2::new(f(d.x), f(d.y));
+                (ax, Vec2::new(-ax.y, ax.x))
+            };
+            let at = |x: f32, y: f32| Vec2::new(cx, cy) + ax * x + ay * y;
             let (mut air, mut all) = (0, 0);
             let mut y = -half.y;
             while y <= half.y {
@@ -2686,16 +2701,19 @@ impl Game {
                 while x <= half.x {
                     if !round || (x * x + y * y) <= half.x * half.x {
                         all += 1;
-                        air += usize::from(!terrain.is_solid((cx + x) as i32, (cy + y) as i32));
+                        let q = at(x, y);
+                        air += usize::from(!terrain.is_solid(q.x as i32, q.y as i32));
                     }
                     x += 2.0;
                 }
                 y += 2.0;
             }
             let r = f(self.world.rules.movement.radius);
-            let on_worm = self.world.worms.iter().any(|(_, o)| {
-                let d = Vec2::new(f(o.pos.x) - cx, f(o.pos.y) - cy).abs();
-                o.is_alive() && d.x <= half.x + r && d.y <= half.y + r
+            let on_worm = self.world.worms.iter().any(|(_, w)| {
+                // The worm's centre in the shape's frame.
+                let o = Vec2::new(f(w.pos.x) - cx, f(w.pos.y) - cy);
+                let l = Vec2::new(o.dot(ax), o.dot(ay)).abs();
+                w.is_alive() && l.x <= half.x + r && l.y <= half.y + r
             });
             let ok = !on_worm && air * 2 >= all.max(1);
             let colour = if ok {
@@ -2703,7 +2721,17 @@ impl Game {
             } else {
                 [1.0, 0.3, 0.25, 0.5]
             };
-            out.push((Vec2::new(cx, cy) - half, half * 2.0, colour));
+            if round || step == 0 {
+                out.push((Vec2::new(cx, cy) - half, half * 2.0, colour));
+            } else {
+                // A tilted bar as a row of squares along it.
+                let side = Vec2::splat(half.y * 2.0);
+                let mut x = -half.x + half.y;
+                while x <= half.x - half.y + 0.01 {
+                    out.push((at(x, 0.0) - side / 2.0, side, colour));
+                    x += half.y.max(1.0);
+                }
+            }
         }
         if let LaunchKind::AirStrike(a) = &w.launch {
             let n = a.count.max(1) as i32;

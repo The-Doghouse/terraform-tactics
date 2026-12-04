@@ -79,7 +79,8 @@ Air strikes, teleports, girders and other **targeted weapons** use a cursor. Mov
 **Ctrl + arrows** (Shift for fine steps) or the mouse, then confirm with Enter or a left
 click. Homing weapons take their target when you release Ctrl. The cursor follows the mouse,
 and **Ctrl + Tab** jumps it to the next enemy mole. A girder or bridge shows its footprint
-(green fits, red is blocked), and a strike shows where each bomb will drop.
+(green fits, red is blocked), and a strike shows where each bomb will drop. **R** turns a
+girder or bridge in steps of 22.5°, up to upright; your team keeps the angle.
 
 **Crates** parachute in between turns, and the next turn waits until they land. Walk into one to collect it: a weapon, health, or
 sometimes a trap. **Mines** and **oil barrels** go off when disturbed. **Environmental
