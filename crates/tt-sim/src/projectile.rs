@@ -385,16 +385,36 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
     if !(p.stuck || p.resting || walking) {
         // Semi-implicit Euler: forces → velocity → position.
         let g = world.rules.movement.gravity * sp.gravity_scale * world.env_gravity();
-        if !flying {
+        // Homing in two stages (#500): ballistic for `delay_ticks`, then locked on for
+        // `lock_ticks` (powered at `cruise`, if set: no gravity or wind), then ballistic again,
+        // so a target that moved or hid can be missed.
+        let lock = homing(content, p.weapon)
+            .zip(p.target)
+            .filter(|(h, _)| {
+                p.age_ticks > h.delay_ticks
+                    && (h.lock_ticks == 0 || p.age_ticks <= h.delay_ticks + h.lock_ticks)
+            });
+        if let Some((h, _)) = lock {
+            if p.age_ticks == h.delay_ticks + 1 {
+                world.events.push(SimEvent::HomingLocked { id, pos: p.pos });
+            }
+        }
+        let powered = lock.is_some_and(|(h, _)| h.cruise.is_some());
+        if !flying && !powered {
             p.vel += Vec2Fx::new(wind * sp.wind_factor, g);
             p.vel = p.vel - p.vel * sp.drag;
         }
-        if let (Some(h), Some(target)) = (homing(content, p.weapon), p.target) {
-            if p.age_ticks > h.delay_ticks {
-                // Turn `strength` of the velocity towards the target, keeping speed.
-                let speed = p.vel.length();
-                let want = (target - p.pos).normalize_or_zero() * speed;
-                p.vel += (want - p.vel) * h.strength;
+        if let Some((h, target)) = lock {
+            // Turn `strength` of the velocity towards the target, keeping speed, or easing
+            // to the cruise speed under power.
+            let speed = match h.cruise {
+                Some(c) => p.vel.length() + (c - p.vel.length()) / 8,
+                None => p.vel.length(),
+            };
+            let want = (target - p.pos).normalize_or_zero() * speed;
+            p.vel += (want - p.vel) * h.strength;
+            if h.cruise.is_some() {
+                p.vel = p.vel.normalize_or_zero() * speed;
             }
         }
         let speed = p.vel.length();

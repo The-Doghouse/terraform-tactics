@@ -8,7 +8,7 @@ Weapon(
     uses_per_turn: 1,
     ends_turn: true,
     crate_probability: 0.4,
-    aim: DirectionOnly,
+    aim: Angular(min_deg: -30.0, max_deg: 60.0),
     launch: Projectile(ProjectileSpec(
         sprite: "proj/fireball",
         mass: 1.0,

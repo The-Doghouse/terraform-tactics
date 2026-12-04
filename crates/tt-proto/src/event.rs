@@ -115,6 +115,13 @@ pub enum SimEvent {
         /// Weapon it belongs to.
         weapon: WeaponId,
     },
+    /// A homing projectile locked on and lit its motor (#500).
+    HomingLocked {
+        /// The projectile.
+        id: ProjectileId,
+        /// Where it was.
+        pos: Vec2Fx,
+    },
     /// A team changed its fuse or bounce setting (#491).
     SettingChanged {
         /// The team.

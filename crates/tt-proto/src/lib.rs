@@ -174,6 +174,13 @@ mod tests {
                 to: Vec2Fx::from_ints(3, 4),
             },
             SimEvent::SettingChanged { team: TeamId(1) },
+            SimEvent::HomingLocked {
+                id: ProjectileId(EntityId {
+                    index: 1,
+                    generation: 0,
+                }),
+                pos: Vec2Fx::from_ints(5, 6),
+            },
             SimEvent::ChargeCancelled { team: TeamId(1) },
             SimEvent::Bumped {
                 worm: w,
