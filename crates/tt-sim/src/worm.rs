@@ -372,12 +372,12 @@ const ROPE_SWING: Fx = Fx::from_raw(1 << 28); // 0.0625
 /// Most a tick's climb may speed a swing up (angular momentum, #499).
 const ROPE_CLIMB_GAIN_MAX: Fx = Fx::from_raw((11i64 << 32) / 10); // 1.1
 
-/// The push ←/→ (`dir`) give a worm on a rope at `r` from its pivot, moving at `v` (#499):
-/// along the swing, strongest at the bottom of the arc (1.6× [`ROPE_SWING`]) and weak with
-/// the line level (0.4×), and stronger pushing with the swing (1.25×) than against it
-/// (0.75×). So timing the presses to the swing builds it up, like pumping a playground
-/// swing, and mashing one way does little.
-fn pump(r: Vec2Fx, v: Vec2Fx, dir: i32) -> Vec2Fx {
+/// The push ←/→ (`dir`) give a worm on a rope at `r` from its pivot (#499): along the
+/// swing, strongest at the bottom of the arc (1.3× [`ROPE_SWING`]) and weak with the line
+/// level (0.4×). Pressing the way the worm already swings adds to it every pass, like
+/// pumping a playground swing; holding one way only leans the rope, since what it adds
+/// going one way it takes back coming back.
+fn pump(r: Vec2Fx, dir: i32) -> Vec2Fx {
     let rl = r.length();
     if rl.is_zero() {
         return Vec2Fx::new(ROPE_SWING * dir, Fx::ZERO);
@@ -389,13 +389,8 @@ fn pump(r: Vec2Fx, v: Vec2Fx, dir: i32) -> Vec2Fx {
         t = -t;
     }
     let below = u.y.max(Fx::ZERO); // 1 hanging straight down, 0 level or above
-    let reach = Fx::from_ratio(2, 5) + below * Fx::from_ratio(6, 5);
-    let with = if v.dot(t) > Fx::ZERO {
-        Fx::from_ratio(5, 4)
-    } else {
-        Fx::from_ratio(3, 4)
-    };
-    t * (ROPE_SWING * reach * with)
+    let reach = Fx::from_ratio(2, 5) + below * Fx::from_ratio(9, 10);
+    t * (ROPE_SWING * reach)
 }
 
 /// Bungee stiffness: acceleration per px of stretch, 1/tick².
@@ -908,7 +903,7 @@ pub fn step(
             if elastic {
                 v.x += ROPE_SWING * intent.dir;
             } else if intent.dir != 0 {
-                v += pump(worm.pos - anchor, v, intent.dir);
+                v += pump(worm.pos - anchor, intent.dir);
             }
             let mut length = length;
             // Shift + ↑/↓ aims a weapon instead of climbing (#489).
@@ -1806,7 +1801,7 @@ mod tests {
 
     /// A worm on a 60 px rope from (128, 10), at `deg` from straight down (to the right),
     /// moving at `v`.
-    fn on_rope(deg: i64, v: Vec2Fx) -> Worm {
+    fn on_rope(deg: i32, v: Vec2Fx) -> Worm {
         let anchor = Vec2Fx::from_ints(128, 10);
         let (s, c) = Fx::from_int(deg).deg_to_rad().sin_cos();
         let mut w = airborne(128, 70);
@@ -1824,18 +1819,15 @@ mod tests {
     }
 
     #[test]
-    fn a_push_with_the_swing_at_the_bottom_counts_most() {
-        // #499: the same press, at the bottom with the swing, beats one at the side or
-        // against the swing.
-        let r_bottom = Vec2Fx::from_ints(0, 60);
-        let r_side = Vec2Fx::from_ints(60, 0);
-        let right = Vec2Fx::from_ints(2, 0);
-        let with = pump(r_bottom, right, 1).length();
-        let against = pump(r_bottom, -right, 1).length();
-        let side = pump(r_side, Vec2Fx::from_ints(0, 2), 1).length();
-        assert!(with > against * 3 / 2, "{with:?} vs {against:?}");
-        assert!(with > side * 3, "{with:?} vs {side:?}");
-        assert!(pump(r_bottom, right, 1).x > Fx::ZERO && pump(r_bottom, right, -1).x < Fx::ZERO);
+    fn a_push_at_the_bottom_of_the_swing_counts_most() {
+        // #499: the same press at the bottom beats one with the line level.
+        let bottom = pump(Vec2Fx::from_ints(0, 60), 1);
+        let side = pump(Vec2Fx::from_ints(60, 0), 1);
+        assert!(
+            bottom.length() > side.length() * 3,
+            "{bottom:?} vs {side:?}"
+        );
+        assert!(bottom.x > Fx::ZERO && pump(Vec2Fx::from_ints(0, 60), -1).x < Fx::ZERO);
     }
 
     #[test]
@@ -1856,13 +1848,16 @@ mod tests {
         };
         let _ = &mut ev;
         let (still, climbed) = (run(false), run(true));
-        assert!(climbed > still + Fx::from_ratio(1, 4), "{climbed:?} vs {still:?}");
+        assert!(
+            climbed > still + Fx::from_ratio(1, 4),
+            "{climbed:?} vs {still:?}"
+        );
     }
 
     #[test]
     fn pumping_in_time_builds_a_big_swing() {
-        // From hanging still, pressing the way the worm is already moving swings it up past
-        // level within a few seconds; holding one way the whole time does far less.
+        // From hanging still, pressing the way the worm already swings takes it up past the
+        // pivot's level in about 2 s; holding one way the whole time only leans the rope.
         let t = Terrain::new(256, 256, &MaterialTable::standard());
         let p = MovementParams::default();
         let highest = |timed: bool| {
@@ -1880,14 +1875,27 @@ mod tests {
                     dir,
                     ..Intent::default()
                 };
-                step(&mut w, wid(0), &t, Some(&input), &p, &mut EventQueue::default());
+                step(
+                    &mut w,
+                    wid(0),
+                    &t,
+                    Some(&input),
+                    &p,
+                    &mut EventQueue::default(),
+                );
                 top = top.min(w.pos.y);
             }
             top
         };
         let (timed, held) = (highest(true), highest(false));
-        assert!(timed < Fx::from_int(10), "past level with the pivot: {timed:?}");
-        assert!(held > timed + Fx::from_int(20), "held: {held:?}, timed: {timed:?}");
+        assert!(
+            timed < Fx::from_int(10),
+            "past level with the pivot: {timed:?}"
+        );
+        assert!(
+            held > timed + Fx::from_int(20),
+            "held: {held:?}, timed: {timed:?}"
+        );
     }
 
     #[test]
