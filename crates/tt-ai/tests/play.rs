@@ -571,7 +571,7 @@ fn flat_duel(c: &Content, enemy_x: i32) -> (World, tt_proto::WormId, tt_proto::W
             input.players[1].command = Some(tt_proto::Command::SkipTurn);
         }
         // A tap starts a turn waiting in Ready.
-        if matches!(w.turn.phase, TurnPhase::Ready { .. }) && w.tick % 2 == 0 {
+        if matches!(w.turn.phase, TurnPhase::Ready { .. }) && w.tick.is_multiple_of(2) {
             let who = w.turn.team.map_or(0, |t| t.0 as usize);
             input.players[who].buttons = tt_proto::Buttons::FINE;
         }

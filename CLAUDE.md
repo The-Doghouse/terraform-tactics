@@ -818,7 +818,7 @@ count simulated ticks; `AiPlayer::with_deadline` adds a wall-clock cut-off).
   mole along the facing within two thirds of the walk; the forward model plays the walk),
   and every simulated shot with a bouncing weapon is tried on the other bounce setting
   too, keeping the better (`Shot::bounce`, `Step::Bounce` toggles with `CycleVariant`).
-  The AI doesn't fire from the rope, knock with it, or fly the super mole yet.
+  The AI doesn't fire from the rope, knock with it, or fly the super mole yet (#508).
 - **Habits:** heal when hurt, retreat from live charges, prefer infinite ammo on ties, never
   waste ammo when every shot scores ≤ 0 (#187), `SkipTurn` when it can't act.
 - **Delay:** its input lands `delay` ticks later like anyone's, so closed-loop steps account
