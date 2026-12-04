@@ -903,6 +903,10 @@ through `gpu::color_pass`.
     #487) tumbles head over heels with its speed (`PoseKind::Tumble`, wincing) and rights
     itself once at rest. `cargo run -p tt-render --example mole_motion` writes a contact
     sheet of it moving, the last row a point-blank bazooka throw.
+  - Every living mole has a thin outline in its team's colour (#510, `scene::team_outline`):
+    its parts' silhouettes shifted `OUTLINE_PX` in eight directions behind it, drawn solid by
+    `sprite.wgsl` when an instance's tint alpha is negative. A small team glyph
+    (`MARKER_PX`) sits on its head, under the nameplate.
   - pixel8 keeps whole frames (#331, #409; `art::Mole::Frames`): an 8-frame walk stepped by
     distance (`WALK_STRIDE`), `idle_frame` breathing, aim, tool, `worm/die` and `worm/drown`
     frames. Drowning sinks and fades and leaves no gravestone.
@@ -947,9 +951,11 @@ closed form, #409):
   `game::hit_stop_for`): like a pause, nothing steps and no input goes out, so the authority
   waits; only the shake moves. Online matches skip it. Shake lives
   only in `render_camera()`; the HUD never shakes.
-- Default zoom is by on-screen worm size (#260, #411): a match opens on the whole map for 1 s
-  (`ESTABLISH_S`), then eases to `play_zoom` (`viewport.y / 720`). `=`/`-` zoom, V toggles
-  the whole map, Z recentres.
+- Default zoom is by on-screen worm size (#260, #411, #510): a match opens on the whole map
+  for 1 s (`ESTABLISH_S`), then eases to `play_zoom` (`viewport.y / 400`, so a standing mole
+  is about 6% of the screen's height). `=`/`-` zoom, V toggles the whole map, Z recentres.
+  While the turn's mole stands aiming an angle-aimed weapon, the camera leads along the aim
+  by `AIM_LEAD` (22%) of the view's width (`Game::aim_lead`).
 - A pan or wheel zoom sets `manual`, which stops the follow until Z, a new turn or a shot
   (#154).
 
