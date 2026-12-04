@@ -655,7 +655,20 @@ fn fire(
             }
         }
         LaunchKind::Melee(m) => {
-            let at = world.worms.get(worm_id).map_or(muzzle, |w| w.pos) + dir * m.reach_px;
+            // It lands in front of the worm whatever the aim; the aim only sets where the
+            // target flies (#500), so a high swing still hits a mole beside it.
+            let (pos, facing) = world
+                .worms
+                .get(worm_id)
+                .map_or((muzzle, 1), |w| (w.pos, w.motion.facing.sign()));
+            let side = if dir.x.is_zero() {
+                facing
+            } else if dir.x < Fx::ZERO {
+                -1
+            } else {
+                1
+            };
+            let at = pos + Vec2Fx::new(m.reach_px * side, Fx::ZERO);
             let ctx = EffectCtx {
                 immune: Some(worm_id),
                 ..ctx
@@ -1037,7 +1050,17 @@ mod tests {
             self.tick(toward, None); // one tick turns without moving a whole pixel
             self.tick(Buttons::empty(), None);
             let aim = self.w.worms.get(me).expect("me").aim;
-            assert!(aim.abs() < Fx::ONE);
+            // Level, or as low as the weapon goes (the uppercut aims 40°–88°, #500).
+            let lowest = self
+                .w
+                .turn
+                .weapon
+                .and_then(|w| self.c.weapons.get(w))
+                .map_or(Fx::ZERO, |w| match w.aim {
+                    AimMode::Angular { min_deg, .. } => min_deg.max(Fx::ZERO),
+                    _ => Fx::ZERO,
+                });
+            assert!((aim - lowest).abs() < Fx::ONE, "{aim:?}");
         }
         fn count(&self, f: fn(&SimEvent) -> bool) -> usize {
             self.events.iter().filter(|e| f(e)).count()
@@ -1246,6 +1269,120 @@ mod tests {
         p.w.turn.fuse_seconds = 0;
         p.w.deploy_for_test(team);
         assert_eq!(p.w.turn.fuse_seconds, 1);
+    }
+
+    #[test]
+    fn a_locked_homing_missile_cruises_then_falls_if_it_misses() {
+        // #500: half a second ballistic, then 2.5 s powered at 5 px/tick towards the target
+        // (no gravity), then ballistic again.
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        p.idle(30);
+        let hm = c.weapons.id_of("homing_missile").expect("homing");
+        let id = p.w.spawn_projectile(
+            &c,
+            hm,
+            Vec2Fx::from_ints(500, 100),
+            Vec2Fx::from_ints(3, 0),
+            None,
+            None,
+        );
+        // A target far off the map's top, so it never arrives.
+        p.w.projectiles.get_mut(id).expect("p").target = Some(Vec2Fx::from_ints(500, -4000));
+        p.idle(31);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::HomingLocked { .. })), 1);
+        p.idle(60);
+        let q = p.w.projectiles.get(id).expect("flying");
+        assert!(
+            (q.vel.length() - Fx::from_int(5)).abs() < Fx::HALF,
+            "{:?}",
+            q.vel
+        );
+        assert!(
+            q.vel.y < -Fx::from_int(4),
+            "climbing at it, gravity off: {:?}",
+            q.vel
+        );
+        p.idle(100);
+        let v0 = p.w.projectiles.get(id).expect("flying").vel.y;
+        p.idle(10);
+        let v1 = p.w.projectiles.get(id).expect("flying").vel.y;
+        assert!(
+            v1 > v0 + Fx::HALF,
+            "falling again after the lock: {v0:?} → {v1:?}"
+        );
+    }
+
+    #[test]
+    fn cluster_bomblets_fan_out_evenly_every_time() {
+        // #500: no jitter, so the fan is symmetric and the same every throw.
+        let c = content();
+        let fan = || {
+            let mut w = duel(&c);
+            let cb = c.weapons.id_of("cluster_bomb").expect("cluster");
+            let ctx = crate::effects::EffectCtx {
+                weapon: cb,
+                owner: None,
+                dir: Vec2Fx::ZERO,
+                immune: None,
+            };
+            let spec = tt_content::weapon::ClusterSpec {
+                spawn: "cluster_fragment".into(),
+                count: 5,
+                speed: Fx::from_int(4),
+                spread_deg: Fx::from_int(55),
+            };
+            crate::effects::cluster(&mut w, &c, &ctx, Vec2Fx::from_ints(500, 200), &spec);
+            let v: Vec<Vec2Fx> = w.projectiles.iter().map(|(_, q)| q.vel).collect();
+            v
+        };
+        let (a, b) = (fan(), fan());
+        assert_eq!(a.len(), 5);
+        assert_eq!(a, b, "the same every time");
+        let tiny = Fx::from_ratio(1, 10_000); // the sine table's rounding
+        for (l, r) in a.iter().zip(a.iter().rev()) {
+            assert!((l.y - r.y).abs() < tiny && (l.x + r.x).abs() < tiny, "symmetric");
+        }
+    }
+
+    /// Swing the bat at `deg` at a mole standing right beside the shooter: the target's
+    /// launch velocity.
+    fn bat_at(deg: i32) -> Vec2Fx {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        p.idle(30);
+        p.select("baseball_bat");
+        p.face_enemy();
+        let me = p.w.active.expect("active").worm;
+        let other = p.w.worms.iter().map(|(id, _)| id).find(|&id| id != me);
+        let other = other.expect("other");
+        let (pos, side) = {
+            let m = p.w.worms.get(me).expect("me");
+            (m.pos, m.motion.facing.sign())
+        };
+        p.w.worms.get_mut(other).expect("o").pos = pos + Vec2Fx::from_ints(9 * side, 0);
+        p.tick(
+            Buttons::empty(),
+            Some(Command::SetAim {
+                angle: tt_proto::AimAngle((deg * 100) as i16),
+            }),
+        );
+        p.tick(Buttons::FIRE, None);
+        p.idle(1);
+        let v = p.w.worms.get(other).expect("o").vel;
+        Vec2Fx::new(v.x * side, v.y)
+    }
+
+    #[test]
+    fn the_bat_sends_its_target_along_the_aim() {
+        // #500: a high swing still hits a mole beside you, and throws it steeply; a level one
+        // sends it out flat.
+        let (flat, high) = (bat_at(0), bat_at(60));
+        assert!(flat.x > Fx::ZERO && high.x > Fx::ZERO, "{flat:?} {high:?}");
+        assert!(-flat.y < flat.x / 3, "flat: {flat:?}");
+        assert!(-high.y > high.x, "steep: {high:?}");
     }
 
     #[test]

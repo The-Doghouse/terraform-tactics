@@ -699,6 +699,14 @@ pub struct HomingSpec<N> {
     /// Ticks of plain ballistic flight before homing starts.
     #[serde(default, alias = "delay_ticks")]
     pub delay_ticks: u32,
+    /// Powered speed once locked on, px/tick (#500): it ignores gravity and wind and eases
+    /// to this speed. Without it, homing only turns a ballistic flight.
+    #[serde(default)]
+    pub cruise: Option<N>,
+    /// Ticks it homes for once locked on, then it flies on ballistic and can miss (#500;
+    /// 0 = until it hits).
+    #[serde(default, alias = "lock_ticks")]
+    pub lock_ticks: u32,
 }
 
 /// A tunnel.
@@ -966,6 +974,8 @@ impl<N: Copy> EffectSpec<N> {
             EffectSpec::Homing(h) => EffectSpec::Homing(HomingSpec {
                 strength: f(&at(p, "strength"), h.strength),
                 delay_ticks: h.delay_ticks,
+                cruise: h.cruise.map(|c| f(&at(p, "cruise"), c)),
+                lock_ticks: h.lock_ticks,
             }),
             EffectSpec::Drill(d) => EffectSpec::Drill(DrillSpec {
                 length_px: f(&at(p, "lengthPx"), d.length_px),

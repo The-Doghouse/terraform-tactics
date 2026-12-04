@@ -166,8 +166,8 @@ pub fn carve_tunnel(world: &mut World, a: Vec2Fx, b: Vec2Fx, radius: Fx) {
     });
 }
 
-/// Scatter `spec.count` bodies of `spec.spawn` in a fan around straight up, with a little
-/// jitter from the `CLUSTER` stream.
+/// Scatter `spec.count` bodies of `spec.spawn` in an even fan around straight up, all at
+/// `spec.speed` (#500: no jitter, so a player can learn where bomblets land).
 pub fn cluster(
     world: &mut World,
     content: &Content,
@@ -178,20 +178,18 @@ pub fn cluster(
     let Some(spawn) = content.weapons.id_of(&spec.spawn) else {
         return;
     };
-    let mut rng = world.rng.fork(crate::rng_domains::CLUSTER);
     let n = spec.count.max(1) as i64;
     // Start slightly above the blast so bomblets do not begin inside fresh rubble.
     let origin = at - Vec2Fx::new(Fx::ZERO, Fx::from_int(3));
     for i in 0..n {
-        // Evenly fanned from -spread to +spread around +90° (up), then jittered.
+        // Evenly fanned from -spread to +spread around +90° (up).
         let t = if n == 1 {
             Fx::ZERO
         } else {
             Fx::from_ratio(2 * i, n - 1) - Fx::ONE
         };
-        let jitter = rng.triangular(spec.spread_deg / (n as i32 + 1));
-        let angle = Fx::from_int(90) + spec.spread_deg * t + jitter;
-        let speed = spec.speed * (Fx::ONE + rng.triangular(Fx::from_ratio(15, 100)));
+        let angle = Fx::from_int(90) + spec.spread_deg * t;
+        let speed = spec.speed;
         let dir = crate::firing::aim_dir(angle, 1);
         let fuse_override = None;
         world.spawn_projectile(
@@ -229,13 +227,20 @@ pub fn kick_speed(damage_here: Fx, knockback: Fx, f: Fx) -> Fx {
 /// (Worms' "explosion bias", so a hit underfoot or on the head lifts), and kept at least
 /// 35° above level for anything standing, which always leaves the ground.
 pub fn kick_dir(push_dir: Option<Vec2Fx>, offset: Vec2Fx, standing: bool) -> Vec2Fx {
-    let mut dir = push_dir.unwrap_or_else(|| offset.normalize_or_zero());
-    dir.y -= Fx::HALF;
-    let mut dir = dir.normalize_or_zero();
+    // An aimed push (a bat, #500) sends the worm along the aim, lifted just off the ground;
+    // a blast throws it away from the centre, tilted up.
+    let (mut dir, lift) = match push_dir {
+        Some(d) => (d, Fx::from_ratio(17, 100)), // sin 10°
+        None => {
+            let mut d = offset.normalize_or_zero();
+            d.y -= Fx::HALF;
+            (d, Fx::from_ratio(57, 100)) // sin 35°
+        }
+    };
+    dir = dir.normalize_or_zero();
     if dir == Vec2Fx::ZERO {
         return Vec2Fx::new(Fx::ZERO, -Fx::ONE);
     }
-    let lift = Fx::from_ratio(57, 100); // sin 35°
     if standing && dir.y > -lift {
         let side = (Fx::ONE - lift * lift).sqrt();
         dir = Vec2Fx::new(if dir.x < Fx::ZERO { -side } else { side }, -lift);

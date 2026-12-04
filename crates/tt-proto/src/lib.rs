@@ -36,7 +36,7 @@ pub use tt_fixed::{Fx, Vec2Fx};
 /// **Bump this in any PR that changes `tt-sim`, `tt-terrain`, `tt-mapgen`, `tt-content` or
 /// `tt-fixed` behaviour** (CLAUDE.md §19), and re-bless golden replays. Replays and lockstep
 /// peers with a different `SIM_VERSION` are rejected up front instead of desyncing.
-pub const SIM_VERSION: u32 = 75;
+pub const SIM_VERSION: u32 = 76;
 
 /// Version of the network/replay wire format of the types in this crate. Bump when a
 /// serialized type changes shape (field added/removed/reordered, enum variant inserted).
@@ -174,6 +174,13 @@ mod tests {
                 to: Vec2Fx::from_ints(3, 4),
             },
             SimEvent::SettingChanged { team: TeamId(1) },
+            SimEvent::HomingLocked {
+                id: ProjectileId(EntityId {
+                    index: 1,
+                    generation: 0,
+                }),
+                pos: Vec2Fx::from_ints(5, 6),
+            },
             SimEvent::ChargeCancelled { team: TeamId(1) },
             SimEvent::Bumped {
                 worm: w,

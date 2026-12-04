@@ -628,7 +628,14 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
   (`tt_sim::fires`): they fall, stick, burn touching worms every 10 ticks for 3 s, hold the
   turn and drown in water.
 - Cluster bomblets and blast weapons are ordinary weapons tagged `Fragment` (`Limited(0)`,
-  never in crates, hidden by UIs).
+  never in crates, hidden by UIs). Bomblets fan out evenly at one speed, with no jitter, so
+  players can learn where they land (#500).
+- **Homing in two stages** (#500, `HomingSpec`): ballistic for `delayTicks`, then locked on
+  (`SimEvent::HomingLocked`, the motor's roar) for `lockTicks`, powered at `cruise` with no
+  gravity or wind, then ballistic again, so it can miss.
+- **Aimed melee** (#500): melee lands in front of the worm whatever the aim; a directional
+  push sends the target along the aim (lifted at least 10°, not the 35° of a blast,
+  `effects::kick_dir`). The bat aims −90°–90°, the uppercut 40°–88°, the flame fist −30°–60°.
 - `WeaponId`s index the id-sorted table, so adding a weapon shifts them: regenerate fixtures
   that record `SelectWeapon` (`cargo xtask regen-fixtures`); don't re-bless them.
 

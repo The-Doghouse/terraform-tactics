@@ -1,5 +1,6 @@
 // Pick a target (Target command), then charge and fire: it flies ballistic for half a
-// second, then steers in. Weak to wind until it locks on.
+// second, then locks on, lights its motor and steers in for 2.5 s, ignoring wind and
+// gravity. After that it flies on ballistic, so a target that hid can be missed.
 Weapon(
     id: "homing_missile",
     name: "Homing Missile",
@@ -21,7 +22,7 @@ Weapon(
         trail: Some("smoke"),
     )),
     effects: [
-        Homing(HomingSpec(strength: 0.12, delay_ticks: 30)),
+        Homing(HomingSpec(strength: 0.1, delay_ticks: 30, cruise: Some(5.0), lock_ticks: 150)),
         Explosion(ExplosionSpec(
             damage: 50, radius_px: 46, falloff: Linear, knockback: 1.0,
             terrain_radius_px: 44, shake: 0.6,

@@ -304,6 +304,9 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
             }
             EffectSpec::Homing(h) => {
                 v.range(&f("strength"), h.strength, 0.0, 1.0);
+                if let Some(c) = h.cruise {
+                    v.range(&f("cruise"), c, 0.5, 20.0);
+                }
                 if w.launch.projectile_spec().is_none() {
                     v.error(&format!("effects[{i}]"), "Homing needs a launched body");
                 }
@@ -766,6 +769,8 @@ mod tests {
             EffectSpec::Homing(HomingSpec {
                 strength: 0.1,
                 delay_ticks: 10,
+                cruise: Some(5.0),
+                lock_ticks: 100,
             }),
             EffectSpec::Drill(DrillSpec {
                 length_px: 100.0,
@@ -864,6 +869,8 @@ mod tests {
             alloc::vec![EffectSpec::Homing(HomingSpec {
                 strength: 0.5,
                 delay_ticks: 0,
+                cruise: None,
+                lock_ticks: 0,
             })],
         );
         assert_eq!(

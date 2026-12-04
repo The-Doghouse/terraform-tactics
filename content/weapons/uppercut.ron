@@ -1,4 +1,5 @@
-// An uppercut at arm's length: burns a little terrain and throws the target up and away.
+// An uppercut at arm's length: burns a little terrain and throws the target up and away,
+// along the aim (40-88 degrees, #500).
 Weapon(
     id: "uppercut",
     name: "Uppercut",
@@ -8,14 +9,14 @@ Weapon(
     uses_per_turn: 1,
     ends_turn: true,
     crate_probability: 0.3,
-    aim: DirectionOnly,
+    aim: Angular(min_deg: 40.0, max_deg: 88.0),
     launch: Melee(MeleeSpec(reach_px: 10.0)),
     effects: [
         Explosion(ExplosionSpec(
             damage: 30, radius_px: 12, falloff: None, knockback: 0.0,
             terrain_radius_px: 8, shake: 0.3,
         )),
-        Push(PushSpec(radius_px: 12, force: 1.8, falloff: None)),
+        Push(PushSpec(radius_px: 12, force: 1.8, falloff: None, directional: true)),
     ],
     sounds: (fire: "melee/uppercut", impact: "hit/punch"),
     tags: [Standard, Fire],
