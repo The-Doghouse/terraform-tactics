@@ -1050,7 +1050,17 @@ mod tests {
             self.tick(toward, None); // one tick turns without moving a whole pixel
             self.tick(Buttons::empty(), None);
             let aim = self.w.worms.get(me).expect("me").aim;
-            assert!(aim.abs() < Fx::ONE);
+            // Level, or as low as the weapon goes (the uppercut aims 40°–88°, #500).
+            let lowest = self
+                .w
+                .turn
+                .weapon
+                .and_then(|w| self.c.weapons.get(w))
+                .map_or(Fx::ZERO, |w| match w.aim {
+                    AimMode::Angular { min_deg, .. } => min_deg.max(Fx::ZERO),
+                    _ => Fx::ZERO,
+                });
+            assert!((aim - lowest).abs() < Fx::ONE, "{aim:?}");
         }
         fn count(&self, f: fn(&SimEvent) -> bool) -> usize {
             self.events.iter().filter(|e| f(e)).count()
@@ -1284,13 +1294,24 @@ mod tests {
         assert_eq!(p.count(|e| matches!(e, SimEvent::HomingLocked { .. })), 1);
         p.idle(60);
         let q = p.w.projectiles.get(id).expect("flying");
-        assert!((q.vel.length() - Fx::from_int(5)).abs() < Fx::HALF, "{:?}", q.vel);
-        assert!(q.vel.y < -Fx::from_int(4), "climbing at it, gravity off: {:?}", q.vel);
+        assert!(
+            (q.vel.length() - Fx::from_int(5)).abs() < Fx::HALF,
+            "{:?}",
+            q.vel
+        );
+        assert!(
+            q.vel.y < -Fx::from_int(4),
+            "climbing at it, gravity off: {:?}",
+            q.vel
+        );
         p.idle(100);
         let v0 = p.w.projectiles.get(id).expect("flying").vel.y;
         p.idle(10);
         let v1 = p.w.projectiles.get(id).expect("flying").vel.y;
-        assert!(v1 > v0 + Fx::HALF, "falling again after the lock: {v0:?} → {v1:?}");
+        assert!(
+            v1 > v0 + Fx::HALF,
+            "falling again after the lock: {v0:?} → {v1:?}"
+        );
     }
 
     #[test]
@@ -1319,9 +1340,9 @@ mod tests {
         let (a, b) = (fan(), fan());
         assert_eq!(a.len(), 5);
         assert_eq!(a, b, "the same every time");
+        let tiny = Fx::from_ratio(1, 10_000); // the sine table's rounding
         for (l, r) in a.iter().zip(a.iter().rev()) {
-            assert_eq!(l.y, r.y, "symmetric");
-            assert_eq!(l.x, -r.x, "symmetric");
+            assert!((l.y - r.y).abs() < tiny && (l.x + r.x).abs() < tiny, "symmetric");
         }
     }
 

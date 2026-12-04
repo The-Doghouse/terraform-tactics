@@ -1864,12 +1864,10 @@ mod tests {
             let mut w = on_rope(0, Vec2Fx::ZERO);
             let mut top = w.pos.y;
             for i in 0..600 {
-                let dir = if !timed || i < 4 {
-                    1
-                } else if w.vel.x >= Fx::ZERO {
-                    1
-                } else {
+                let dir = if timed && i >= 4 && w.vel.x < Fx::ZERO {
                     -1
+                } else {
+                    1
                 };
                 let input = Intent {
                     dir,

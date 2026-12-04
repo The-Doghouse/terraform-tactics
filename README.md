@@ -77,7 +77,9 @@ Each team takes turns. On your turn you control one mole:
 
 Air strikes, teleports, girders and other **targeted weapons** use a cursor. Move it with
 **Ctrl + arrows** (Shift for fine steps) or the mouse, then confirm with Enter or a left
-click. Homing weapons take their target when you release Ctrl. The cursor follows the mouse,
+click. Homing weapons take their target when you release Ctrl. The homing missile flies
+like a rocket for half a second, then locks on with a roar and steers in for 2.5 s; a target
+that hides in time makes it miss. The cursor follows the mouse,
 and **Ctrl + Tab** jumps it to the next enemy mole. A girder or bridge shows its footprint
 (green fits, red is blocked), and a strike shows where each bomb will drop. **R** turns a
 girder or bridge in steps of 22.5°, up to upright; your team keeps the angle.

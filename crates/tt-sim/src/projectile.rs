@@ -388,12 +388,10 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
         // Homing in two stages (#500): ballistic for `delay_ticks`, then locked on for
         // `lock_ticks` (powered at `cruise`, if set: no gravity or wind), then ballistic again,
         // so a target that moved or hid can be missed.
-        let lock = homing(content, p.weapon)
-            .zip(p.target)
-            .filter(|(h, _)| {
-                p.age_ticks > h.delay_ticks
-                    && (h.lock_ticks == 0 || p.age_ticks <= h.delay_ticks + h.lock_ticks)
-            });
+        let lock = homing(content, p.weapon).zip(p.target).filter(|(h, _)| {
+            p.age_ticks > h.delay_ticks
+                && (h.lock_ticks == 0 || p.age_ticks <= h.delay_ticks + h.lock_ticks)
+        });
         if let Some((h, _)) = lock {
             if p.age_ticks == h.delay_ticks + 1 {
                 world.events.push(SimEvent::HomingLocked { id, pos: p.pos });
