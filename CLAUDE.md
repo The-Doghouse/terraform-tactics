@@ -550,7 +550,10 @@ Firing (`tt_sim::firing`):
   Deploy, applied only to weapons with an adjustable fuse, `firing::chosen_fuse`) and the
   bounce (`Team::low_bounce`). On foot with a `Bounce` weapon, `CycleVariant` (R) toggles
   it; a low-bounce shot (`Projectile::low_bounce`) keeps `LOW_BOUNCE` (⅓) of the
-  restitution, which also brakes its roll. Either change emits `SimEvent::SettingChanged`.
+  restitution, which also brakes its roll. Girders turn the same way (#498): with a `Bar`
+  paint weapon selected, R steps `Team::girder_step` by 22.5° (`firing::girder_dir`, 8
+  steps, 4 upright) and a cursor girder lies at that angle; the footprint preview turns with
+  it. Any change emits `SimEvent::SettingChanged`.
 - Ammo is per team; 0 deselects. Every use needs ammo, and shots also need
   `turn.shots < uses_per_turn` (#170). `uses_per_turn`/`ends_turn` decide Aim or Retreat
   after Settle. An effect-less Utility (pass turn) ends the turn at once.
@@ -1097,7 +1100,7 @@ Weapons         Tab           weapon grid
                 1–9           category
                 F1–F10        quick slots (F1 bazooka, F2 grenade, F3 shotgun)
                 Q / E         previous / next weapon in the category
-                R             cycle variant (vehicle weapons when riding; bounce)
+                R             cycle variant (vehicle weapons when riding; bounce; girder angle)
 Firing          Enter, F      hold to charge, release to fire; tap for fixed power (#407)
                 Space         while charging: cancel (#491)
                 1–5           fuse seconds (timed weapon selected)

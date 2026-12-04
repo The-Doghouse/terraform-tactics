@@ -373,6 +373,8 @@ pub struct TurnSnap {
     pub waiting: bool,
     /// The sprite of the selected weapon's projectile, drawn in the worm's hands (#267).
     pub held: Option<String>,
+    /// The selected weapon places a girder: the team's angle step (22.5° each, #498).
+    pub girder: Option<u8>,
     /// The selected weapon bounces: `Some(true)` on the team's low bounce setting (#491).
     pub bounce: Option<bool>,
     /// The turn's worm has a walking bomb out (#490): `Some(true)` while it can still be
@@ -531,6 +533,13 @@ impl SceneSnapshot {
                     s if s > 0 && f.adjustable => s,
                     _ => to_f32(f.seconds).round() as u8,
                 }),
+            girder: world
+                .turn
+                .weapon
+                .filter(|&w| tt_sim::firing::places_bar(content, w))
+                .zip(world.turn.team)
+                .and_then(|(_, t)| world.teams.get(t.0 as usize))
+                .map(|t| t.girder_step),
             bounce: world
                 .turn
                 .weapon

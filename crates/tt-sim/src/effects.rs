@@ -588,7 +588,7 @@ fn paint(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, p: &PaintSpec<Fx>) {
             length_px,
             thickness_px,
         } => {
-            // Along the shot, or horizontal for cursor weapons.
+            // Along the shot (a cursor girder's is its angle, #498), else level.
             let dir = if ctx.dir == Vec2Fx::ZERO {
                 Vec2Fx::new(Fx::ONE, Fx::ZERO)
             } else {
