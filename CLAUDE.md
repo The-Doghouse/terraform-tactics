@@ -542,7 +542,8 @@ Firing (`tt_sim::firing`):
   steady ¼°. Charge weapons go
   Aim → Charge on the FIRE press and fire on release or full charge (power = min + (max −
   min) × held/charge_ticks, exact); fixed-power weapons fire on the press. Aim still moves
-  while charging; Jump or back-jump takes the charge back at no cost (#491,
+  while charging; Jump or back-jump held with FIRE for two ticks takes the charge back at no
+  cost (one tick isn't enough: lockstep can merge "release, then jump" into one; #491,
   `SimEvent::ChargeCancelled`). The power bar marks where the team last let go with that
   weapon (`HudState::last_charge`, presentation only).
 - **Settings kept per team** (#491, as in Worms): the fuse (`Team::fuse_seconds`, loaded at

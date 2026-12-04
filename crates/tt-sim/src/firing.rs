@@ -461,8 +461,15 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
             world.turn.phase = TurnPhase::Charge;
             world.turn.charge_held = 0;
         }
-        // Jump or back-jump while charging takes the shot back, at no cost (#491).
-        (Some(_), TurnPhase::Charge) if pressed.intersects(Buttons::JUMP | Buttons::BACK_JUMP) => {
+        // Jump or back-jump held with FIRE for two ticks takes the shot back, at no cost
+        // (#491). One tick of both is not enough: lockstep merges a late release into the
+        // next tick's buttons, so "release FIRE, then jump away" can arrive as one tick of
+        // FIRE + JUMP, and that must still fire.
+        (Some(_), TurnPhase::Charge)
+            if [me.buttons, prev].iter().all(|b| {
+                b.contains(Buttons::FIRE) && b.intersects(Buttons::JUMP | Buttons::BACK_JUMP)
+            }) =>
+        {
             world.turn.phase = TurnPhase::Aim;
             world.turn.charge_held = 0;
             world.events.push(SimEvent::ChargeCancelled { team });
@@ -1134,6 +1141,8 @@ mod tests {
         }
         assert_eq!(p.w.turn.phase, TurnPhase::Charge);
         p.tick(Buttons::FIRE | Buttons::JUMP, None);
+        assert_eq!(p.w.turn.phase, TurnPhase::Charge, "one tick isn't a cancel");
+        p.tick(Buttons::FIRE | Buttons::JUMP, None);
         assert_eq!(p.w.turn.phase, TurnPhase::Aim, "back to aiming");
         assert_eq!(p.w.turn.charge_held, 0);
         assert_eq!(
@@ -1154,6 +1163,27 @@ mod tests {
         }
         p.idle(1);
         assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 1);
+    }
+
+    #[test]
+    fn letting_go_of_fire_into_a_jump_still_fires() {
+        // The retreat move: release FIRE and jump away. Merged by lockstep into one tick of
+        // FIRE + JUMP, it must not read as a cancel.
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        p.idle(30);
+        p.select("bazooka");
+        for _ in 0..20 {
+            p.tick(Buttons::FIRE, None);
+        }
+        p.tick(Buttons::FIRE | Buttons::JUMP, None);
+        p.tick(Buttons::JUMP, None);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 1);
+        assert_eq!(
+            p.count(|e| matches!(e, SimEvent::ChargeCancelled { .. })),
+            0
+        );
     }
 
     #[test]
