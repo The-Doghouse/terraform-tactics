@@ -287,7 +287,13 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
   Using one is not a shot (the turn stays in Aim). None take fall damage while active, and
   losing control drops a rope or jetpack.
   - **Rope:** a hard constraint. ←/→ swing, ↑/↓ climb, Jump lets go with momentum. It
-    doesn't wrap corners.
+    wraps round corners and unwraps on the way back (#489, `Tool::Rope::bends`, a pivot
+    stack; unwrapping also needs a clear line to the earlier pivot). Swinging into a worm at
+    1.5 px/tick or more knocks it flying (`worm::rope_knock`, `SimEvent::Bumped`, no damage).
+  - **Firing from tools** (#489): weapons fire from a rope, jetpack or parachute as from the
+    ground; there Shift + ↑/↓ aims (at the normal rate) and plain ↑/↓ climb or thrust. The
+    shooter keeps hanging, idle, through the shot's Flight and a Settle that leads to Retreat
+    (`World::step`'s `hold`); a hanging turn worm doesn't stop that Settle.
   - **Bungee:** attaches as an elastic rope when the worm next leaves the ground.
   - **Jetpack:** fuel ticks, ↑ and ←/→ thrust, with per-axis speed caps (2.5 sideways, 3 up,
     4 down). Lit on the ground it stays lit and **parked** (#340): the worm walks, ↑ takes

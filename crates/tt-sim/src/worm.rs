@@ -264,6 +264,61 @@ pub fn knock(worm: &mut crate::entities::Worm, kick: Vec2Fx) {
     worm.motion.windup = 0;
 }
 
+/// Slowest swing that knocks another worm away, px/tick.
+const BUMP_MIN_SPEED: Fx = Fx::from_raw(3i64 << 31); // 1.5
+/// Share of the swing speed passed to the worm knocked away.
+const BUMP_TRANSFER: Fx = Fx::from_raw((4i64 << 32) / 5); // 0.8
+/// Share of its speed the swinger keeps after a knock.
+const BUMP_KEEP: Fx = Fx::from_raw((2i64 << 32) / 5); // 0.4
+
+/// Rope knocking (#489), as in Worms: the turn's worm, swinging on a rope, sends any worm it
+/// runs into flying (no damage; the landing may hurt), and loses most of its own speed.
+pub(crate) fn rope_knock(world: &mut crate::world::World) {
+    let Some(me) = world.turn.worm else {
+        return;
+    };
+    let Some(w) = world.worms.get(me) else {
+        return;
+    };
+    if w.motion.mode != MovementMode::Rope || w.vel.length() < BUMP_MIN_SPEED {
+        return;
+    }
+    let (pos, vel) = (w.pos, w.vel);
+    let reach = world.rules.movement.radius * 2;
+    let hit: Vec<WormId> = world
+        .worms
+        .iter()
+        .filter(|(id, o)| {
+            *id != me
+                && o.is_alive()
+                && o.motion.mode != MovementMode::Riding
+                && (o.pos - pos).length() <= reach
+                && (o.pos - pos).dot(vel) > Fx::ZERO // swinging into it, not away
+        })
+        .map(|(id, _)| id)
+        .collect();
+    if hit.is_empty() {
+        return;
+    }
+    let speed = vel.length();
+    // Thrown along the swing and a little up, so it leaves the ground.
+    let kick = vel * BUMP_TRANSFER + Vec2Fx::new(Fx::ZERO, -Fx::ONE);
+    for id in hit {
+        if let Some(o) = world.worms.get_mut(id) {
+            let at = (o.pos + pos) / 2;
+            knock(o, kick);
+            world.events.push(SimEvent::Bumped {
+                worm: id,
+                pos: at,
+                speed,
+            });
+        }
+    }
+    if let Some(w) = world.worms.get_mut(me) {
+        w.vel *= BUMP_KEEP;
+    }
+}
+
 /// A movement tool in use (§7.3). Parameters are copied from the weapon when it is used.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tool {
@@ -282,6 +337,9 @@ pub enum Tool {
         climb: Fx,
         /// Elastic (bungee): stretches instead of stopping hard.
         elastic: bool,
+        /// Earlier pivots, oldest first, where the line wraps round terrain (#489). The free
+        /// part of the line runs from `anchor` (the newest pivot) to the worm.
+        bends: Vec<Bend>,
     },
     /// Jetpack.
     Jetpack {
@@ -295,6 +353,16 @@ pub enum Tool {
         /// Maximum descent, px/tick.
         fall: Fx,
     },
+}
+
+/// A corner the rope is wrapped round (#489).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Bend {
+    /// The pivot before this one, px.
+    pub at: Vec2Fx,
+    /// Which way the line turned at the newer pivot (sign of the cross product); it unwraps
+    /// when the worm swings back past the straight line.
+    pub side: i8,
 }
 
 /// Shortest rope, px.
@@ -358,6 +426,7 @@ pub fn enter_tool(worm: &mut crate::entities::Worm, tool: ToolUse) -> bool {
                 max,
                 climb,
                 elastic: false,
+                bends: Vec::new(),
             };
             m.mode = MovementMode::Rope;
             m.peak_y = worm.pos.y;
@@ -410,6 +479,7 @@ fn leave_ground(worm: &mut crate::entities::Worm) {
                 max: rest,
                 climb: Fx::ZERO,
                 elastic: true,
+                bends: Vec::new(),
             };
             worm.motion.mode = MovementMode::Rope;
         }
@@ -656,7 +726,7 @@ pub fn step(
     if worm.motion.mode == MovementMode::Walk && matches!(worm.motion.tool, Tool::Jetpack { .. }) {
         if controlled.is_none() || intent.jump || intent.back_jump {
             worm.motion.tool = Tool::None;
-        } else if intent.up {
+        } else if intent.up && !intent.fine {
             worm.motion.mode = MovementMode::Jetpack;
             worm.motion.peak_y = worm.pos.y;
         }
@@ -803,14 +873,18 @@ pub fn step(
             max,
             climb,
             elastic,
+            bends,
         } if worm.motion.mode == MovementMode::Rope => {
             v.x += ROPE_SWING * intent.dir;
             let mut length = length;
-            if intent.up {
+            // Shift + ↑/↓ aims a weapon instead of climbing (#489).
+            let climbing = !intent.fine;
+            if intent.up && climbing {
                 length = (length - climb).max(ROPE_MIN);
             }
-            if intent.down {
-                length = (length + climb).min(max);
+            if intent.down && climbing {
+                // The whole line, wrapped part included, is at most `max` long.
+                length = (length + climb).min((max - wrapped(anchor, &bends)).max(ROPE_MIN));
             }
             let next = worm.pos + v;
             let d = next - anchor;
@@ -838,13 +912,16 @@ pub fn step(
                 max,
                 climb,
                 elastic,
+                bends,
             };
             worm.motion.peak_y = worm.pos.y; // no fall damage while hanging
         }
         Tool::Jetpack { fuel, thrust } if worm.motion.mode == MovementMode::Jetpack => {
-            let burning = fuel > 0 && (intent.up || intent.dir != 0);
+            // Shift + ↑ aims a weapon instead of thrusting (#489).
+            let up = intent.up && !intent.fine;
+            let burning = fuel > 0 && (up || intent.dir != 0);
             if burning {
-                if intent.up {
+                if up {
                     v.y -= thrust;
                 }
                 v.x += JET_SIDE * intent.dir;
@@ -921,8 +998,84 @@ pub fn step(
     }
     worm.vel = stored.unwrap_or(v);
     worm.motion.peak_y = worm.motion.peak_y.min(worm.pos.y);
+    if worm.motion.mode == MovementMode::Rope {
+        wrap_rope(worm, t);
+    }
 
     drown_if_out(worm, id, t, r, events);
+}
+
+/// Length of the wrapped (fixed) part of a rope: the bends' segments up to `anchor`.
+fn wrapped(anchor: Vec2Fx, bends: &[Bend]) -> Fx {
+    let mut total = Fx::ZERO;
+    let mut next = anchor;
+    for b in bends.iter().rev() {
+        total += (next - b.at).length();
+        next = b.at;
+    }
+    total
+}
+
+/// Most pivots one rope may wrap round, so a rope tangled in rubble stays cheap.
+const MAX_BENDS: usize = 16;
+/// A terrain hit this close to the current pivot is the pivot's own wall, not a new corner.
+const PIVOT_SLOP: Fx = Fx::from_int(3);
+
+/// Wrap the rope round corners it swings into, and unwrap it when the worm swings back
+/// (#489), as a ninja rope does. The free length shrinks by the segment that became fixed.
+fn wrap_rope(worm: &mut crate::entities::Worm, t: &Terrain) {
+    let pos = worm.pos;
+    let Tool::Rope {
+        anchor,
+        length,
+        bends,
+        elastic: false,
+        ..
+    } = &mut worm.motion.tool
+    else {
+        return; // a bungee stretches straight through
+    };
+    let sign = |c: Fx| (c > Fx::ZERO) as i8 - (c < Fx::ZERO) as i8;
+    let cross = |a: Vec2Fx, b: Vec2Fx| a.x * b.y - a.y * b.x;
+    // Unwrap: the worm has swung back across the line through the last two pivots, and can
+    // see the earlier pivot past the corner (pixel corners make the sign alone flicker).
+    let clear = |from: Vec2Fx| match t.first_solid_along_fx(pos, from) {
+        None => true,
+        Some(h) => {
+            let q = Vec2Fx::from_ints(h.before.x, h.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF);
+            (q - from).length() <= PIVOT_SLOP
+        }
+    };
+    while let Some(b) = bends.last().copied() {
+        let c = sign(cross(*anchor - b.at, pos - *anchor));
+        if c == 0 || c == b.side || !clear(b.at) {
+            break;
+        }
+        *length += (*anchor - b.at).length();
+        *anchor = b.at;
+        bends.pop();
+    }
+    // Wrap: the straight line from the worm to the pivot runs into terrain.
+    for _ in 0..2 {
+        if bends.len() >= MAX_BENDS {
+            break;
+        }
+        let Some(hit) = t.first_solid_along_fx(pos, *anchor) else {
+            break;
+        };
+        let q = Vec2Fx::from_ints(hit.before.x, hit.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF);
+        let seg = (q - *anchor).length();
+        if seg <= PIVOT_SLOP || (pos - q).length() < PIVOT_SLOP {
+            break;
+        }
+        let side = sign(cross(q - *anchor, pos - q));
+        if side == 0 {
+            break;
+        }
+        bends.push(Bend { at: *anchor, side });
+        *anchor = q;
+        *length = (*length - seg).max(ROPE_MIN);
+    }
 }
 
 /// A flung worm touching ground with normal `n` at velocity `v` (#487): it bounces if it
@@ -1534,6 +1687,75 @@ mod tests {
         let mut w = Worm::new(TeamId(0), Vec2Fx::from_ints(x, y), Fx::from_int(100));
         w.motion.peak_y = w.pos.y;
         w
+    }
+
+    #[test]
+    fn rope_wraps_round_a_corner_and_unwraps_on_the_way_back() {
+        // A ceiling, and a pillar hanging from it right of the anchor (#489).
+        let mut t = Terrain::new(256, 256, &MaterialTable::standard());
+        for x in 0..256 {
+            for y in 0..10 {
+                t.set(x, y, m::ROCK);
+            }
+        }
+        for x in 90..100 {
+            for y in 10..50 {
+                t.set(x, y, m::ROCK);
+            }
+        }
+        t.finish_tick();
+        let anchor = Vec2Fx::new(Fx::from_int(60) + Fx::HALF, Fx::from_int(10) + Fx::HALF);
+        let mut w = airborne(66, 80);
+        enter_tool(
+            &mut w,
+            ToolUse::Rope {
+                anchor: Some(anchor),
+                max: Fx::from_int(300),
+                climb: Fx::ONE,
+            },
+        );
+        w.vel = Vec2Fx::new(Fx::from_int(4), Fx::ZERO);
+        let p = MovementParams::default();
+        let mut ev = EventQueue::default();
+        let bends = |w: &Worm| match &w.motion.tool {
+            Tool::Rope { bends, anchor, .. } => (bends.len(), *anchor),
+            _ => panic!("let go"),
+        };
+        let mut wrapped_at = None;
+        for _ in 0..40 {
+            step(&mut w, wid(0), &t, Some(&Intent::default()), &p, &mut ev);
+            if bends(&w).0 == 1 {
+                wrapped_at = Some(bends(&w).1);
+                break;
+            }
+        }
+        let corner = wrapped_at.expect("wrapped round the pillar");
+        assert!(
+            (corner - Vec2Fx::from_ints(90, 50)).length() < Fx::from_int(4),
+            "at its bottom corner: {corner:?}"
+        );
+        // Swinging round the pillar, the line holds from the corner.
+        let Tool::Rope { length, .. } = w.motion.tool.clone() else {
+            panic!()
+        };
+        for _ in 0..10 {
+            step(&mut w, wid(0), &t, Some(&Intent::default()), &p, &mut ev);
+            if bends(&w).0 == 1 {
+                assert!((w.pos - bends(&w).1).length() <= length + Fx::ONE);
+            }
+        }
+        // Thrown back the way it came, it unwraps.
+        w.vel = Vec2Fx::new(Fx::from_int(-5), Fx::ZERO);
+        let mut unwrapped = false;
+        for _ in 0..60 {
+            step(&mut w, wid(0), &t, Some(&Intent::default()), &p, &mut ev);
+            if w.motion.mode == MovementMode::Rope && bends(&w).0 == 0 {
+                unwrapped = true;
+                break;
+            }
+        }
+        assert!(unwrapped, "unwrapped");
+        assert_eq!(bends(&w).1, anchor, "back on the first anchor");
     }
 
     #[test]

@@ -173,6 +173,11 @@ mod tests {
                 from: Vec2Fx::from_ints(1, 2),
                 to: Vec2Fx::from_ints(3, 4),
             },
+            SimEvent::Bumped {
+                worm: w,
+                pos: Vec2Fx::from_ints(5, 6),
+                speed: Fx::ONE,
+            },
             SimEvent::MatchEnded { winner: None },
         ] {
             roundtrip(&e);

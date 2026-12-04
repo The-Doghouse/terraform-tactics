@@ -115,6 +115,15 @@ pub enum SimEvent {
         /// Weapon it belongs to.
         weapon: WeaponId,
     },
+    /// A worm swinging on a rope knocked into another and sent it flying (#489).
+    Bumped {
+        /// The worm knocked away.
+        worm: WormId,
+        /// Point of contact.
+        pos: Vec2Fx,
+        /// Swing speed at contact, px/tick.
+        speed: Fx,
+    },
     /// A projectile bounced off terrain.
     Bounced {
         /// The projectile.

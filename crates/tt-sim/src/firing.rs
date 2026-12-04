@@ -370,13 +370,18 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     // On a rope or jetpack (flying or parked), ↑/↓ climb and thrust instead of aiming.
     let steering = matches!(worm.motion.mode, MovementMode::Rope | MovementMode::Jetpack)
         || matches!(worm.motion.tool, crate::worm::Tool::Jetpack { .. });
+    // Shift + ↑/↓ still aims there, at the normal rate, so a shot can be lined up (#489).
+    let fine = me.buttons.contains(Buttons::FINE);
+    let steering = steering && !fine;
     let aiming = me.buttons.intersects(Buttons::UP | Buttons::DOWN) && !steering;
     worm.motion.aim_hold = if aiming {
         worm.motion.aim_hold.saturating_add(1)
     } else {
         0
     };
-    let step = if me.buttons.contains(Buttons::FINE) {
+    let hanging = matches!(worm.motion.mode, MovementMode::Rope | MovementMode::Jetpack)
+        || matches!(worm.motion.tool, crate::worm::Tool::Jetpack { .. });
+    let step = if fine && !hanging {
         AIM_DEG_PER_TICK / 4
     } else {
         aim_step(worm.motion.aim_hold)
@@ -419,7 +424,16 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     }
 
     // Fire.
-    let grounded = matches!(worm.motion.mode, MovementMode::Walk | MovementMode::Riding);
+    // Weapons fire from the ground, a vehicle, or hanging on a tool (#489): a rope, a
+    // jetpack or a parachute, as in Worms (drop dynamite from the rope).
+    let grounded = matches!(
+        worm.motion.mode,
+        MovementMode::Walk
+            | MovementMode::Riding
+            | MovementMode::Rope
+            | MovementMode::Jetpack
+            | MovementMode::Parachute
+    );
     let cursor = weapon.aim == AimMode::FreeCursor;
     if cursor {
         // Cursor weapons fire when the target is confirmed.
@@ -941,6 +955,117 @@ mod tests {
         fn count(&self, f: fn(&SimEvent) -> bool) -> usize {
             self.events.iter().filter(|e| f(e)).count()
         }
+    }
+
+    /// Hang the active worm on a rope `len` px below an anchor straight above it.
+    fn hang(p: &mut Pad, len: i32) -> WormId {
+        let me = p.w.active.expect("active").worm;
+        let w = p.w.worms.get_mut(me).expect("me");
+        w.pos.y -= Fx::from_int(30);
+        let anchor = w.pos - Vec2Fx::from_ints(0, len);
+        w.motion.mode = MovementMode::Air;
+        assert!(crate::worm::enter_tool(
+            w,
+            crate::worm::ToolUse::Rope {
+                anchor: Some(anchor),
+                max: Fx::from_int(300),
+                climb: Fx::ONE,
+            },
+        ));
+        me
+    }
+
+    #[test]
+    fn a_weapon_fires_from_the_rope_and_the_shooter_keeps_hanging() {
+        // #489: as in Worms, a rope is a firing platform; the turn's Settle doesn't drop it.
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select("bazooka");
+        let me = hang(&mut p, 60);
+        for _ in 0..70 {
+            p.tick(Buttons::FIRE, None); // a full charge, well clear of the shooter
+        }
+        p.idle(1);
+        assert_eq!(
+            p.count(|e| matches!(e, SimEvent::Fired { .. })),
+            1,
+            "fired from the rope"
+        );
+        for _ in 0..900 {
+            if matches!(p.w.turn.phase, TurnPhase::Retreat { .. }) {
+                break;
+            }
+            p.idle(1);
+        }
+        assert!(matches!(p.w.turn.phase, TurnPhase::Retreat { .. }));
+        assert_eq!(
+            p.w.worms.get(me).expect("me").motion.mode,
+            MovementMode::Rope,
+            "still hanging in Retreat"
+        );
+    }
+
+    #[test]
+    fn shift_aims_on_the_rope_and_plain_up_climbs() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.select("bazooka");
+        let me = hang(&mut p, 60);
+        let len = |p: &Pad| match &p.w.worms.get(me).expect("me").motion.tool {
+            crate::worm::Tool::Rope { length, .. } => *length,
+            _ => panic!("let go"),
+        };
+        let (aim0, len0) = (p.w.worms.get(me).expect("me").aim, len(&p));
+        for _ in 0..10 {
+            p.tick(Buttons::UP, None);
+        }
+        assert_eq!(p.w.worms.get(me).expect("me").aim, aim0, "↑ alone climbs");
+        assert!(len(&p) < len0);
+        let len1 = len(&p);
+        for _ in 0..10 {
+            p.tick(Buttons::UP | Buttons::FINE, None);
+        }
+        assert!(p.w.worms.get(me).expect("me").aim > aim0, "Shift + ↑ aims");
+        assert_eq!(len(&p), len1, "and doesn't climb");
+    }
+
+    #[test]
+    fn swinging_on_a_rope_knocks_another_worm_flying() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        let me = hang(&mut p, 60);
+        let other = p.w.worms.iter().map(|(id, _)| id).find(|&id| id != me);
+        let other = other.expect("other");
+        let my = p.w.worms.get(me).expect("me").pos;
+        p.w.worms.get_mut(me).expect("me").vel = Vec2Fx::from_ints(3, 0);
+        p.w.worms.get_mut(other).expect("o").pos = my + Vec2Fx::from_ints(10, 0);
+        p.idle(1);
+        let o = p.w.worms.get(other).expect("o");
+        assert_eq!(o.motion.mode, MovementMode::Air, "knocked off its feet");
+        assert!(o.vel.x > Fx::ONE, "along the swing: {:?}", o.vel);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Bumped { .. })), 1);
+        assert!(
+            p.w.worms.get(me).expect("me").vel.length() < Fx::from_int(2),
+            "the swinger slows"
+        );
     }
 
     /// A duel with `weapon` selected and the enemy `gap` px in front of the shooter's centre
