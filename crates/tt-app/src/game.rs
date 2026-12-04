@@ -764,6 +764,8 @@ pub struct Game {
     pub typing: Option<String>,
     /// Each local team's last-picked weapon, restored when its turn starts (#251).
     last_weapon: Vec<(tt_proto::TeamId, tt_proto::WeaponId)>,
+    /// Each local team's weapon before its current one, for the swap-back key (#501).
+    prev_weapon: Vec<(tt_proto::TeamId, tt_proto::WeaponId)>,
     /// Why the last input did nothing, and when it was said (#253).
     pub toast: Option<(String, f64)>,
     /// The end-of-match confetti (#423), fired once when the result is in.
@@ -1209,6 +1211,7 @@ impl Game {
             chat: std::collections::VecDeque::new(),
             typing: None,
             last_weapon: Vec::new(),
+            prev_weapon: Vec::new(),
             toast: None,
             confetti: Default::default(),
             celebrated: false,
@@ -1613,6 +1616,7 @@ impl Game {
             locked_rounds: st.locked_rounds,
             description: String::new(),
             icon: String::new(),
+            slot: None,
         })
     }
 
@@ -1996,7 +2000,12 @@ impl Game {
         if let Some(w) = self.world.turn.weapon {
             if self.local_human_team(team) {
                 match self.last_weapon.iter_mut().find(|(t, _)| *t == team) {
-                    Some(e) => e.1 = w,
+                    Some(e) if e.1 != w => {
+                        let before = std::mem::replace(&mut e.1, w);
+                        self.prev_weapon.retain(|(t, _)| *t != team);
+                        self.prev_weapon.push((team, before));
+                    }
+                    Some(_) => {}
                     None => self.last_weapon.push((team, w)),
                 }
             }
@@ -2233,6 +2242,14 @@ impl Game {
             TurnPhase::Flight | TurnPhase::Settle { .. }
         );
         if self.time >= *until && !settling {
+            self.focus = None;
+            return None;
+        }
+        // Retreat on a local player's turn (#501): back to the shooter at once, so they see
+        // where to run; others' turns keep watching the outcome.
+        if matches!(self.world.turn.phase, TurnPhase::Retreat { .. })
+            && self.local_active_team().is_some()
+        {
             self.focus = None;
             return None;
         }
@@ -2829,6 +2846,7 @@ impl Game {
                         | UiAction::Category(_)
                         | UiAction::PrevWeapon
                         | UiAction::NextWeapon
+                        | UiAction::LastWeapon
                 )
             };
             if !can_pick && self.world.turn.shots > 0 && actions.iter().any(weapon_key) {
@@ -2850,6 +2868,26 @@ impl Game {
             for a in &actions {
                 if let Some(weapon) = self.grid.handle(*a, &entries, self.world.turn.weapon) {
                     self.input.push_command(Command::SelectWeapon { weapon });
+                }
+                if let UiAction::AssignSlot(i) = a {
+                    self.assign_slot(*i);
+                }
+                // Swap back to the weapon held before this one (#501).
+                if *a == UiAction::LastWeapon {
+                    let team = self.world.turn.team;
+                    let before = self
+                        .prev_weapon
+                        .iter()
+                        .find(|(t, _)| Some(*t) == team)
+                        .map(|(_, w)| *w);
+                    let usable = |w: tt_proto::WeaponId| {
+                        team.and_then(|t| self.world.weapon_status(&self.content, t, w))
+                            .is_some_and(|s| s.usable())
+                    };
+                    match before.filter(|w| usable(*w)) {
+                        Some(weapon) => self.input.push_command(Command::SelectWeapon { weapon }),
+                        None => self.refuse("No weapon to swap back to"),
+                    }
                 }
             }
             self.input.set_grid_open(self.grid.open);
@@ -2933,6 +2971,46 @@ impl Game {
 
     /// What the weapon grid lists for the team whose turn it is: every non-`Fragment`
     /// weapon with the sim's ammo and delay lock ([`World::weapon_status`]).
+    /// The key of the quick slot weapon `id` is pinned to, if any (#501).
+    fn slot_key(&self, id: &str) -> Option<String> {
+        use tt_ui::input::Action;
+        let s = &self.input.settings;
+        let i = s
+            .quick_slots
+            .iter()
+            .position(|w| w.as_deref() == Some(id))?;
+        let keys = s.bindings.0.get(&Action::QuickSlot(i as u8))?;
+        keys.iter()
+            .find(|k| !k.0.starts_with("Pad"))
+            .map(|k| k.0.clone())
+    }
+
+    /// Pin the grid's highlighted weapon to quick slot `slot` and save it (#501); a weapon
+    /// already on another slot moves.
+    fn assign_slot(&mut self, slot: u8) {
+        let entries = self.grid_entries();
+        let Some(e) = self.grid.highlighted(&entries) else {
+            return;
+        };
+        let Some(id) = self.content.weapons.get(e.weapon).map(|w| w.id.clone()) else {
+            return;
+        };
+        let slots = &mut self.input.settings.quick_slots;
+        if slots.len() <= slot as usize {
+            slots.resize(slot as usize + 1, None);
+        }
+        for s in slots.iter_mut() {
+            if s.as_deref() == Some(id.as_str()) {
+                *s = None;
+            }
+        }
+        slots[slot as usize] = Some(id.clone());
+        save_settings(&self.input.settings);
+        let key = self.slot_key(&id).unwrap_or_default();
+        self.toast = Some((format!("{key}: {}", e.name), self.time));
+        self.ui_sounds.push("ui/select");
+    }
+
     pub fn grid_entries(&self) -> Vec<tt_ui::weapon_grid::GridEntry> {
         let Some(team) = self.world.turn.team else {
             return Vec::new();
@@ -2958,6 +3036,7 @@ impl Game {
                     locked_rounds: st.locked_rounds,
                     description: tt_ui::weapon_grid::description(&self.strings, &w.id),
                     icon: w.icon.clone(),
+                    slot: self.slot_key(&w.id),
                 })
             })
             .collect()
