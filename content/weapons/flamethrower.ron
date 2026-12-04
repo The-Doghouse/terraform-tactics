@@ -11,7 +11,7 @@ Weapon(
     aim: Angular(min_deg: -90.0, max_deg: 90.0),
     launch: Melee(MeleeSpec(reach_px: 28.0)),
     effects: [
-        Push(PushSpec(radius_px: 18, force: 1.2, falloff: Linear, directional: true)),
+        Push(PushSpec(radius_px: 18, force: 0.5, falloff: Linear, directional: true)),
         Burn(StatusSpec(radius_px: 60, amount: 12)),
     ],
     sounds: (fire: "fire/flame"),

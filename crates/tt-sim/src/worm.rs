@@ -191,10 +191,68 @@ pub struct Motion {
     pub jump_buffer: u8,
     /// Ticks ↑/↓ have been held while aiming (aim speeds up as it's held).
     pub aim_hold: u16,
+    /// Knocked about by a blast (#487): it bounces and slides instead of landing on the
+    /// spot, until it comes to rest on gentle ground.
+    pub flung: Fling,
+    /// Ground contacts while flung (a cap on sliding).
+    pub skid: u16,
     /// Active movement tool's state.
     pub tool: Tool,
     /// Bungee armed: cord rest length, px (attaches when the worm next leaves the ground).
     pub bungee: Option<Fx>,
+}
+
+/// How a blast left a worm (#487).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Fling {
+    /// Not flung: it lands where it touches down.
+    #[default]
+    No,
+    /// Flung and not yet back on the ground: that first touch costs no fall damage (as in
+    /// Worms Armageddon, so a blast overhead isn't counted twice).
+    Fresh,
+    /// Flung and has touched down: bouncing or sliding to rest.
+    Touched,
+}
+
+/// Bounce off the ground when hitting it faster than this, px/tick (into the surface).
+pub const BOUNCE_MIN: Fx = Fx::ONE;
+/// How much of the speed into the ground a flung worm bounces back with.
+pub const RESTITUTION: Fx = Fx::from_raw((3i64 << 32) / 10);
+/// Speed lost to friction per tick of sliding, as a fraction.
+pub const SLIDE_FRICTION: Fx = Fx::from_raw((1i64 << 32) / 10);
+/// A sliding worm slower than this on gentle ground stops, px/tick.
+pub const SLIDE_STOP: Fx = Fx::from_raw((2i64 << 32) / 5);
+/// Ground no steeper than this stops a slow slide (normal's −y, ≈ 20°): on anything
+/// steeper a flung worm keeps sliding down, as in Worms.
+const GENTLE: Fx = Fx::from_raw((94i64 << 32) / 100);
+/// Ground contacts after which a slide stops wherever it is.
+const SKID_MAX: u16 = 360;
+
+/// Knock `worm` by `kick` (a blast, a blow, a quake): it leaves the ground and, until it
+/// comes to rest, bounces and slides (#487).
+pub fn knock(worm: &mut crate::entities::Worm, kick: Vec2Fx) {
+    if kick == Vec2Fx::ZERO {
+        return;
+    }
+    worm.vel += kick;
+    match worm.motion.mode {
+        MovementMode::Walk => {
+            worm.motion.mode = MovementMode::Air;
+            worm.motion.peak_y = worm.pos.y;
+            worm.motion.flung = Fling::Fresh;
+            worm.motion.skid = 0;
+        }
+        // Already flying: a new blast resets the free first touch.
+        MovementMode::Air => {
+            worm.motion.flung = Fling::Fresh;
+            worm.motion.peak_y = worm.motion.peak_y.max(worm.pos.y);
+            worm.motion.skid = 0;
+        }
+        _ => {}
+    }
+    worm.motion.steer = false;
+    worm.motion.windup = 0;
 }
 
 /// A movement tool in use (§7.3). Parameters are copied from the weapon when it is used.
@@ -515,8 +573,11 @@ fn land(
     if !parked {
         worm.motion.tool = Tool::None;
     }
+    let fresh = worm.motion.flung == Fling::Fresh;
+    worm.motion.flung = Fling::No;
+    worm.motion.skid = 0;
     let drop = worm.pos.y - worm.motion.peak_y;
-    if drop > p.fall_threshold_px {
+    if drop > p.fall_threshold_px && !fresh {
         let dmg = ((drop - p.fall_threshold_px) * p.fall_damage_scale)
             .floor()
             .min(p.fall_damage_cap);
@@ -781,6 +842,21 @@ pub fn step(
                 && grounded(t, worm.pos, r);
             if (floor || stuck) && worm.motion.mode != MovementMode::Rope {
                 worm.motion.peak_y = worm.motion.peak_y.min(worm.pos.y);
+                // Flung by a blast: bounce and slide until it comes to rest (#487).
+                let flung = worm.motion.flung != Fling::No && worm.motion.mode == MovementMode::Air;
+                if let (true, Some(n)) = (flung, n.filter(|_| floor)) {
+                    if let Some(v) = skid(worm, id, v, n, p, events) {
+                        worm.vel = v;
+                        // Off the surface a hair, so next tick's sweep can travel along it
+                        // instead of starting in contact (pixel staircases stop it dead).
+                        let off = worm.pos + n * Fx::HALF;
+                        if disk_free(t, off, r) {
+                            worm.pos = off;
+                        }
+                        drown_if_out(worm, id, t, r, events);
+                        return;
+                    }
+                }
                 land(worm, id, t, p, events);
                 return;
             }
@@ -807,6 +883,52 @@ pub fn step(
     worm.motion.peak_y = worm.motion.peak_y.min(worm.pos.y);
 
     drown_if_out(worm, id, t, r, events);
+}
+
+/// A flung worm touching ground with normal `n` at velocity `v` (#487): it bounces if it
+/// hit hard, else slides on, slowed by friction and pulled down slopes by gravity. Returns
+/// the velocity to go on with, or `None` once it has come to rest (the caller lands it).
+fn skid(
+    worm: &mut crate::entities::Worm,
+    id: WormId,
+    v: Vec2Fx,
+    n: Vec2Fx,
+    p: &MovementParams,
+    events: &mut EventQueue,
+) -> Option<Vec2Fx> {
+    // The first touch after a blast is free; later ones hurt by the fall since the last.
+    if worm.motion.flung == Fling::Fresh {
+        worm.motion.flung = Fling::Touched;
+    } else {
+        let drop = worm.pos.y - worm.motion.peak_y;
+        if drop > p.fall_threshold_px {
+            let dmg = ((drop - p.fall_threshold_px) * p.fall_damage_scale)
+                .floor()
+                .min(p.fall_damage_cap);
+            damage(worm, id, dmg, DamageSource::Fall, events);
+            if !worm.is_alive() {
+                return Some(Vec2Fx::ZERO);
+            }
+        }
+    }
+    worm.motion.peak_y = worm.pos.y;
+    worm.motion.skid = worm.motion.skid.saturating_add(1);
+    let into = -v.dot(n); // speed into the ground
+    let e = if into > BOUNCE_MIN {
+        RESTITUTION
+    } else {
+        Fx::ZERO
+    };
+    let along = v + n * into; // the part along the surface
+    let along = along - along * SLIDE_FRICTION;
+    let v = along + n * (into.max(Fx::ZERO) * e);
+    let gentle = -n.y >= GENTLE;
+    let resting = e.is_zero() && v.length() < SLIDE_STOP && gentle;
+    if resting || worm.motion.skid >= SKID_MAX {
+        None
+    } else {
+        Some(v)
+    }
 }
 
 /// Kill `worm` if its centre is in the sea or it has left the world. Returns whether it died.

@@ -22,7 +22,7 @@ Weapon(
     )),
     effects: [
         Explosion(ExplosionSpec(
-            damage: 75, radius_px: 60, falloff: Linear, knockback: 1.4,
+            damage: 75, radius_px: 60, falloff: Linear, knockback: 1.0,
             terrain_radius_px: 56, shake: 0.9,
         )),
         Cluster(ClusterSpec(spawn: "turnip_fragment", count: 5, speed: 6.0, spread_deg: 40.0)),

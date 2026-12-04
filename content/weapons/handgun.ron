@@ -12,7 +12,7 @@ Weapon(
     launch: Hitscan(HitscanSpec(range_px: 1600.0, spread_deg: 1.5, rays: 1, pierce: 0)),
     effects: [
         Explosion(ExplosionSpec(
-            damage: 5, radius_px: 8, falloff: None, knockback: 0.3,
+            damage: 5, radius_px: 8, falloff: None, knockback: 1.5,
             terrain_radius_px: 5, shake: 0.05,
         )),
     ],

@@ -481,11 +481,8 @@ fn quake(world: &mut World, magnitude: Fx) {
                 rng.triangular(magnitude * 3 / 2),
                 -(Fx::from_ratio(1, 2) + rng.unit() / 2) * magnitude,
             );
-            w.vel += kick;
-            w.motion.mode = crate::worm::MovementMode::Air;
-            w.motion.peak_y = w.pos.y;
-            w.motion.steer = false;
-            w.motion.windup = 0;
+            // Jolted worms bounce and slide like blasted ones (#487).
+            crate::worm::knock(w, kick);
         }
     }
     // Settle the terrain one chunk row per tick.

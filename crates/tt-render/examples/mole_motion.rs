@@ -1,8 +1,9 @@
 //! The mole in motion (#442), for review: `cargo run -p tt-render --example mole_motion`
 //! (run `cargo xtask assets` first). The active mole walks, jumps, lands, then aims up and
-//! down; the camera stays close on it. Writes `target/screenshots/mole_motion.png`: a contact
-//! sheet of frames, one every 4 ticks (rows: walking, the jump and landing, aiming), so how
-//! smoothly it moves can be judged from one image.
+//! down, then a bazooka blast beside it throws it (#487); the camera stays close on it.
+//! Writes `target/screenshots/mole_motion.png`: a contact sheet of frames, one every 4 ticks
+//! (rows: walking, the jump and landing, aiming; then every 8 ticks, the blast: tumbling,
+//! bouncing, sliding), so how smoothly it moves can be judged from one image.
 
 use glam::Vec2;
 use std::path::Path;
@@ -64,11 +65,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => Buttons::DOWN,
         }
     };
-    let rows = [(0u64, 40u64), (56, 136), (140, 220)];
+    let rows = [(0u64, 40u64), (56, 136), (140, 220), (224, 304)];
+    // The mole the sheet follows: the first one to play.
+    let mut hero = None;
+    let blast = content
+        .weapons
+        .get(bazooka)
+        .and_then(|w| {
+            w.effects.iter().find_map(|e| match e {
+                tt_content::weapon::EffectSpec::Explosion(x) => Some(x.clone()),
+                _ => None,
+            })
+        })
+        .ok_or("bazooka blast")?;
     let mut frames: Vec<(u64, Vec<u8>)> = Vec::new();
     let mut prev = SceneSnapshot::capture(&world, &content);
     let mut cam: Option<Vec2> = None;
-    for t in 0..220u64 {
+    for t in 0..304u64 {
+        if t == 224 {
+            // A bazooka blast just behind it, at point blank.
+            let id = hero.ok_or("no mole played")?;
+            let at = world.worms.get(id).ok_or("hero")?.pos + tt_proto::Vec2Fx::from_ints(-8, 2);
+            tt_sim::projectile::explode(
+                &mut world,
+                at,
+                &blast,
+                tt_proto::DamageSource::Environment,
+                None,
+            );
+        }
         let me = world.active.map_or(0, |a| a.player.0 as usize);
         let mut input = TickInput::empty(world.tick, 2);
         input.players[me] = PlayerInput {
@@ -76,6 +101,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             command: (t == 138).then_some(tt_proto::Command::SelectWeapon { weapon: bazooka }),
         };
         world.step(&input, &content);
+        if hero.is_none() {
+            hero = world.active.map(|a| a.worm);
+        }
         let events: Vec<_> = world.events.drain().collect();
         r.scene().state.on_events(&events);
         let cur = SceneSnapshot::capture(&world, &content);
@@ -85,8 +113,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let alpha = (k + 1) as f32 / 4.0;
             let time = (t as f32 + alpha) / 60.0;
             let pos = cur
-                .active
-                .and_then(|a| cur.worms.iter().find(|w| w.id == a.worm))
+                .worms
+                .iter()
+                .find(|w| Some(w.id) == hero)
                 .map_or(Vec2::ZERO, |w| w.pos);
             // A steady camera, so the sheet shows the mole's motion and not the camera's.
             let c = *cam.get_or_insert(pos);
@@ -98,7 +127,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ..Default::default()
             };
             r.scene().prepare(&prev, &cur, alpha, Echo::default(), time);
-            let keep = k == 3 && t % 4 == 0 && rows.iter().any(|&(a, b)| (a..b).contains(&t));
+            let every = if t >= 224 { 8 } else { 4 };
+            let keep = k == 3 && t % every == 0 && rows.iter().any(|&(a, b)| (a..b).contains(&t));
             if keep {
                 frames.push((t, render_rgba(&gpu, &mut r, &frame)?));
             } else {

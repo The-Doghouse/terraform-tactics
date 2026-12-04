@@ -16,7 +16,7 @@ Weapon(
             damage: 25,
             radius_px: 14,
             falloff: None,
-            knockback: 0.6,
+            knockback: 1.3,
             terrain_radius_px: 12,
             shake: 0.15,
         )),
