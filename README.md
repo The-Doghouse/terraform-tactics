@@ -54,7 +54,8 @@ headless Chromium, if you have it.
 
 Each team takes turns. On your turn you control one mole:
 
-1. **Move.** Walk with A and D (or ← →), climbing small steps, or jump: Space crouches for a
+1. **Move.** Walk with A and D (or ← →), climbing small steps; tap to turn or nudge a
+   pixel, hold Shift to step carefully without walking off ledges. Or jump: Space crouches for a
    moment, then leaps forward; press it again while crouching to leap straight up instead,
    steering a little with A and D. Backspace jumps backwards. Falling
    too far hurts, and **water drowns**: the sea along the bottom of the map kills any mole

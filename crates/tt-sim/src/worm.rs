@@ -37,6 +37,11 @@ use tt_terrain::Terrain;
 
 /// How long before landing a `JUMP` press still counts, ticks (#481).
 pub const JUMP_BUFFER_TICKS: u8 = 8;
+/// How long after walking off a ledge a `JUMP` still leaps, ticks (#488): "coyote time".
+pub const COYOTE_TICKS: u8 = 6;
+/// Ticks over which walking eases from careful-step speed up to full speed (#488): a tap
+/// nudges a pixel or two, a hold walks.
+pub const WALK_RAMP_TICKS: u16 = 8;
 
 /// Tunable movement constants. Part of [`crate::Rules`] (state); schemes set them (#34).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -80,7 +85,7 @@ impl Default for MovementParams {
         let r = Fx::from_ratio;
         MovementParams {
             radius: Fx::from_int(5),
-            walk_speed: r(3, 4),
+            walk_speed: r(9, 10),
             fine_walk_speed: r(1, 4),
             max_step_px: 7,
             gravity: r(3, 25), // 0.12 px/tick² ≈ 430 px/s²
@@ -191,6 +196,10 @@ pub struct Motion {
     pub jump_buffer: u8,
     /// Ticks ↑/↓ have been held while aiming (aim speeds up as it's held).
     pub aim_hold: u16,
+    /// Ticks it has walked in one direction without stopping (walking eases in, #488).
+    pub walk_ticks: u16,
+    /// Ticks left in which a Jump still leaps after walking off a ledge (#488).
+    pub coyote: u8,
     /// Knocked about by a blast (#487): it bounces and slides instead of landing on the
     /// spot, until it comes to rest on gentle ground.
     pub flung: Fling,
@@ -570,6 +579,8 @@ fn land(
         0
     };
     worm.motion.jump_buffer = 0;
+    worm.motion.coyote = 0;
+    worm.motion.walk_ticks = 0;
     if !parked {
         worm.motion.tool = Tool::None;
     }
@@ -688,30 +699,52 @@ pub fn step(
                 leave_ground(worm);
             } else if intent.dir == 0 {
                 worm.motion.walk_accum = Fx::ZERO;
+                worm.motion.walk_ticks = 0;
                 return;
             } else {
-                worm.motion.facing = if intent.dir < 0 {
-                    Facing::Left
+                // The first tap the other way only turns it (as in Worms), so it can face
+                // about to aim without taking a step.
+                let facing = if worm.motion.facing == Facing::Left {
+                    -1
                 } else {
-                    Facing::Right
+                    1
                 };
+                if intent.dir != facing {
+                    face(worm, intent.dir);
+                    worm.motion.walk_accum = Fx::ZERO;
+                    worm.motion.walk_ticks = 0;
+                    return;
+                }
+                worm.motion.walk_ticks = worm.motion.walk_ticks.saturating_add(1);
                 let speed = if intent.fine {
                     p.fine_walk_speed
+                } else if worm.motion.walk_ticks < WALK_RAMP_TICKS {
+                    // Easing in: a tap nudges, a hold walks.
+                    let k = Fx::from_ratio(worm.motion.walk_ticks as i64, WALK_RAMP_TICKS as i64);
+                    p.fine_walk_speed + (p.walk_speed - p.fine_walk_speed) * k
                 } else {
                     p.walk_speed
                 };
                 worm.motion.walk_accum += speed;
                 while worm.motion.walk_accum >= Fx::ONE {
                     worm.motion.walk_accum -= Fx::ONE;
+                    let before = worm.pos;
                     match walk_pixel(t, &mut worm.pos, intent.dir, p) {
                         Step::Moved => {}
                         Step::Blocked => {
                             worm.motion.walk_accum = Fx::ZERO;
                             break;
                         }
+                        // A careful step never walks off a ledge (#488).
+                        Step::WalkedOff if intent.fine => {
+                            worm.pos = before;
+                            worm.motion.walk_accum = Fx::ZERO;
+                            break;
+                        }
                         Step::WalkedOff => {
                             leave_ground(worm);
                             worm.vel = Vec2Fx::new(speed * intent.dir, Fx::ZERO);
+                            worm.motion.coyote = COYOTE_TICKS;
                             break;
                         }
                     }
@@ -721,7 +754,13 @@ pub fn step(
         }
         MovementMode::Air => {
             if intent.jump && controlled.is_some() {
-                worm.motion.jump_buffer = JUMP_BUFFER_TICKS;
+                if worm.motion.coyote > 0 {
+                    // Just walked off a ledge: the jump still counts, at once (#488).
+                    worm.motion.coyote = 0;
+                    launch(worm, p.jump, false);
+                } else {
+                    worm.motion.jump_buffer = JUMP_BUFFER_TICKS;
+                }
             }
         }
         MovementMode::Rope | MovementMode::Jetpack => {
@@ -740,6 +779,7 @@ pub fn step(
 
     // --- Airborne ---
     worm.motion.jump_buffer = worm.motion.jump_buffer.saturating_sub(1);
+    worm.motion.coyote = worm.motion.coyote.saturating_sub(1);
     let mut v = worm.vel + Vec2Fx::new(Fx::ZERO, p.gravity);
     // A high jump steers a little with ←/→ while its owner still controls it.
     let steering = worm.motion.mode == MovementMode::Air && worm.motion.steer;
@@ -1220,6 +1260,94 @@ mod tests {
             y0 - peak
         );
         assert_eq!(j.health, Fx::from_int(100), "no fall damage on flat ground");
+    }
+
+    /// Flat ground at y = 100 up to x = 100, then a 50-px drop to y = 150.
+    fn ledge() -> Terrain {
+        let mut t = Terrain::new(256, 256, &MaterialTable::standard());
+        for x in 0..256 {
+            let top = if x < 100 { 100 } else { 150 };
+            for y in top..256 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.finish_tick();
+        t
+    }
+
+    #[test]
+    fn a_tap_the_other_way_turns_on_the_spot() {
+        let t = flat();
+        let mut w = worm_at(60, 200);
+        drive(&mut w, &t, 10, |_| Buttons::empty());
+        assert_eq!(w.motion.facing, Facing::Right);
+        let x0 = w.pos.x;
+        drive(&mut w, &t, 1, |_| Buttons::LEFT);
+        assert_eq!(w.motion.facing, Facing::Left, "turned");
+        assert_eq!(w.pos.x, x0, "without a step");
+        // Held, it walks.
+        drive(&mut w, &t, 30, |_| Buttons::LEFT);
+        assert!(w.pos.x < x0 - Fx::from_int(15));
+    }
+
+    #[test]
+    fn walking_eases_in_so_a_tap_nudges_and_a_hold_walks() {
+        let t = flat();
+        let mut w = worm_at(60, 200);
+        drive(&mut w, &t, 10, |_| Buttons::empty());
+        let x0 = w.pos.x;
+        drive(&mut w, &t, 4, |_| Buttons::RIGHT);
+        let tapped = w.pos.x - x0;
+        assert!(
+            tapped >= Fx::ONE && tapped <= Fx::from_int(3),
+            "a short tap nudges: {tapped:?}"
+        );
+        drive(&mut w, &t, 10, |_| Buttons::empty());
+        let x1 = w.pos.x;
+        drive(&mut w, &t, 60, |_| Buttons::RIGHT);
+        let held = w.pos.x - x1;
+        assert!(held > Fx::from_int(45), "a hold walks: {held:?}");
+    }
+
+    #[test]
+    fn a_careful_step_never_walks_off_a_ledge() {
+        let t = ledge();
+        let mut w = worm_at(80, 100);
+        drive(&mut w, &t, 10, |_| Buttons::empty());
+        drive(&mut w, &t, 300, |_| Buttons::RIGHT | Buttons::FINE);
+        assert_eq!(w.motion.mode, MovementMode::Walk, "still on the ledge");
+        assert!(
+            w.pos.x > Fx::from_int(95),
+            "walked right up to the edge: {:?}",
+            w.pos.x
+        );
+        // An ordinary walk goes over.
+        drive(&mut w, &t, 60, |_| Buttons::RIGHT);
+        assert!(w.pos.y > Fx::from_int(120), "fell off: {:?}", w.pos.y);
+    }
+
+    #[test]
+    fn jump_just_after_walking_off_a_ledge_still_leaps() {
+        let t = ledge();
+        let mut w = worm_at(80, 100);
+        drive(&mut w, &t, 10, |_| Buttons::empty());
+        // Walk until it drops off, then press Jump two ticks later.
+        let mut off_at = None;
+        for i in 0..200 {
+            let b = match off_at {
+                Some(o) if i == o + 2 => Buttons::RIGHT | Buttons::JUMP,
+                _ => Buttons::RIGHT,
+            };
+            drive(&mut w, &t, 1, |_| b);
+            if off_at.is_none() && w.motion.mode == MovementMode::Air {
+                off_at = Some(i);
+            }
+            if off_at.is_some_and(|o| i == o + 2) {
+                break;
+            }
+        }
+        assert!(off_at.is_some());
+        assert!(w.vel.y < Fx::ZERO, "leapt: {:?}", w.vel);
     }
 
     #[test]
