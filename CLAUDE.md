@@ -270,6 +270,10 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
 - A worm is a disk (radius 5 px) centred on `Worm::pos`. Walking moves whole pixels,
   stepping up to `max_step_px` (7); airborne motion uses `Terrain::swept_circle`. Contacts
   within 60° of up land it; steeper ones slide it.
+- Walking (#488) eases in over `WALK_RAMP_TICKS` (8) to `walk_speed` (0.9 px/tick), so a
+  tap nudges a pixel or two; the first tap the other way only turns the worm. A careful step
+  (Shift) never walks off a ledge. For `COYOTE_TICKS` (6) after walking off one, Jump still
+  leaps as if from the edge.
 - Jumps work as in Worms (#477). Jump crouches for `jump_windup_ticks` (0.45 s; ←/→ only
   turn the worm), then leaps forward on a parabola (~40 px high, ~90 long). Jump again
   while crouching leaps straight up instead (~70 px), and ←/→ steer that leap a little
