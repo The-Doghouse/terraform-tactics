@@ -217,6 +217,7 @@ fn an_air_strike_on_a_worm_under_a_roof_isnt_worth_much() {
             enemy.y.floor_int() as i32,
         )),
         fuse: None,
+        bounce: None,
     };
     let open = tt_ai::search::estimate(&w, &c, me, &strike, false);
     assert!(
@@ -555,4 +556,114 @@ fn a_idle(w: &World) -> tt_proto::PlayerInput {
         p.command = Some(tt_proto::Command::SkipTurn);
     }
     p
+}
+
+/// A flat floor across the map, the turn's worm (team 0) at x = 300 on it, one enemy at
+/// `enemy_x`, and every other worm far off at the right edge; stepped to team 0's Aim.
+fn flat_duel(c: &Content, enemy_x: i32) -> (World, tt_proto::WormId, tt_proto::WormId) {
+    let mut w = world(c, 3);
+    for _ in 0..4000 {
+        if w.turn.team == Some(TeamId(0)) && matches!(w.turn.phase, TurnPhase::Aim) {
+            break;
+        }
+        let mut input = TickInput::empty(w.tick, 2);
+        if w.turn.team == Some(TeamId(1)) && matches!(w.turn.phase, TurnPhase::Aim) {
+            input.players[1].command = Some(tt_proto::Command::SkipTurn);
+        }
+        // A tap starts a turn waiting in Ready.
+        if matches!(w.turn.phase, TurnPhase::Ready { .. }) && w.tick.is_multiple_of(2) {
+            let who = w.turn.team.map_or(0, |t| t.0 as usize);
+            input.players[who].buttons = tt_proto::Buttons::FINE;
+        }
+        w.step(&input, c);
+        w.events.drain().for_each(drop);
+    }
+    assert_eq!(w.turn.team, Some(TeamId(0)));
+    let (wd, ht) = (w.terrain.width() as i32, w.terrain.height() as i32);
+    let floor = ht * 6 / 10;
+    for x in 0..wd {
+        for y in 0..ht {
+            let m = if (floor..floor + 30).contains(&y) {
+                tt_terrain::materials::ROCK
+            } else {
+                tt_terrain::materials::AIR
+            };
+            w.terrain.set(x, y, m);
+        }
+    }
+    w.terrain.finish_tick();
+    let me = w.turn.worm.expect("turn worm");
+    let enemy = first_worm(&w, 1);
+    let r = w.rules.movement.radius;
+    let ids: Vec<_> = w.worms.iter().map(|(id, _)| id).collect();
+    for (i, id) in ids.into_iter().enumerate() {
+        let x = if id == me {
+            300
+        } else if id == enemy {
+            enemy_x
+        } else {
+            wd - 40 - 14 * i as i32
+        };
+        let o = w.worms.get_mut(id).expect("worm");
+        o.pos = tt_proto::Vec2Fx::new(Fx::from_int(x), Fx::from_int(floor) - r);
+        o.vel = tt_proto::Vec2Fx::ZERO;
+        o.motion.peak_y = o.pos.y; // moved, not fallen
+    }
+    (w, me, enemy)
+}
+
+#[test]
+fn the_ai_walks_a_mole_bomb_into_an_enemy() {
+    // #502: walking bombs were left out of the search; now the filter sees where one walks
+    // and the forward model plays the walk.
+    let c = content();
+    let (w, me, enemy) = flat_duel(&c, 460);
+    let bomb = |facing| tt_ai::Shot {
+        weapon: c.weapons.id_of("mole_bomb").expect("mole bomb"),
+        facing,
+        aim_cdeg: 0,
+        hold: 0,
+        target: None,
+        fuse: None,
+        bounce: None,
+    };
+    assert!(tt_ai::search::estimate(&w, &c, me, &bomb(1), false) > Fx::ZERO);
+    assert_eq!(
+        tt_ai::search::estimate(&w, &c, me, &bomb(-1), false),
+        Fx::ZERO
+    );
+    let (score, _, fired) = tt_ai::search::simulate(&w, &c, PlayerId(0), 2, me, &bomb(1));
+    assert!(fired, "fired");
+    assert!(score > Fx::from_int(20), "it reached the enemy: {score:?}");
+    let _ = enemy;
+}
+
+#[test]
+fn a_planned_bounce_setting_is_set_before_the_throw() {
+    // #502: a shot planned on low bounce toggles the team's setting first.
+    let c = content();
+    let (w, me, _) = flat_duel(&c, 460);
+    let grenade = tt_ai::Shot {
+        weapon: c.weapons.id_of("grenade").expect("grenade"),
+        facing: 1,
+        aim_cdeg: 3000,
+        hold: 30,
+        target: None,
+        fuse: Some(3),
+        bounce: Some(true),
+    };
+    let mut sim = w.clone();
+    let mut exec = tt_ai::shot::Executor::new(grenade.steps());
+    for _ in 0..200 {
+        let mut input = TickInput::empty(sim.tick, 2);
+        input.players[0] = exec.next(&sim, me);
+        sim.step(&input, &c);
+        sim.events.drain().for_each(drop);
+        if sim.projectiles.iter().next().is_some() {
+            break;
+        }
+    }
+    assert!(sim.teams[0].low_bounce, "set to low");
+    let (_, g) = sim.projectiles.iter().next().expect("thrown");
+    assert!(g.low_bounce, "and thrown on it");
 }

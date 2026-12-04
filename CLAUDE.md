@@ -814,6 +814,11 @@ count simulated ticks; `AiPlayer::with_deadline` adds a wall-clock cut-off).
     be hit from here;
   - vehicles (#270, #275): call in a kind when its weapons beat on-foot shots by 10 HP, get
     out when they don't, and drive (`moves::drive_plans`) when that beats staying by 10 HP.
+- **New mechanics** (#502): walking bombs are candidates (the filter values the first
+  mole along the facing within two thirds of the walk; the forward model plays the walk),
+  and every simulated shot with a bouncing weapon is tried on the other bounce setting
+  too, keeping the better (`Shot::bounce`, `Step::Bounce` toggles with `CycleVariant`).
+  The AI doesn't fire from the rope, knock with it, or fly the super mole yet (#508).
 - **Habits:** heal when hurt, retreat from live charges, prefer infinite ammo on ties, never
   waste ammo when every shot scores ≤ 0 (#187), `SkipTurn` when it can't act.
 - **Delay:** its input lands `delay` ticks later like anyone's, so closed-loop steps account
