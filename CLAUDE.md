@@ -286,7 +286,11 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
 - **Movement tools** (#112) are `LaunchKind::Movement` weapons calling `worm::enter_tool`.
   Using one is not a shot (the turn stays in Aim). None take fall damage while active, and
   losing control drops a rope or jetpack.
-  - **Rope:** a hard constraint. ←/→ swing, ↑/↓ climb, Jump lets go with momentum. It
+  - **Rope:** a hard constraint. ←/→ swing, ↑/↓ climb, Jump lets go with momentum.
+    Swinging is pumped (#499, `worm::pump`): ←/→ push along the arc, 1.3× `ROPE_SWING` at
+    the bottom down to 0.4× with the line level, so pressing with the swing builds it (over
+    the pivot in ~2 s) while holding one way only leans the rope. Climbing keeps angular
+    momentum (up to 1.1× a tick), so climbing through the bottom speeds the swing. It
     wraps round corners and unwraps on the way back (#489, `Tool::Rope::bends`, a pivot
     stack; unwrapping also needs a clear line to the earlier pivot). Swinging into a worm at
     1.5 px/tick or more knocks it flying (`worm::rope_knock`, `SimEvent::Bumped`, no damage).

@@ -169,7 +169,7 @@ fire afterwards. The weapon panel shows each tool's controls with your own keys:
 | Tool | How to use it |
 | --- | --- |
 | Jetpack | Enter lights it, then Up thrusts and Left/Right steer. It stays lit when you land, so Up takes off again; Space (jump), or picking another weapon, switches it off. A fuel gauge shows under your mole. |
-| Grappling rope | Aim, then Enter fires the rope. Left/Right swing, Up/Down climb, Space lets go. It wraps round corners; swing into a mole to knock it flying. Any weapon fires from the rope (Shift + Up/Down aims there). |
+| Grappling rope | Aim, then Enter fires the rope. Left/Right swing, Up/Down climb, Space lets go. Press with the swing (strongest at the bottom) to build it up, and climb through the bottom to whip it faster; let go at the top of the swing to fly far. It wraps round corners; swing into a mole to knock it flying. Any weapon fires from the rope (Shift + Up/Down aims there). |
 | Bungee | Enter arms it; it catches you when you jump or walk off a ledge. |
 | Parachute | Enter opens it while you're falling. Left/Right drift, Space closes it. |
 

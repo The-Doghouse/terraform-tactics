@@ -369,6 +369,30 @@ pub struct Bend {
 pub const ROPE_MIN: Fx = Fx::from_int(8);
 /// Swing push from ←/→ on a rope, px/tick².
 const ROPE_SWING: Fx = Fx::from_raw(1 << 28); // 0.0625
+/// Most a tick's climb may speed a swing up (angular momentum, #499).
+const ROPE_CLIMB_GAIN_MAX: Fx = Fx::from_raw((11i64 << 32) / 10); // 1.1
+
+/// The push ←/→ (`dir`) give a worm on a rope at `r` from its pivot (#499): along the
+/// swing, strongest at the bottom of the arc (1.3× [`ROPE_SWING`]) and weak with the line
+/// level (0.4×). Pressing the way the worm already swings adds to it every pass, like
+/// pumping a playground swing; holding one way only leans the rope, since what it adds
+/// going one way it takes back coming back.
+fn pump(r: Vec2Fx, dir: i32) -> Vec2Fx {
+    let rl = r.length();
+    if rl.is_zero() {
+        return Vec2Fx::new(ROPE_SWING * dir, Fx::ZERO);
+    }
+    let u = r / rl;
+    // The tangent, turned to point the way pressed.
+    let mut t = Vec2Fx::new(-u.y, u.x);
+    if (t.x < Fx::ZERO) != (dir < 0) {
+        t = -t;
+    }
+    let below = u.y.max(Fx::ZERO); // 1 hanging straight down, 0 level or above
+    let reach = Fx::from_ratio(2, 5) + below * Fx::from_ratio(9, 10);
+    t * (ROPE_SWING * reach)
+}
+
 /// Bungee stiffness: acceleration per px of stretch, 1/tick².
 const BUNGEE_K: Fx = Fx::from_raw(1 << 27); // 0.03125
 /// Jetpack sideways thrust, px/tick² (#340: enough to cross a gap while climbing).
@@ -875,7 +899,12 @@ pub fn step(
             elastic,
             bends,
         } if worm.motion.mode == MovementMode::Rope => {
-            v.x += ROPE_SWING * intent.dir;
+            let old_length = length;
+            if elastic {
+                v.x += ROPE_SWING * intent.dir;
+            } else if intent.dir != 0 {
+                v += pump(worm.pos - anchor, intent.dir);
+            }
             let mut length = length;
             // Shift + ↑/↓ aims a weapon instead of climbing (#489).
             let climbing = !intent.fine;
@@ -885,6 +914,18 @@ pub fn step(
             if intent.down && climbing {
                 // The whole line, wrapped part included, is at most `max` long.
                 length = (length + climb).min((max - wrapped(anchor, &bends)).max(ROPE_MIN));
+            }
+            // Climbing keeps the angular momentum, as on a real rope: a shorter line swings
+            // faster, so climbing at the bottom and paying out at the ends pumps (#499).
+            if !elastic && length < old_length && !length.is_zero() {
+                let r = worm.pos - anchor;
+                let rl = r.length();
+                if !rl.is_zero() {
+                    let u = r / rl;
+                    let radial = u * v.dot(u);
+                    let gain = (old_length / length).min(ROPE_CLIMB_GAIN_MAX);
+                    v = radial + (v - radial) * gain;
+                }
             }
             let next = worm.pos + v;
             let d = next - anchor;
@@ -1756,6 +1797,105 @@ mod tests {
         }
         assert!(unwrapped, "unwrapped");
         assert_eq!(bends(&w).1, anchor, "back on the first anchor");
+    }
+
+    /// A worm on a 60 px rope from (128, 10), at `deg` from straight down (to the right),
+    /// moving at `v`.
+    fn on_rope(deg: i32, v: Vec2Fx) -> Worm {
+        let anchor = Vec2Fx::from_ints(128, 10);
+        let (s, c) = Fx::from_int(deg).deg_to_rad().sin_cos();
+        let mut w = airborne(128, 70);
+        w.pos = anchor + Vec2Fx::new(s, c) * 60;
+        enter_tool(
+            &mut w,
+            ToolUse::Rope {
+                anchor: Some(anchor),
+                max: Fx::from_int(200),
+                climb: Fx::ONE,
+            },
+        );
+        w.vel = v;
+        w
+    }
+
+    #[test]
+    fn a_push_at_the_bottom_of_the_swing_counts_most() {
+        // #499: the same press at the bottom beats one with the line level.
+        let bottom = pump(Vec2Fx::from_ints(0, 60), 1);
+        let side = pump(Vec2Fx::from_ints(60, 0), 1);
+        assert!(
+            bottom.length() > side.length() * 3,
+            "{bottom:?} vs {side:?}"
+        );
+        assert!(bottom.x > Fx::ZERO && pump(Vec2Fx::from_ints(0, 60), -1).x < Fx::ZERO);
+    }
+
+    #[test]
+    fn climbing_through_the_bottom_speeds_the_swing_up() {
+        let t = Terrain::new(256, 256, &MaterialTable::standard());
+        let p = MovementParams::default();
+        let mut ev = EventQueue::default();
+        let run = |climb: bool| {
+            let mut w = on_rope(0, Vec2Fx::from_ints(3, 0));
+            let i = Intent {
+                up: climb,
+                ..Intent::default()
+            };
+            for _ in 0..6 {
+                step(&mut w, wid(0), &t, Some(&i), &p, &mut EventQueue::default());
+            }
+            w.vel.length()
+        };
+        let _ = &mut ev;
+        let (still, climbed) = (run(false), run(true));
+        assert!(
+            climbed > still + Fx::from_ratio(1, 4),
+            "{climbed:?} vs {still:?}"
+        );
+    }
+
+    #[test]
+    fn pumping_in_time_builds_a_big_swing() {
+        // From hanging still, pressing the way the worm already swings takes it up past the
+        // pivot's level in about 2 s; holding one way the whole time only leans the rope.
+        let t = Terrain::new(256, 256, &MaterialTable::standard());
+        let p = MovementParams::default();
+        let highest = |timed: bool| {
+            let mut w = on_rope(0, Vec2Fx::ZERO);
+            let mut top = w.pos.y;
+            for i in 0..600 {
+                let dir = if !timed || i < 4 {
+                    1
+                } else if w.vel.x >= Fx::ZERO {
+                    1
+                } else {
+                    -1
+                };
+                let input = Intent {
+                    dir,
+                    ..Intent::default()
+                };
+                step(
+                    &mut w,
+                    wid(0),
+                    &t,
+                    Some(&input),
+                    &p,
+                    &mut EventQueue::default(),
+                );
+                top = top.min(w.pos.y);
+            }
+            top
+        };
+        let (timed, held) = (highest(true), highest(false));
+        assert!(
+            timed < Fx::from_int(10),
+            "past level with the pivot: {timed:?}"
+        );
+        assert!(
+            held > timed + Fx::from_int(20),
+            "held: {held:?}, timed: {timed:?}"
+        );
     }
 
     #[test]
