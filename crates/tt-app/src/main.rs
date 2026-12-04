@@ -1758,7 +1758,8 @@ fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, _viewport: Ve
     }
 }
 
-/// The current tutorial tip (#68), lower centre on a plate.
+/// The current tutorial tip (#68), on a plate at the bottom edge just above the wind gauge,
+/// clear of the battlefield round the mole at the screen's centre (#510).
 fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     let Some(text) = game.tutorial_text().filter(|_| !game.is_over()) else {
         return;
@@ -1767,7 +1768,11 @@ fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport:
     let size = (20.0 * u).max(14.0);
     let small = (14.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(&text, size).max(300.0 * u);
-    let y = viewport.y * 0.7;
+    // The wind gauge's label tops out at 51 units plus a line of small text above the bottom
+    // (`tt_ui::hud`, "Wind"); the plate sits a gap above it.
+    let height = size + small + 26.0 * u;
+    let bottom = viewport.y - 51.0 * u - small - 10.0 * u;
+    let y = bottom - height + 10.0 * u;
     batch.panel(
         Vec2::new(viewport.x / 2.0 - w / 2.0 - 16.0 * u, y - 10.0 * u),
         Vec2::new(w + 32.0 * u, size + small + 26.0 * u),
