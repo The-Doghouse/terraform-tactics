@@ -30,6 +30,12 @@ pub struct Team {
     pub ammo: Vec<Option<u32>>,
     /// Utility crate boons saved for this team's next turn (#365).
     pub boons: Vec<tt_proto::Boon>,
+    /// The team's fuse setting, seconds (0 = each weapon's default), kept from turn to
+    /// turn and weapon to weapon, as in Worms (#491).
+    pub fuse_seconds: u8,
+    /// The team's bounce setting for bouncing weapons: low keeps them near where they land
+    /// (#491).
+    pub low_bounce: bool,
 }
 
 impl Team {
@@ -44,6 +50,8 @@ impl Team {
             worms: Vec::new(),
             ammo: Vec::new(),
             boons: Vec::new(),
+            fuse_seconds: 0,
+            low_bounce: false,
         }
     }
 }
@@ -137,7 +145,13 @@ pub struct Projectile {
     /// A walking bomb's state (`ImpactBehaviour::Walk`, #490), from its first landing or
     /// launch into flight.
     pub walker: Option<Walker>,
+    /// Thrown on low bounce (#491): a `Bounce` impact keeps [`LOW_BOUNCE`] of its
+    /// restitution.
+    pub low_bounce: bool,
 }
+
+/// Share of a bouncing weapon's restitution kept on low bounce (#491).
+pub const LOW_BOUNCE: Fx = Fx::from_raw((1i64 << 32) / 3);
 
 /// A walking bomb (#490): see `ImpactBehaviour::Walk`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -190,6 +204,7 @@ impl Projectile {
             placed: false,
             weather: false,
             walker: None,
+            low_bounce: false,
         }
     }
 }

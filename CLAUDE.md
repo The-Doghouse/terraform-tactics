@@ -541,7 +541,16 @@ Firing (`tt_sim::firing`):
   per tick over `AIM_RAMP_TICKS` (30), so a tap nudges and a hold sweeps (#481); FINE is a
   steady ¼°. Charge weapons go
   Aim → Charge on the FIRE press and fire on release or full charge (power = min + (max −
-  min) × held/charge_ticks, exact); fixed-power weapons fire on the press.
+  min) × held/charge_ticks, exact); fixed-power weapons fire on the press. Aim still moves
+  while charging; Jump or back-jump held with FIRE for two ticks takes the charge back at no
+  cost (one tick isn't enough: lockstep can merge "release, then jump" into one; #491,
+  `SimEvent::ChargeCancelled`). The power bar marks where the team last let go with that
+  weapon (`HudState::last_charge`, presentation only).
+- **Settings kept per team** (#491, as in Worms): the fuse (`Team::fuse_seconds`, loaded at
+  Deploy, applied only to weapons with an adjustable fuse, `firing::chosen_fuse`) and the
+  bounce (`Team::low_bounce`). On foot with a `Bounce` weapon, `CycleVariant` (R) toggles
+  it; a low-bounce shot (`Projectile::low_bounce`) keeps `LOW_BOUNCE` (⅓) of the
+  restitution, which also brakes its roll. Either change emits `SimEvent::SettingChanged`.
 - Ammo is per team; 0 deselects. Every use needs ammo, and shots also need
   `turn.shots < uses_per_turn` (#170). `uses_per_turn`/`ends_turn` decide Aim or Retreat
   after Settle. An effect-less Utility (pass turn) ends the turn at once.
@@ -1085,8 +1094,9 @@ Weapons         Tab           weapon grid
                 1–9           category
                 F1–F10        quick slots (F1 bazooka, F2 grenade, F3 shotgun)
                 Q / E         previous / next weapon in the category
-                R             cycle variant (vehicle weapons when riding)
+                R             cycle variant (vehicle weapons when riding; bounce)
 Firing          Enter, F      hold to charge, release to fire; tap for fixed power (#407)
+                Space         while charging: cancel (#491)
                 1–5           fuse seconds (timed weapon selected)
 Targeting       Ctrl + arrows, or the mouse   move the cursor; Enter/Space/click confirms
                 Ctrl + Tab    jump the cursor to the next enemy

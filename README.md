@@ -64,8 +64,13 @@ Each team takes turns. On your turn you control one mole:
    slots (bazooka, grenade, shotgun). Q and E cycle within a category.
 3. **Aim and fire.**
    - Aim with W and S, or ↑ ↓ (hold Shift for fine steps).
-   - Charged weapons fill a power bar while you hold Enter. Release to fire.
-   - Timed weapons take a fuse of 1–5 s from the digit keys before you fire.
+   - Charged weapons fill a power bar while you hold Enter. Release to fire. Press Space
+     while charging to take the shot back. A white notch on the bar marks where you let go
+     last time with that weapon.
+   - Timed weapons take a fuse of 1–5 s from the digit keys before you fire. Your team keeps
+     the setting from turn to turn.
+   - Bouncing weapons (grenades, cluster bombs) take a bounce setting: R switches between
+     high and low. Low bounce lands with a thud and stays near where it lands.
    - **Wind** (the bar at the bottom of the screen) pushes rockets, grenades and other
      wind-affected shots.
 4. **Retreat.** After most shots you get a few seconds to run before the turn ends.
@@ -120,7 +125,7 @@ names:
 | Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |
 | Quick weapon slots | `F1` … `F10` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
-| Cycle weapon variant (vehicle weapons when riding) | `KeyR` |
+| Cycle weapon variant (vehicle weapons when riding; bounce high / low for grenades) | `KeyR` |
 | Fire (hold to charge, release to fire) | `Enter`, `KeyF`, `NumpadEnter` |
 | Fuse 1–5 s (with a timed weapon selected) | `Digit1` … `Digit5` |
 | Targeting cursor (with the arrows) | `ControlLeft`, `ControlRight` |

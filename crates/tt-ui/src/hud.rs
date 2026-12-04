@@ -111,6 +111,11 @@ pub struct HudState {
     /// How far nameplates have faded out for a shot in flight, 0 (shown) to 1 (#409): they
     /// fade over [`PLATE_FADE_S`] instead of popping.
     plates_hidden: f32,
+    /// The charge on the power bar at the last frame, to catch the one a shot left on.
+    charge_seen: Option<f32>,
+    /// Where each team last let go of each charged weapon, `(team, weapon, charge)`: the
+    /// power bar marks it, so a good shot can be repeated (#491).
+    last_charge: Vec<(Option<u8>, String, f32)>,
 }
 
 /// How long nameplates take to fade out when a shot flies, and back in, s (#409).
@@ -137,6 +142,8 @@ pub struct KeyHints {
     pub jump: String,
     /// Fine aim, which aims on a rope or jetpack ("Shift").
     pub fine: String,
+    /// Cycle variant, which sets a bouncing weapon's bounce ("R").
+    pub variant: String,
 }
 
 impl Default for KeyHints {
@@ -151,6 +158,7 @@ impl Default for KeyHints {
             right: "Right".into(),
             jump: "Space".into(),
             fine: "Shift".into(),
+            variant: "R".into(),
         }
     }
 }
@@ -207,6 +215,7 @@ impl KeyHints {
             right: first(Action::WalkRight, "Right"),
             jump: first(Action::Jump, "Space"),
             fine: first(Action::Fine, "Shift"),
+            variant: first(Action::CycleVariant, "R"),
         }
     }
 }
@@ -423,6 +432,15 @@ impl HudState {
         self.keys = keys;
     }
 
+    /// Where this team last let go of the charge on the weapon it holds (#491).
+    pub fn last_charge(&self, turn: &tt_render::scene::TurnSnap) -> Option<f32> {
+        let name = turn.weapon.as_ref()?;
+        self.last_charge
+            .iter()
+            .find(|(t, n, _)| *t == turn.team && n == name)
+            .map(|(_, _, c)| c.clamp(0.0, 1.0))
+    }
+
     /// The weapon panel's lines for `turn`: name and ammo, then fuse, shots and a control
     /// hint (#255).
     pub fn weapon_lines(
@@ -448,6 +466,11 @@ impl HudState {
         }
         if let Some(f) = turn.fuse {
             lines.push(format!("FUSE {f}s [{}]", self.keys.fuse));
+        }
+        // The team's bounce setting (#491).
+        if let Some(low) = turn.bounce {
+            let b = if low { "LOW" } else { "HIGH" };
+            lines.push(format!("BOUNCE {b} [{}]", self.keys.variant));
         }
         if let Some(n) = turn.shots_left {
             lines.push(format!("SHOTS LEFT {n}"));
@@ -517,6 +540,8 @@ impl HudState {
                 Some(format!("{} opens it while falling", k.fire))
             }
             AimHint::None => None,
+            // While charging, how to take it back (#491).
+            AimHint::Charge if turn.charge.is_some() => Some(format!("{} cancels", k.jump)),
             AimHint::Charge => Some(format!("Hold {} to charge, release to fire", k.fire)),
             AimHint::Tap => Some(format!("{} to fire", k.fire)),
             AimHint::Cursor => Some(format!(
@@ -545,6 +570,15 @@ impl HudState {
         self.floaters.retain(|f| time - f.born < FLOAT_SECONDS);
         self.hurt_at.retain(|(_, t)| time - *t < HURT_PLATE_SECONDS);
         self.kills.retain(|(_, _, t)| time - *t < KILL_FEED_SECONDS);
+        // A charged shot leaves its mark on the power bar (#491).
+        let fired = events.iter().any(|e| matches!(e, SimEvent::Fired { .. }));
+        if let (true, Some(c), Some(name)) = (fired, self.charge_seen, cur.turn.weapon.clone()) {
+            let team = cur.turn.team;
+            self.last_charge
+                .retain(|(t, n, _)| !(*t == team && *n == name));
+            self.last_charge.push((team, name, c));
+        }
+        self.charge_seen = cur.turn.charge;
         for e in events {
             let (worm, text, color) = match e {
                 SimEvent::Damaged { worm, amount, .. } => {
@@ -1062,6 +1096,14 @@ impl HudState {
                         Vec2::new(x, py),
                         Vec2::new(w * c, 10.0 * u),
                         [1.0, 0.35 + 0.5 * (1.0 - c), 0.1, 1.0],
+                    );
+                }
+                // The last shot's power with this weapon, a notch to aim the release at.
+                if let Some(c) = self.last_charge(&cur.turn) {
+                    batch.rect(
+                        Vec2::new(x + w * c - 1.5 * u, py - 3.0 * u),
+                        Vec2::new(3.0 * u, 16.0 * u),
+                        [1.0, 1.0, 1.0, 0.9],
                     );
                 }
             }
@@ -1921,6 +1963,61 @@ mod tests {
         });
         let at = at.expect("feed drawn");
         assert!(at.x < 480.0 && at.y > 810.0, "{at:?}");
+    }
+
+    #[test]
+    fn the_panel_shows_bounce_and_how_to_cancel_a_charge() {
+        // #491.
+        let h = HudState::default();
+        let t = TurnSnap {
+            weapon: Some("Grenade".into()),
+            bounce: Some(true),
+            charges: true,
+            hint: tt_render::scene::AimHint::Charge,
+            ..TurnSnap::default()
+        };
+        assert_eq!(
+            h.weapon_lines(&t, None, true),
+            [
+                "Grenade",
+                "BOUNCE LOW [R]",
+                "Hold Enter to charge, release to fire"
+            ]
+        );
+        let charging = TurnSnap {
+            charge: Some(0.4),
+            bounce: Some(false),
+            ..t
+        };
+        assert_eq!(
+            h.weapon_lines(&charging, None, true),
+            ["Grenade", "BOUNCE HIGH [R]", "Space cancels"]
+        );
+    }
+
+    #[test]
+    fn the_power_bar_remembers_where_the_last_shot_was_released() {
+        // #491: per team and weapon, caught from the frame before the Fired event.
+        let mut h = HudState::default();
+        let mut cur = SceneSnapshot::default();
+        cur.turn.weapon = Some("Grenade".into());
+        cur.turn.team = Some(1);
+        cur.turn.charge = Some(0.62);
+        h.on_events(&[], &cur, 0.0, &|_| String::new());
+        cur.turn.charge = None;
+        let fired = tt_proto::SimEvent::Fired {
+            worm: tt_proto::WormId(tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            }),
+            weapon: tt_proto::WeaponId(0),
+            pos: tt_fixed::Vec2Fx::ZERO,
+            dir: tt_fixed::Vec2Fx::ZERO,
+        };
+        h.on_events(&[fired], &cur, 0.1, &|_| String::new());
+        assert_eq!(h.last_charge(&cur.turn), Some(0.62));
+        cur.turn.team = Some(2);
+        assert_eq!(h.last_charge(&cur.turn), None, "another team's");
     }
 
     #[test]

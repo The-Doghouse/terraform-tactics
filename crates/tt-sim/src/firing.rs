@@ -287,7 +287,6 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
                 && world.weapon_usable(content, *weapon) =>
         {
             world.turn.weapon = Some(*weapon);
-            world.turn.fuse_seconds = 0;
             world.turn.target = None;
         }
         Some(Command::Target { at }) => {
@@ -307,6 +306,15 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
         {
             crate::vehicles::cycle_weapon(world, content, active.worm);
         }
+        // On foot with a bouncing weapon, R toggles the team's bounce (#491).
+        Some(Command::CycleVariant)
+            if world.turn.phase == TurnPhase::Aim
+                && world.turn.weapon.is_some_and(|w| bounces(content, w)) =>
+        {
+            let t = &mut world.teams[team.0 as usize];
+            t.low_bounce = !t.low_bounce;
+            world.events.push(SimEvent::SettingChanged { team });
+        }
         Some(Command::SetFuse { seconds }) if (1..=5).contains(seconds) => {
             let adjustable = world
                 .turn
@@ -316,6 +324,8 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
                 .is_some_and(|f| f.adjustable);
             if adjustable {
                 world.turn.fuse_seconds = *seconds;
+                world.teams[team.0 as usize].fuse_seconds = *seconds; // kept (#491)
+                world.events.push(SimEvent::SettingChanged { team });
             }
         }
         _ => {}
@@ -451,6 +461,19 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
             world.turn.phase = TurnPhase::Charge;
             world.turn.charge_held = 0;
         }
+        // Jump or back-jump held with FIRE for two ticks takes the shot back, at no cost
+        // (#491). One tick of both is not enough: lockstep merges a late release into the
+        // next tick's buttons, so "release FIRE, then jump away" can arrive as one tick of
+        // FIRE + JUMP, and that must still fire.
+        (Some(_), TurnPhase::Charge)
+            if [me.buttons, prev].iter().all(|b| {
+                b.contains(Buttons::FIRE) && b.intersects(Buttons::JUMP | Buttons::BACK_JUMP)
+            }) =>
+        {
+            world.turn.phase = TurnPhase::Aim;
+            world.turn.charge_held = 0;
+            world.events.push(SimEvent::ChargeCancelled { team });
+        }
         (Some(c), TurnPhase::Charge) => {
             let full = c.charge_ticks.max(1);
             if me.buttons.contains(Buttons::FIRE) && world.turn.charge_held < full {
@@ -468,6 +491,22 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
         }
         _ => {}
     }
+}
+
+/// The fuse the player chose for `weapon`, in ticks: the team's setting, for weapons whose
+/// fuse is adjustable (#491: the setting is kept across weapons, so others ignore it).
+fn chosen_fuse(weapon: &tt_content::weapon::Weapon<Fx>, seconds: u8) -> Option<u32> {
+    let adjustable = weapon.fuse.as_ref().is_some_and(|f| f.adjustable);
+    (adjustable && seconds > 0).then(|| seconds as u32 * crate::TICKS_PER_SECOND)
+}
+
+/// Whether weapon `wid` bounces, so the bounce setting applies to it (#491).
+pub fn bounces(content: &Content, wid: WeaponId) -> bool {
+    content
+        .weapons
+        .get(wid)
+        .and_then(|w| w.launch.projectile_spec())
+        .is_some_and(|p| matches!(p.impact, tt_content::weapon::ImpactBehaviour::Bounce { .. }))
 }
 
 fn fire(
@@ -510,8 +549,7 @@ fn fire(
     match &weapon.launch {
         LaunchKind::Projectile(p) => {
             let speed = p.launch_speed.unwrap_or(STANDARD_LAUNCH_SPEED);
-            let fuse = (world.turn.fuse_seconds > 0)
-                .then(|| world.turn.fuse_seconds as u32 * crate::TICKS_PER_SECOND);
+            let fuse = chosen_fuse(weapon, world.turn.fuse_seconds);
             let id = world.spawn_projectile(
                 content,
                 wid,
@@ -520,8 +558,10 @@ fn fire(
                 Some(worm_id),
                 fuse,
             );
+            let low = world.teams[team.0 as usize].low_bounce && bounces(content, wid);
             if let Some(pr) = world.projectiles.get_mut(id) {
                 pr.target = target;
+                pr.low_bounce = low;
             }
         }
         LaunchKind::Placed(_) => {
@@ -531,11 +571,12 @@ fn fire(
                 .map_or(1, |w| w.motion.facing.sign());
             let at = world.worms.get(worm_id).map_or(muzzle, |w| w.pos)
                 + Vec2Fx::new(Fx::from_int(facing * 2), Fx::ZERO);
-            let fuse = (world.turn.fuse_seconds > 0)
-                .then(|| world.turn.fuse_seconds as u32 * crate::TICKS_PER_SECOND);
+            let fuse = chosen_fuse(weapon, world.turn.fuse_seconds);
             let id = world.spawn_projectile(content, wid, at, Vec2Fx::ZERO, Some(worm_id), fuse);
+            let low = world.teams[team.0 as usize].low_bounce && bounces(content, wid);
             if let Some(p) = world.projectiles.get_mut(id) {
                 p.placed = true;
+                p.low_bounce = low;
             }
         }
         LaunchKind::AirStrike(a) => {
@@ -1077,6 +1118,144 @@ mod tests {
             p.w.worms.get(me).expect("me").vel.length() < Fx::from_int(2),
             "the swinger slows"
         );
+    }
+
+    fn pad<'a>(w: &'a mut World, c: &'a Content) -> Pad<'a> {
+        Pad {
+            w,
+            c,
+            events: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn jump_while_charging_takes_the_shot_back_at_no_cost() {
+        // #491: a charge you don't like can be dropped instead of fired.
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        p.idle(30);
+        p.select("grenade");
+        for _ in 0..20 {
+            p.tick(Buttons::FIRE, None);
+        }
+        assert_eq!(p.w.turn.phase, TurnPhase::Charge);
+        p.tick(Buttons::FIRE | Buttons::JUMP, None);
+        assert_eq!(p.w.turn.phase, TurnPhase::Charge, "one tick isn't a cancel");
+        p.tick(Buttons::FIRE | Buttons::JUMP, None);
+        assert_eq!(p.w.turn.phase, TurnPhase::Aim, "back to aiming");
+        assert_eq!(p.w.turn.charge_held, 0);
+        assert_eq!(
+            p.count(|e| matches!(e, SimEvent::ChargeCancelled { .. })),
+            1
+        );
+        // Letting go of FIRE afterwards fires nothing; a new press charges again.
+        p.idle(5);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 0);
+        let me = p.w.active.expect("active").worm;
+        assert_eq!(
+            p.w.worms.get(me).expect("me").motion.mode,
+            MovementMode::Walk,
+            "and didn't jump"
+        );
+        for _ in 0..10 {
+            p.tick(Buttons::FIRE, None);
+        }
+        p.idle(1);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 1);
+    }
+
+    #[test]
+    fn letting_go_of_fire_into_a_jump_still_fires() {
+        // The retreat move: release FIRE and jump away. Merged by lockstep into one tick of
+        // FIRE + JUMP, it must not read as a cancel.
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        p.idle(30);
+        p.select("bazooka");
+        for _ in 0..20 {
+            p.tick(Buttons::FIRE, None);
+        }
+        p.tick(Buttons::FIRE | Buttons::JUMP, None);
+        p.tick(Buttons::JUMP, None);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Fired { .. })), 1);
+        assert_eq!(
+            p.count(|e| matches!(e, SimEvent::ChargeCancelled { .. })),
+            0
+        );
+    }
+
+    #[test]
+    fn the_fuse_setting_is_kept_across_weapons_and_ignored_where_fixed() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        p.idle(30);
+        let team = p.w.turn.team.expect("team");
+        p.select("grenade");
+        p.tick(Buttons::empty(), Some(Command::SetFuse { seconds: 1 }));
+        assert_eq!(p.w.teams[team.0 as usize].fuse_seconds, 1);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::SettingChanged { .. })), 1);
+        p.select("bazooka");
+        p.select("cluster_bomb");
+        assert_eq!(p.w.turn.fuse_seconds, 1, "kept across weapons");
+        // A fixed fuse ignores it.
+        let fixed = c
+            .weapons
+            .get(c.weapons.id_of("dynamite").expect("dyn"))
+            .expect("w");
+        assert!(fixed.fuse.as_ref().is_some_and(|f| !f.adjustable));
+        assert_eq!(chosen_fuse(fixed, 1), None);
+        // The next turn of this team starts on it.
+        p.w.turn.fuse_seconds = 0;
+        p.w.deploy_for_test(team);
+        assert_eq!(p.w.turn.fuse_seconds, 1);
+    }
+
+    /// Throw a grenade at full power on `low` bounce: how far it rolled on from its first
+    /// bounce until it went off.
+    fn roll_after_first_bounce(low: bool) -> Fx {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        p.idle(30);
+        p.select("grenade");
+        p.face_enemy();
+        let team = p.w.turn.team.expect("team");
+        if low {
+            p.tick(Buttons::empty(), Some(Command::CycleVariant));
+            assert!(p.w.teams[team.0 as usize].low_bounce, "R set low bounce");
+        }
+        for _ in 0..12 {
+            p.tick(Buttons::UP, None); // lob it
+        }
+        for _ in 0..25 {
+            p.tick(Buttons::FIRE, None);
+        }
+        let mut first = None;
+        let mut last = Fx::ZERO;
+        for _ in 0..400 {
+            p.tick(Buttons::empty(), None);
+            let Some((_, g)) = p.w.projectiles.iter().next() else {
+                break;
+            };
+            assert_eq!(g.low_bounce, low);
+            if first.is_none() && g.bounces > 0 {
+                first = Some(g.pos.x);
+            }
+            last = g.pos.x;
+        }
+        (last - first.expect("bounced")).abs()
+    }
+
+    #[test]
+    fn low_bounce_keeps_a_grenade_near_where_it_lands() {
+        let (low, high) = (
+            roll_after_first_bounce(true),
+            roll_after_first_bounce(false),
+        );
+        assert!(low * 2 < high, "low {low:?} vs high {high:?}");
     }
 
     /// Fire walking bomb `weapon` at the enemy 200 px away: the pad, after one tick.

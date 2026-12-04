@@ -625,6 +625,12 @@ impl World {
         }
     }
 
+    /// Start `team`'s turn now (tests).
+    #[cfg(test)]
+    pub(crate) fn deploy_for_test(&mut self, team: TeamId) {
+        self.deploy(team);
+    }
+
     fn deploy(&mut self, team: TeamId) {
         self.tick_poison();
         self.tick_shields(team);
@@ -669,7 +675,8 @@ impl World {
         };
         self.turn.weapon = None;
         self.turn.charge_held = 0;
-        self.turn.fuse_seconds = 0;
+        // The team's own fuse setting carries over (#491).
+        self.turn.fuse_seconds = self.teams[team.0 as usize].fuse_seconds;
         self.turn.shots = 0;
         self.turn.burst = None;
         self.turn.target = None;

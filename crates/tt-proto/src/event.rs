@@ -115,6 +115,16 @@ pub enum SimEvent {
         /// Weapon it belongs to.
         weapon: WeaponId,
     },
+    /// A team changed its fuse or bounce setting (#491).
+    SettingChanged {
+        /// The team.
+        team: TeamId,
+    },
+    /// A team took back a charging shot (#491).
+    ChargeCancelled {
+        /// The team.
+        team: TeamId,
+    },
     /// A worm swinging on a rope knocked into another and sent it flying (#489).
     Bumped {
         /// The worm knocked away.
