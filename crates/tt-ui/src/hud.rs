@@ -2018,7 +2018,11 @@ mod tests {
             h.weapon_lines(&t, Some(10.0), true),
             ["Bazooka", "RETREAT! 2.4s - get clear"]
         );
-        assert_eq!(h.weapon_lines(&t, None, false), ["Bazooka"], "not on others' turns");
+        assert_eq!(
+            h.weapon_lines(&t, None, false),
+            ["Bazooka"],
+            "not on others' turns"
+        );
     }
 
     #[test]

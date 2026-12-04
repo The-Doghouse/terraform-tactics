@@ -108,9 +108,7 @@ impl Action {
         match self {
             WalkLeft | WalkRight | AimUp | AimDown | Fine | Jump | BackJump => Group::Movement,
             WeaponGrid | Category(_) | QuickSlot(_) | PrevWeapon | NextWeapon | CycleVariant
-            | LastWeapon => {
-                Group::Weapons
-            }
+            | LastWeapon => Group::Weapons,
             Fire | Fuse(_) => Group::Firing,
             Cursor | ConfirmTarget => Group::Targeting,
             ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
@@ -448,7 +446,10 @@ impl Settings {
         }
         // Saves from before #501 lack the last-weapon key: give it its default if free.
         if !m.contains_key(&Action::LastWeapon) {
-            let taken = m.values().flatten().any(|k| *k == KeyName::from("Backquote"));
+            let taken = m
+                .values()
+                .flatten()
+                .any(|k| *k == KeyName::from("Backquote"));
             if !taken {
                 m.insert(Action::LastWeapon, keys(&["Backquote"]));
             }
