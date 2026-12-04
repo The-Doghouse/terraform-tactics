@@ -81,6 +81,13 @@ hand-painted stage.**
     forward. A second press during the crouch makes a vertical jump instead, steerable a
     little left and right in the air (#477).
   - WASD is the main movement and aim cluster; the arrows still work (#478).
+- **Play feels like Worms** (owner, Dec 2026): blasts throw moles in proportion to the hit
+  and they bounce and slide (#487); walking, turning and ledges are forgiving (#488); the
+  rope wraps corners, fires weapons and knocks moles (#489); walking bombs (#490); charges
+  can be taken back, fuse and bounce are team settings (#491). Next: hit-stop on heavy hits
+  (#497), rotating girders (#498), rope momentum (#499), two-stage homing, predictable
+  clusters and aimed melee (#500), weapon recall and a retreat cue (#501), and an AI that
+  uses all of it (#502).
 - **Maps are elaborate** (owner, Dec 2026): varied silhouettes (#475), caves with back
   walls (#472), arches, islands and ruins. Every map should look different at a glance.
 - **Readability is never traded away** (pillar 6, §11.4). Team colour plus glyph, 14 px
@@ -88,6 +95,7 @@ hand-painted stage.**
 
 ## Don't
 
+- Build instant replays or kill cams of shots. The owner: nobody cares, never (Dec 2026).
 - Mix eras or vibes: chiptune with painted art, pixel frames with high-resolution art, a
   flat HUD skin on a lit world.
 - Make atmosphere compete with the play: no bright, fast or dense foreground effects, and

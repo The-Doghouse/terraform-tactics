@@ -923,7 +923,10 @@ closed form, #409):
 - After a shot it holds on the outcome (the fastest hurt worm, else the last blast) for 1.5 s
   and through Settle (`Game::follow`, #254). Between turns it stays on the outcome, then a
   falling crate, and never cuts back to the shooter (#347).
-- Explosions add trauma (`on_explosion`) and, with `auto_zoom`, a zoom punch. Shake lives
+- Explosions add trauma (`on_explosion`) and, with `auto_zoom`, a zoom punch. A weapon hit
+  of 25 HP or more on a mole freezes local matches for 60–100 ms (hit-stop, #497,
+  `game::hit_stop_for`): like a pause, nothing steps and no input goes out, so the authority
+  waits; only the shake moves. Online matches skip it. Shake lives
   only in `render_camera()`; the HUD never shakes.
 - Default zoom is by on-screen worm size (#260, #411): a match opens on the whole map for 1 s
   (`ESTABLISH_S`), then eases to `play_zoom` (`viewport.y / 720`). `=`/`-` zoom, V toggles
