@@ -503,13 +503,14 @@ impl World {
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
             && self.fires.is_empty()
-            && self.worms.iter().all(|(_, w)| {
+            && self.worms.iter().all(|(id, w)| {
                 matches!(
                     w.motion.mode,
                     crate::worm::MovementMode::Walk
                         | crate::worm::MovementMode::Riding
                         | crate::worm::MovementMode::Dead
-                )
+                ) || (self.turn.worm == Some(id)
+                    && w.motion.mode == crate::worm::MovementMode::Rope)
             })
     }
 

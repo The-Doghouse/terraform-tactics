@@ -170,6 +170,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                     );
                 }
             }
+            SimEvent::Bumped { pos, .. } => sfx(&mut out, "hit/punch", *pos, 0.0),
             SimEvent::Splash { pos, .. } => sfx(&mut out, "splash", *pos, 0.0),
             SimEvent::Quake { .. } => out.push(PlayRequest {
                 bus: Bus::Sfx,

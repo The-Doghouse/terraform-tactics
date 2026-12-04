@@ -138,8 +138,8 @@ pub struct WormSnap {
     pub poisoned: bool,
     /// Under a team shield (#363).
     pub shielded: bool,
-    /// Rope or bungee anchor, world px, while hanging on one.
-    pub rope: Option<Vec2>,
+    /// Rope or bungee pivots, world px, oldest first, while hanging on one (empty when not).
+    pub rope: Vec<Vec2>,
     /// Display name (from team content, #259); empty = the HUD's fallback.
     pub name: String,
     /// For a dead worm, the ground its gravestone rests on (#344): the top of the first solid
@@ -396,9 +396,13 @@ impl SceneSnapshot {
                 frozen: w.frozen_turns > 0,
                 poisoned: w.poison > tt_fixed::Fx::ZERO,
                 shielded: w.shield_turns > 0 && w.is_alive(),
-                rope: match w.motion.tool {
-                    tt_sim::worm::Tool::Rope { anchor, .. } => Some(v2(anchor)),
-                    _ => None,
+                rope: match &w.motion.tool {
+                    tt_sim::worm::Tool::Rope { anchor, bends, .. } => bends
+                        .iter()
+                        .map(|b| v2(b.at))
+                        .chain(std::iter::once(v2(*anchor)))
+                        .collect(),
+                    _ => Vec::new(),
                 },
                 name: String::new(),
                 grave_floor: (w.motion.mode == MovementMode::Dead)
@@ -1582,8 +1586,10 @@ impl SceneState {
                 [1.0; 4]
             };
             // Rope: small segments from the anchor to the worm's centre.
-            if let Some(a) = w.rope {
-                let d = pos - a;
+            // It runs from the first pivot through every corner it wraps round (#489).
+            let line: Vec<Vec2> = w.rope.iter().copied().chain(std::iter::once(pos)).collect();
+            for pair in line.windows(2).filter(|_| !w.rope.is_empty()) {
+                let (a, d) = (pair[0], pair[1] - pair[0]);
                 let n = (d.length() / 4.0).clamp(1.0, 256.0) as usize;
                 for k in 0..=n {
                     let mut seg = SpriteInstance::new(

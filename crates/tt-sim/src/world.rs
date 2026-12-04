@@ -478,14 +478,31 @@ impl World {
             p.gravity *= g;
             p
         });
+        // A shot fired from a rope (#489): through its flight, and its Settle when the turn
+        // goes on afterwards (Retreat or another shot), the shooter keeps hanging, idle.
+        let hold = match self.turn.phase {
+            TurnPhase::Flight => self.turn.worm,
+            TurnPhase::Settle { then, .. }
+                if !matches!(then, crate::turn::AfterSettle::EndTurn) =>
+            {
+                self.turn.worm
+            }
+            _ => None,
+        };
+        let idle = Intent::default();
         for (id, worm) in self.worms.iter_mut() {
-            let i = intent.as_ref().filter(|(w, _)| *w == id).map(|(_, i)| i);
+            let i = intent
+                .as_ref()
+                .filter(|(w, _)| *w == id)
+                .map(|(_, i)| i)
+                .or((hold == Some(id)).then_some(&idle));
             let params = match (&low, self.turn.worm) {
                 (Some(p), Some(w)) if w == id => p,
                 _ => &base,
             };
             crate::worm::step(worm, id, &self.terrain, i, params, &mut self.events);
         }
+        crate::worm::rope_knock(self);
 
         // Vehicles: the active rider drives (not while charging), then riders follow.
         let control = self
@@ -815,5 +832,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x257a8fae2af57ec88c1c9a0bfbbd77a3;
+    const GOLDEN: u128 = 0x4d460009a63a42af5cef3fd9272fae6c;
 }
