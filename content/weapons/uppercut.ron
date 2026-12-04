@@ -15,7 +15,7 @@ Weapon(
             damage: 30, radius_px: 12, falloff: None, knockback: 0.0,
             terrain_radius_px: 8, shake: 0.3,
         )),
-        Push(PushSpec(radius_px: 12, force: 2.6, falloff: None)),
+        Push(PushSpec(radius_px: 12, force: 1.8, falloff: None)),
     ],
     sounds: (fire: "melee/uppercut", impact: "hit/punch"),
     tags: [Standard, Fire],

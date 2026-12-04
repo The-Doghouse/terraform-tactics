@@ -24,7 +24,7 @@ Weapon(
             damage: 30, radius_px: 20, falloff: None, knockback: 0.0,
             terrain_radius_px: 0, shake: 0.3,
         )),
-        Push(PushSpec(radius_px: 20, force: 3.0, falloff: None, directional: true)),
+        Push(PushSpec(radius_px: 20, force: 1.6, falloff: None, directional: true)),
     ],
     sounds: (fire: "melee/flame_fist", impact: "hit/punch"),
     tags: [Standard, Fire],

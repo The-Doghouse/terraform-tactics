@@ -148,6 +148,8 @@ pub struct WormSnap {
     pub grave_floor: Option<f32>,
     /// Crouching before a jump (#477): 0 when not, rising towards 1 as the leap nears.
     pub crouch: f32,
+    /// Thrown by a blast and not yet at rest (#487): it tumbles.
+    pub flung: bool,
 }
 
 /// One projectile as the renderer sees it.
@@ -409,6 +411,7 @@ impl SceneSnapshot {
                         )
                     })
                     .flatten(),
+                flung: w.motion.flung != tt_sim::worm::Fling::No,
                 crouch: match w.motion.windup {
                     0 => 0.0,
                     left => {
@@ -940,6 +943,8 @@ struct WormAnim {
     last_mode: Option<MovementMode>,
     /// When the current backflip started, while it lasts.
     flip_from: Option<f32>,
+    /// Spin while tumbling from a blast (#487), radians; eased back upright after.
+    tumble: f32,
     /// Feet height when it last stood (#438): its shadow stays there while it's in the air.
     ground: Option<Vec2>,
     /// The rig's springs and gait (#442).
@@ -959,6 +964,7 @@ impl Default for WormAnim {
             grave: None,
             last_mode: None,
             flip_from: None,
+            tumble: 0.0,
             ground: None,
             rig: Default::default(),
         }
@@ -1347,6 +1353,23 @@ impl SceneState {
             if w.mode != MovementMode::Air {
                 anim.flip_from = None;
             }
+            // Blasted (#487): it tumbles head over heels with its speed, then rights itself.
+            let tumbling = w.flung && w.mode == MovementMode::Air;
+            if tumbling {
+                anim.tumble = (anim.tumble + w.vel.x * 2.6 * dt) % std::f32::consts::TAU;
+            } else if anim.tumble != 0.0 {
+                let a = anim.tumble.rem_euclid(std::f32::consts::TAU);
+                let a = if a > std::f32::consts::PI {
+                    a - std::f32::consts::TAU
+                } else {
+                    a
+                };
+                anim.tumble = if a.abs() < 0.01 {
+                    0.0
+                } else {
+                    a * (1.0 - (dt * 14.0).min(1.0))
+                };
+            }
             // Art from before #331 lacks the new poses: keep to the old ones then.
             let pick = |name: &str, old: &str| {
                 if atlas.has(name) {
@@ -1428,6 +1451,10 @@ impl SceneState {
                     }
                     continue;
                 }
+                _ if tumbling => {
+                    kind = PoseKind::Tumble;
+                    pick("worm/hurt", "worm/fall")
+                }
                 _ if hurt && w.mode != MovementMode::Riding => {
                     kind = PoseKind::Hurt;
                     pick("worm/hurt", "worm/fall")
@@ -1506,6 +1533,7 @@ impl SceneState {
                     }
                 }
             };
+            rot += anim.tumble;
             // The rig (#442): posed every frame, springs and all.
             let rig_parts = rigged.then(|| {
                 crate::rig::pose(

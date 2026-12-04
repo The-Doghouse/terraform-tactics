@@ -21,7 +21,7 @@ Weapon(
     )),
     effects: [
         Explosion(ExplosionSpec(
-            damage: 20, radius_px: 30, falloff: Linear, knockback: 0.8,
+            damage: 20, radius_px: 30, falloff: Linear, knockback: 1.0,
             terrain_radius_px: 28, shake: 0.4,
         )),
         Cluster(ClusterSpec(spawn: "cluster_fragment", count: 5, speed: 4.0, spread_deg: 55.0)),

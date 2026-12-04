@@ -31,6 +31,8 @@ pub enum PoseKind {
     Parachute,
     /// Crouching before a jump (#477), 0..1 through the windup.
     Crouch(f32),
+    /// Thrown by a blast (#487): flailing as it tumbles (the scene spins it).
+    Tumble,
     /// Jumping (rising) or falling.
     Air {
         /// Moving up.
@@ -46,7 +48,11 @@ impl PoseKind {
     fn airborne(self) -> bool {
         matches!(
             self,
-            PoseKind::Air { .. } | PoseKind::Parachute | PoseKind::Rope | PoseKind::Jetpack
+            PoseKind::Air { .. }
+                | PoseKind::Tumble
+                | PoseKind::Parachute
+                | PoseKind::Rope
+                | PoseKind::Jetpack
         )
     }
 }
@@ -248,6 +254,13 @@ pub fn pose(st: &mut RigState, f: Frame) -> Vec<Part> {
             lean = -0.05;
             dangle = 1.0;
             paw_aim = Some(1.3);
+        }
+        PoseKind::Tumble => {
+            eyes = Eyes::Squint;
+            mouth = true;
+            dangle = 1.0;
+            stretch = 0.08 * (time * 17.0).sin();
+            tail = 0.6 * (time * 23.0).sin();
         }
         PoseKind::Air { rising } => {
             if rising {

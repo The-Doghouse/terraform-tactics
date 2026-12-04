@@ -14,7 +14,7 @@ Weapon(
     )),
     effects: [
         Explosion(ExplosionSpec(
-            damage: 30, radius_px: 36, falloff: Linear, knockback: 0.9,
+            damage: 30, radius_px: 36, falloff: Linear, knockback: 1.0,
             terrain_radius_px: 32, shake: 0.4,
         )),
     ],

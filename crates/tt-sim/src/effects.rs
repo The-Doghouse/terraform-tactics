@@ -205,6 +205,44 @@ pub fn cluster(
     }
 }
 
+/// Knockback speed per hit point a blast deals, px/tick (#487), up to [`KNOCKBACK_KNEE`]:
+/// 45 HP throws a worm at 3.75 px/tick, so knockback follows damage across every weapon.
+pub const KNOCKBACK_PER_HP: Fx = Fx::from_raw((1i64 << 32) / 12);
+/// Damage past which the throw grows with its square root, not linearly, so the range
+/// (which goes with speed squared) grows only in proportion to the damage.
+pub const KNOCKBACK_KNEE: Fx = Fx::from_int(45);
+
+/// How hard a hit throws: `KNOCKBACK_PER_HP` × the damage it deals there (square-rooted
+/// past the knee) × the weapon's `knockback`, or for a pure push (no damage)
+/// [`KNOCKBACK_SPEED`] × force × falloff.
+pub fn kick_speed(damage_here: Fx, knockback: Fx, f: Fx) -> Fx {
+    if damage_here > KNOCKBACK_KNEE {
+        KNOCKBACK_PER_HP * KNOCKBACK_KNEE * (damage_here / KNOCKBACK_KNEE).sqrt() * knockback
+    } else if damage_here > Fx::ZERO {
+        KNOCKBACK_PER_HP * damage_here * knockback
+    } else {
+        KNOCKBACK_SPEED * knockback * f
+    }
+}
+
+/// Which way a hit throws: along `push_dir` if given, else away from the blast; tilted up
+/// (Worms' "explosion bias", so a hit underfoot or on the head lifts), and kept at least
+/// 35° above level for anything standing, which always leaves the ground.
+pub fn kick_dir(push_dir: Option<Vec2Fx>, offset: Vec2Fx, standing: bool) -> Vec2Fx {
+    let mut dir = push_dir.unwrap_or_else(|| offset.normalize_or_zero());
+    dir.y -= Fx::HALF;
+    let mut dir = dir.normalize_or_zero();
+    if dir == Vec2Fx::ZERO {
+        return Vec2Fx::new(Fx::ZERO, -Fx::ONE);
+    }
+    let lift = Fx::from_ratio(57, 100); // sin 35°
+    if standing && dir.y > -lift {
+        let side = (Fx::ONE - lift * lift).sqrt();
+        dir = Vec2Fx::new(if dir.x < Fx::ZERO { -side } else { side }, -lift);
+    }
+    dir
+}
+
 /// Apply knockback (and `damage`, if any) to every living worm within `radius` of `at`,
 /// measured from the worm's edge, in worm index order.
 #[allow(clippy::too_many_arguments)]
@@ -243,25 +281,13 @@ pub(crate) fn blast(
         if f.is_zero() {
             continue;
         }
-        // Knockback: along `push_dir`, else away from the centre; biased upwards so worms
-        // leave the ground.
-        let mut dir = push_dir.unwrap_or_else(|| offset.normalize_or_zero());
-        dir.y -= Fx::HALF;
-        let dir = dir.normalize_or_zero();
-        let dir = if dir == Vec2Fx::ZERO {
-            Vec2Fx::new(Fx::ZERO, -Fx::ONE)
-        } else {
-            dir
-        };
-        let kick = KNOCKBACK_SPEED * knockback * f;
+        // Knockback (#487): as hard as the hit (so every weapon throws in proportion to the
+        // damage it deals), along `push_dir` or away from the centre, biased upwards; a
+        // worm on the ground always leaves it.
+        let standing = w.motion.mode == MovementMode::Walk;
+        let kick = kick_speed(damage * f, knockback, f);
         if kick > Fx::ZERO {
-            w.vel += dir * kick;
-            if w.motion.mode == MovementMode::Walk {
-                w.motion.mode = MovementMode::Air;
-                w.motion.peak_y = w.pos.y;
-                w.motion.steer = false;
-                w.motion.windup = 0;
-            }
+            worm::knock(w, kick_dir(push_dir, offset, standing) * kick);
         }
         let dmg = (damage * f).round();
         if spared.contains(&wid) {
@@ -283,11 +309,9 @@ pub(crate) fn blast(
             continue;
         }
         v.health = (v.health - (damage * f).round() * v.damage_scale).max(Fx::ZERO);
-        let kick = KNOCKBACK_SPEED * knockback * f / 2;
+        let kick = kick_speed(damage * f, knockback, f) / 2;
         if kick > Fx::ONE {
-            let mut dir = push_dir.unwrap_or_else(|| offset.normalize_or_zero());
-            dir.y -= Fx::HALF;
-            v.vel += dir.normalize_or_zero() * kick;
+            v.vel += kick_dir(push_dir, offset, v.grounded) * kick;
             v.grounded = false;
         }
     }
@@ -300,11 +324,9 @@ pub(crate) fn blast(
         let offset = c.pos - at;
         let d = (offset.length() - crate::crates::RADIUS).max(Fx::ZERO);
         let f = falloff(curve, d, radius);
-        let kick = KNOCKBACK_SPEED * knockback * f;
+        let kick = kick_speed(damage * f, knockback, f);
         if kick > Fx::ZERO {
-            let mut dir = offset.normalize_or_zero();
-            dir.y -= Fx::HALF;
-            c.vel += dir.normalize_or_zero() * kick;
+            c.vel += kick_dir(None, offset, true) * kick;
             c.resting = false;
             c.parachute = false;
         }
@@ -321,12 +343,9 @@ pub(crate) fn blast(
         if f.is_zero() {
             continue;
         }
-        let mut dir = push_dir.unwrap_or_else(|| offset.normalize_or_zero());
-        dir.y -= Fx::HALF;
-        let dir = dir.normalize_or_zero();
-        let kick = KNOCKBACK_SPEED * knockback * f;
+        let kick = kick_speed(damage * f, knockback, f);
         if kick > Fx::ZERO {
-            o.vel += dir * kick;
+            o.vel += kick_dir(push_dir, offset, o.resting) * kick;
             o.resting = false;
         }
         let dmg = damage * f;
@@ -647,6 +666,237 @@ mod tests {
             out.extend(w.events.drain());
         }
         out
+    }
+
+    // --- Knockback (#487) ---
+
+    /// A blast of `damage` HP, 40 px radius, `dx` px beside a worm standing on flat ground
+    /// at x = 400. Returns the world and the worm, right after the blast.
+    fn blasted(damage: i32, dx: i32, knockback: Fx) -> (World, Content, WormId) {
+        let c = content(&[]);
+        let mut w = world(&c);
+        let id = w.spawn_worm(TeamId(0), IVec2::new(400, 299), Fx::from_int(100));
+        run(&mut w, &c, 5);
+        let at = w.worms.get(id).expect("w").pos + Vec2Fx::from_ints(dx, 2);
+        blast(
+            &mut w,
+            at,
+            Fx::from_int(40),
+            Falloff::Linear,
+            Fx::from_int(damage),
+            knockback,
+            None,
+            DamageSource::Environment,
+            None,
+        );
+        (w, c, id)
+    }
+
+    #[test]
+    fn knockback_follows_the_damage_dealt() {
+        let speed = |dmg| {
+            let (w, _, id) = blasted(dmg, -6, Fx::ONE);
+            w.worms.get(id).expect("w").vel.length()
+        };
+        let (small, big) = (speed(20), speed(60));
+        // Up to the knee, twice the damage throws twice as hard; past it, by its root.
+        let (s15, s30) = (speed(15), speed(30));
+        let lin = s30 / s15;
+        assert!(
+            lin > Fx::from_ratio(19, 10) && lin < Fx::from_ratio(21, 10),
+            "{lin:?}"
+        );
+        assert!(
+            big > small * 2,
+            "a bigger hit throws harder: {small:?} {big:?}"
+        );
+        // A bazooka-sized hit at point blank throws at about 3.5 px/tick.
+        assert!(speed(45) > Fx::from_int(3) && speed(45) < Fx::from_int(4));
+    }
+
+    #[test]
+    fn a_burst_of_small_hits_pushes_less_than_one_big_one() {
+        // Twenty 2-HP rounds (a minigun burst) used to add up to twice a bazooka's throw.
+        let (mut w, _, id) = blasted(45, -6, Fx::ONE);
+        let bazooka = w.worms.get(id).expect("w").vel.length();
+        let (mut m, _, mid) = blasted(2, -6, Fx::from_ratio(6, 5));
+        for _ in 1..20 {
+            let at = m.worms.get(mid).expect("w").pos + Vec2Fx::from_ints(-6, 2);
+            blast(
+                &mut m,
+                at,
+                Fx::from_int(8),
+                Falloff::Linear,
+                Fx::from_int(2),
+                Fx::from_ratio(6, 5),
+                None,
+                DamageSource::Environment,
+                None,
+            );
+        }
+        let burst = m.worms.get(mid).expect("w").vel.length();
+        assert!(burst < bazooka, "burst {burst:?} vs bazooka {bazooka:?}");
+        let _ = &mut w;
+    }
+
+    #[test]
+    fn a_blast_overhead_still_lifts_a_standing_worm() {
+        // Straight above: away-from-centre points down, into the ground.
+        let (w, _, id) = blasted(40, 0, Fx::ONE);
+        let worm = w.worms.get(id).expect("w");
+        assert_eq!(worm.motion.mode, MovementMode::Air);
+        let (_, _, id2) = blasted(40, 0, Fx::ONE);
+        let _ = id2;
+        // Above the worm's centre (y smaller): kick must still point up, not into the soil.
+        let c = content(&[]);
+        let mut w = world(&c);
+        let id = w.spawn_worm(TeamId(0), IVec2::new(400, 299), Fx::from_int(100));
+        run(&mut w, &c, 5);
+        let at = w.worms.get(id).expect("w").pos - Vec2Fx::from_ints(1, 12);
+        blast(
+            &mut w,
+            at,
+            Fx::from_int(40),
+            Falloff::Linear,
+            Fx::from_int(40),
+            Fx::ONE,
+            None,
+            DamageSource::Environment,
+            None,
+        );
+        let v = w.worms.get(id).expect("w").vel;
+        assert!(v.y < Fx::ZERO, "thrown up, not into the ground: {v:?}");
+    }
+
+    #[test]
+    fn a_flung_worm_bounces_and_slides_on_before_it_stops() {
+        let (mut w, c, id) = blasted(50, -8, Fx::ONE);
+        let x0 = w.worms.get(id).expect("w").pos.x;
+        // Find where it first touches down, then where it comes to rest.
+        let mut first = None;
+        for _ in 0..600 {
+            let ev = run(&mut w, &c, 1);
+            let worm = w.worms.get(id).expect("w");
+            // The first touch after a blast costs no fall damage.
+            assert!(
+                !ev.iter().any(|e| matches!(
+                    e,
+                    SimEvent::Damaged {
+                        source: DamageSource::Fall,
+                        ..
+                    }
+                )),
+                "fall damage on a short hop"
+            );
+            if first.is_none() && worm.motion.flung == crate::worm::Fling::Touched {
+                first = Some(worm.pos.x);
+            }
+            if worm.motion.mode == MovementMode::Walk {
+                break;
+            }
+        }
+        let worm = w.worms.get(id).expect("w");
+        assert_eq!(worm.motion.mode, MovementMode::Walk, "came to rest");
+        let first = first.expect("touched down");
+        assert!(first > x0, "thrown away from the blast");
+        assert!(
+            worm.pos.x > first + Fx::from_int(10),
+            "slid on after touching down: {first:?} → {:?}",
+            worm.pos.x
+        );
+    }
+
+    #[test]
+    fn a_worm_slides_down_a_slope_into_the_sea() {
+        // A 30° slope falling to the sea on the right: a modest blast nudges the worm and
+        // gravity takes it down and in.
+        let c = content(&[]);
+        let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+        for x in 0..1024i32 {
+            let top = if x < 300 {
+                300
+            } else {
+                300 + (x - 300) * 58 / 100
+            };
+            for y in top.min(511)..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(420);
+        t.finish_tick();
+        let mut w = World::with_terrain(7, &c, t);
+        let id = w.spawn_worm(TeamId(0), IVec2::new(320, 311), Fx::from_int(100));
+        run(&mut w, &c, 10);
+        assert_eq!(w.worms.get(id).expect("w").motion.mode, MovementMode::Walk);
+        let at = w.worms.get(id).expect("w").pos + Vec2Fx::from_ints(-10, 0);
+        blast(
+            &mut w,
+            at,
+            Fx::from_int(30),
+            Falloff::Linear,
+            Fx::from_int(15),
+            Fx::ONE,
+            None,
+            DamageSource::Environment,
+            None,
+        );
+        run(&mut w, &c, 600);
+        assert!(!w.worms.get(id).expect("w").is_alive(), "slid into the sea");
+    }
+
+    /// Prints how far each shipped weapon's blast throws a worm on flat ground (point
+    /// blank, from the side): `cargo test -p tt-sim knockback_table -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn knockback_table() {
+        let c = content(&[]);
+        for (id, def) in c.weapons.iter() {
+            for e in &def.effects {
+                let EffectSpec::Explosion(x) = e else {
+                    continue;
+                };
+                let mut w = world(&c);
+                let wid = w.spawn_worm(TeamId(0), IVec2::new(300, 299), Fx::from_int(100));
+                run(&mut w, &c, 5);
+                let at = w.worms.get(wid).expect("w").pos + Vec2Fx::from_ints(-8, 2);
+                blast(
+                    &mut w,
+                    at,
+                    x.radius_px,
+                    x.falloff,
+                    x.damage,
+                    x.knockback,
+                    None,
+                    DamageSource::Environment,
+                    None,
+                );
+                let x0 = w.worms.get(wid).expect("w").pos.x;
+                let mut air = Fx::ZERO;
+                let mut ticks = 0;
+                for t in 0..900 {
+                    run(&mut w, &c, 1);
+                    let k = w.worms.get(wid).expect("w");
+                    if k.motion.flung == crate::worm::Fling::Fresh {
+                        air = k.pos.x - x0;
+                    }
+                    if k.motion.mode == MovementMode::Walk || !k.is_alive() {
+                        ticks = t;
+                        break;
+                    }
+                }
+                let k = w.worms.get(wid).expect("w");
+                std::println!(
+                    "{:24} dmg {:3} kb {:?}  flight {:4} px  total {:4} px  {:3} ticks",
+                    def.id,
+                    x.damage.round_int(),
+                    x.knockback,
+                    air.round_int(),
+                    (k.pos.x - x0).round_int(),
+                    ticks
+                );
+                let _ = id;
+            }
+        }
     }
 
     fn booms(ev: &[SimEvent]) -> Vec<Vec2Fx> {

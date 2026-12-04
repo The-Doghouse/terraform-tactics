@@ -10,7 +10,7 @@ Weapon(
     launch: Utility,
     effects: [
         Explosion(ExplosionSpec(
-            damage: 45, radius_px: 70, falloff: Linear, knockback: 1.3,
+            damage: 45, radius_px: 70, falloff: Linear, knockback: 1.0,
             terrain_radius_px: 45, shake: 0.9,
         )),
     ],

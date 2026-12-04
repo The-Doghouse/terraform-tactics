@@ -301,7 +301,21 @@ steps (nothing tunnels) and tested segment-vs-disk against worms; the shooter is
 weapon's `ImpactBehaviour` (`Detonate`, `Bounce`, `Stick`, `Dig`, `Cluster`, `Pierce`,
 `Smash`). Only impacts faster than 0.5 px/tick count as bounces, so rolling doesn't. Fuses
 count ticks. `explode()` carves the crater, detaches islands, then applies falloff damage
-(from the worm's edge) and upward-biased knockback in worm index order. Projectiles in water
+(from the worm's edge) and knockback in worm index order.
+
+**Knockback** (#487, `effects::kick_speed`, `kick_dir`, `worm::knock`), after Worms
+Armageddon: a hit throws a worm in proportion to the damage it deals there
+(`KNOCKBACK_PER_HP` = 1/12 px/tick per HP up to `KNOCKBACK_KNEE` = 45 HP, then with the
+square root, so range grows with damage, not its square), times the weapon's `knockback`
+(1.0 for most; pure pushes like the bat use `force` × 5 px/tick). So bursts of small hits
+nudge and big blasts throw, in proportion (point blank on flat ground: cluster bomblet
+~30 px, shotgun ~100, bazooka ~165, grenade ~195, dynamite ~285, thunder grenade ~380;
+`knockback_table` prints them). The throw points away from the blast, tilted up, and at
+least 35° up for a standing worm. A thrown worm is `Fling::Fresh` until it touches down:
+that first touch costs no fall damage (as in WA), later ones do. It then bounces (hits
+faster than 1 px/tick keep 0.3 of it) and slides with 10% friction a contact, pulled down
+slopes by gravity, until it is slow on ground gentler than 20°, so it can slide off ledges
+and into the sea. Earthquake jolts knock the same way. Projectiles in water
 or out of bounds are removed; all expire after 60 s. `World::spawn_projectile` is the entry
 point. Crates, objects and flames share small-body physics in `tt_sim::body`.
 
@@ -834,8 +848,10 @@ through `gpu::color_pass`.
     (`rig::STRIDE`) and damped springs (lean; squash kicked by landings, jumps, hits and
     recoil). Feet step on arcs, the body bobs and breathes, blinks are staggered, and the paw
     reaches along the aim and grips the held weapon. `RigState::smooth_feet` eases the
-    sim's whole-pixel steps and step-ups. `cargo run -p tt-render --example mole_motion`
-    writes a contact sheet of it moving.
+    sim's whole-pixel steps and step-ups. A mole thrown by a blast (`WormSnap::flung`,
+    #487) tumbles head over heels with its speed (`PoseKind::Tumble`, wincing) and rights
+    itself once at rest. `cargo run -p tt-render --example mole_motion` writes a contact
+    sheet of it moving, the last row a point-blank bazooka throw.
   - pixel8 keeps whole frames (#331, #409; `art::Mole::Frames`): an 8-frame walk stepped by
     distance (`WALK_STRIDE`), `idle_frame` breathing, aim, tool, `worm/die` and `worm/drown`
     frames. Drowning sinks and fades and leaves no gravestone.
