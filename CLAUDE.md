@@ -967,7 +967,8 @@ closed form, #409):
   for 1 s (`ESTABLISH_S`), then eases to `play_zoom` (`viewport.y / 400`, so a standing mole
   is about 6% of the screen's height). `=`/`-` zoom, V toggles the whole map, Z recentres.
   While the turn's mole stands aiming an angle-aimed weapon, the camera leads along the aim
-  by `AIM_LEAD` (22%) of the view's width (`Game::aim_lead`).
+  by `AIM_LEAD` (22%) of the view's width (`Game::aim_lead`), except while the mouse aims
+  (the view would slide under a still pointer and drag the aim after it).
 - A pan or wheel zoom sets `manual`, which stops the follow until Z, a new turn or a shot
   (#154).
 
@@ -1154,6 +1155,20 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
 - `tt_ui::input` maps winit `KeyCode` names (and `Pad*` names from `tt-app`'s gilrs
   `gamepad` module) to actions. It emits held `Buttons` plus at most one queued `Command` per
   tick; `LocalEcho` is the §12.4 prediction.
+- **Aim by pointing** (#522, `settings.ron` `pointer_aim`, default on): while this machine's
+  human aims an `Angular` weapon in Aim or Charge, the mouse pointer or a pad's right stick
+  (`gamepad::stick_aim`) sets the aim (`Game::point_aim_tick`, `tt_ui::input::point_aim`).
+  Aims go out as ordinary `Command::SetAim`s, only when they change, and
+  `InputMapper::set_aim` keeps just the latest one waiting, so no other command waits long;
+  pointing behind the worm sends a one-tick ←/→ tap (`InputMapper::tap`) that turns it,
+  on foot, not mid-charge, at most once per input delay. The aim keys take the aim back,
+  walking takes the facing back from the mouse until it moves again. The left mouse button
+  holds FIRE (`Game::mouse_fire`) unless the grid or a targeting cursor takes the click. No
+  replay or protocol change.
+- **Rumble** (#522, `settings.ron` `rumble`, 0–1): `Game::queue_rumble` turns each tick's
+  events into rumble (this machine's shots, blasts by size and nearness to the view, hits on
+  its moles, hit-stop) and `gamepad::Pads::rumble` plays it on every pad that can (not in
+  browsers). Both settings are on the Settings screen.
 - Bindings live in `~/.terraform-tactics/settings.ron` (missing fields take defaults). They
   clash only within an action group, so digits can mean fuse or category. The Settings screen
   rebinds with conflict detection (#67): click a key to replace, + to add, x to remove; the

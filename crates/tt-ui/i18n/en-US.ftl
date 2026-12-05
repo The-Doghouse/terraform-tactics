@@ -32,6 +32,8 @@ settings-conflict = { $key } is bound to { $actions } at once
 settings-show-card = Show the controls card again on the next turn
 settings-show-intro = Play the intro at start-up
 settings-fullscreen = Fullscreen (F11)
+settings-pointer-aim = Aim with the mouse or the right stick; the left button fires
+settings-rumble = Pad rumble
 settings-back = Back
 settings-save = Save
 

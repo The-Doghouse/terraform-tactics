@@ -24,7 +24,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use tt_proto::{Buttons, Command, PlayerInput};
+use tt_proto::{AimAngle, Buttons, Command, PlayerInput};
 
 /// A key name in winit `KeyCode` spelling, e.g. `"ArrowLeft"`, `"Space"`, `"KeyE"`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -303,6 +303,11 @@ pub struct Settings {
     pub skip_intro: bool,
     /// Borderless fullscreen (#425); F11 or Alt+Enter toggles it.
     pub fullscreen: bool,
+    /// Aim by pointing (#522): the mouse pointer, or a pad's right stick, sets the aim of an
+    /// angle-aimed weapon, and the left mouse button fires. The keys always work too.
+    pub pointer_aim: bool,
+    /// Pad rumble strength (#522), `0` (off) to `1`.
+    pub rumble: f32,
 }
 
 /// Graphics settings (`settings.ron` `graphics`).
@@ -378,6 +383,8 @@ impl Default for Settings {
             net_stats: true,
             skip_intro: false,
             fullscreen: false,
+            pointer_aim: true,
+            rumble: 1.0,
         }
     }
 }
@@ -552,6 +559,11 @@ pub struct InputMapper {
     /// The local active worm rides a vehicle: a key bound to both aiming and a vehicle
     /// control (W, S) drives the vehicle rather than also aiming (#478).
     riding: bool,
+    /// The left mouse button holds FIRE (#522).
+    mouse_fire: bool,
+    /// Buttons pressed for the next tick only (#522): a tap of ←/→ that turns the worm
+    /// toward the pointer.
+    tap: Buttons,
 }
 
 impl InputMapper {
@@ -588,6 +600,29 @@ impl InputMapper {
         self.commands.push_back(c);
     }
 
+    /// Aim at `angle` (#522): replaces any aim still waiting in the queue, so pointing sends
+    /// only the latest aim and never holds up another command for long.
+    pub fn set_aim(&mut self, angle: AimAngle) {
+        self.commands
+            .retain(|c| !matches!(c, Command::SetAim { .. }));
+        self.commands.push_back(Command::SetAim { angle });
+    }
+
+    /// Press `b` for the next tick only (#522).
+    pub fn tap(&mut self, b: Buttons) {
+        self.tap |= b;
+    }
+
+    /// The left mouse button is down or up (#522): it holds FIRE.
+    pub fn set_mouse_fire(&mut self, down: bool) {
+        self.mouse_fire = down;
+    }
+
+    /// The aim keys (↑/↓, or the pad's) are held: the keys have the aim, not the pointer.
+    pub fn aiming_by_keys(&self) -> bool {
+        self.held_buttons().intersects(Buttons::UP | Buttons::DOWN)
+    }
+
     fn raw_buttons(&self) -> Buttons {
         let b = &self.settings.bindings;
         self.held
@@ -618,7 +653,10 @@ impl InputMapper {
     /// steer the cursor, not the worm; while the weapon grid is open, movement, jumps and
     /// fire drive the grid.
     pub fn held_buttons(&self) -> Buttons {
-        let b = self.raw_buttons();
+        let mut b = self.raw_buttons();
+        if self.mouse_fire {
+            b |= Buttons::FIRE;
+        }
         if self.grid_open {
             return b
                 - (Buttons::LEFT
@@ -797,13 +835,31 @@ impl InputMapper {
     /// The input for the next sim tick: held buttons plus at most one queued command (the
     /// rest wait for later ticks, in order).
     pub fn next_tick(&mut self) -> TickOutput {
+        let tap = std::mem::take(&mut self.tap);
         TickOutput {
             input: PlayerInput {
-                buttons: self.held_buttons(),
+                buttons: self.held_buttons() | tap,
                 command: self.commands.pop_front(),
             },
         }
     }
+}
+
+/// Aim by pointing (#522): the aim and facing that point a worm at `mole` toward `at`
+/// (world px, y down), with the angle clamped to the weapon's `[lo, hi]` degrees. Within
+/// 2 px of straight above or below the worm, it keeps `facing`.
+pub fn point_aim(mole: [f32; 2], at: [f32; 2], facing: i32, lo: f32, hi: f32) -> (AimAngle, i32) {
+    let dx = at[0] - mole[0];
+    let up = mole[1] - at[1];
+    let facing = if dx.abs() < 2.0 {
+        facing
+    } else if dx < 0.0 {
+        -1
+    } else {
+        1
+    };
+    let deg = up.atan2(dx.abs()).to_degrees().clamp(lo, hi);
+    (AimAngle((deg * 100.0).round() as i16), facing)
 }
 
 fn target_at(c: [f32; 2]) -> Command {
@@ -874,6 +930,52 @@ mod tests {
         assert!(find("Digit3").contains(&Action::Category(3)));
         assert!(find("KeyE").contains(&Action::ToggleVehicle));
         assert_eq!(find("Tab"), [Action::WeaponGrid]);
+    }
+
+    #[test]
+    fn pointing_aims_and_faces_and_the_mouse_fires() {
+        // #522.
+        let mole = [100.0, 100.0];
+        // Up and to the right at 45°; to the left, facing left; clamped to the weapon.
+        assert_eq!(
+            point_aim(mole, [150.0, 50.0], -1, -90.0, 90.0),
+            (AimAngle(4500), 1)
+        );
+        assert_eq!(
+            point_aim(mole, [40.0, 100.0], 1, -90.0, 90.0),
+            (AimAngle(0), -1)
+        );
+        assert_eq!(
+            point_aim(mole, [120.0, 0.0], 1, -30.0, 60.0),
+            (AimAngle(6000), 1)
+        );
+        // Straight overhead keeps the facing.
+        assert_eq!(point_aim(mole, [100.5, 0.0], -1, -90.0, 90.0).1, -1);
+        let mut m = InputMapper::new(Settings::default());
+        // Only the latest aim waits; a weapon pick queued before it still goes first.
+        m.push_command(Command::SkipTurn);
+        m.set_aim(AimAngle(100));
+        m.set_aim(AimAngle(200));
+        assert_eq!(m.next_tick().input.command, Some(Command::SkipTurn));
+        assert_eq!(
+            m.next_tick().input.command,
+            Some(Command::SetAim {
+                angle: AimAngle(200)
+            })
+        );
+        assert_eq!(m.next_tick().input.command, None);
+        // A tap lasts one tick; the mouse button holds FIRE.
+        m.tap(Buttons::LEFT);
+        assert_eq!(m.next_tick().input.buttons, Buttons::LEFT);
+        assert_eq!(m.next_tick().input.buttons, Buttons::empty());
+        m.set_mouse_fire(true);
+        assert!(m.next_tick().input.buttons.contains(Buttons::FIRE));
+        m.set_mouse_fire(false);
+        assert!(!m.next_tick().input.buttons.contains(Buttons::FIRE));
+        // Holding an aim key takes the aim back from the pointer.
+        assert!(!m.aiming_by_keys());
+        m.key_down(k("KeyW"));
+        assert!(m.aiming_by_keys());
     }
 
     #[test]
