@@ -910,6 +910,33 @@ through `gpu::color_pass`.
     its parts' silhouettes shifted `OUTLINE_PX` in eight directions behind it, drawn solid by
     `sprite.wgsl` when an instance's tint alpha is negative. A small team glyph
     (`MARKER_PX`) sits on its head, under the nameplate.
+  - Moles act (#516). Each weapon has a `rig::Hold` (`scene::hold_of`, from its launch kind,
+    impact and category): guns level with a kick per round, launchers on the chest rocking
+    back, throws wound back over the head as the charge builds then released, melee raised
+    and swung through with a smear, charges set down kneeling, a radio (`mole/radio`) for
+    strikes and call-ins, girders carried overhead, the paw thrust for tools, self-destruct
+    puffing up. `PoseKind::Aim` holds it while the turn's mole may use it; `PoseKind::Act`
+    plays `Hold::act_s` after each `Fired`. The rig says where the weapon goes
+    (`RigState::grip`); the scene draws `held/<id>` (hand-drawn, for weapons whose icon is
+    tilted or a symbol), else the round it fires, else the icon at a paw's size. Pupils are
+    their own part (`mole/eyes/white`, `mole/pupils`) and follow `Frame::look`: the shot in
+    flight, else the turn's mole, else ahead; the aiming mole looks along its aim. Moles
+    near a lit charge, a walking bomb, a burning mine or a shot coming down cower
+    (`PoseKind::Cower`: ducking, paw over the head, leaning away, sweating). Under
+    `rig::HURT_HP` (30) a mole wears `mole/bandage` and stoops when idle; under `WEAK_HP`
+    (10) it trembles. Older atlases fall back to `mole/eyes/open` and skip the new parts.
+    `cargo run -p tt-render --example mole_actions` writes a sheet of every hold.
+  - Moles react, idle and emote (#516, `rig::Reaction`, `PoseKind::React`). A weapon hit
+    on an enemy makes the shooter's team cheer, a kill gets the shooter a fist pump, and
+    hurting their own team gets a facepalm (from `Damaged`/`Died` with a shooter; staggered,
+    the stronger feeling winning). Moles left alone a few seconds idle (look around,
+    scratch, yawn, dig), and the turn's mole, still for 3 s with under 10 s left, glances at
+    its watch. G (`Action::Emote`) plays the next of wave, laugh, point and dance: it goes
+    round the chat relay as `/emote <name> <team>` (accepted only for a team the sender
+    plays; never in the input log or replays) and plays on the turn's mole, or on all the
+    team's moles off turn (`SceneState::emote`). pixel8 has frames for the cower, cheer,
+    facepalm and emotes (`worm/cower`, `worm/cheer`, …; `art::Pose::paw`).
+    `cargo run -p tt-render --example mole_reactions` writes a sheet of them.
   - pixel8 keeps whole frames (#331, #409; `art::Mole::Frames`): an 8-frame walk stepped by
     distance (`WALK_STRIDE`), `idle_frame` breathing, aim, tool, `worm/die` and `worm/drown`
     frames. Drowning sinks and fades and leaves no gravestone.
@@ -979,7 +1006,8 @@ closed form, #409):
   for 1 s (`ESTABLISH_S`), then eases to `play_zoom` (`viewport.y / 400`, so a standing mole
   is about 6% of the screen's height). `=`/`-` zoom, V toggles the whole map, Z recentres.
   While the turn's mole stands aiming an angle-aimed weapon, the camera leads along the aim
-  by `AIM_LEAD` (22%) of the view's width (`Game::aim_lead`).
+  by `AIM_LEAD` (22%) of the view's width (`Game::aim_lead`), except while the mouse aims
+  (the view would slide under a still pointer and drag the aim after it).
 - A pan or wheel zoom sets `manual`, which stops the follow until Z, a new turn or a shot
   (#154).
 
@@ -1149,6 +1177,7 @@ Weapons         Tab           weapon grid
                 Q / E         previous / next weapon in the category
                 `             swap back to the weapon held before (#501)
                 R             cycle variant (vehicle weapons when riding; bounce; girder angle)
+                right-click   weapon wheel (pad: right-stick click, #522)
 Firing          Enter, F      hold to charge, release to fire; tap for fixed power (#407)
                 Space         while charging: cancel (#491)
                 1–5           fuse seconds (timed weapon selected)
@@ -1158,7 +1187,7 @@ Vehicles        E             enter / exit;  W A S D  vehicle controls
 Utility         Z             recentre camera;  V  whole map;  = / -  zoom
                 X             switch worm (Manual worm select)
                 C             trajectory arc (if the scheme allows)
-                H             controls card;  T  chat;  F5  replay bookmark
+                H             controls card;  T  chat;  G  emote;  F5  replay bookmark
                 Esc           pause
                 F11, Alt+Enter  fullscreen (window level, not rebindable, #425)
 ```
@@ -1166,6 +1195,29 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
 - `tt_ui::input` maps winit `KeyCode` names (and `Pad*` names from `tt-app`'s gilrs
   `gamepad` module) to actions. It emits held `Buttons` plus at most one queued `Command` per
   tick; `LocalEcho` is the §12.4 prediction.
+- **Aim by pointing** (#522, `settings.ron` `pointer_aim`, default on): while this machine's
+  human aims an `Angular` weapon in Aim or Charge, the mouse pointer or a pad's right stick
+  (`gamepad::stick_aim`) sets the aim (`Game::point_aim_tick`, `tt_ui::input::point_aim`).
+  Aims go out as ordinary `Command::SetAim`s, only when they change, and
+  `InputMapper::set_aim` keeps just the latest one waiting, so no other command waits long;
+  pointing behind the worm sends a one-tick ←/→ tap (`InputMapper::tap`) that turns it,
+  on foot, not mid-charge, at most once per input delay. The aim keys take the aim back,
+  walking takes the facing back from the mouse until it moves again. The left mouse button
+  holds FIRE (`Game::mouse_fire`) unless the grid or a targeting cursor takes the click. No
+  replay or protocol change.
+- **Weapon wheel** (#522, `tt_ui::weapon_wheel`): right-click (a click, not a drag, which
+  still pans) or `WeaponWheel` (`PadRightThumb`) opens up to 8 slices round the pointer or
+  the screen's centre: the team's recent weapons, then its quick slots, usable ones only.
+  The mouse, the right stick or the arrows point; a click, Enter or `PadSouth` picks (an
+  ordinary `SelectWeapon`); Esc closes. While open the mapper treats it like the grid
+  (`set_grid_open`), so the mole doesn't move or fire. The controls card lists the mouse
+  rows.
+- **Pad in the menus** (#522, `menu::pad_menu_key`): the d-pad or left stick moves focus
+  (as Tab / Shift+Tab), South is Enter, East and Start are Escape, the shoulders are arrows.
+- **Rumble** (#522, `settings.ron` `rumble`, 0–1): `Game::queue_rumble` turns each tick's
+  events into rumble (this machine's shots, blasts by size and nearness to the view, hits on
+  its moles, hit-stop) and `gamepad::Pads::rumble` plays it on every pad that can (not in
+  browsers). Both settings are on the Settings screen.
 - Bindings live in `~/.terraform-tactics/settings.ron` (missing fields take defaults). They
   clash only within an action group, so digits can mean fuse or category. The Settings screen
   rebinds with conflict detection (#67): click a key to replace, + to add, x to remove; the
@@ -1173,7 +1225,8 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
 - WASD is the main cluster (#478); the arrows are bound too. A riding worm's W and S
   (also bound to the vehicle) drive it instead of aiming (`InputMapper::set_riding`).
 - `Settings::migrate` updates old saves: the pre-#407 Jump/Fire defaults (#416), the old
-  F11/F12 quick slots (#425) and arrows-only movement (#478).
+  F11/F12 quick slots (#425), arrows-only movement (#478), and gives keys added since
+  (` swap-back, G emote) their default when free.
 - Each local human team starts its turn holding the weapon it last picked, or the bazooka
   (`Game::restore_weapon`, sent as an ordinary `SelectWeapon`). ` swaps back to the one
   before (`Game::prev_weapon`); with the grid open, an F-key pins the highlighted weapon
@@ -1552,6 +1605,13 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   `acid`, `holy`, `nuke`) play over the size: `Explosion` carries its `weapon`, and the app
   picks the layer from the weapon's tags and effects (`game::blast_layer`). Guns, throws,
   swings, impacts, tools and placements each have their own recipe and 1–4 takes.
+- **Loops** (#514): every frame the app lists what's alive and audible
+  (`Game::loop_sources`: rockets and smoking shells in flight, falling bombs and meteors
+  with a whistle that drops, lit fuses at rest, walking bombs walking or flying, lit jetpacks
+  in the air, ridden vehicles' engines revving with speed) and `AudioEngine::set_loops`
+  starts, moves and fades the `loop/*` sounds to match: the nearest `MAX_LOOPS` (8), panned,
+  muffled with distance, and Doppler-shifted (`plan::loop_mix`, `SOUND_PX_S` = 1500 px/s).
+  The menus pass an empty list; nothing plays while paused.
 - **Mix** (#514): sounds more than `MUFFLE_AT` (1.6) half-screens away play through a
   900 Hz low-pass sub-track of the SFX bus; large blasts on screen duck the music 7 dB for
   0.9 s; a limiter sits on the master. `cargo run -p tt-audio --example sound_check -- wav

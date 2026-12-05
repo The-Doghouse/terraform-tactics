@@ -759,6 +759,16 @@ impl Menu {
         self.settings.skip_intro = !intro;
         ui.add_space(12.0);
         ui.label(RichText::new(t("settings-controls")).strong());
+        // Aim by pointing and pad rumble (#522).
+        ui.checkbox(&mut self.settings.pointer_aim, t("settings-pointer-aim"));
+        ui.horizontal(|ui| {
+            ui.label(t("settings-rumble"));
+            ui.add(
+                egui::Slider::new(&mut self.settings.rumble, 0.0..=1.0)
+                    .step_by(0.1)
+                    .fixed_decimals(1),
+            );
+        });
         ui.label(t("settings-rebind-hint"));
         let mut remove: Option<(Action, usize)> = None;
         let mut start: Option<(Action, Option<usize>)> = None;
@@ -1118,8 +1128,47 @@ fn join_codes(text: &str) -> Vec<(Option<&str>, &str)> {
         .collect()
 }
 
+/// A gamepad press as the key the menus understand (#522): the d-pad or left stick moves
+/// focus (down and right forward, as Tab; up and left back, as Shift+Tab), South activates
+/// (Enter), East and Start go back (Escape), and the shoulders nudge sliders and lists
+/// (arrows). `None` for the rest.
+pub fn pad_menu_key(name: &str) -> Option<(egui::Key, egui::Modifiers)> {
+    use egui::{Key, Modifiers};
+    Some(match name {
+        "PadDPadDown" | "PadStickDown" => (Key::Tab, Modifiers::NONE),
+        "PadDPadUp" | "PadStickUp" => (Key::Tab, Modifiers::SHIFT),
+        "PadSouth" => (Key::Enter, Modifiers::NONE),
+        "PadEast" | "PadStart" => (Key::Escape, Modifiers::NONE),
+        "PadDPadLeft" | "PadStickLeft" | "PadLeftTrigger" => (Key::ArrowLeft, Modifiers::NONE),
+        "PadDPadRight" | "PadStickRight" | "PadRightTrigger" => (Key::ArrowRight, Modifiers::NONE),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pad_presses_drive_the_menus_like_keys() {
+        use egui::{Key, Modifiers};
+        assert_eq!(
+            super::pad_menu_key("PadDPadDown"),
+            Some((Key::Tab, Modifiers::NONE))
+        );
+        assert_eq!(
+            super::pad_menu_key("PadStickUp"),
+            Some((Key::Tab, Modifiers::SHIFT))
+        );
+        assert_eq!(
+            super::pad_menu_key("PadSouth"),
+            Some((Key::Enter, Modifiers::NONE))
+        );
+        assert_eq!(
+            super::pad_menu_key("PadEast"),
+            Some((Key::Escape, Modifiers::NONE))
+        );
+        assert_eq!(super::pad_menu_key("PadNorth"), None);
+    }
+
     use super::*;
 
     #[test]

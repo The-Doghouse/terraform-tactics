@@ -13,7 +13,7 @@
 
 use crate::atlas::{GpuAtlas, SpriteRegion};
 use crate::gpu::Gpu;
-use crate::rig::PoseKind;
+use crate::rig::{Hold, PoseKind, Reaction};
 use crate::style::GraphicsStyle;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
@@ -391,6 +391,10 @@ pub struct TurnSnap {
     pub waiting: bool,
     /// The sprite of the selected weapon's projectile, drawn in the worm's hands (#267).
     pub held: Option<String>,
+    /// The selected weapon's id, for its in-hand sprite (`held/<id>`) or icon (#516).
+    pub weapon_id: Option<String>,
+    /// How the turn's mole holds and uses the selected weapon (#516).
+    pub hold: Option<Hold>,
     /// The selected weapon places a girder: the team's angle step (22.5° each, #498).
     pub girder: Option<u8>,
     /// The selected weapon bounces: `Some(true)` on the team's low bounce setting (#491).
@@ -398,6 +402,66 @@ pub struct TurnSnap {
     /// The turn's worm has a walking bomb out (#490): `Some(true)` while it can still be
     /// launched into flight, `Some(false)` once Fire only sets it off.
     pub walker: Option<bool>,
+}
+
+/// What moles cower from (#516), with how near counts: a charge whose fuse is nearly out,
+/// a walking bomb, a mine or barrel about to go, and a shot coming down close (where it is
+/// and where it will be a quarter second on).
+fn threats(cur: &SceneSnapshot) -> Vec<(Vec2, f32)> {
+    let mut out = Vec::new();
+    for p in &cur.projectiles {
+        if p.walker.is_some() {
+            out.push((p.pos, 70.0));
+        } else if p.waiting {
+            if p.fuse_left.is_some_and(|f| f < 3.0) {
+                out.push((p.pos, 75.0));
+            }
+        } else if p.vel.y > 0.0 {
+            out.push((p.pos, 40.0));
+            out.push((p.pos + p.vel * 15.0, 50.0));
+        }
+    }
+    for o in cur.objects.iter().filter(|o| o.triggered && !o.dud) {
+        out.push((o.pos, 70.0));
+    }
+    out
+}
+
+/// How a mole holds and uses weapon `w` (#516), judged from its content: how it is
+/// launched, what it does on impact, and its category.
+pub fn hold_of(w: &tt_content::weapon::ResolvedWeapon) -> Hold {
+    use tt_content::weapon::{Category, EffectSpec, ImpactBehaviour, LaunchKind, PaintShape};
+    match &w.launch {
+        LaunchKind::Dash(_) => Hold::Brace,
+        _ if w.category == Category::Melee => Hold::Swing,
+        LaunchKind::Hitscan(_) | LaunchKind::Melee(_) => Hold::Gun,
+        LaunchKind::AirStrike(_) | LaunchKind::VehicleEntry(_) | LaunchKind::Summon(_) => {
+            Hold::Radio
+        }
+        LaunchKind::Placed(_) => Hold::Plant,
+        LaunchKind::Projectile(p) => match p.impact {
+            ImpactBehaviour::Walk { .. } => Hold::Plant,
+            ImpactBehaviour::Bounce { .. } | ImpactBehaviour::Stick => Hold::Throw,
+            ImpactBehaviour::Pierce { .. } => Hold::Gun,
+            _ if matches!(w.category, Category::Elemental | Category::Placed) => Hold::Throw,
+            _ => Hold::Shoulder,
+        },
+        LaunchKind::Movement(_) => Hold::Point,
+        LaunchKind::Utility => match w.category {
+            Category::Placed => Hold::Plant,
+            Category::Super => Hold::Radio,
+            Category::TerrainTool
+                if w.effects.iter().any(|e| {
+                    matches!(e, EffectSpec::TerrainPaint(p)
+                        if matches!(p.shape, PaintShape::Bar { .. }))
+                }) =>
+            {
+                Hold::Carry
+            }
+            Category::TerrainTool => Hold::Gun,
+            _ => Hold::Point,
+        },
+    }
 }
 
 impl SceneSnapshot {
@@ -585,9 +649,12 @@ impl SceneSnapshot {
                 .filter(|w| w.uses_per_turn > 1)
                 .map(|w| w.uses_per_turn.saturating_sub(world.turn.shots)),
             held: weapon.and_then(|w| match &w.launch {
-                tt_content::weapon::LaunchKind::Projectile(p) => Some(p.sprite.clone()),
+                tt_content::weapon::LaunchKind::Projectile(p)
+                | tt_content::weapon::LaunchKind::Placed(p) => Some(p.sprite.clone()),
                 _ => None,
             }),
+            weapon_id: weapon.map(|w| w.id.clone()),
+            hold: weapon.map(hold_of),
             waiting: matches!(
                 world.turn.phase,
                 TurnPhase::Fire | TurnPhase::Flight | TurnPhase::Settle { .. }
@@ -1023,6 +1090,21 @@ struct WormAnim {
     ground: Option<Vec2>,
     /// The rig's springs and gait (#442).
     rig: crate::rig::RigState,
+    /// How it last held a weapon while aiming, and at what angle (#516): its action when
+    /// it fires.
+    hold: Option<(Hold, f32)>,
+    /// The sprite in its paw then, and the length to draw it at (`None`: as drawn).
+    held: Option<(String, Option<f32>)>,
+    /// What it's reacting with, idling or emoting (#516), and when it starts (it may be a
+    /// moment off, so a team's moles don't move as one).
+    react: Option<(Reaction, f32)>,
+    /// Since when it has stood about doing nothing else: idles come after a while.
+    calm_since: f32,
+    /// How many idles it has played, to vary the next.
+    idles: u32,
+    /// Since when its aim and place haven't changed (the watch, #516), and its last aim.
+    still_since: f32,
+    last_aim: f32,
 }
 
 impl Default for WormAnim {
@@ -1041,6 +1123,13 @@ impl Default for WormAnim {
             tumble: 0.0,
             ground: None,
             rig: Default::default(),
+            hold: None,
+            held: None,
+            react: None,
+            calm_since: 0.0,
+            idles: 0,
+            still_since: 0.0,
+            last_aim: 0.0,
         }
     }
 }
@@ -1107,6 +1196,10 @@ pub struct SceneState {
     tracers: Vec<crate::tracers::Tracer>,
     /// Each ray weapon's tracer look (#511); [`SceneState::set_weapons`] fills it.
     tracer_styles: BTreeMap<tt_proto::WeaponId, crate::tracers::TracerStyle>,
+    /// Hits to react to (#516): who fired, who was hit, whether it died.
+    hits: Vec<(WormId, WormId, bool)>,
+    /// Emotes to play (#516): the sending team's palette index, and which.
+    emotes: Vec<(u8, Reaction)>,
 }
 
 /// How a utility crate's boon reads on the HUD (#365).
@@ -1196,11 +1289,19 @@ impl Default for SceneState {
             motes: Default::default(),
             tracers: Vec::new(),
             tracer_styles: BTreeMap::new(),
+            hits: Vec::new(),
+            emotes: Vec::new(),
         }
     }
 }
 
 impl SceneState {
+    /// Play an emote (#516) for the team with palette index `palette`: the mole whose turn
+    /// it is if the team is playing, else every one of its living moles.
+    pub fn emote(&mut self, palette: u8, what: Reaction) {
+        self.emotes.push((palette, what));
+    }
+
     /// Learn each weapon's tracer look (#511) from the match's content. Without it every ray
     /// draws as a plain bullet.
     pub fn set_weapons(&mut self, content: &Content) {
@@ -1856,11 +1957,23 @@ impl SceneState {
                     to,
                     end,
                 } => self.on_ray(*weapon, v2(*from), v2(*to), *end),
-                SimEvent::Damaged { worm, .. } => {
+                SimEvent::Damaged {
+                    worm,
+                    amount,
+                    source,
+                } => {
                     self.anims.entry(*worm).or_default().hurt_until = self.time + 0.45;
+                    if let (tt_proto::DamageSource::Weapon { by: Some(by), .. }, 1..) =
+                        (source, amount)
+                    {
+                        self.hits.push((*by, *worm, false));
+                    }
                 }
                 // A puff where the worm was, covering the swap to its gravestone (#252).
                 SimEvent::Died { worm, source } => {
+                    if let tt_proto::DamageSource::Weapon { by: Some(by), .. } = source {
+                        self.hits.push((*by, *worm, true));
+                    }
                     let a = self.anims.entry(*worm).or_default();
                     a.died_at = self.time;
                     a.drowned = matches!(source, tt_proto::DamageSource::Drown);
@@ -1905,6 +2018,79 @@ impl SceneState {
             l.clear();
         }
         let lerp = |a: Option<Vec2>, b: Vec2| a.map_or(b, |a| a.lerp(b, alpha));
+
+        // Reactions (#516): a mole's team cheers when it hurts an enemy and facepalms when it
+        // hurts itself; a kill gets a fist pump. Emotes play on the sending team's moles.
+        let team_of = |id: WormId| cur.worms.iter().find(|w| w.id == id).map(|w| w.palette);
+        let living = |w: &&WormSnap| w.mode != MovementMode::Dead;
+        for (by, hit, killed) in std::mem::take(&mut self.hits) {
+            let (Some(us), Some(them)) = (team_of(by), team_of(hit)) else {
+                continue;
+            };
+            for w in cur.worms.iter().filter(living).filter(|w| w.palette == us) {
+                if w.id == hit {
+                    continue;
+                }
+                let what = match (us == them, killed && w.id == by) {
+                    (false, true) => Reaction::Celebrate,
+                    (false, false) => Reaction::Cheer,
+                    (true, _) => Reaction::Facepalm,
+                };
+                let a = self.anims.entry(w.id).or_default();
+                // The strongest feeling wins: a kill over a hit, a blunder over a cheer.
+                let start = time + 0.3 + 0.12 * (w.id.0.index % 3) as f32;
+                match a.react {
+                    Some((r, t0)) if !r.idle() && r >= what && time < t0 + r.seconds() => {}
+                    _ => a.react = Some((what, start)),
+                }
+            }
+        }
+        for (palette, what) in std::mem::take(&mut self.emotes) {
+            let turn = cur.turn.team == Some(palette);
+            for w in cur
+                .worms
+                .iter()
+                .filter(living)
+                .filter(|w| w.palette == palette)
+            {
+                let playing = cur.active.is_some_and(|a| a.worm == w.id);
+                if turn && !playing {
+                    continue;
+                }
+                let start = time
+                    + if turn {
+                        0.0
+                    } else {
+                        0.1 * (w.id.0.index % 4) as f32
+                    };
+                self.anims.entry(w.id).or_default().react = Some((what, start));
+            }
+        }
+
+        // What moles watch (#516): the shot in flight, else the mole whose turn it is.
+        let flying = |p: &&ProjSnap| !p.waiting;
+        let focus = cur
+            .projectiles
+            .iter()
+            .find(flying)
+            .map(|p| {
+                lerp(
+                    prev.projectiles
+                        .iter()
+                        .find(|q| q.id == p.id)
+                        .map(|q| q.pos),
+                    p.pos,
+                )
+            })
+            .or_else(|| {
+                let a = cur.active?;
+                let w = cur.worms.iter().find(|w| w.id == a.worm)?;
+                let before = prev.worms.iter().find(|p| p.id == w.id).map(|p| p.pos);
+                Some(lerp(before, w.pos))
+            });
+        // What they cower from (#516): a lit charge, a walking bomb or a burning mine
+        // nearby, or a shot coming down close.
+        let threats = threats(cur);
 
         // Worms.
         for w in &cur.worms {
@@ -1966,6 +2152,60 @@ impl SceneState {
                     a * (1.0 - (dt * 14.0).min(1.0))
                 };
             }
+            // How it holds the weapon while it may use it (#516), kept for the action when it
+            // fires, with what's in its paw: the weapon as held (`held/<id>`), the round it
+            // fires, or the weapon's icon at a hand's size.
+            let aiming = is_active && cur.active.is_some_and(|a| a.aiming);
+            let holding = is_active
+                && w.mode == MovementMode::Walk
+                && cur.turn.seconds_left.is_some()
+                && !cur.turn.waiting;
+            let aim_deg = if aiming {
+                echo.aim_deg.unwrap_or(w.aim_deg)
+            } else {
+                0.0
+            };
+            if let (true, Some(h)) = (holding, cur.turn.hold) {
+                anim.hold = Some((h, aim_deg));
+                let id = cur.turn.weapon_id.as_deref().unwrap_or_default();
+                let own = format!("held/{id}");
+                let icon = format!("weapons/{id}");
+                let long = if h == Hold::Carry { 18.0 } else { 11.0 };
+                anim.held = if atlas.has(&own) {
+                    Some((own, None))
+                } else if let Some(p) = cur.turn.held.as_ref().filter(|p| atlas.has(p)) {
+                    // A round thrown or set down is held at a paw's size.
+                    let cap = match h {
+                        Hold::Throw => Some(8.0),
+                        Hold::Plant => Some(9.0),
+                        _ => None,
+                    };
+                    let big = Vec2::from(atlas.region(p).size).max_element();
+                    Some((p.clone(), cap.filter(|&c| big > c)))
+                } else {
+                    atlas.has(&icon).then_some((icon, Some(long)))
+                };
+            }
+            let act = anim
+                .hold
+                .map(|(h, deg)| (h, deg, (time - anim.fired_at) / h.act_s()))
+                .filter(|&(_, _, t)| (0.0..1.0).contains(&t));
+            // Danger close, and not busy aiming: it cowers (#516).
+            let cower = (!aiming && w.mode == MovementMode::Walk)
+                .then(|| {
+                    threats
+                        .iter()
+                        .filter(|(at, r)| (*at - pos).length() < *r)
+                        .min_by(|a, b| (a.0 - pos).length().total_cmp(&(b.0 - pos).length()))
+                })
+                .flatten()
+                .map(|(at, _)| {
+                    if (at.x - pos.x) * facing > 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    }
+                });
             // Art from before #331 lacks the new poses: keep to the old ones then.
             let pick = |name: &str, old: &str| {
                 if atlas.has(name) {
@@ -1980,6 +2220,8 @@ impl SceneState {
             let mut sink = 0.0;
             let mut fade = 1.0;
             let mut bubble = None;
+            let mut sweat = None;
+            let mut dig = None;
             // The winners hop for joy at the end (#423).
             let cheering = w.mode == MovementMode::Walk
                 && moved <= 0.05
@@ -1991,7 +2233,7 @@ impl SceneState {
             let rigged = atlas.has("mole/body")
                 && (self.style != GraphicsStyle::Pixel8 || !atlas.has("worm/walk/0"));
             let mut kind = PoseKind::Idle;
-            let region = match w.mode {
+            let mut region = match w.mode {
                 MovementMode::Dead if anim.drowned => {
                     let t = (time - anim.died_at) / DROWN_S;
                     if !(0.0..1.0).contains(&t) || !(rigged || atlas.has("worm/drown/0")) {
@@ -2080,6 +2322,25 @@ impl SceneState {
                     let step = WALK_STRIDE / n as f32;
                     atlas.region(&format!("worm/walk/{}", (anim.walked / step) as usize % n))
                 }
+                MovementMode::Walk if act.is_some() && rigged => {
+                    if let Some((hold, deg, t)) = act {
+                        kind = PoseKind::Act { deg, hold, t };
+                    }
+                    pick("worm/recoil", "worm/idle/0")
+                }
+                MovementMode::Walk if cower.is_some() => {
+                    kind = PoseKind::Cower {
+                        away: cower.unwrap_or(1.0),
+                    };
+                    if self.rng.unit() < dt * 5.0 {
+                        sweat = Some(pos + Vec2::new(-2.0 * facing, -cur.worm_radius * 2.4));
+                    }
+                    if atlas.has("worm/cower") {
+                        atlas.region("worm/cower")
+                    } else {
+                        pick("worm/hurt", "worm/idle/0")
+                    }
+                }
                 MovementMode::Walk if time - anim.landed_at < LAND_S => {
                     kind = PoseKind::Land;
                     pick("worm/land", "worm/idle/0")
@@ -2089,12 +2350,14 @@ impl SceneState {
                     pick("worm/recoil", "worm/idle/0")
                 }
                 MovementMode::Walk
-                    if is_active
-                        && cur.active.is_some_and(|a| a.aiming)
-                        && (rigged || atlas.has("worm/aim/0")) =>
+                    if (aiming || holding && rigged) && (rigged || atlas.has("worm/aim/0")) =>
                 {
-                    let aim = echo.aim_deg.unwrap_or(w.aim_deg);
-                    kind = PoseKind::Aim(aim);
+                    let aim = aim_deg;
+                    kind = PoseKind::Aim {
+                        deg: aim,
+                        hold: cur.turn.hold.unwrap_or_default(),
+                        charge: cur.turn.charge.unwrap_or(0.0),
+                    };
                     atlas.region(&format!("worm/aim/{}", aim_frame(aim)))
                 }
                 MovementMode::Walk if cheering => {
@@ -2129,7 +2392,96 @@ impl SceneState {
                     }
                 }
             };
+            // Reactions, idles and emotes (#516) take over a mole at rest: emotes even while
+            // it aims; idles come after a while of nothing else and give way to anything.
+            if moved > 0.05 || (aim_deg - anim.last_aim).abs() > 0.01 {
+                anim.still_since = time;
+            }
+            anim.last_aim = aim_deg;
+            let resting = matches!(kind, PoseKind::Idle | PoseKind::Land);
+            let live = anim
+                .react
+                .map(|(r, t0)| (r, (time - t0) / r.seconds()))
+                .filter(|&(_, t)| t < 1.0);
+            if anim.react.is_some() && live.is_none() {
+                anim.react = None;
+                anim.calm_since = time;
+            }
+            let emoting = live.filter(|(r, t)| *t >= 0.0 && Reaction::EMOTES.contains(r));
+            let mut react = match live {
+                Some((r, t)) if t >= 0.0 && (resting || emoting.is_some() && holding) => {
+                    if r.idle() && !resting {
+                        None
+                    } else {
+                        Some((r, t))
+                    }
+                }
+                _ => None,
+            };
+            // The turn's mole, idle with the clock low, glances at its watch (#516).
+            let late = cur.turn.seconds_left.is_some_and(|s| s < 10.0);
+            if react.is_none()
+                && holding
+                && rigged
+                && late
+                && time - anim.still_since > 3.0
+                && matches!(kind, PoseKind::Aim { .. })
+            {
+                let t = ((time - anim.still_since - 3.0) / Reaction::Watch.seconds()).fract();
+                react = Some((Reaction::Watch, t));
+            }
+            // An idle, now and then, after a few calm seconds (each mole on its own clock).
+            let wait = 5.0 + (w.id.0.index % 4) as f32 * 1.3 + (anim.idles % 3) as f32;
+            if react.is_none() && kind == PoseKind::Idle && !is_active && rigged {
+                if live.is_none() && time - anim.calm_since > wait {
+                    const IDLES: [Reaction; 4] = [
+                        Reaction::LookAround,
+                        Reaction::Scratch,
+                        Reaction::Yawn,
+                        Reaction::Dig,
+                    ];
+                    let pick = (w.id.0.index as usize * 7 + anim.idles as usize * 3) % 4;
+                    anim.react = Some((IDLES[pick], time));
+                    anim.idles += 1;
+                }
+            } else if kind != PoseKind::Idle {
+                anim.calm_since = time;
+                if anim.react.is_some_and(|(r, _)| r.idle()) && react.is_none() {
+                    anim.react = None;
+                }
+            }
+            if let Some((what, t)) = react {
+                kind = PoseKind::React { what, t };
+                hop = hop.max(what.hop(t));
+                // 8-bit frames for those it has them for.
+                let frame = match what {
+                    Reaction::Cheer | Reaction::Celebrate => "worm/cheer",
+                    Reaction::Facepalm => "worm/facepalm",
+                    Reaction::Wave => "worm/wave",
+                    Reaction::Laugh => "worm/laugh",
+                    Reaction::Point => "worm/point",
+                    Reaction::Dance => "worm/dance",
+                    _ => "",
+                };
+                if atlas.has(frame) {
+                    region = atlas.region(frame);
+                }
+                if what == Reaction::Dig && self.rng.unit() < dt * 14.0 {
+                    dig = Some(feet + Vec2::new(6.0 * facing, -1.0));
+                }
+            }
             rot += anim.tumble;
+            // Its gaze (#516): along the aim while it aims, else at what's happening.
+            let head = pos - Vec2::new(0.0, cur.worm_radius * 1.6);
+            let look = if aiming {
+                let a = echo.aim_deg.unwrap_or(w.aim_deg).to_radians();
+                Some(Vec2::new(a.cos(), -a.sin()))
+            } else {
+                focus
+                    .map(|f| f - head)
+                    .filter(|d| d.length() > 6.0)
+                    .map(|d| Vec2::new(d.x * facing, d.y))
+            };
             // The rig (#442): posed every frame, springs and all.
             let rig_parts = rigged.then(|| {
                 crate::rig::pose(
@@ -2140,9 +2492,13 @@ impl SceneState {
                         dt,
                         time,
                         index: w.id.0.index,
+                        look,
+                        hp: w.health,
                     },
                 )
             });
+            let grip = if rigged { anim.rig.grip } else { None };
+            let held = anim.held.clone();
             // Whole-pixel steps and step-ups glide (#442).
             let feet = if rig_parts.is_some() {
                 let y = anim
@@ -2171,6 +2527,31 @@ impl SceneState {
                     color,
                     14.0,
                     0.0,
+                );
+            }
+            if let Some(at) = dig {
+                let tint = self.particle_tint;
+                self.burst(
+                    ParticleKind::Debris,
+                    at,
+                    2,
+                    (30.0, 70.0),
+                    (0.3, 0.6),
+                    (1.5, 2.5),
+                    [tint[0], tint[1], tint[2], 1.0],
+                    Vec2::new(-50.0 * facing, -60.0),
+                );
+            }
+            if let Some(at) = sweat {
+                self.burst(
+                    ParticleKind::Droplet,
+                    at,
+                    1,
+                    (10.0, 25.0),
+                    (0.35, 0.55),
+                    (1.5, 2.2),
+                    [0.8, 0.92, 1.0, 0.85],
+                    Vec2::new(-25.0 * facing, -30.0),
                 );
             }
             if let Some(b) = bubble {
@@ -2268,7 +2649,13 @@ impl SceneState {
                 match &rig_parts {
                     Some(parts) => {
                         for p in parts {
-                            let r = atlas.region(p.name);
+                            // Atlases from before #516 have open eyes with the pupils on.
+                            let name = match p.name {
+                                n if atlas.has(n) => n,
+                                "mole/eyes/white" => "mole/eyes/open",
+                                _ => continue,
+                            };
+                            let r = atlas.region(name);
                             let local = Vec2::new(p.at.x * facing, p.at.y);
                             let at = feet + Vec2::from_angle(rot).rotate(local);
                             let shade = [
@@ -2301,6 +2688,56 @@ impl SceneState {
                         })
                         .sized(size),
                     );
+                }
+                // The weapon in its paw (#516), held as its rig says: the round it fires or
+                // the weapon's icon, a radio, a girder overhead; a swing leaves a smear.
+                if let Some(g) = grip {
+                    let sprite = match g.sprite {
+                        Some(n) if atlas.has(n) => Some((n, None)),
+                        Some(_) => None,
+                        None => held.as_ref().map(|(n, l)| (n.as_str(), *l)),
+                    };
+                    if let Some((name, long)) = sprite {
+                        let r = atlas.region(name);
+                        let size = Vec2::from(r.size);
+                        let size = long.map_or(size, |l| size * (l / size.max_element().max(1.0)));
+                        let world = |local: Vec2| {
+                            feet + Vec2::from_angle(rot)
+                                .rotate(Vec2::new(local.x * facing, local.y))
+                        };
+                        let place = |a: f32| {
+                            let d = Vec2::new(a.cos(), -a.sin());
+                            world(g.at + d * size.x * g.reach)
+                        };
+                        if g.smear > 0.0 {
+                            for (k, alpha) in [(1.0f32, 0.38f32), (2.0, 0.24), (3.0, 0.12)] {
+                                let a = g.angle + g.smear * k / 3.0;
+                                self.instances[Layer::Overlay as usize].push(
+                                    SpriteInstance::new(
+                                        r,
+                                        place(a),
+                                        rot - facing * a,
+                                        facing,
+                                        [1.0, 1.0, 1.0, alpha],
+                                    )
+                                    .sized(size * Vec2::new(1.0, 1.6)),
+                                );
+                            }
+                        }
+                        self.instances[Layer::Overlay as usize].push(
+                            SpriteInstance::new(
+                                r,
+                                place(g.angle),
+                                rot - facing * g.angle,
+                                facing,
+                                [1.0; 4],
+                            )
+                            .sized(size),
+                        );
+                        if let Some((_, paw)) = hand {
+                            self.instances[Layer::Overlay as usize].push(paw);
+                        }
+                    }
                 }
                 // Team marker over the head, always on: the nameplate hides while things fly
                 // and when zoomed out, and team must never rest on colour alone (§11.4).
@@ -2351,18 +2788,18 @@ impl SceneState {
                 // A dotted aim line out to the crosshair, and the power wedge filling along
                 // it while charging (#256). Dark under-dots keep it readable on any sky.
                 // The weapon in its hands (#267): the round it fires, pointed along the aim.
-                if let Some(held) = cur.turn.held.as_deref().filter(|h| atlas.has(h)) {
+                // A rigged mole holds it as its rig says (#516, above).
+                if let Some(held) = cur
+                    .turn
+                    .held
+                    .as_deref()
+                    .filter(|h| atlas.has(h) && grip.is_none() && !rigged)
+                {
                     let rot = dir.y.atan2(dir.x);
-                    // Gripped in the paw, reaching forward along the aim.
                     let region = atlas.region(held);
-                    let reach = (region.size[0] * 0.3).max(3.0);
-                    let grip =
-                        hand.map_or(pos + dir * (cur.worm_radius + 3.0), |h| h.0 + dir * reach);
+                    let grip = pos + dir * (cur.worm_radius + 3.0);
                     self.instances[Layer::Overlay as usize]
                         .push(SpriteInstance::new(region, grip, rot, 1.0, [1.0; 4]));
-                    if let Some((_, paw)) = hand {
-                        self.instances[Layer::Overlay as usize].push(paw);
-                    }
                 }
                 for (p, size, tint) in aim_dots(pos, dir, cur.turn.charge) {
                     let ov = &mut self.instances[Layer::Overlay as usize];

@@ -333,6 +333,10 @@ mod tests {
             "fx/ring",
             "fx/streak",
             "fx/iceblock",
+            "mole/eyes/white",
+            "mole/pupils",
+            "mole/bandage",
+            "mole/radio",
             "worm/idle/0",
         ] {
             assert!(items.iter().any(|i| i.name == n), "{n}");

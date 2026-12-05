@@ -62,8 +62,9 @@ struct Pose {
     stretch: f32, // extra body length, px
     tail: f32,    // tail tip x offset
     eyes: Eyes,
-    mouth: bool, // an open "O" mouth (hurt, falling to its death)
-    lean: f32,   // radians, + leans forward
+    mouth: bool,             // an open "O" mouth (hurt, falling to its death)
+    lean: f32,               // radians, + leans forward
+    paw: Option<(f32, f32)>, // the paw's centre relative to the head's (#516), else in front
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -125,7 +126,11 @@ fn mole_at(p: Pose, scale: u32) -> Canvas {
         hex(0xd2505e)
     });
     // Front digging paw with three claws.
-    let (px, py) = (base.0 + 5.8 + 0.3 * p.stretch, base.1 - 1.0);
+    let (px, py) = p
+        .paw
+        .map_or((base.0 + 5.8 + 0.3 * p.stretch, base.1 - 1.0), |(x, y)| {
+            (head.0 + x, head.1 + y)
+        });
     c.shape(ellipse(px, py, 2.9, 2.2), INK, 0.8, |_, _| pink);
     for k in [-1.0f32, 0.0, 1.0] {
         c.fill(
@@ -261,6 +266,66 @@ fn mole_rig(items: &mut Vec<Item>) {
         }
         items.push(item_f(&format!("mole/eyes/{name}"), c, [hx, hy]));
     }
+    // Open eyes in two parts, so the pupils can look about (#516): the whites, and the
+    // pupils centred in them (the rig shifts them, by default 0.8 forward and 0.2 down).
+    {
+        let (hx, hy) = (3.2, 6.0);
+        let mut white = canvas(12, 8);
+        let mut pupils = canvas(12, 8);
+        for ex in [hx - 0.2, hx + 3.8] {
+            let ey = hy - 2.0;
+            white.shape(circle(ex, ey, 2.2), INK, 0.7, |_, _| hex(0xffffff));
+            pupils.fill(circle(ex, ey, 1.0), |_, _| INK);
+            pupils.fill(circle(ex - 0.5, ey - 0.7, 0.45), |_, _| {
+                [1.0, 1.0, 1.0, 0.9]
+            });
+        }
+        items.push(item_f("mole/eyes/white", white, [hx, hy]));
+        items.push(item_f("mole/pupils", pupils, [hx, hy]));
+    }
+    // A bandage wrapped over the head of a hurt mole (#516), pivot at the head's centre.
+    let mut bandage = canvas(16, 12);
+    let (cx, cy) = (8.0, 8.0);
+    let cream = hex(0xf1e6cf);
+    bandage.shape(
+        capsule(cx - 6.2, cy - 2.2, cx + 1.8, cy - 6.6, 1.35),
+        INK,
+        0.6,
+        lit(cream, hex(0xc9b896), cx - 6.0, cx + 2.0),
+    );
+    for k in [-2.5f32, 0.0] {
+        let (x, y) = (cx - 2.2 + k, cy - 4.4 - k * 0.55);
+        bandage.fill(capsule(x - 0.5, y - 1.0, x + 0.5, y + 1.0, 0.25), |_, _| {
+            [0.55, 0.45, 0.35, 0.6]
+        });
+    }
+    // A small red cross on the dressing.
+    let (rx, ry) = (cx - 2.6, cy - 4.0);
+    bandage.fill(capsule(rx - 0.8, ry, rx + 0.8, ry, 0.3), |_, _| {
+        hex(0xc8323c)
+    });
+    bandage.fill(capsule(rx, ry - 0.8, rx, ry + 0.8, 0.3), |_, _| {
+        hex(0xc8323c)
+    });
+    items.push(item_f("mole/bandage", bandage, [cx, cy]));
+    // A field radio for air strikes and call-ins (#516), lying along +x (the rig stands it
+    // up), pivot at the box's centre.
+    let mut radio = canvas(13, 8);
+    radio.fill(capsule(7.5, 2.8, 12.4, 1.4, 0.45), |_, _| INK);
+    radio.fill(circle(12.4, 1.4, 0.7), |_, _| INK);
+    radio.shape(
+        rbox(4.5, 4.0, 3.6, 2.7, 0.7),
+        INK,
+        0.7,
+        lit(hex(0xb4c07a), hex(0x5a6438), 1.0, 8.0),
+    );
+    for k in [-1.2f32, 0.0, 1.2] {
+        radio.fill(capsule(3.0 + k, 2.6, 3.0 + k, 5.4, 0.3), |_, _| {
+            [0.12, 0.14, 0.08, 0.8]
+        });
+    }
+    radio.fill(circle(6.6, 2.6, 0.7), |_, _| [1.6, 0.35, 0.25, 1.0]);
+    items.push(item_f("mole/radio", radio, [4.5, 4.0]));
     // An open "O" mouth, pivot at the head's centre (it sits 4.6 right, 4 below).
     let mut mouth = canvas(6, 6);
     mouth.shape(ellipse(3.0, 3.0, 1.1, 1.3), INK, 0.5, |_, _| hex(0x5a1a1a));
@@ -277,6 +342,7 @@ pub fn splash() -> Vec<Item> {
         eyes: Eyes::Open,
         mouth: false,
         lean: 0.0,
+        paw: None,
     };
     let blink = Pose {
         eyes: Eyes::Blink,
@@ -301,6 +367,7 @@ impl Pose {
         eyes: Eyes::Open,
         mouth: false,
         lean: 0.0,
+        paw: None,
     };
 }
 
@@ -450,6 +517,83 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
     for (name, pose) in poses {
         add(name.into(), pose);
     }
+    // #516: cowering, reactions and emotes, the paw placed for each.
+    let acts = [
+        (
+            "worm/cower",
+            Pose {
+                bob: 3.0,
+                lean: -0.2,
+                eyes: Eyes::Squint,
+                mouth: true,
+                tail: 2.0,
+                paw: Some((1.0, -5.5)),
+                ..rest
+            },
+        ),
+        (
+            "worm/cheer",
+            Pose {
+                stretch: 1.5,
+                mouth: true,
+                tail: -3.0,
+                paw: Some((6.0, -6.0)),
+                ..rest
+            },
+        ),
+        (
+            "worm/facepalm",
+            Pose {
+                bob: 1.0,
+                lean: 0.18,
+                eyes: Eyes::Blink,
+                tail: 2.0,
+                paw: Some((4.0, 0.5)),
+                ..rest
+            },
+        ),
+        (
+            "worm/wave",
+            Pose {
+                mouth: true,
+                lean: -0.05,
+                paw: Some((7.0, -7.5)),
+                ..rest
+            },
+        ),
+        (
+            "worm/laugh",
+            Pose {
+                lean: -0.18,
+                eyes: Eyes::Squint,
+                mouth: true,
+                ..rest
+            },
+        ),
+        (
+            "worm/point",
+            Pose {
+                lean: 0.08,
+                mouth: true,
+                paw: Some((9.5, 4.0)),
+                ..rest
+            },
+        ),
+        (
+            "worm/dance",
+            Pose {
+                lean: 0.25,
+                tail: 4.0,
+                eyes: Eyes::Squint,
+                mouth: true,
+                paw: Some((6.0, -7.0)),
+                ..rest
+            },
+        ),
+    ];
+    for (name, pose) in acts {
+        add(name.into(), pose);
+    }
     // Dying: crossed eyes, wobbling as it sinks down into a heap.
     for i in 0..4 {
         let t = i as f32;
@@ -593,6 +737,65 @@ fn projectiles(items: &mut Vec<Item>) {
     d.fill(capsule(6.0, 6.0, 8.0, 2.0, 0.7), |_, _| hex(0x3a3028));
     d.fill(circle(8.3, 1.8, 1.4), |_, _| hex(0xffd040));
     items.push(item("proj/dynamite", d, [6, 22]));
+}
+
+/// Weapons as a mole holds them (#516), `held/<id>`, drawn pointing right with the pivot at
+/// their centre: those whose grid icon is drawn tilted or as a symbol.
+fn held_weapons(items: &mut Vec<Item>) {
+    // A baseball bat: a taped handle and a thick barrel.
+    let mut bat = canvas(15, 5);
+    bat.shape(
+        or2(
+            capsule(1.0, 2.5, 6.0, 2.5, 0.75),
+            capsule(6.0, 2.5, 13.6, 2.5, 1.55),
+        ),
+        INK,
+        0.6,
+        lit(hex(0xe8c088), hex(0x9a6a3a), 0.0, 14.0),
+    );
+    bat.fill(capsule(1.6, 2.5, 4.2, 2.5, 0.55), |_, _| hex(0x3a3a44));
+    items.push(item_f("held/baseball_bat", bat, [7.5, 2.5]));
+    // A girder carried overhead: a red I-beam with holes.
+    let mut girder = canvas(20, 5);
+    girder.shape(
+        rbox(10.0, 2.5, 9.2, 1.6, 0.3),
+        INK,
+        0.6,
+        lit(hex(0xe0603a), hex(0x8a2a1a), 0.0, 20.0),
+    );
+    for k in -3..=3 {
+        girder.fill(circle(10.0 + k as f32 * 2.5, 2.5, 0.55), |_, _| {
+            hex(0x5a1a10)
+        });
+    }
+    items.push(item_f("held/girder", girder.clone(), [10.0, 2.5]));
+    items.push(item_f("held/bridge_kit", girder, [10.0, 2.5]));
+    // Boxing gloves for the uppercut and the nudge, a burning one for the flame fist.
+    for (id, glove) in [
+        ("uppercut", hex(0xd8322a)),
+        ("nudge", hex(0x3a7ad8)),
+        ("flame_fist", hex(0xf08a30)),
+    ] {
+        let mut c = canvas(9, 8);
+        c.shape(
+            rbox(5.0, 4.0, 3.2, 2.9, 1.6),
+            INK,
+            0.6,
+            lit(mix(glove, hex(0xffffff), 0.3), glove, 2.0, 8.0),
+        );
+        c.shape(rbox(1.6, 4.2, 1.3, 1.9, 0.5), INK, 0.5, |_, _| {
+            hex(0xf0f0f0)
+        });
+        if id == "flame_fist" {
+            c.fill(circle(6.8, 2.0, 1.3), |_, _| [1.6, 0.9, 0.3, 0.9]);
+        }
+        items.push(item_f(&format!("held/{id}"), c, [4.5, 4.0]));
+    }
+}
+
+/// The union of two shapes.
+fn or2(a: impl Fn(f32, f32) -> f32, b: impl Fn(f32, f32) -> f32) -> impl Fn(f32, f32) -> f32 {
+    move |x, y| a(x, y).min(b(x, y))
 }
 
 /// Convex polygon (vertices counter-clockwise in screen space, y down) as an approximate
@@ -1366,6 +1569,7 @@ pub fn sprites_at(scale: u32, how: Mole) -> (Vec<Item>, BTreeMap<String, Animati
         }
         projectiles(&mut items);
         more_projectiles(&mut items);
+        held_weapons(&mut items);
         objects(&mut items);
     });
     // Solid things get volume (#438); glyphs, effects and the HUD's art stay flat.
