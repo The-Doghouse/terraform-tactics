@@ -76,6 +76,7 @@ pub fn controls_card(b: &Bindings) -> Vec<(&'static str, String)> {
         ("Pick your mole (manual select)", one(CycleOwnWorms)),
         ("Trajectory hint (some schemes)", one(ToggleTrajectory)),
         ("Chat", one(Chat)),
+        ("Emote: wave, laugh, point, dance", one(Emote)),
         ("Bookmark the replay", one(Bookmark)),
         ("Pause", one(Pause)),
         ("This card", one(Help)),

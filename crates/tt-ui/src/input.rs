@@ -101,6 +101,8 @@ pub enum Action {
     MapView,
     /// Show or hide the controls card (#266).
     Help,
+    /// Play the next emote (#516): a wave, a laugh, a point, a dance.
+    Emote,
 }
 
 impl Action {
@@ -115,7 +117,7 @@ impl Action {
             Cursor | ConfirmTarget => Group::Targeting,
             ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
             CenterCamera | CycleOwnWorms | ToggleTrajectory | Pause | Console | Bookmark | Chat
-            | ZoomIn | ZoomOut | MapView | Help => Group::Utility,
+            | ZoomIn | ZoomOut | MapView | Help | Emote => Group::Utility,
         }
     }
 
@@ -173,6 +175,8 @@ pub enum UiAction {
     MapView,
     /// Show or hide the controls card (#266).
     Help,
+    /// Play the next emote (#516).
+    Emote,
     ConfirmTarget,
     /// Weapon grid open: move its cursor `(dx, dy)`.
     GridMove(i8, i8),
@@ -248,6 +252,7 @@ impl Default for Bindings {
         bind(Console, &[]);
         bind(Bookmark, &["F5"]);
         bind(Chat, &["KeyT"]);
+        bind(Emote, &["KeyG"]);
         bind(ZoomIn, &["Equal", "NumpadAdd"]);
         bind(ZoomOut, &["Minus", "NumpadSubtract"]);
         bind(MapView, &["KeyV"]);
@@ -464,6 +469,13 @@ impl Settings {
                 .any(|k| *k == KeyName::from("Backquote"));
             if !taken {
                 m.insert(Action::LastWeapon, keys(&["Backquote"]));
+            }
+        }
+        // Saves from before #516 lack the emote key: give it its default if free.
+        if !m.contains_key(&Action::Emote) {
+            let taken = m.values().flatten().any(|k| *k == KeyName::from("KeyG"));
+            if !taken {
+                m.insert(Action::Emote, keys(&["KeyG"]));
             }
         }
         // F11 and F12 were quick slots before F11 became fullscreen (#425).
@@ -831,6 +843,7 @@ impl InputMapper {
                 Action::ZoomOut => ui.push(UiAction::ZoomOut),
                 Action::MapView => ui.push(UiAction::MapView),
                 Action::Help => ui.push(UiAction::Help),
+                Action::Emote => ui.push(UiAction::Emote),
                 Action::ConfirmTarget => ui.push(UiAction::ConfirmTarget),
                 _ => {}
             }

@@ -51,6 +51,92 @@ impl Hold {
     }
 }
 
+/// Something a mole does on its own (#516): a reaction to a shot, an idle, or an emote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reaction {
+    /// Idle: looking about.
+    LookAround,
+    /// Idle: scratching its head.
+    Scratch,
+    /// Idle: a big yawn and a stretch.
+    Yawn,
+    /// Idle: digging a little.
+    Dig,
+    /// The turn's mole, idle with the clock running down: a look at its watch.
+    Watch,
+    /// A teammate hurt an enemy: paws up.
+    Cheer,
+    /// Its team hurt itself: a paw over its eyes.
+    Facepalm,
+    /// It just killed an enemy: a fist pump.
+    Celebrate,
+    /// An emote: a wave.
+    Wave,
+    /// An emote: laughing.
+    Laugh,
+    /// An emote: pointing ahead.
+    Point,
+    /// An emote: a little dance.
+    Dance,
+}
+
+impl Reaction {
+    /// The emotes players can send, in the order G cycles them.
+    pub const EMOTES: [Reaction; 4] = [
+        Reaction::Wave,
+        Reaction::Laugh,
+        Reaction::Point,
+        Reaction::Dance,
+    ];
+
+    /// Seconds it lasts.
+    pub fn seconds(self) -> f32 {
+        match self {
+            Reaction::LookAround => 2.2,
+            Reaction::Scratch => 1.4,
+            Reaction::Yawn => 1.8,
+            Reaction::Dig => 1.6,
+            Reaction::Watch => 1.2,
+            Reaction::Cheer => 1.4,
+            Reaction::Facepalm | Reaction::Celebrate | Reaction::Laugh => 1.6,
+            Reaction::Wave => 1.5,
+            Reaction::Point => 1.3,
+            Reaction::Dance => 2.4,
+        }
+    }
+
+    /// An idle: it gives way to anything else.
+    pub fn idle(self) -> bool {
+        self <= Reaction::Watch
+    }
+
+    /// It hops while it does it, px.
+    pub fn hop(self, t: f32) -> f32 {
+        match self {
+            Reaction::Cheer => 3.0 * (t * PI * 4.0).sin().abs() * (1.0 - t),
+            Reaction::Celebrate => 2.0 * (t * PI * 3.0).sin().abs() * (1.0 - t),
+            Reaction::Dance => 1.5 * (t * PI * 8.0).sin().abs(),
+            _ => 0.0,
+        }
+    }
+
+    /// An emote's name, as sent over chat (`/emote <name>`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Reaction::Wave => "wave",
+            Reaction::Laugh => "laugh",
+            Reaction::Point => "point",
+            Reaction::Dance => "dance",
+            _ => "",
+        }
+    }
+
+    /// The emote with `name`.
+    pub fn emote(name: &str) -> Option<Reaction> {
+        Reaction::EMOTES.into_iter().find(|e| e.name() == name)
+    }
+}
+
 /// Where the weapon in the paw goes (#516), relative to the feet (facing right, y down).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grip {
@@ -92,6 +178,13 @@ pub enum PoseKind {
         deg: f32,
         /// How it is held.
         hold: Hold,
+        /// Progress, 0..1.
+        t: f32,
+    },
+    /// Reacting, idling or emoting (#516), `t` 0..1 through [`Reaction::seconds`].
+    React {
+        /// What.
+        what: Reaction,
         /// Progress, 0..1.
         t: f32,
     },
@@ -293,6 +386,21 @@ pub fn pose(st: &mut RigState, f: Frame) -> Vec<Part> {
         look,
         hp,
     } = f;
+    // Some reactions direct the gaze themselves.
+    let look = match kind {
+        PoseKind::React {
+            what: Reaction::LookAround,
+            t,
+        } => Some(Vec2::new(
+            (t * PI * 2.0).cos(),
+            -0.25 + 0.25 * (t * PI * 4.0).sin(),
+        )),
+        PoseKind::React {
+            what: Reaction::Watch | Reaction::Dig,
+            ..
+        } => Some(Vec2::new(0.7, 0.7)),
+        _ => look,
+    };
     let prev = st.last.replace(kind);
     let changed = prev.is_some_and(|p| std::mem::discriminant(&p) != std::mem::discriminant(&kind));
     // Transitions kick the springs: a landing squashes, a jump stretches, a hit jolts, a
@@ -354,6 +462,87 @@ pub fn pose(st: &mut RigState, f: Frame) -> Vec<Part> {
             stretch = -0.03;
         }
         PoseKind::Idle | PoseKind::Walk | PoseKind::Land => {}
+        PoseKind::React { what, t } => {
+            let wobble = |f: f32| (t * f).sin();
+            match what {
+                Reaction::LookAround => {
+                    lean = 0.06 * wobble(PI * 2.0);
+                }
+                Reaction::Scratch => {
+                    paw_at = Some((HEAD + Vec2::new(-1.0 + 0.8 * wobble(70.0), -6.5), -2.4));
+                    eyes = Eyes::Squint;
+                    lean = 0.05;
+                }
+                Reaction::Yawn => {
+                    let s = (PI * t).sin();
+                    stretch = 0.12 * s;
+                    lean = -0.12 * s;
+                    mouth = s > 0.3;
+                    eyes = if s > 0.3 { Eyes::Blink } else { Eyes::Open };
+                    paw_aim = Some(1.2 + 0.3 * s);
+                }
+                Reaction::Dig => {
+                    lean = 0.35;
+                    stretch = -0.06;
+                    sink = 0.6;
+                    paw_aim = Some(-1.1 + 0.45 * wobble(28.0));
+                }
+                Reaction::Watch => {
+                    paw_at = Some((HEAD + Vec2::new(5.5, 4.0), -0.6));
+                    lean = 0.05;
+                    tail = 0.2 * wobble(12.0);
+                }
+                Reaction::Cheer => {
+                    paw_at = Some((HEAD + Vec2::new(3.5, -7.5 - 1.2 * wobble(22.0)), -1.5));
+                    stretch = 0.06;
+                    mouth = true;
+                    tail = -0.4 * wobble(18.0);
+                }
+                Reaction::Celebrate => {
+                    // Three fist pumps.
+                    let pump = (t * PI * 6.0).sin().max(0.0);
+                    paw_aim = Some(0.4 + 1.1 * pump);
+                    eyes = Eyes::Squint;
+                    mouth = true;
+                    stretch = 0.05 + 0.06 * pump;
+                    tail = -0.5 * wobble(20.0);
+                }
+                Reaction::Facepalm => {
+                    let s = ease(t / 0.2);
+                    paw_at = Some((HEAD + Vec2::new(4.0, 0.5), -2.0));
+                    lean = 0.18 * s + 0.05 * wobble(16.0) * s;
+                    stretch = -0.05 * s;
+                    eyes = Eyes::Blink;
+                    tail = 0.4;
+                }
+                Reaction::Wave => {
+                    let sway = wobble(16.0);
+                    paw_at = Some((HEAD + Vec2::new(4.5 + 1.6 * sway, -7.5), -1.6 - 0.35 * sway));
+                    mouth = wobble(9.0) > 0.0;
+                    lean = -0.05;
+                }
+                Reaction::Laugh => {
+                    lean = -0.15 + 0.05 * wobble(30.0);
+                    stretch = 0.05 * wobble(28.0);
+                    eyes = Eyes::Squint;
+                    mouth = true;
+                    paw_at = Some((PAW + Vec2::new(-1.0, -1.5), -0.3));
+                }
+                Reaction::Point => {
+                    paw_aim = Some(0.15);
+                    shove = 1.5 * (t * PI * 3.0).sin().abs();
+                    mouth = wobble(14.0) > 0.0;
+                    lean = 0.08;
+                }
+                Reaction::Dance => {
+                    lean = 0.25 * wobble(PI * 8.0);
+                    tail = 0.6 * wobble(PI * 8.0);
+                    paw_aim = Some(if wobble(PI * 8.0) > 0.0 { 1.5 } else { -0.3 });
+                    mouth = true;
+                    eyes = Eyes::Squint;
+                }
+            }
+        }
         PoseKind::Cower { away } => {
             // Ducking, paw over its head, leaning away, eyes screwed shut.
             stretch = -0.18;
@@ -960,6 +1149,54 @@ mod tests {
         assert!(body.scale.y < 0.9, "ducks: {}", body.scale.y);
         assert!(paw.at.y < eyes.at.y, "paw over its head");
         assert!(st.lean.x < -0.1, "leans away from the danger ahead");
+    }
+
+    #[test]
+    fn every_reaction_poses_and_emotes_round_trip_by_name() {
+        let all = [
+            Reaction::LookAround,
+            Reaction::Scratch,
+            Reaction::Yawn,
+            Reaction::Dig,
+            Reaction::Watch,
+            Reaction::Cheer,
+            Reaction::Facepalm,
+            Reaction::Celebrate,
+            Reaction::Wave,
+            Reaction::Laugh,
+            Reaction::Point,
+            Reaction::Dance,
+        ];
+        for what in all {
+            let mut st = RigState::default();
+            for i in 0..=20 {
+                let t = i as f32 / 20.0;
+                for p in pose(&mut st, frame(PoseKind::React { what, t }, 0.0, t)) {
+                    assert!(p.at.is_finite() && p.at.length() < 30.0, "{what:?} {p:?}");
+                }
+                assert!(what.hop(t) >= 0.0 && what.hop(t) < 4.0);
+            }
+            assert!(what.seconds() > 0.5);
+            assert_eq!(what.idle(), what <= Reaction::Watch);
+        }
+        for e in Reaction::EMOTES {
+            assert_eq!(Reaction::emote(e.name()), Some(e));
+            assert!(!e.idle());
+        }
+        assert_eq!(Reaction::emote("cheer"), None, "only emotes go by name");
+        // A wave raises the paw above the eyes; a facepalm covers them.
+        let paw_vs_eyes = |what| {
+            let mut st = RigState::default();
+            let parts = pose(&mut st, frame(PoseKind::React { what, t: 0.5 }, 0.0, 0.5));
+            let eyes = parts
+                .iter()
+                .find(|p| p.name.starts_with("mole/eyes/"))
+                .expect("eyes")
+                .at;
+            part(&parts, "mole/paw").expect("paw").at - eyes
+        };
+        assert!(paw_vs_eyes(Reaction::Wave).y < -1.0);
+        assert!(paw_vs_eyes(Reaction::Facepalm).length() < 4.5);
     }
 
     #[test]

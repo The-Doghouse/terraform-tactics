@@ -2153,6 +2153,9 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     renderer.lighting().set_steady(lava);
     let scene = renderer.scene();
     scene.state.on_events(&game.frame_events);
+    for (team, what) in game.emotes.drain(..) {
+        scene.state.emote(team, what);
+    }
     let (prev, cur) = &game.snapshots;
     scene.prepare(prev, cur, game.alpha(), game.echo(), game.time());
     game.build_hud();

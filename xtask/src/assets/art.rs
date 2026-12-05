@@ -62,8 +62,9 @@ struct Pose {
     stretch: f32, // extra body length, px
     tail: f32,    // tail tip x offset
     eyes: Eyes,
-    mouth: bool, // an open "O" mouth (hurt, falling to its death)
-    lean: f32,   // radians, + leans forward
+    mouth: bool,             // an open "O" mouth (hurt, falling to its death)
+    lean: f32,               // radians, + leans forward
+    paw: Option<(f32, f32)>, // the paw's centre relative to the head's (#516), else in front
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -125,7 +126,11 @@ fn mole_at(p: Pose, scale: u32) -> Canvas {
         hex(0xd2505e)
     });
     // Front digging paw with three claws.
-    let (px, py) = (base.0 + 5.8 + 0.3 * p.stretch, base.1 - 1.0);
+    let (px, py) = p
+        .paw
+        .map_or((base.0 + 5.8 + 0.3 * p.stretch, base.1 - 1.0), |(x, y)| {
+            (head.0 + x, head.1 + y)
+        });
     c.shape(ellipse(px, py, 2.9, 2.2), INK, 0.8, |_, _| pink);
     for k in [-1.0f32, 0.0, 1.0] {
         c.fill(
@@ -337,6 +342,7 @@ pub fn splash() -> Vec<Item> {
         eyes: Eyes::Open,
         mouth: false,
         lean: 0.0,
+        paw: None,
     };
     let blink = Pose {
         eyes: Eyes::Blink,
@@ -361,6 +367,7 @@ impl Pose {
         eyes: Eyes::Open,
         mouth: false,
         lean: 0.0,
+        paw: None,
     };
 }
 
@@ -508,6 +515,83 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
         ),
     ];
     for (name, pose) in poses {
+        add(name.into(), pose);
+    }
+    // #516: cowering, reactions and emotes, the paw placed for each.
+    let acts = [
+        (
+            "worm/cower",
+            Pose {
+                bob: 3.0,
+                lean: -0.2,
+                eyes: Eyes::Squint,
+                mouth: true,
+                tail: 2.0,
+                paw: Some((1.0, -5.5)),
+                ..rest
+            },
+        ),
+        (
+            "worm/cheer",
+            Pose {
+                stretch: 1.5,
+                mouth: true,
+                tail: -3.0,
+                paw: Some((6.0, -6.0)),
+                ..rest
+            },
+        ),
+        (
+            "worm/facepalm",
+            Pose {
+                bob: 1.0,
+                lean: 0.18,
+                eyes: Eyes::Blink,
+                tail: 2.0,
+                paw: Some((4.0, 0.5)),
+                ..rest
+            },
+        ),
+        (
+            "worm/wave",
+            Pose {
+                mouth: true,
+                lean: -0.05,
+                paw: Some((7.0, -7.5)),
+                ..rest
+            },
+        ),
+        (
+            "worm/laugh",
+            Pose {
+                lean: -0.18,
+                eyes: Eyes::Squint,
+                mouth: true,
+                ..rest
+            },
+        ),
+        (
+            "worm/point",
+            Pose {
+                lean: 0.08,
+                mouth: true,
+                paw: Some((9.5, 4.0)),
+                ..rest
+            },
+        ),
+        (
+            "worm/dance",
+            Pose {
+                lean: 0.25,
+                tail: 4.0,
+                eyes: Eyes::Squint,
+                mouth: true,
+                paw: Some((6.0, -7.0)),
+                ..rest
+            },
+        ),
+    ];
+    for (name, pose) in acts {
         add(name.into(), pose);
     }
     // Dying: crossed eyes, wobbling as it sinks down into a heap.

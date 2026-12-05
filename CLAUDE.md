@@ -926,6 +926,17 @@ through `gpu::color_pass`.
     `rig::HURT_HP` (30) a mole wears `mole/bandage` and stoops when idle; under `WEAK_HP`
     (10) it trembles. Older atlases fall back to `mole/eyes/open` and skip the new parts.
     `cargo run -p tt-render --example mole_actions` writes a sheet of every hold.
+  - Moles react, idle and emote (#516, `rig::Reaction`, `PoseKind::React`). A weapon hit
+    on an enemy makes the shooter's team cheer, a kill gets the shooter a fist pump, and
+    hurting their own team gets a facepalm (from `Damaged`/`Died` with a shooter; staggered,
+    the stronger feeling winning). Moles left alone a few seconds idle (look around,
+    scratch, yawn, dig), and the turn's mole, still for 3 s with under 10 s left, glances at
+    its watch. G (`Action::Emote`) plays the next of wave, laugh, point and dance: it goes
+    round the chat relay as `/emote <name> <team>` (accepted only for a team the sender
+    plays; never in the input log or replays) and plays on the turn's mole, or on all the
+    team's moles off turn (`SceneState::emote`). pixel8 has frames for the cower, cheer,
+    facepalm and emotes (`worm/cower`, `worm/cheer`, …; `art::Pose::paw`).
+    `cargo run -p tt-render --example mole_reactions` writes a sheet of them.
   - pixel8 keeps whole frames (#331, #409; `art::Mole::Frames`): an 8-frame walk stepped by
     distance (`WALK_STRIDE`), `idle_frame` breathing, aim, tool, `worm/die` and `worm/drown`
     frames. Drowning sinks and fades and leaves no gravestone.
@@ -1164,7 +1175,7 @@ Vehicles        E             enter / exit;  W A S D  vehicle controls
 Utility         Z             recentre camera;  V  whole map;  = / -  zoom
                 X             switch worm (Manual worm select)
                 C             trajectory arc (if the scheme allows)
-                H             controls card;  T  chat;  F5  replay bookmark
+                H             controls card;  T  chat;  G  emote;  F5  replay bookmark
                 Esc           pause
                 F11, Alt+Enter  fullscreen (window level, not rebindable, #425)
 ```
@@ -1202,7 +1213,8 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
 - WASD is the main cluster (#478); the arrows are bound too. A riding worm's W and S
   (also bound to the vehicle) drive it instead of aiming (`InputMapper::set_riding`).
 - `Settings::migrate` updates old saves: the pre-#407 Jump/Fire defaults (#416), the old
-  F11/F12 quick slots (#425) and arrows-only movement (#478).
+  F11/F12 quick slots (#425), arrows-only movement (#478), and gives keys added since
+  (` swap-back, G emote) their default when free.
 - Each local human team starts its turn holding the weapon it last picked, or the bazooka
   (`Game::restore_weapon`, sent as an ordinary `SelectWeapon`). ` swaps back to the one
   before (`Game::prev_weapon`); with the grid open, an F-key pins the highlighted weapon
