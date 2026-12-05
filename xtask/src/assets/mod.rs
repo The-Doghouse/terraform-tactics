@@ -329,6 +329,10 @@ mod tests {
             "mole/eyes/blink",
             "mole/eyes/squint",
             "mole/eyes/cross",
+            "fx/glow",
+            "fx/ring",
+            "fx/streak",
+            "fx/iceblock",
             "worm/idle/0",
         ] {
             assert!(items.iter().any(|i| i.name == n), "{n}");

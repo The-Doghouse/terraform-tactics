@@ -124,6 +124,8 @@ pub struct LightState {
     steady: Vec<PointLight>,
     /// `(born, amount)` of the strongest recent aberration pulse.
     pulse: (f32, f32),
+    /// Each weapon's blast style, by `WeaponId` (#512): its light's colours.
+    pub blast_styles: Vec<crate::blasts::Style>,
 }
 
 /// Seconds an aberration pulse takes to fade.
@@ -140,26 +142,38 @@ impl LightState {
         for e in events {
             match e {
                 SimEvent::Explosion {
-                    pos, radius, shake, ..
+                    pos,
+                    radius,
+                    shake,
+                    weapon,
                 } => {
                     let r = crate::scene::to_f32(*radius).clamp(4.0, 400.0);
                     let s = crate::scene::to_f32(*shake).clamp(0.0, 1.0);
-                    // A hot white core plus a wider, longer orange wash.
+                    // A hot core plus a wider, longer wash, in the blast's colours (#512).
+                    let style = weapon
+                        .and_then(|w| self.blast_styles.get(w.0 as usize).copied())
+                        .unwrap_or_default();
+                    let (core, wash) = style.light();
+                    let long = if style == crate::blasts::Style::Nuclear {
+                        3.0
+                    } else {
+                        1.0
+                    };
                     self.push(PointLight {
                         pos: v2(*pos),
                         radius: r * 2.0,
-                        color: [6.0, 4.6, 3.0],
+                        color: core,
                         born: now,
-                        life: 0.18,
+                        life: 0.18 * long,
                     });
                     self.push(PointLight {
                         pos: v2(*pos),
                         // The wash stays near the blast (#162: 4.5 radii lit a third of
                         // a zoomed-in frame).
                         radius: r * 3.0,
-                        color: [2.4, 1.2, 0.4],
+                        color: wash,
                         born: now,
-                        life: 0.6,
+                        life: 0.6 * long,
                     });
                     self.add_pulse(now, 0.35 + 0.65 * s);
                 }
@@ -508,7 +522,11 @@ mod tests {
             weapon: Some(tt_proto::WeaponId(3)),
         };
         s.on_events(&[e], 1.0);
-        assert_eq!(s.len(), 2, "a weapon's blast lights the scene like any other");
+        assert_eq!(
+            s.len(),
+            2,
+            "a weapon's blast lights the scene like any other"
+        );
     }
 
     #[test]

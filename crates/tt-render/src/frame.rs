@@ -583,6 +583,14 @@ impl Renderer {
         self.scene.state.particle_tint = rgb;
     }
 
+    /// Learn each weapon's blast style (#512) from the match's weapon table, so blasts and
+    /// their light look like the weapon. Call when a match is set up.
+    pub fn set_weapon_fx(&mut self, weapons: &tt_content::WeaponTable) {
+        let styles = crate::blasts::Style::table(weapons);
+        self.lighting.blast_styles = styles.clone();
+        self.scene.state.blast_styles = styles;
+    }
+
     /// The current graphics style.
     pub fn style(&self) -> crate::style::GraphicsStyle {
         self.style

@@ -1274,6 +1274,54 @@ fn hud_and_particles(items: &mut Vec<Item>) {
         [1.0, 1.0, 1.0, if d <= 1.03 { a } else { 0.0 }]
     });
     items.push(tinted(item("fx/shield", bubble, [16, 16])));
+    // Blasts (#512), white for tinting: a soft glow for flashes, a shockwave ring, a soft
+    // streak for arcs and pillars of light, and the ice block a frozen mole stands in.
+    let mut glow = canvas(32, 32);
+    glow.fill(circle(16.0, 16.0, 16.0), |px, py| {
+        let d = (((px - 16.0).powi(2) + (py - 16.0).powi(2)).sqrt() / 16.0).min(1.0);
+        [1.0, 1.0, 1.0, (1.0 - d).powf(1.8)]
+    });
+    items.push(tinted(item("fx/glow", glow, [16, 16])));
+    let mut ring = canvas(48, 48);
+    ring.fill(circle(24.0, 24.0, 24.0), |px, py| {
+        let d = ((px - 24.0).powi(2) + (py - 24.0).powi(2)).sqrt() / 24.0;
+        // A bright leading edge with a soft wake inside it.
+        let edge = (1.0 - ((d - 0.93) / 0.06).abs()).clamp(0.0, 1.0);
+        let wake = ((d - 0.55) / 0.38).clamp(0.0, 1.0).powi(2) * 0.35;
+        [
+            1.0,
+            1.0,
+            1.0,
+            (edge + wake).min(1.0) * if d <= 1.0 { 1.0 } else { 0.0 },
+        ]
+    });
+    items.push(tinted(item("fx/ring", ring, [24, 24])));
+    let mut streak = canvas(32, 8);
+    streak.fill(rbox(16.0, 4.0, 16.0, 4.0, 0.0), |px, py| {
+        let across = 1.0 - ((py - 4.0) / 4.0).abs();
+        let along = (1.0 - ((px - 16.0) / 16.0).abs()).min(0.25) / 0.25;
+        [1.0, 1.0, 1.0, across.max(0.0).powf(1.5) * along]
+    });
+    items.push(tinted(item("fx/streak", streak, [16, 4])));
+    let mut ice = canvas(24, 32);
+    ice.shape(
+        rbox(12.0, 16.0, 10.5, 14.5, 2.5),
+        [0.85, 0.95, 1.0, 0.9],
+        0.8,
+        |px, py| {
+            let shine = (1.0 - ((px - 7.0 + (py - 8.0) * 0.4).abs() / 2.0)).clamp(0.0, 1.0);
+            let a = 0.14 + 0.5 * shine * if py < 22.0 { 1.0 } else { 0.0 };
+            [0.75 + 0.25 * shine, 0.9 + 0.1 * shine, 1.0, a]
+        },
+    );
+    // A couple of cracks.
+    ice.fill(capsule(15.0, 6.0, 18.5, 12.0, 0.3), |_, _| {
+        [1.0, 1.0, 1.0, 0.7]
+    });
+    ice.fill(capsule(18.5, 12.0, 16.5, 16.0, 0.3), |_, _| {
+        [1.0, 1.0, 1.0, 0.6]
+    });
+    items.push(item("fx/iceblock", ice, [12, 16]));
 }
 
 /// All sprites plus their animations.

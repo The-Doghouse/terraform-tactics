@@ -256,6 +256,7 @@ fn headless(args: &Args) -> Result<()> {
     };
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
+    renderer.set_weapon_fx(&game.content.weapons);
     renderer.set_palette(&gpu, &game.palette());
     files::load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());

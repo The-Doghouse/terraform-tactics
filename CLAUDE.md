@@ -909,8 +909,20 @@ through `gpu::color_pass`.
   - Gravestones are presentation: they fall onto the ground found under the dead worm
     (`grave_floor`, `step_grave`), fall again when it's carved away, and sink in the sea.
   - Winners hop at the end (`hop_height`, #423).
-  - Every explosion plays the ten-frame `fx/blast` flipbook scaled to its radius, HDR-bright
-    on the Overlay layer (at most 24 at once).
+  - Blasts have character (#512, `tt_render::blasts`). Each weapon's blast has a `Style`
+    judged from its content (`Style::of`: tags, effects, impact cue; the same reading as the
+    audio's element layers): `Frag`, `Puff` (bullets and punches: dust and sparks, no
+    fireball), `Fire`, `Ice`, `Acid`, `Electric`, `Holy` (the thunder grenade) and
+    `Nuclear`. `Renderer::set_weapon_fx` learns the table at match start; an `Explosion`
+    looks its weapon's style up. A blast layers a flash (`fx/glow`), the ten-frame
+    `fx/blast` flipbook tinted by style and scaled to its radius, a shockwave ring
+    (`fx/ring`), crawling arcs and a pillar of light (`fx/streak`), all HDR-bright on the
+    Overlay layer (at most 24 at once); GPU particles for sparks, embers, shards and
+    splatter; and CPU puffs (`blasts::Puff`, at most 600) for a smoke column that rises,
+    spreads and drifts with the wind for 3–6 s, acid fumes and bubbles, and a nuclear
+    mushroom. Lights take the style's colours. A frozen mole stands in a translucent ice
+    block (`fx/iceblock`); a poisoned one bubbles. `cargo run -p tt-render --example
+    blast_gallery` writes a sheet of every style over time.
 - **Atmosphere** (#439; classic, pixel8 and mono): parallax layers fade into the sky's
   colour by distance (1 − parallax), most of all low down, and glow on the sun's side; the
   sun has a wide halo and faint, slowly turning shafts. The band above the horizon glows in
