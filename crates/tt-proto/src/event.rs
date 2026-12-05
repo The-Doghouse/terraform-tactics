@@ -191,6 +191,12 @@ pub enum SimEvent {
         /// Presentation only.
         weapon: Option<WeaponId>,
     },
+    /// A flame came to rest on the ground (#513), for the scorch it leaves. Presentation
+    /// only: nothing reads it back.
+    FireLanded {
+        /// Where it stuck.
+        pos: Vec2Fx,
+    },
     /// Terrain was removed (craters) — for debris particles; dirty chunks come from terrain.
     TerrainCarved {
         /// Centre.

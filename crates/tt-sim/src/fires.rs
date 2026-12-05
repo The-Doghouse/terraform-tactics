@@ -89,6 +89,11 @@ pub(crate) fn step_all(world: &mut World) {
             f.vel.y += world.rules.movement.gravity;
             f.vel = f.vel - f.vel / 32; // a little air drag
             f.stuck = body::sweep(world, &mut f.pos, &mut f.vel, RADIUS);
+            if f.stuck {
+                world
+                    .events
+                    .push(tt_proto::SimEvent::FireLanded { pos: f.pos });
+            }
         }
         let t = &world.terrain;
         if f.pos.y >= t.water_level || f.pos.y > Fx::from_int(t.height() as i32) {

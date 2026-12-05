@@ -36,6 +36,11 @@ pub struct Playback {
     pub mismatch: Option<u64>,
     /// Bookmarked ticks (F5 during the match, `.bookmarks` beside the replay).
     pub bookmarks: Vec<u64>,
+    /// Every event that left a scar (#513), with its tick, as far as playback has got: a
+    /// seek replaces the terrain and rebuilds its scars from these.
+    scar_log: Vec<(u64, tt_proto::SimEvent)>,
+    /// The last tick whose events are in `scar_log`.
+    logged_to: u64,
 }
 
 impl Playback {
@@ -60,6 +65,8 @@ impl Playback {
             acc: 0.0,
             mismatch: None,
             bookmarks,
+            scar_log: Vec::new(),
+            logged_to: 0,
         }
     }
 
@@ -101,6 +108,17 @@ impl Playback {
             self.snapshots.push(world.clone());
         }
         world.step(&self.inputs[t as usize], content);
+        if world.tick > self.logged_to {
+            self.logged_to = world.tick;
+            let tick = world.tick;
+            self.scar_log.extend(
+                world
+                    .events
+                    .iter()
+                    .filter(|e| tt_render::scars::marks(e))
+                    .map(|e| (tick, e.clone())),
+            );
+        }
         if let Some(want) = self.expected.get(&world.tick) {
             if *want != world.checksum() && self.mismatch.is_none() {
                 self.mismatch = Some(world.tick);
@@ -122,6 +140,15 @@ impl Playback {
             world.events.drain().for_each(drop);
         }
         self.acc = 0.0;
+    }
+
+    /// The events that left a scar up to and including `tick` (#513), oldest first.
+    pub fn scars_until(&self, tick: u64) -> Vec<tt_proto::SimEvent> {
+        self.scar_log
+            .iter()
+            .take_while(|(t, _)| *t <= tick)
+            .map(|(_, e)| e.clone())
+            .collect()
     }
 
     /// The first bookmark after `tick`, wrapping to the first one.
@@ -183,8 +210,26 @@ mod tests {
         assert_eq!(world.checksum(), fresh.checksum(), "seeking back is exact");
         p.seek(&mut world, &content, end);
         assert_eq!(world.checksum(), at_end, "and forward again");
+        // Scars (#513): every blast so far is logged once, and a seek hands back those up
+        // to the target.
+        let blasts = p
+            .scars_until(end)
+            .iter()
+            .filter(|e| matches!(e, tt_proto::SimEvent::Explosion { .. }))
+            .count();
+        assert!(blasts > 0, "the match had blasts");
+        assert!(p.scars_until(mid).len() <= p.scars_until(end).len());
+        let again = p.scars_until(end).len();
+        p.seek(&mut world, &content, mid);
+        p.seek(&mut world, &content, end);
+        assert_eq!(
+            p.scars_until(end).len(),
+            again,
+            "re-played ticks aren't logged twice"
+        );
         p.seek(&mut world, &content, 0);
         assert_eq!(world.checksum(), start.checksum());
+        assert!(p.scars_until(0).is_empty());
         assert!(p.snapshots.len() as u64 >= end / SNAPSHOT_TICKS);
     }
 

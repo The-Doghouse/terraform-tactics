@@ -390,6 +390,25 @@ Caves have back walls (#472): air with thick rock above it (counted over 320 px 
 three columns averaged so an island's drips don't count) and rock on both sides and most of
 eight directions shows dim stratified rock instead of the sky. Not in flat or vector.
 
+**Scars** (#513, `tt_render::scars`): the ground remembers the fight. A `ScarMap` per
+terrain (a quarter-resolution RGBA8 layer: R char, G soot, B frost, A stain; uploaded by the
+dirty rectangle) is stamped from events only (`Renderer::scar`, fed each frame's events):
+- **Blasts** char their rim and soot the ground around them, by `blasts::Style`: fire and
+  nuclear wider and darker, ice rimes instead, acid stains.
+- **Ray ends** on terrain leave bullet holes, scorch or rime, by `TracerStyle`.
+- **Landed flames** (`SimEvent::FireLanded`) burn their spot.
+
+`terrain.wgsl` paints these into the surface band of solid ground before the lighting,
+broken up by noise:
+- Scorched faces lose the sun's rim light and sheen.
+- Burnt grass tufts go short and dark; rimed ones go white.
+- Fresh craters' rims glow and flicker, cooling over 1.5–5 s (`Hot`, up to `MAX_HOT` = 16
+  in a uniform).
+
+Classic, pixel8 and mono only; flat and vector keep clean silhouettes. A replay seek
+rebuilds them cold from the playback's scar log (`Playback::scars_until`, §15).
+`cargo run -p tt-render --example terrain_showcase` writes `terrain_fight*.png`.
+
 ---
 
 ## 6. Map generation (`tt-mapgen`)
@@ -628,8 +647,8 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
   `Smash { count }` goes off at each contact and keeps falling.
 - Status lives on the worm: `poison` ticks at every Deploy, never below 1 HP, and `Heal`
   cures it; `frozen_turns` makes Deploy skip that worm's team. Flames are sim entities
-  (`tt_sim::fires`): they fall, stick, burn touching worms every 10 ticks for 3 s, hold the
-  turn and drown in water.
+  (`tt_sim::fires`): they fall, stick (`SimEvent::FireLanded`, for the scorch, #513), burn
+  touching worms every 10 ticks for 3 s, hold the turn and drown in water.
 - Cluster bomblets and blast weapons are ordinary weapons tagged `Fragment` (`Limited(0)`,
   never in crates, hidden by UIs). Bomblets fan out evenly at one speed, with no jitter, so
   players can learn where they land (#500).
@@ -1581,7 +1600,9 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   checksums: the determinism harness and the backbone of CI.
 - **Playback** (#362, `tt-app`): `playback::Playback` steps the log, snapshots every
   `SNAPSHOT_TICKS` (30 s) for seeking, runs ¼× to 8× or single steps, and keeps the first
-  checksum mismatch (the readout turns red). `Game::from_replay` refuses another
+  checksum mismatch (the readout turns red). It logs every event that leaves a scar, so a seek
+  hands the renderer the scars up to the new tick (`Game::scar_rebuild`, #513).
+  `Game::from_replay` refuses another
   `SIM_VERSION` or content hash. Keys: Space, arrows, `[`/`]`, PgUp/PgDn, Home/End, B (next
   bookmark), Esc. Open with `--replay FILE` or the Replays screen.
 

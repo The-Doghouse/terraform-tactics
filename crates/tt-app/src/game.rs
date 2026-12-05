@@ -410,6 +410,7 @@ impl Game {
             return;
         };
         pb.seek(&mut self.world, &self.content, tick);
+        self.scar_rebuild = pb.scars_until(self.world.tick);
         self.playback = Some(pb);
         let mut snap = SceneSnapshot::capture(&self.world, &self.content);
         self.label(&mut snap);
@@ -859,6 +860,8 @@ pub struct Game {
     pub playback: Option<crate::playback::Playback>,
     /// The world was replaced (a replay seek): the renderer must re-upload the terrain.
     pub terrain_reset: bool,
+    /// After a seek, the events whose scars the fresh terrain needs back (#513).
+    pub scar_rebuild: Vec<tt_proto::SimEvent>,
     /// A destructive pause key pressed once (Q, R or S) and when (wall time): it needs the
     /// same key again within [`CONFIRM_S`] (§11.4, #345).
     confirm: Option<(&'static str, f64)>,
@@ -1324,6 +1327,7 @@ impl Game {
             audio_ctx,
             playback: None,
             terrain_reset: false,
+            scar_rebuild: Vec::new(),
             lava: (false, 0.0),
             turn_damage: (None, 0),
             sound_state: (None, None, false),
@@ -5192,6 +5196,7 @@ pub(crate) mod tests {
             include_str!("../../tt-render/src/scene.rs"),
             include_str!("../../tt-render/src/frame.rs"),
             include_str!("../../tt-render/src/lighting.rs"),
+            include_str!("../../tt-render/src/scars.rs"),
         ]
         .concat();
         let proto = include_str!("../../tt-proto/src/event.rs");
@@ -5424,6 +5429,10 @@ pub(crate) mod tests {
         g.playback_key("ArrowLeft");
         assert_eq!(g.world.tick, t - 1, "step back by seeking");
         assert!(g.terrain_reset, "a seek re-uploads the terrain");
+        assert!(
+            g.scar_rebuild.iter().all(tt_render::scars::marks),
+            "and hands back only scar events"
+        );
         g.playback_key("Home");
         assert_eq!(g.world.tick, 0);
         g.playback_key("PageDown");

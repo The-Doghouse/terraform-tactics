@@ -30,6 +30,22 @@ struct TerrainInfo {
 @group(1) @binding(3) var<uniform> pal: Palette;
 @group(1) @binding(4) var<uniform> info: TerrainInfo;
 
+// Crater scars (#513): a quarter-resolution RGBA8 layer stamped from events (R char,
+// G soot, B frost, A stain), and the craters whose rims still glow.
+struct Scars {
+    // xy: world px the scar texture covers, z: glowing craters.
+    size: vec4<f32>,
+    // Per crater: centre xy, radius, intensity.
+    hot: array<vec4<f32>, 16>,
+    color: array<vec4<f32>, 16>,
+};
+@group(1) @binding(5) var scar_tex: texture_2d<f32>;
+@group(1) @binding(6) var<uniform> scars: Scars;
+
+fn scar_at(w: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(scar_tex, lin, w / scars.size.xy, 0.0);
+}
+
 // ---------------------------------------------------------------- noise
 
 fn hash2(p: vec2<f32>) -> f32 {
@@ -429,8 +445,13 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
                     let cell = floor(k);
                     let f = fract(k) - 0.5 + (hash2(vec2<f32>(cell, 1.0)) - 0.5) * 0.3;
                     let clump = smoothstep(0.35, 0.65, vnoise(vec2<f32>(along * 0.05, 2.0)));
-                    let tall = (2.0 + 5.0 * hash2(vec2<f32>(cell, 7.0))) * clump
+                    var tall = (2.0 + 5.0 * hash2(vec2<f32>(cell, 7.0))) * clump
                         * smoothstep(0.6, 0.85, tup);
+                    // Scorched grass (#513) is burnt short and dark; rimed grass goes white.
+                    let tsc = scar_at(w + tn * 3.0);
+                    let burnt = smoothstep(0.2, 0.6, max(tsc.r, tsc.g * 0.8));
+                    let rimed = smoothstep(0.2, 0.6, tsc.b);
+                    tall = tall * (1.0 - 0.7 * burnt);
                     let lean = (hash2(vec2<f32>(cell, 3.0)) - 0.5) * 0.8;
                     let h = -d;
                     // A blade tapers to a point and leans as it rises.
@@ -439,8 +460,10 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
                     let inside = (half - off) / max(px * 0.55, 0.01);
                     let blade = clamp(inside, 0.0, 1.0) * step(h, tall) * step(0.01, tall);
                     if (blade > 0.001) {
-                        let gc = tlook.accent.rgb * mix(1.15, 0.85, h / max(tall, 0.01))
+                        var gc = tlook.accent.rgb * mix(1.15, 0.85, h / max(tall, 0.01))
                             * (0.85 + 0.3 * hash2(vec2<f32>(cell, 11.0)));
+                        gc = mix(gc, vec3<f32>(0.07, 0.055, 0.04), burnt * 0.9);
+                        gc = mix(gc, vec3<f32>(0.82, 0.9, 1.0), rimed * 0.8);
                         let ba = max(blade, shadow);
                         return vec4<f32>(gc * blade, ba);
                     }
@@ -551,6 +574,29 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         c = mix(c, look.dark.rgb * 0.8, rim * 0.3);
     }
 
+    // Scars (#513): soot washes the surface grey around a blast, its rim is charred black,
+    // frost rimes and acid stains, all soaking into the surface band and broken up by
+    // noise so they read as painted, not stamped. Before the lighting, so they're lit as
+    // the ground they're on.
+    let sc = scar_at(w + (vec2<f32>(vnoise(w * 0.11), vnoise(w * 0.11 + 17.0)) - 0.5) * 6.0);
+    // How burnt the surface is: it no longer catches the sun's warm rim or a sheen.
+    var scorch = 0.0;
+    if (any(sc > vec4<f32>(0.004))) {
+        let n1 = fbm(w * 0.09);
+        let band = 1.0 - smoothstep(4.0, 22.0, depth);
+        let soot = smoothstep(0.02, 0.7, sc.g * (0.6 + 0.8 * n1)) * band;
+        c = mix(c, c * 0.42 + vec3<f32>(0.02), soot * 0.85);
+        let char_band = 1.0 - smoothstep(3.0, 12.0 + 6.0 * n1, depth);
+        let charred = smoothstep(0.25, 0.75, sc.r * (0.75 + 0.5 * n1)) * char_band;
+        scorch = max(charred, soot * 0.7);
+        c = mix(c, vec3<f32>(0.035, 0.03, 0.028) + c * 0.06, charred * 0.92);
+        let frost = smoothstep(0.1, 0.7, sc.b * (0.7 + 0.6 * n1)) * band;
+        let sparkle = step(0.93, hash2(floor(w * 0.7)));
+        c = mix(c, vec3<f32>(0.8, 0.9, 1.0) * (0.9 + 0.5 * sparkle), frost * 0.75);
+        let stain = smoothstep(0.1, 0.8, sc.a * (0.6 + 0.8 * n1)) * band;
+        c = mix(c, c * vec3<f32>(0.55, 0.8, 0.3) + vec3<f32>(0.06, 0.1, 0.0), stain * 0.8);
+    }
+
     // Lighting (#437): the terrain is a slab with rounded edges, lit from the upper left
     // front. Across the bevel the normal turns from facing the viewer to the 2D edge
     // normal, so tops catch the light and undersides fall into shade; inside, the relief
@@ -585,14 +631,28 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         // those turned away fall toward the sky's cool colour, across the bevel only.
         let facing = dot(n, ldir);
         let edge = 1.0 - smoothstep(0.0, 3.5 + 2.0 * px, depth);
-        c = c + pal.rim.rgb * edge * smoothstep(0.1, 0.8, facing) * 0.55;
+        c = c + pal.rim.rgb * edge * smoothstep(0.1, 0.8, facing) * 0.55 * (1.0 - scorch);
         c = mix(c, c * 0.7 + pal.shade.rgb * 0.12, u * smoothstep(0.0, -0.8, facing) * 0.6);
         let sh = shine(kind);
         let hv = normalize(l3 + vec3<f32>(0.0, 0.0, 1.0));
-        c = c + vec3<f32>(1.0, 0.96, 0.88) * sh.x * pow(max(dot(nrm, hv), 0.0), sh.y) * 0.6;
+        c = c + vec3<f32>(1.0, 0.96, 0.88) * sh.x * pow(max(dot(nrm, hv), 0.0), sh.y) * 0.6
+            * (1.0 - scorch);
     }
     // Depth: the bulk darkens a little towards its middle.
     c = c * mix(1.0, 0.85, smoothstep(4.0, info.sdf_range, depth));
+
+    // Fresh craters (#513): the rim glows hot and flickers, cooling over a few seconds.
+    let nh = min(i32(scars.size.z), 16);
+    for (var k = 0; k < nh; k = k + 1) {
+        let hk = scars.hot[k];
+        let dk = distance(w, hk.xy) - hk.z;
+        if (dk < 14.0 && hk.w > 0.001) {
+            let surf = 1.0 - smoothstep(0.0, 7.0, depth);
+            let flick = 0.7 + 0.6 * vnoise(w * 0.25 + vec2<f32>(g.time * 3.0, 0.0));
+            let ring = (1.0 - smoothstep(-2.0, 12.0, dk)) * surf * flick;
+            c = c + scars.color[k].rgb * ring * hk.w;
+        }
+    }
 
     // A soft outline just inside the edge, for readability at any zoom (pillar 6).
     let ol = (1.0 - smoothstep(0.4, 0.4 + 1.2 * max(px, 0.75), depth)) * pal.light.w;
