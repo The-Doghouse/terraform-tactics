@@ -113,6 +113,24 @@ pub fn vehicle_draw_size(sprite: Vec2, radius: f32) -> Vec2 {
     sprite * (2.0 * radius / sprite.y)
 }
 
+/// A mole's team outline (#510): each part's silhouette (`parts`, already tinted the team's
+/// colour) shifted [`OUTLINE_PX`] in eight directions, drawn as a solid silhouette (negative
+/// alpha in `sprite.wgsl`) behind the mole's own parts.
+fn team_outline(parts: &[SpriteInstance], alpha: f32) -> Vec<SpriteInstance> {
+    OUTLINE_DIRS
+        .iter()
+        .flat_map(|d| {
+            parts.iter().map(move |p| {
+                let mut s = *p;
+                s.pos[0] += d[0] * OUTLINE_PX;
+                s.pos[1] += d[1] * OUTLINE_PX;
+                s.tint[3] = -alpha.abs();
+                s
+            })
+        })
+        .collect()
+}
+
 /// One worm as the renderer sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WormSnap {
@@ -1036,6 +1054,23 @@ const DROWN_S: f32 = 1.2;
 const DROWN_PX: f32 = 26.0;
 /// One backflip turn, s.
 const FLIP_S: f32 = 0.55;
+/// A mole's team outline (#510): how far out it reaches, world px (about 1.5 screen px at
+/// play zoom on 1080p), its opacity, and the eight directions it is drawn in.
+const OUTLINE_PX: f32 = 0.55;
+/// The team glyph over each living mole's head, world px: small beside the mole now that
+/// play zoom is closer (#510), but always there, so team never rests on colour (§11.4).
+pub const MARKER_PX: f32 = 6.0;
+const OUTLINE_ALPHA: f32 = 0.9;
+const OUTLINE_DIRS: [[f32; 2]; 8] = [
+    [1.0, 0.0],
+    [-1.0, 0.0],
+    [0.0, 1.0],
+    [0.0, -1.0],
+    [0.71, 0.71],
+    [-0.71, 0.71],
+    [0.71, -0.71],
+    [-0.71, -0.71],
+];
 
 /// The aim frame (`worm/aim/0..=4`, at -90..=90 degrees in 45-degree steps) for an angle.
 fn aim_frame(aim_deg: f32) -> usize {
@@ -1689,6 +1724,27 @@ impl SceneState {
                         0.55 * k,
                     );
                 }
+                // A thin outline in the team's colour behind the whole mole (#510), so it
+                // stands off any terrain and its team reads without the plate.
+                let ring = team_color_linear(w.palette, self.style);
+                let ring = [ring[0], ring[1], ring[2], 1.0];
+                let silhouettes: Vec<SpriteInstance> = match &rig_parts {
+                    Some(parts) => parts
+                        .iter()
+                        .map(|p| {
+                            let r = atlas.region(p.name);
+                            let local = Vec2::new(p.at.x * facing, p.at.y);
+                            let at = feet + Vec2::from_angle(rot).rotate(local);
+                            SpriteInstance::new(r, at, rot + facing * p.rot, facing, ring)
+                                .sized(Vec2::from(r.size) * p.scale)
+                        })
+                        .collect(),
+                    None => vec![SpriteInstance::new(region, feet, rot, facing, ring)],
+                };
+                if w.mode != MovementMode::Dead {
+                    self.instances[Layer::Main as usize]
+                        .extend(team_outline(&silhouettes, OUTLINE_ALPHA * tint[3]));
+                }
                 match &rig_parts {
                     Some(parts) => {
                         for p in parts {
@@ -1731,14 +1787,17 @@ impl SceneState {
                 }
                 if w.mode != MovementMode::Dead {
                     let c = team_color_linear(w.palette, self.style);
-                    let head = pos - Vec2::new(0.0, cur.worm_radius * 3.8 + 5.0);
-                    self.instances[Layer::Overlay as usize].push(SpriteInstance::new(
-                        atlas.region(&format!("glyph/{}", w.palette % 8)),
-                        head,
-                        0.0,
-                        1.0,
-                        [c[0], c[1], c[2], 1.0],
-                    ));
+                    let head = pos - Vec2::new(0.0, cur.worm_radius * 3.8 + MARKER_PX * 0.8);
+                    self.instances[Layer::Overlay as usize].push(
+                        SpriteInstance::new(
+                            atlas.region(&format!("glyph/{}", w.palette % 8)),
+                            head,
+                            0.0,
+                            1.0,
+                            [c[0], c[1], c[2], 1.0],
+                        )
+                        .sized(Vec2::splat(MARKER_PX)),
+                    );
                 }
             }
 
@@ -2819,6 +2878,42 @@ mod tests {
             .map(|p| format!("glyph/{}", p % 8))
             .collect();
         assert_eq!(glyphs.len(), TEAM_COLORS.len());
+    }
+
+    #[test]
+    fn team_outline_rings_every_part_as_a_silhouette() {
+        let part = |x: f32| SpriteInstance {
+            pos: [x, 10.0],
+            size: [4.0, 6.0],
+            uv: [0.0; 4],
+            pivot: [0.5, 0.5],
+            rot_flip: [0.0, 1.0],
+            tint: [0.9, 0.6, 0.0, 1.0],
+        };
+        let parts = [part(0.0), part(3.0)];
+        let ring = team_outline(&parts, 0.9);
+        assert_eq!(ring.len(), parts.len() * OUTLINE_DIRS.len());
+        for (i, s) in ring.iter().enumerate() {
+            let p = &parts[i % parts.len()];
+            // A silhouette (negative alpha) in the part's colour, nudged by the outline width.
+            assert_eq!(s.tint[3], -0.9);
+            assert_eq!(&s.tint[..3], &p.tint[..3]);
+            let d = Vec2::from(s.pos) - Vec2::from(p.pos);
+            assert!((d.length() - OUTLINE_PX).abs() < 0.01, "{d}");
+        }
+        // Every direction round the mole is covered.
+        let dirs: Vec<Vec2> = ring
+            .iter()
+            .step_by(parts.len())
+            .map(|s| (Vec2::from(s.pos) - Vec2::from(parts[0].pos)).normalize())
+            .collect();
+        for a in [0.0f32, 90.0, 180.0, 270.0] {
+            let want = Vec2::from_angle(a.to_radians());
+            assert!(
+                dirs.iter().any(|d| d.dot(want) > 0.99),
+                "no ring toward {a} deg"
+            );
+        }
     }
 
     #[test]
