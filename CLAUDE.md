@@ -1540,6 +1540,13 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   `acid`, `holy`, `nuke`) play over the size: `Explosion` carries its `weapon`, and the app
   picks the layer from the weapon's tags and effects (`game::blast_layer`). Guns, throws,
   swings, impacts, tools and placements each have their own recipe and 1–4 takes.
+- **Loops** (#514): every frame the app lists what's alive and audible
+  (`Game::loop_sources`: rockets and smoking shells in flight, falling bombs and meteors
+  with a whistle that drops, lit fuses at rest, walking bombs walking or flying, lit jetpacks
+  in the air, ridden vehicles' engines revving with speed) and `AudioEngine::set_loops`
+  starts, moves and fades the `loop/*` sounds to match: the nearest `MAX_LOOPS` (8), panned,
+  muffled with distance, and Doppler-shifted (`plan::loop_mix`, `SOUND_PX_S` = 1500 px/s).
+  The menus pass an empty list; nothing plays while paused.
 - **Mix** (#514): sounds more than `MUFFLE_AT` (1.6) half-screens away play through a
   900 Hz low-pass sub-track of the SFX bus; large blasts on screen duck the music 7 dB for
   0.9 s; a limiter sits on the master. `cargo run -p tt-audio --example sound_check -- wav

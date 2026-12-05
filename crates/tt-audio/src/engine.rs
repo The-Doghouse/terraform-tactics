@@ -124,6 +124,11 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
                 .collect(),
         );
     }
+    // Loops that follow live things (#514).
+    for kind in sfx::LOOPS {
+        let cue = LOOP_CUES[sfx::LOOPS.iter().position(|k| *k == kind).unwrap_or(0)];
+        add(cue, vec![sfx::loop_sound(kind, 140).unwrap_or_default()]);
+    }
     // Weapons, a sound per family (#514).
     let takes = |f: fn(u32) -> Vec<f32>, n: u32, seed: u32| (0..n).map(|k| f(seed + k)).collect();
     add("fire/generic", takes(sfx::handgun, 2, 3));
@@ -200,6 +205,18 @@ const KEYS: &[&str] = &[
     "blast/acid",
     "blast/holy",
     "blast/nuke",
+    "loop/rocket",
+    "loop/whistle",
+    "loop/fuse",
+    "loop/jetpack",
+    "loop/walker",
+    "loop/flight",
+    "loop/tank",
+    "loop/rotor",
+    "loop/hover",
+    "loop/sub",
+    "loop/mech",
+    "loop/drill",
     "fire/generic",
     "fire/handgun",
     "fire/shotgun",
@@ -253,6 +270,22 @@ const KEYS: &[&str] = &[
     "teleport",
 ];
 
+/// The loops' cues (`loop/<kind>`, #514), in [`sfx::LOOPS`] order.
+pub const LOOP_CUES: [&str; 12] = [
+    "loop/rocket",
+    "loop/whistle",
+    "loop/fuse",
+    "loop/jetpack",
+    "loop/walker",
+    "loop/flight",
+    "loop/tank",
+    "loop/rotor",
+    "loop/hover",
+    "loop/sub",
+    "loop/mech",
+    "loop/drill",
+];
+
 /// The element layers' cues (`blast/<layer>`, #514), in [`sfx::BLAST_LAYERS`] order.
 pub const BLAST_CUES: [&str; 6] = [
     "blast/fire",
@@ -284,6 +317,12 @@ pub fn resolve_cue(cue: &str) -> &'static str {
         c if c.starts_with("place/") => "fire/throw",
         _ => "fire/generic",
     }
+}
+
+/// One loop playing for a live source (#514): its sound, or nothing in a silent engine.
+struct LoopVoice {
+    handle: Option<kira::sound::static_sound::StaticSoundHandle>,
+    muffled: bool,
 }
 
 struct Live {
@@ -326,6 +365,8 @@ pub struct AudioEngine {
     charge: Option<kira::sound::static_sound::StaticSoundHandle>,
     /// The music is ducked under a big blast until this time (engine clock, s).
     duck_until: Option<f64>,
+    /// Loops playing now, by their source's key (#514).
+    loops: BTreeMap<u64, LoopVoice>,
     /// The theme's ambience bed (one of [`synth::AMBIENCE_BEDS`]) and its loop while it plays.
     ambience: &'static str,
     ambience_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
@@ -424,6 +465,7 @@ impl AudioEngine {
             started: web_time::Instant::now(),
             charge: None,
             duck_until: None,
+            loops: BTreeMap::new(),
             ambience: "wind",
             ambience_loop: None,
             beds: BTreeMap::new(),
@@ -558,6 +600,65 @@ impl AudioEngine {
             self.duck_until = None;
             self.music_volume(0.0, 1200);
         }
+    }
+
+    /// Play exactly these loops (#514): start new sources' loops, move the ones still there
+    /// (pan, level, Doppler pitch), and fade out the ones whose source is gone. Call every
+    /// frame with the frame's sources; an empty list stops them all.
+    pub fn set_loops(&mut self, sources: &[crate::plan::LoopSource], listener: &Listener) {
+        let want = crate::plan::loop_plan(listener, sources);
+        let glide = |ms| Tween {
+            duration: std::time::Duration::from_millis(ms),
+            ..Tween::default()
+        };
+        // Gone (or now out of earshot, or switched between near and far): fade out.
+        let keep: Vec<(u64, bool)> = want.iter().map(|(k, _, m)| (*k, m.muffled)).collect();
+        let stale: Vec<u64> = self
+            .loops
+            .iter()
+            .filter(|(k, v)| !keep.contains(&(**k, v.muffled)))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            if let Some(mut v) = self.loops.remove(&k) {
+                if let Some(h) = &mut v.handle {
+                    h.stop(glide(90));
+                }
+            }
+        }
+        for (key, cue, m) in want {
+            let voice = self.loops.entry(key).or_insert_with(|| LoopVoice {
+                handle: None,
+                muffled: m.muffled,
+            });
+            if voice.handle.is_none() {
+                if let (Some(l), Some(sound)) =
+                    (&mut self.live, self.bank.get(cue).and_then(|v| v.first()))
+                {
+                    let s = sound
+                        .clone()
+                        .loop_region(..)
+                        .volume(Decibels(-40.0))
+                        .panning(Panning(m.pan))
+                        .playback_rate(kira::PlaybackRate(m.rate as f64));
+                    voice.handle = if m.muffled {
+                        l.far.play(s).ok()
+                    } else {
+                        l.buses[bus_index(Bus::Sfx)].play(s).ok()
+                    };
+                }
+            }
+            if let Some(h) = &mut voice.handle {
+                h.set_volume(Decibels(m.gain_db), glide(60));
+                h.set_panning(Panning(m.pan), glide(60));
+                h.set_playback_rate(kira::PlaybackRate(m.rate as f64), glide(60));
+            }
+        }
+    }
+
+    /// The keys of the loops playing now (#514).
+    pub fn loops(&self) -> Vec<u64> {
+        self.loops.keys().copied().collect()
     }
 
     /// Set the music bus to its volume less `duck_db`, over `ms` milliseconds.
@@ -810,6 +911,35 @@ mod tests {
         assert_eq!(e.voicing(), music::Voicing::Orchestral);
         e.set_voicing(music::Voicing::Chip);
         assert_eq!(e.voicing(), music::Voicing::Chip);
+    }
+
+    #[test]
+    fn a_silent_engine_tracks_loops_as_sources_come_and_go() {
+        // #514.
+        let l = Listener {
+            center: [500.0, 300.0],
+            half_extent: [500.0, 300.0],
+        };
+        let src = |key, x| crate::plan::LoopSource {
+            key,
+            cue: "loop/rocket",
+            pos: [x, 300.0],
+            vel: [0.0; 2],
+            rate: 1.0,
+            gain_db: 0.0,
+        };
+        let mut e = AudioEngine::without_output(Vec::new(), Volumes::default());
+        e.set_loops(&[src(1, 400.0), src(2, 600.0)], &l);
+        assert_eq!(e.loops(), [1, 2]);
+        // One gone, one out of earshot, one new.
+        e.set_loops(&[src(2, 5000.0), src(3, 500.0)], &l);
+        assert_eq!(e.loops(), [3]);
+        e.set_loops(&[], &l);
+        assert!(e.loops().is_empty());
+        // Every loop cue is in the bank.
+        for cue in LOOP_CUES {
+            assert!(has_cue(cue), "{cue}");
+        }
     }
 
     #[test]

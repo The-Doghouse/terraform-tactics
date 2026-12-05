@@ -859,6 +859,14 @@ impl App {
 fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     // The menus have their own track (#408); a match's theme takes over in `dress`.
     st.audio.set_music("music/menu");
+    // No match, nothing alive to hear (#514).
+    st.audio.set_loops(
+        &[],
+        &tt_audio::Listener {
+            center: [0.0; 2],
+            half_extent: [1.0; 2],
+        },
+    );
     st.audio.update();
     // A pad press while the settings screen waits for a key binds it (#67).
     let menu = &mut st.ui.menu;
@@ -1479,6 +1487,7 @@ impl ApplicationHandler for App {
                 web::match_state(game.world.tick, game.net_status().as_deref());
                 st.audio
                     .on_events(&game.frame_events, &game.listener(), game.audio_context());
+                st.audio.set_loops(&game.loop_sources(), &game.listener());
                 for cue in game.ui_sounds.drain(..) {
                     st.audio.play_ui(cue);
                 }
