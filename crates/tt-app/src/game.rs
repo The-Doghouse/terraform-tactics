@@ -27,6 +27,7 @@ use tt_proto::{
     Command, IVec2, MapParams, MapSize, MapTypeId, PlayerId, TeamId, ThemeId, TickInput,
 };
 use tt_render::camera::{Camera, CameraController};
+use tt_render::rig::Reaction;
 use tt_render::scene::{Echo, SceneSnapshot};
 use tt_replay::{PlayerInfo, ReplayHeader, ReplayWriter};
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,6 +36,11 @@ use tt_server::{AuthorityConfig, Session, SessionConfig};
 use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
 use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
+
+/// Emotes go round the chat relay with this prefix (#516).
+const EMOTE_PREFIX: &str = "/emote ";
+/// Seconds between a player's emotes.
+const EMOTE_GAP_S: f64 = 1.2;
 
 /// The game's link to its host: in-memory for host-and-play, QUIC for a joined match.
 #[cfg(not(target_arch = "wasm32"))]
@@ -760,6 +766,11 @@ pub struct Game {
     client: LockstepClient<Link>,
     /// Chat lines received, oldest first: `(who, text, game time)` (§11.2).
     pub chat: std::collections::VecDeque<(String, String, f64)>,
+    /// Emotes received (#516), for the scene: a team's palette index and which.
+    pub emotes: Vec<(u8, Reaction)>,
+    /// The next emote G plays, and when the last went out.
+    emote_n: usize,
+    emoted_at: f64,
     /// The chat line being typed; `Some` while the chat box is open.
     pub typing: Option<String>,
     /// Each local team's last-picked weapon, restored when its turn starts (#251).
@@ -1209,6 +1220,9 @@ impl Game {
             ai_worker: None,
             client,
             chat: std::collections::VecDeque::new(),
+            emotes: Vec::new(),
+            emote_n: 0,
+            emoted_at: f64::NEG_INFINITY,
             typing: None,
             last_weapon: Vec::new(),
             prev_weapon: Vec::new(),
@@ -1300,9 +1314,48 @@ impl Game {
         }
     }
 
-    /// Move received chat lines into [`Game::chat`] (the newest 50 are kept).
+    /// Play the next emote (#516) on this machine's human team: the one playing now if it's
+    /// one of ours, else the first. It goes round the chat relay as `/emote <name> <team>`,
+    /// so the sim and replays never see it; every peer plays it on arrival.
+    pub fn emote(&mut self) {
+        if self.time - self.emoted_at < EMOTE_GAP_S || self.playback.is_some() {
+            return;
+        }
+        let ours = |t: tt_proto::TeamId| self.local_human_team(t);
+        let team = self.world.turn.team.filter(|&t| ours(t)).or_else(|| {
+            (0..self.world.teams.len() as u8)
+                .map(tt_proto::TeamId)
+                .find(|&t| ours(t))
+        });
+        let Some(team) = team else {
+            return;
+        };
+        let what = Reaction::EMOTES[self.emote_n % Reaction::EMOTES.len()];
+        self.emote_n += 1;
+        self.emoted_at = self.time;
+        self.say(&format!("{EMOTE_PREFIX}{} {}", what.name(), team.0));
+    }
+
+    /// Move received chat lines into [`Game::chat`] (the newest 50 are kept); emotes (#516)
+    /// go to [`Game::emotes`] instead, if the team named is one the sender plays.
     fn drain_chat(&mut self) {
         for (_, players, text) in self.client.take_chat() {
+            if let Some(rest) = text.strip_prefix(EMOTE_PREFIX) {
+                let mut it = rest.split_whitespace();
+                let what = it.next().and_then(Reaction::emote);
+                let team = it.next().and_then(|t| t.parse::<u8>().ok());
+                if let (Some(what), Some(team)) = (what, team) {
+                    let theirs = self
+                        .world
+                        .teams
+                        .get(team as usize)
+                        .filter(|t| players.contains(&t.player));
+                    if let Some(t) = theirs {
+                        self.emotes.push((t.palette_index, what));
+                    }
+                }
+                continue;
+            }
             let who = match players.first() {
                 Some(p) => self
                     .header
@@ -2927,6 +2980,9 @@ impl Game {
             }
             if *a == UiAction::Help {
                 self.help = !self.help;
+            }
+            if *a == UiAction::Emote {
+                self.emote();
             }
             if *a == UiAction::NextTarget {
                 self.next_target();
@@ -4808,6 +4864,37 @@ pub(crate) mod tests {
         let (who, text, _) = &g.chat[0];
         assert_eq!(text, "good luck", "trimmed by the host");
         assert!(who.starts_with("Player"), "labelled by team: {who}");
+    }
+
+    #[test]
+    fn emotes_go_round_the_chat_relay_and_play_on_the_senders_team() {
+        // #516: G sends an emote over chat; it comes back as an emote, not a chat line.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        for _ in 0..30 {
+            g.update(STEP_S);
+        }
+        g.emote();
+        g.emote(); // too soon: ignored
+        for _ in 0..20 {
+            g.update(STEP_S);
+        }
+        assert!(g.chat.is_empty(), "{:?}", g.chat);
+        assert_eq!(g.emotes.len(), 1, "{:?}", g.emotes);
+        let (team, what) = g.emotes[0];
+        assert_eq!(what, Reaction::Wave);
+        let playing = g
+            .world
+            .turn
+            .team
+            .and_then(|t| g.world.teams.get(t.0 as usize));
+        assert_eq!(Some(team), playing.map(|t| t.palette_index));
+        // A forged line naming a team the sender doesn't play is dropped.
+        let other = g.world.teams.len() as u8 + 3;
+        g.say(&format!("{EMOTE_PREFIX}dance {other}"));
+        for _ in 0..20 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.emotes.len(), 1);
     }
 
     #[test]

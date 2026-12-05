@@ -143,6 +143,7 @@ names:
 | Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
 | Fullscreen on or off (anywhere, menus too; not rebindable) | `F11`, or `Alt` + `Enter` |
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
+| Emote: each press plays the next of wave, laugh, point and dance on your mole (everyone sees it) | `KeyG` |
 | Zoom in / out (the mouse wheel zooms too) | `Equal`, `NumpadAdd` / `Minus`, `NumpadSubtract` |
 | Whole-map view (press again to go back) | `KeyV` |
 | Controls card (shown on your first turn; any key closes it; in a small window PgDn/PgUp turn its pages) | `KeyH` |
@@ -365,7 +366,7 @@ Action names are `WalkLeft`, `WalkRight`, `AimUp`, `AimDown`, `Fine`, `Jump`, `B
 `WeaponGrid`, `Category(1)`–`Category(9)`, `QuickSlot(0)`–`QuickSlot(11)`, `PrevWeapon`,
 `NextWeapon`, `CycleVariant`, `LastWeapon`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
 `ToggleVehicle`, `VehicleUp`, `VehicleDown`, `VehicleLeft`, `VehicleRight`, `CenterCamera`,
-`CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`, `Chat`, `ZoomIn`,
+`CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`, `Chat`, `Emote`, `ZoomIn`,
 `ZoomOut`, `MapView`, `Help`. A file that doesn't
 parse is reported, and the defaults are used.
 
