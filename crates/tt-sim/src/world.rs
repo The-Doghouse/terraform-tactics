@@ -221,6 +221,11 @@ impl EventQueue {
         self.events.drain(..)
     }
 
+    /// The queued events, without taking them.
+    pub fn iter(&self) -> impl Iterator<Item = &SimEvent> + '_ {
+        self.events.iter()
+    }
+
     /// Number of queued events.
     pub fn len(&self) -> usize {
         self.events.len()

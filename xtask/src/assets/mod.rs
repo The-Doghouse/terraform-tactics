@@ -315,8 +315,15 @@ mod tests {
             [20 * k, 35 * k],
             "hangs from the bottom centre"
         );
-        let blast = &anims["fx/blast"];
-        assert_eq!(blast.frames.len(), 10);
+        // Three warm fireballs and a neutral burst to tint (#512), 20 frames each.
+        for name in ["fx/blast", "fx/blast1", "fx/blast2", "fx/burst"] {
+            let blast = &anims[name];
+            assert_eq!(blast.frames.len(), 20, "{name}");
+            assert!(!blast.looping);
+            for f in &blast.frames {
+                assert!(items.iter().any(|i| &i.name == f), "{f}");
+            }
+        }
         // The classic mole is a rig (#442): every part the scene's rig names, and the
         // resting frame the weapon icons and art checks use.
         for n in [
@@ -345,10 +352,6 @@ mod tests {
         assert_eq!(anims["worm/walk"].frames.len(), 8, "#409");
         for n in ["worm/breathe/0", "worm/breathe/5", "worm/blink"] {
             assert!(frames.iter().any(|i| i.name == n), "{n}");
-        }
-        assert!(!blast.looping);
-        for f in &blast.frames {
-            assert!(items.iter().any(|i| &i.name == f), "{f}");
         }
     }
 

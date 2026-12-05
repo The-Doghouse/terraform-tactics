@@ -1539,6 +1539,9 @@ impl ApplicationHandler for App {
                 if std::mem::take(&mut game.terrain_reset) {
                     st.renderer
                         .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
+                    // Its scars, rebuilt cold from the replay's events (#513).
+                    st.renderer
+                        .scar(&std::mem::take(&mut game.scar_rebuild), None);
                 }
                 st.renderer.sync_terrain(&st.gpu, &game.world.terrain);
                 game.veil = st
@@ -2151,6 +2154,7 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
         Vec::new()
     };
     renderer.lighting().set_steady(lava);
+    renderer.scar(&game.frame_events, Some(game.time()));
     let scene = renderer.scene();
     scene
         .state

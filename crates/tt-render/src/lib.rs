@@ -38,6 +38,7 @@ pub mod motes;
 pub mod pixel8;
 pub mod post;
 pub mod rig;
+pub mod scars;
 pub mod scene;
 pub mod style;
 pub mod terrain;

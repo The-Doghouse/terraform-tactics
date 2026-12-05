@@ -7,6 +7,7 @@
 use glam::Vec2;
 use std::path::Path;
 use tt_proto::{Fx, IVec2, PlayerId, SimEvent, TickInput, Vec2Fx};
+use tt_render::blasts::Style;
 use tt_render::camera::Camera;
 use tt_render::capture::{render_rgba, CAPTURE_FORMAT};
 use tt_render::scene::{Echo, SceneSnapshot};
@@ -20,18 +21,22 @@ use tt_terrain::{materials as m, MaterialTable, Terrain};
 const CELL: (u32, u32) = (220, 170);
 /// Seconds after the blast for each column.
 const TIMES: [f32; 8] = [0.03, 0.08, 0.15, 0.3, 0.6, 1.2, 2.5, 4.0];
-/// The weapons, one per row.
-const WEAPONS: [&str; 10] = [
-    "shotgun",
-    "bazooka",
-    "dynamite",
-    "barrel_blast",
-    "lava_bomb",
-    "acid_flask",
-    "railgun",
-    "thunder_grenade",
-    "cluster_fragment",
-    "mole_bomb",
+/// The weapons, one per row, and the style to force where no shipped weapon blows up that
+/// way (ice, electric and nuclear blasts are for scheme- or API-made weapons; #512).
+const WEAPONS: [(&str, Option<Style>, Option<i32>); 13] = [
+    ("shotgun", None, None),
+    ("bazooka", None, None),
+    ("dynamite", None, None),
+    ("barrel_blast", None, None),
+    ("lava_bomb", None, None),
+    ("acid_flask", None, None),
+    ("railgun", None, None),
+    ("thunder_grenade", None, None),
+    ("cluster_fragment", None, None),
+    ("mole_bomb", None, None),
+    ("freeze_ray", Some(Style::Ice), Some(40)),
+    ("lightning_rod", Some(Style::Electric), Some(40)),
+    ("nuclear_test", Some(Style::Nuclear), Some(140)),
 ];
 /// Where the blasts go off: on the ground.
 const AT: IVec2 = IVec2::new(512, 300);
@@ -42,8 +47,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gpu = Gpu::new_headless()?;
     let mut world = field(&content)?;
     let mut rows = Vec::new();
-    for name in WEAPONS {
-        rows.push(blast(&root, &gpu, &content, &world, name)?);
+    for (name, style, radius) in WEAPONS {
+        rows.push(blast(&root, &gpu, &content, &world, name, style, radius)?);
         println!("{name}: done");
     }
     rows.push(status(&root, &gpu, &content, &mut world)?);
@@ -157,6 +162,8 @@ fn blast(
     content: &tt_sim::Content,
     world: &World,
     name: &str,
+    style: Option<Style>,
+    radius: Option<i32>,
 ) -> Result<Vec<Vec<u8>>, Box<dyn std::error::Error>> {
     let id = content.weapons.id_of(name).ok_or(name.to_string())?;
     let w = content.weapons.get(id).ok_or(name.to_string())?;
@@ -167,9 +174,14 @@ fn blast(
             tt_content::weapon::EffectSpec::Explosion(x) => Some(x.radius_px),
             _ => None,
         })
+        .or(radius.map(Fx::from_int))
         .unwrap_or(Fx::from_int(40));
     let r_px = tt_render::scene::to_f32(radius);
     let mut r = renderer(root, gpu, content, world)?;
+    if let Some(s) = style {
+        r.scene().state.blast_styles[id.0 as usize] = s;
+        r.lighting().blast_styles[id.0 as usize] = s;
+    }
     let snap = SceneSnapshot::capture(world, content);
     let pos = Vec2Fx::from_ints(AT.x, AT.y);
     let events = [

@@ -267,6 +267,13 @@ impl GpuAtlas {
         self.regions.contains_key(name)
     }
 
+    /// How long non-looping animation `name` plays, s, if there is one.
+    pub fn duration(&self, name: &str) -> Option<f32> {
+        self.animations
+            .get(name)
+            .map(|(frames, dt, _)| frames.len() as f32 * dt)
+    }
+
     /// Frame of animation `name` at `t` seconds, or `fallback` if there is no such animation.
     pub fn frame(&self, name: &str, t: f32, fallback: &str) -> SpriteRegion {
         match self.animations.get(name) {
