@@ -13,7 +13,7 @@
 
 use crate::atlas::{GpuAtlas, SpriteRegion};
 use crate::gpu::Gpu;
-use crate::rig::PoseKind;
+use crate::rig::{Hold, PoseKind};
 use crate::style::GraphicsStyle;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
@@ -391,6 +391,10 @@ pub struct TurnSnap {
     pub waiting: bool,
     /// The sprite of the selected weapon's projectile, drawn in the worm's hands (#267).
     pub held: Option<String>,
+    /// The selected weapon's id, for its in-hand sprite (`held/<id>`) or icon (#516).
+    pub weapon_id: Option<String>,
+    /// How the turn's mole holds and uses the selected weapon (#516).
+    pub hold: Option<Hold>,
     /// The selected weapon places a girder: the team's angle step (22.5° each, #498).
     pub girder: Option<u8>,
     /// The selected weapon bounces: `Some(true)` on the team's low bounce setting (#491).
@@ -398,6 +402,66 @@ pub struct TurnSnap {
     /// The turn's worm has a walking bomb out (#490): `Some(true)` while it can still be
     /// launched into flight, `Some(false)` once Fire only sets it off.
     pub walker: Option<bool>,
+}
+
+/// What moles cower from (#516), with how near counts: a charge whose fuse is nearly out,
+/// a walking bomb, a mine or barrel about to go, and a shot coming down close (where it is
+/// and where it will be a quarter second on).
+fn threats(cur: &SceneSnapshot) -> Vec<(Vec2, f32)> {
+    let mut out = Vec::new();
+    for p in &cur.projectiles {
+        if p.walker.is_some() {
+            out.push((p.pos, 70.0));
+        } else if p.waiting {
+            if p.fuse_left.is_some_and(|f| f < 3.0) {
+                out.push((p.pos, 75.0));
+            }
+        } else if p.vel.y > 0.0 {
+            out.push((p.pos, 40.0));
+            out.push((p.pos + p.vel * 15.0, 50.0));
+        }
+    }
+    for o in cur.objects.iter().filter(|o| o.triggered && !o.dud) {
+        out.push((o.pos, 70.0));
+    }
+    out
+}
+
+/// How a mole holds and uses weapon `w` (#516), judged from its content: how it is
+/// launched, what it does on impact, and its category.
+pub fn hold_of(w: &tt_content::weapon::ResolvedWeapon) -> Hold {
+    use tt_content::weapon::{Category, EffectSpec, ImpactBehaviour, LaunchKind, PaintShape};
+    match &w.launch {
+        LaunchKind::Dash(_) => Hold::Brace,
+        _ if w.category == Category::Melee => Hold::Swing,
+        LaunchKind::Hitscan(_) | LaunchKind::Melee(_) => Hold::Gun,
+        LaunchKind::AirStrike(_) | LaunchKind::VehicleEntry(_) | LaunchKind::Summon(_) => {
+            Hold::Radio
+        }
+        LaunchKind::Placed(_) => Hold::Plant,
+        LaunchKind::Projectile(p) => match p.impact {
+            ImpactBehaviour::Walk { .. } => Hold::Plant,
+            ImpactBehaviour::Bounce { .. } | ImpactBehaviour::Stick => Hold::Throw,
+            ImpactBehaviour::Pierce { .. } => Hold::Gun,
+            _ if matches!(w.category, Category::Elemental | Category::Placed) => Hold::Throw,
+            _ => Hold::Shoulder,
+        },
+        LaunchKind::Movement(_) => Hold::Point,
+        LaunchKind::Utility => match w.category {
+            Category::Placed => Hold::Plant,
+            Category::Super => Hold::Radio,
+            Category::TerrainTool
+                if w.effects.iter().any(|e| {
+                    matches!(e, EffectSpec::TerrainPaint(p)
+                        if matches!(p.shape, PaintShape::Bar { .. }))
+                }) =>
+            {
+                Hold::Carry
+            }
+            Category::TerrainTool => Hold::Gun,
+            _ => Hold::Point,
+        },
+    }
 }
 
 impl SceneSnapshot {
@@ -585,9 +649,12 @@ impl SceneSnapshot {
                 .filter(|w| w.uses_per_turn > 1)
                 .map(|w| w.uses_per_turn.saturating_sub(world.turn.shots)),
             held: weapon.and_then(|w| match &w.launch {
-                tt_content::weapon::LaunchKind::Projectile(p) => Some(p.sprite.clone()),
+                tt_content::weapon::LaunchKind::Projectile(p)
+                | tt_content::weapon::LaunchKind::Placed(p) => Some(p.sprite.clone()),
                 _ => None,
             }),
+            weapon_id: weapon.map(|w| w.id.clone()),
+            hold: weapon.map(hold_of),
             waiting: matches!(
                 world.turn.phase,
                 TurnPhase::Fire | TurnPhase::Flight | TurnPhase::Settle { .. }
@@ -1023,6 +1090,11 @@ struct WormAnim {
     ground: Option<Vec2>,
     /// The rig's springs and gait (#442).
     rig: crate::rig::RigState,
+    /// How it last held a weapon while aiming, and at what angle (#516): its action when
+    /// it fires.
+    hold: Option<(Hold, f32)>,
+    /// The sprite in its paw then, and the length to draw it at (`None`: as drawn).
+    held: Option<(String, Option<f32>)>,
 }
 
 impl Default for WormAnim {
@@ -1041,6 +1113,8 @@ impl Default for WormAnim {
             tumble: 0.0,
             ground: None,
             rig: Default::default(),
+            hold: None,
+            held: None,
         }
     }
 }
@@ -1629,6 +1703,31 @@ impl SceneState {
         }
         let lerp = |a: Option<Vec2>, b: Vec2| a.map_or(b, |a| a.lerp(b, alpha));
 
+        // What moles watch (#516): the shot in flight, else the mole whose turn it is.
+        let flying = |p: &&ProjSnap| !p.waiting;
+        let focus = cur
+            .projectiles
+            .iter()
+            .find(flying)
+            .map(|p| {
+                lerp(
+                    prev.projectiles
+                        .iter()
+                        .find(|q| q.id == p.id)
+                        .map(|q| q.pos),
+                    p.pos,
+                )
+            })
+            .or_else(|| {
+                let a = cur.active?;
+                let w = cur.worms.iter().find(|w| w.id == a.worm)?;
+                let before = prev.worms.iter().find(|p| p.id == w.id).map(|p| p.pos);
+                Some(lerp(before, w.pos))
+            });
+        // What they cower from (#516): a lit charge, a walking bomb or a burning mine
+        // nearby, or a shot coming down close.
+        let threats = threats(cur);
+
         // Worms.
         for w in &cur.worms {
             let before = prev.worms.iter().find(|p| p.id == w.id).map(|p| p.pos);
@@ -1689,6 +1788,60 @@ impl SceneState {
                     a * (1.0 - (dt * 14.0).min(1.0))
                 };
             }
+            // How it holds the weapon while it may use it (#516), kept for the action when it
+            // fires, with what's in its paw: the weapon as held (`held/<id>`), the round it
+            // fires, or the weapon's icon at a hand's size.
+            let aiming = is_active && cur.active.is_some_and(|a| a.aiming);
+            let holding = is_active
+                && w.mode == MovementMode::Walk
+                && cur.turn.seconds_left.is_some()
+                && !cur.turn.waiting;
+            let aim_deg = if aiming {
+                echo.aim_deg.unwrap_or(w.aim_deg)
+            } else {
+                0.0
+            };
+            if let (true, Some(h)) = (holding, cur.turn.hold) {
+                anim.hold = Some((h, aim_deg));
+                let id = cur.turn.weapon_id.as_deref().unwrap_or_default();
+                let own = format!("held/{id}");
+                let icon = format!("weapons/{id}");
+                let long = if h == Hold::Carry { 18.0 } else { 11.0 };
+                anim.held = if atlas.has(&own) {
+                    Some((own, None))
+                } else if let Some(p) = cur.turn.held.as_ref().filter(|p| atlas.has(p)) {
+                    // A round thrown or set down is held at a paw's size.
+                    let cap = match h {
+                        Hold::Throw => Some(8.0),
+                        Hold::Plant => Some(9.0),
+                        _ => None,
+                    };
+                    let big = Vec2::from(atlas.region(p).size).max_element();
+                    Some((p.clone(), cap.filter(|&c| big > c)))
+                } else {
+                    atlas.has(&icon).then_some((icon, Some(long)))
+                };
+            }
+            let act = anim
+                .hold
+                .map(|(h, deg)| (h, deg, (time - anim.fired_at) / h.act_s()))
+                .filter(|&(_, _, t)| (0.0..1.0).contains(&t));
+            // Danger close, and not busy aiming: it cowers (#516).
+            let cower = (!aiming && w.mode == MovementMode::Walk)
+                .then(|| {
+                    threats
+                        .iter()
+                        .filter(|(at, r)| (*at - pos).length() < *r)
+                        .min_by(|a, b| (a.0 - pos).length().total_cmp(&(b.0 - pos).length()))
+                })
+                .flatten()
+                .map(|(at, _)| {
+                    if (at.x - pos.x) * facing > 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    }
+                });
             // Art from before #331 lacks the new poses: keep to the old ones then.
             let pick = |name: &str, old: &str| {
                 if atlas.has(name) {
@@ -1703,6 +1856,7 @@ impl SceneState {
             let mut sink = 0.0;
             let mut fade = 1.0;
             let mut bubble = None;
+            let mut sweat = None;
             // The winners hop for joy at the end (#423).
             let cheering = w.mode == MovementMode::Walk
                 && moved <= 0.05
@@ -1803,6 +1957,21 @@ impl SceneState {
                     let step = WALK_STRIDE / n as f32;
                     atlas.region(&format!("worm/walk/{}", (anim.walked / step) as usize % n))
                 }
+                MovementMode::Walk if act.is_some() && rigged => {
+                    if let Some((hold, deg, t)) = act {
+                        kind = PoseKind::Act { deg, hold, t };
+                    }
+                    pick("worm/recoil", "worm/idle/0")
+                }
+                MovementMode::Walk if cower.is_some() => {
+                    kind = PoseKind::Cower {
+                        away: cower.unwrap_or(1.0),
+                    };
+                    if self.rng.unit() < dt * 5.0 {
+                        sweat = Some(pos + Vec2::new(-2.0 * facing, -cur.worm_radius * 2.4));
+                    }
+                    pick("worm/hurt", "worm/idle/0")
+                }
                 MovementMode::Walk if time - anim.landed_at < LAND_S => {
                     kind = PoseKind::Land;
                     pick("worm/land", "worm/idle/0")
@@ -1812,12 +1981,14 @@ impl SceneState {
                     pick("worm/recoil", "worm/idle/0")
                 }
                 MovementMode::Walk
-                    if is_active
-                        && cur.active.is_some_and(|a| a.aiming)
-                        && (rigged || atlas.has("worm/aim/0")) =>
+                    if (aiming || holding && rigged) && (rigged || atlas.has("worm/aim/0")) =>
                 {
-                    let aim = echo.aim_deg.unwrap_or(w.aim_deg);
-                    kind = PoseKind::Aim(aim);
+                    let aim = aim_deg;
+                    kind = PoseKind::Aim {
+                        deg: aim,
+                        hold: cur.turn.hold.unwrap_or_default(),
+                        charge: cur.turn.charge.unwrap_or(0.0),
+                    };
                     atlas.region(&format!("worm/aim/{}", aim_frame(aim)))
                 }
                 MovementMode::Walk if cheering => {
@@ -1853,6 +2024,17 @@ impl SceneState {
                 }
             };
             rot += anim.tumble;
+            // Its gaze (#516): along the aim while it aims, else at what's happening.
+            let head = pos - Vec2::new(0.0, cur.worm_radius * 1.6);
+            let look = if aiming {
+                let a = echo.aim_deg.unwrap_or(w.aim_deg).to_radians();
+                Some(Vec2::new(a.cos(), -a.sin()))
+            } else {
+                focus
+                    .map(|f| f - head)
+                    .filter(|d| d.length() > 6.0)
+                    .map(|d| Vec2::new(d.x * facing, d.y))
+            };
             // The rig (#442): posed every frame, springs and all.
             let rig_parts = rigged.then(|| {
                 crate::rig::pose(
@@ -1863,9 +2045,13 @@ impl SceneState {
                         dt,
                         time,
                         index: w.id.0.index,
+                        look,
+                        hp: w.health,
                     },
                 )
             });
+            let grip = if rigged { anim.rig.grip } else { None };
+            let held = anim.held.clone();
             // Whole-pixel steps and step-ups glide (#442).
             let feet = if rig_parts.is_some() {
                 let y = anim
@@ -1881,6 +2067,18 @@ impl SceneState {
             } else {
                 feet + Vec2::new(0.0, sink - hop)
             };
+            if let Some(at) = sweat {
+                self.burst(
+                    ParticleKind::Droplet,
+                    at,
+                    1,
+                    (10.0, 25.0),
+                    (0.35, 0.55),
+                    (1.5, 2.2),
+                    [0.8, 0.92, 1.0, 0.85],
+                    Vec2::new(-25.0 * facing, -30.0),
+                );
+            }
             if let Some(b) = bubble {
                 self.burst(
                     ParticleKind::Droplet,
@@ -1976,7 +2174,13 @@ impl SceneState {
                 match &rig_parts {
                     Some(parts) => {
                         for p in parts {
-                            let r = atlas.region(p.name);
+                            // Atlases from before #516 have open eyes with the pupils on.
+                            let name = match p.name {
+                                n if atlas.has(n) => n,
+                                "mole/eyes/white" => "mole/eyes/open",
+                                _ => continue,
+                            };
+                            let r = atlas.region(name);
                             let local = Vec2::new(p.at.x * facing, p.at.y);
                             let at = feet + Vec2::from_angle(rot).rotate(local);
                             let shade = [
@@ -1996,6 +2200,56 @@ impl SceneState {
                     }
                     None => self.instances[Layer::Main as usize]
                         .push(SpriteInstance::new(region, feet, rot, facing, tint)),
+                }
+                // The weapon in its paw (#516), held as its rig says: the round it fires or
+                // the weapon's icon, a radio, a girder overhead; a swing leaves a smear.
+                if let Some(g) = grip {
+                    let sprite = match g.sprite {
+                        Some(n) if atlas.has(n) => Some((n, None)),
+                        Some(_) => None,
+                        None => held.as_ref().map(|(n, l)| (n.as_str(), *l)),
+                    };
+                    if let Some((name, long)) = sprite {
+                        let r = atlas.region(name);
+                        let size = Vec2::from(r.size);
+                        let size = long.map_or(size, |l| size * (l / size.max_element().max(1.0)));
+                        let world = |local: Vec2| {
+                            feet + Vec2::from_angle(rot)
+                                .rotate(Vec2::new(local.x * facing, local.y))
+                        };
+                        let place = |a: f32| {
+                            let d = Vec2::new(a.cos(), -a.sin());
+                            world(g.at + d * size.x * g.reach)
+                        };
+                        if g.smear > 0.0 {
+                            for (k, alpha) in [(1.0f32, 0.38f32), (2.0, 0.24), (3.0, 0.12)] {
+                                let a = g.angle + g.smear * k / 3.0;
+                                self.instances[Layer::Overlay as usize].push(
+                                    SpriteInstance::new(
+                                        r,
+                                        place(a),
+                                        rot - facing * a,
+                                        facing,
+                                        [1.0, 1.0, 1.0, alpha],
+                                    )
+                                    .sized(size * Vec2::new(1.0, 1.6)),
+                                );
+                            }
+                        }
+                        self.instances[Layer::Overlay as usize].push(
+                            SpriteInstance::new(
+                                r,
+                                place(g.angle),
+                                rot - facing * g.angle,
+                                facing,
+                                [1.0; 4],
+                            )
+                            .sized(size),
+                        );
+                        if let Some((_, paw)) = hand {
+                            self.instances[Layer::Overlay as usize].push(paw);
+                        }
+                    }
                 }
                 // Team marker over the head, always on: the nameplate hides while things fly
                 // and when zoomed out, and team must never rest on colour alone (§11.4).
@@ -2046,18 +2300,18 @@ impl SceneState {
                 // A dotted aim line out to the crosshair, and the power wedge filling along
                 // it while charging (#256). Dark under-dots keep it readable on any sky.
                 // The weapon in its hands (#267): the round it fires, pointed along the aim.
-                if let Some(held) = cur.turn.held.as_deref().filter(|h| atlas.has(h)) {
+                // A rigged mole holds it as its rig says (#516, above).
+                if let Some(held) = cur
+                    .turn
+                    .held
+                    .as_deref()
+                    .filter(|h| atlas.has(h) && grip.is_none() && !rigged)
+                {
                     let rot = dir.y.atan2(dir.x);
-                    // Gripped in the paw, reaching forward along the aim.
                     let region = atlas.region(held);
-                    let reach = (region.size[0] * 0.3).max(3.0);
-                    let grip =
-                        hand.map_or(pos + dir * (cur.worm_radius + 3.0), |h| h.0 + dir * reach);
+                    let grip = pos + dir * (cur.worm_radius + 3.0);
                     self.instances[Layer::Overlay as usize]
                         .push(SpriteInstance::new(region, grip, rot, 1.0, [1.0; 4]));
-                    if let Some((_, paw)) = hand {
-                        self.instances[Layer::Overlay as usize].push(paw);
-                    }
                 }
                 for (p, size, tint) in aim_dots(pos, dir, cur.turn.charge) {
                     let ov = &mut self.instances[Layer::Overlay as usize];
