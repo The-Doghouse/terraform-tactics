@@ -28,6 +28,7 @@ pub mod background;
 pub mod blasts;
 pub mod camera;
 pub mod capture;
+pub mod debris;
 mod font_metrics;
 mod frame;
 mod gpu;

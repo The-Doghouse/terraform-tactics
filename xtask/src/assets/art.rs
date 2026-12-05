@@ -1452,6 +1452,24 @@ fn hud_and_particles(items: &mut Vec<Item>) {
         [1.0, 1.0, 1.0, (1.0 - d * d) * (0.55 + 0.45 * n)]
     });
     items.push(tinted(item("fx/smoke", smoke, [16, 16])));
+    // Clods (#513): lumpy chunks of ground thrown out of a crater, pale and lit as solids so
+    // the renderer can tint them by the material they came from. Three shapes.
+    for (k, seed) in [3.0f32, 7.0, 11.0].into_iter().enumerate() {
+        let mut clod = canvas(12, 12);
+        let shape = move |x: f32, y: f32| {
+            let (dx, dy) = (x - 6.0, y - 6.0);
+            let a = dy.atan2(dx);
+            let r = 4.3 + 1.1 * (3.0 * a + seed).sin() + 0.7 * (5.0 * a + 2.0 * seed).sin();
+            (dx * dx + dy * dy).sqrt() - r
+        };
+        clod.fill(shape, move |x, y| {
+            let n = tile_fbm(x * 2.0, y * 2.0, 24.0, 4, 3, 40 + seed as u32);
+            let g = 0.72 + 0.35 * n;
+            [g, g * 0.98, g * 0.95, 1.0]
+        });
+        clod.relight(2.0, 0.08);
+        items.push(tinted(item(&format!("fx/clod/{k}"), clod, [6, 6])));
+    }
     let mut spark = canvas(8, 8);
     spark.fill(circle(4.0, 4.0, 3.5), |px, py| {
         let d = ((px - 4.0).powi(2) + (py - 4.0).powi(2)).sqrt() / 3.5;

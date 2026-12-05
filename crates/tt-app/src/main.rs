@@ -2156,6 +2156,9 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     renderer.lighting().set_steady(lava);
     renderer.scar(&game.frame_events, Some(game.time()));
     let scene = renderer.scene();
+    scene
+        .state
+        .read_terrain(&game.frame_events, &game.world.terrain);
     scene.state.on_events(&game.frame_events);
     for (team, what) in game.emotes.drain(..) {
         scene.state.emote(team, what);
