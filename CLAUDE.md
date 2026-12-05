@@ -1512,8 +1512,20 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
 - `plan` is pure: events plus the listener give play requests, at most one speech line per
   team per frame. `Throttle` adds a 1.5 s voice cooldown per team (death and victory cut
   through), skips "hurt" for environment damage, and plays one quake rumble at a time.
-- Every sound is synthesized at startup (`synth`). Cue names match `Weapon::sounds`, with
-  family fallbacks (`resolve_cue`). A weapon's `hit/*` cue plays when it hurts a worm.
+- Every sound is synthesized at startup (`synth` for the interface and beds, `sfx` for
+  weapons, #514). Cue names match `Weapon::sounds`, with family fallbacks (`resolve_cue`);
+  every shipped weapon's cues have a sound of their own (a tt-app test checks). A weapon's
+  `hit/*` cue plays when it hurts a worm.
+- **Weapon sounds in layers** (#514, `sfx`): an explosion is a crack, a sub-bass thump, a
+  noise body whose low-pass closes, debris grains and (large, huge) a far rumble, through a
+  small dark room; 4 sizes × 3 takes. Element layers (`blast/fire`, `ice`, `electric`,
+  `acid`, `holy`, `nuke`) play over the size: `Explosion` carries its `weapon`, and the app
+  picks the layer from the weapon's tags and effects (`game::blast_layer`). Guns, throws,
+  swings, impacts, tools and placements each have their own recipe and 1–4 takes.
+- **Mix** (#514): sounds more than `MUFFLE_AT` (1.6) half-screens away play through a
+  900 Hz low-pass sub-track of the SFX bus; large blasts on screen duck the music 7 dB for
+  0.9 s; a limiter sits on the master. `cargo run -p tt-audio --example sound_check -- wav
+  DIR` writes every cue's takes, orchestral and chip, as WAVs for review.
   `tt-app` supplies the `Context` (fire cue per weapon, worm → team), since `tt-audio` sees
   only `tt-proto`. Speech banks (`content/teams/*/speech.ron`) are spoken as babble.
 - **Music** (#408, `music`): one track per theme plus `menu`, each a small song (tempo,

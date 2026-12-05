@@ -158,6 +158,9 @@ pub enum SimEvent {
         radius: Fx,
         /// Screen-shake strength.
         shake: Fx,
+        /// The weapon whose blast it is, if any (#514, #512): sound and look by weapon.
+        /// Presentation only.
+        weapon: Option<WeaponId>,
     },
     /// Terrain was removed (craters) — for debris particles; dirty chunks come from terrain.
     TerrainCarved {
