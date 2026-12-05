@@ -532,6 +532,7 @@ impl Renderer {
             terrain.width() as f32 * 0.5,
             terrain.height() as f32 * 0.5,
         ));
+        self.scene.state.material_colors = crate::debris::MatColors::table(palette);
         let mut tr = TerrainRenderer::new(gpu, &self.terrain_layout, terrain, palette);
         let stats = tr.sync(gpu, terrain);
         self.lights.set_terrain_sdf(&gpu.device, tr.sdf_view());
@@ -554,6 +555,7 @@ impl Renderer {
     /// Switch the terrain palette (theme change), keeping it for later re-creations.
     pub fn set_palette(&mut self, gpu: &Gpu, palette: &TerrainPalette) {
         self.palette = *palette;
+        self.scene.state.material_colors = crate::debris::MatColors::table(palette);
         if let Some(tr) = &self.terrain {
             tr.set_palette(gpu, palette);
         }

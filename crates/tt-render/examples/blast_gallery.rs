@@ -120,6 +120,7 @@ fn play(
     events: &[SimEvent],
     at: Vec2,
     zoom: f32,
+    terrain: &Terrain,
 ) -> Result<Vec<Vec<u8>>, Box<dyn std::error::Error>> {
     let t0 = 0.5;
     let mut time = 0.0f32;
@@ -129,6 +130,8 @@ fn play(
     while next < TIMES.len() {
         if !fed && time >= t0 {
             r.lighting().on_events(events, time);
+            r.scar(events, Some(time));
+            r.scene().state.read_terrain(events, terrain);
             r.scene().state.on_events(events);
             fed = true;
         }
@@ -183,7 +186,15 @@ fn blast(
     ];
     let zoom = (CELL.1 as f32 / (r_px * 4.5)).clamp(0.4, 2.5);
     let at = Vec2::new(AT.x as f32, AT.y as f32 - r_px * 0.9);
-    play(gpu, &mut r, &snap, &events, at, zoom)
+    // The crater it leaves (the columns all come after the blast), so the scars and clods
+    // see the ground as a match would.
+    let mut terrain = world.terrain.clone();
+    if !matches!(style, Some(Style::Ice | Style::Electric | Style::Nuclear)) {
+        terrain.carve_circle(AT, r_px as u32);
+    }
+    terrain.finish_tick();
+    r.set_terrain(gpu, &terrain, &TerrainPalette::grassland());
+    play(gpu, &mut r, &snap, &events, at, zoom, &terrain)
 }
 
 /// A frozen mole beside a poisoned one.
@@ -208,5 +219,6 @@ fn status(
     }
     let mut r = renderer(root, gpu, content, world)?;
     let snap = SceneSnapshot::capture(world, content);
-    play(gpu, &mut r, &snap, &[], Vec2::new(515.0, 280.0), 3.0)
+    let terrain = world.terrain.clone();
+    play(gpu, &mut r, &snap, &[], Vec2::new(515.0, 280.0), 3.0, &terrain)
 }

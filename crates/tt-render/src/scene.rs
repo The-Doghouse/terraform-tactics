@@ -1185,6 +1185,13 @@ pub struct SceneState {
     blast_count: u32,
     /// Lingering smoke and bubbles (#512).
     puffs: Vec<crate::blasts::Puff>,
+    /// Each material's debris colours (#513), from the terrain palette;
+    /// [`crate::Renderer::set_terrain`] and `set_palette` set them.
+    pub material_colors: [crate::debris::MatColors; 16],
+    /// The ground round this frame's craters, in event order ([`SceneState::read_terrain`]).
+    pending_ground: std::collections::VecDeque<std::sync::Arc<crate::debris::Ground>>,
+    /// Clods thrown out of craters (#513).
+    clods: Vec<crate::debris::Clod>,
     /// The graphics style (team colours follow it); [`crate::Renderer::set_style`] sets it.
     pub style: GraphicsStyle,
     /// The theme's dust and debris colour, linear RGB (§6.4);
@@ -1284,6 +1291,11 @@ impl Default for SceneState {
             blast_styles: Vec::new(),
             blast_count: 0,
             puffs: Vec::new(),
+            material_colors: crate::debris::MatColors::table(
+                &crate::terrain::TerrainPalette::grassland(),
+            ),
+            pending_ground: Default::default(),
+            clods: Vec::new(),
             particle_tint: DEFAULT_PARTICLE_TINT,
             style: GraphicsStyle::Classic,
             motes: Default::default(),
@@ -1858,6 +1870,66 @@ impl SceneState {
         }
     }
 
+    /// Read the ground round this frame's craters (#513), just after they were carved, so
+    /// their debris takes the colours of what was blown out and lands on the ground round
+    /// them. Call with the same events just before [`SceneState::on_events`]; without it,
+    /// debris takes the theme's tint and doesn't settle.
+    pub fn read_terrain(&mut self, events: &[SimEvent], terrain: &tt_terrain::Terrain) {
+        self.pending_ground.clear();
+        for e in events {
+            if let SimEvent::TerrainCarved { center, radius } = e {
+                self.pending_ground
+                    .push_back(std::sync::Arc::new(crate::debris::Ground::sample(
+                        terrain,
+                        *center,
+                        *radius as f32,
+                        &self.material_colors,
+                    )));
+            }
+        }
+    }
+
+    /// Clods thrown from a crater at `p` of radius `r` onto `ground` (#513), and a little
+    /// dust in its colour.
+    fn throw_clods(&mut self, p: Vec2, r: f32, ground: std::sync::Arc<crate::debris::Ground>) {
+        let n = (r / 2.5).clamp(4.0, 30.0) as usize;
+        let dust = ground.color(0.0, 0.3).unwrap_or(self.particle_tint);
+        self.burst(
+            ParticleKind::Debris,
+            p,
+            (n / 2) as u32,
+            (60.0, 200.0),
+            (0.6, 1.2),
+            (2.0, 4.0),
+            [dust[0], dust[1], dust[2], 1.0],
+            Vec2::new(0.0, -120.0),
+        );
+        for _ in 0..n {
+            let Some(color) = ground.color(self.rng.unit(), self.rng.unit()) else {
+                return;
+            };
+            if self.clods.len() >= crate::debris::MAX_CLODS {
+                self.clods.remove(0);
+            }
+            // Thrown up and out of the crater, mostly upward, harder from small craters.
+            let a = self.rng.range(-2.6, -0.55);
+            let speed = self.rng.range(80.0, 200.0) * (r / 40.0).clamp(0.7, 1.4);
+            let at = p + Vec2::new(self.rng.range(-0.5, 0.5), self.rng.range(-0.6, 0.0)) * r;
+            let size = self.rng.range(1.6, 3.6) * (r / 40.0).clamp(0.8, 1.4);
+            let shape = (self.rng.unit() * 3.0) as u8 % 3;
+            let spin = self.rng.range(-14.0, 14.0);
+            self.clods.push(crate::debris::Clod::new(
+                at,
+                Vec2::new(a.cos(), a.sin()) * speed,
+                size,
+                color,
+                shape,
+                spin,
+                ground.clone(),
+            ));
+        }
+    }
+
     /// Turn sim events into particles and animation triggers.
     pub fn on_events<'a>(&mut self, events: impl IntoIterator<Item = &'a SimEvent>) {
         use ParticleKind::*;
@@ -1888,6 +1960,10 @@ impl SceneState {
                 }
                 SimEvent::TerrainCarved { center, radius } => {
                     let p = Vec2::new(center.x as f32, center.y as f32);
+                    if let Some(g) = self.pending_ground.pop_front() {
+                        self.throw_clods(p, *radius as f32, g);
+                        continue;
+                    }
                     let n = (*radius as u32 / 3).min(40);
                     let [r, g, b] = self.particle_tint;
                     self.burst(
@@ -2943,6 +3019,26 @@ impl SceneState {
                 self.instances[layer as usize].push(
                     SpriteInstance::new(region, p.pos, spin, 1.0, [r, g, b, a])
                         .sized(Vec2::splat(p.diameter())),
+                );
+            }
+        }
+
+        // Clods (#513): lumps of the ground, thrown out, bouncing and settling, then fading.
+        for c in &mut self.clods {
+            c.step(dt);
+        }
+        self.clods.retain(|c| !c.done());
+        if atlas.has("fx/clod/0") {
+            for c in &self.clods {
+                let region = atlas.region(match c.shape {
+                    0 => "fx/clod/0",
+                    1 => "fx/clod/1",
+                    _ => "fx/clod/2",
+                });
+                let [r, g, b] = c.color;
+                self.instances[Layer::Main as usize].push(
+                    SpriteInstance::new(region, c.pos, c.angle, 1.0, [r, g, b, c.alpha()])
+                        .sized(Vec2::splat(c.size * 1.6)),
                 );
             }
         }
