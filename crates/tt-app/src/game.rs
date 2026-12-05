@@ -722,8 +722,13 @@ impl LockstepSim for RecordingSim<'_> {
 type OwedPlan = (std::sync::mpsc::Sender<tt_ai::AiPlayer>, Vec<u8>);
 
 /// The establishing shot's length, seconds (#260).
-/// World px shown top to bottom at the play zoom (#260, #411).
-pub const PLAY_ZOOM_HEIGHT: f32 = 720.0;
+/// World px shown top to bottom at the play zoom (#260, #411, #510). At 400 a standing mole
+/// (about 24 world px) fills about 6% of the screen's height, as in the genre's classics; at
+/// 720 it filled 3% and read smaller than its nameplate.
+pub const PLAY_ZOOM_HEIGHT: f32 = 400.0;
+/// While the turn's mole aims an angle-aimed weapon, the camera leads along the aim by this
+/// fraction of the view's width, so the tighter play zoom (#510) still shows where it points.
+const AIM_LEAD: f32 = 0.22;
 const ESTABLISH_S: f64 = 1.0;
 
 /// A camera showing the whole of `world`'s map, kept within it.
@@ -2245,12 +2250,35 @@ impl Game {
                 return None;
             }
             let id = self.world.turn.worm?;
-            self.world.worms.get(id).map(|w| (v2(w.pos), v2(w.vel)))
+            let w = self.world.worms.get(id)?;
+            Some((v2(w.pos) + self.aim_lead(w), v2(w.vel)))
         });
         if let Some((p, v)) = target {
             self.camera.target = Some(p);
             self.camera.target_velocity = v * TICKS_PER_SECOND as f32;
         }
+    }
+
+    /// How far ahead of the turn's mole the camera looks (#510): along its aim while it aims
+    /// an angle-aimed weapon standing still, else nowhere.
+    fn aim_lead(&self, w: &tt_sim::entities::Worm) -> Vec2 {
+        let angular = self
+            .world
+            .turn
+            .weapon
+            .and_then(|id| self.content.weapons.get(id))
+            .is_some_and(|wp| matches!(wp.aim, tt_content::weapon::AimMode::Angular { .. }));
+        let aiming = matches!(self.world.turn.phase, TurnPhase::Aim | TurnPhase::Charge)
+            && w.motion.mode == tt_sim::worm::MovementMode::Walk
+            && w.vel == tt_proto::Vec2Fx::ZERO;
+        if !(angular && aiming) || self.camera.manual {
+            return Vec2::ZERO;
+        }
+        let f = tt_render::scene::to_f32;
+        let r = f(w.aim).to_radians();
+        let dir = Vec2::new(r.cos() * w.motion.facing.sign() as f32, -r.sin());
+        let view = self.camera.camera.viewport / self.camera.camera.zoom.max(1e-3);
+        dir * view.x * AIM_LEAD
     }
 
     /// Between turns, a crate still under its parachute (the next turn waits for it, #346).
@@ -3858,10 +3886,17 @@ pub(crate) mod tests {
             g.update(STEP_S);
         }
         let t = g.camera.target.unwrap();
+        // The shooter, leading along its aim (#510).
+        let w = g
+            .world
+            .worms
+            .get(g.world.turn.worm.unwrap())
+            .unwrap()
+            .clone();
+        let back = worm(&g) + g.aim_lead(&w);
         assert!(
-            (t - worm(&g)).length() < 2.0,
-            "back on the shooter: {t} vs {}",
-            worm(&g)
+            (t - back).length() < 2.0,
+            "back on the shooter: {t} vs {back}"
         );
     }
 
@@ -4156,6 +4191,38 @@ pub(crate) mod tests {
         ] {
             assert!(tt_audio::engine::has_cue(cue), "{cue}");
         }
+    }
+
+    #[test]
+    fn camera_leads_along_the_aim_while_aiming() {
+        // #510: at the tighter play zoom the view leans the way the mole aims.
+        let mut g = Game::new(&cfg(false), Vec2::new(1600.0, 900.0)).unwrap();
+        for _ in 0..600 {
+            g.update(STEP_S);
+            let ready = g.world.turn.phase == TurnPhase::Aim
+                && g.world.turn.weapon.is_some()
+                && g.time > ESTABLISH_S + 0.1;
+            if ready {
+                break;
+            }
+        }
+        assert_eq!(g.world.turn.phase, TurnPhase::Aim, "reached a turn");
+        let id = g.world.turn.worm.expect("a mole has the turn");
+        let w = g.world.worms.get(id).unwrap().clone();
+        let lead = g.aim_lead(&w);
+        let view_w = 1600.0 / g.camera.camera.zoom;
+        assert!(
+            (lead.length() - view_w * AIM_LEAD).abs() < 1.0,
+            "{lead} for a view {view_w} wide"
+        );
+        assert_eq!(
+            lead.x.signum(),
+            w.motion.facing.sign() as f32,
+            "toward the facing side"
+        );
+        // A manual pan stops it, as it stops the follow.
+        g.camera.manual = true;
+        assert_eq!(g.aim_lead(&w), Vec2::ZERO);
     }
 
     #[test]
