@@ -1355,11 +1355,17 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state, button, .. } => match (button, state) {
                 (MouseButton::Left, ElementState::Pressed) => {
-                    // Cursor weapons take the click (§11.3); otherwise debug carve if enabled.
-                    if !game.click_target(st.cursor) && game.header.debug_input {
-                        game.click(st.cursor)
+                    // Cursor weapons take the click (§11.3); else it fires (#522); else debug
+                    // carve if enabled.
+                    if !game.click_target(st.cursor) {
+                        if game.mouse_fires() {
+                            game.mouse_fire(true);
+                        } else if game.header.debug_input {
+                            game.click(st.cursor)
+                        }
                     }
                 }
+                (MouseButton::Left, ElementState::Released) => game.mouse_fire(false),
                 (MouseButton::Right | MouseButton::Middle, s) => {
                     st.dragging = s == ElementState::Pressed
                 }
@@ -1393,6 +1399,11 @@ impl ApplicationHandler for App {
                         game.input.key_up(&key);
                     }
                 });
+                // The right stick aims by pointing; the pads rumble with the action (#522).
+                game.stick_moved(st.pads.right_stick().map(Vec2::from));
+                for (strength, ms) in game.rumble.drain(..) {
+                    st.pads.rumble(strength, ms);
+                }
                 // (Esc pauses inside `ui_actions`; quitting takes a second key, #258.)
                 for a in game.ui_actions() {
                     if a == tt_ui::input::UiAction::Chat {
