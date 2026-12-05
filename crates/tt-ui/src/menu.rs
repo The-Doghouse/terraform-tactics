@@ -1128,8 +1128,47 @@ fn join_codes(text: &str) -> Vec<(Option<&str>, &str)> {
         .collect()
 }
 
+/// A gamepad press as the key the menus understand (#522): the d-pad or left stick moves
+/// focus (down and right forward, as Tab; up and left back, as Shift+Tab), South activates
+/// (Enter), East and Start go back (Escape), and the shoulders nudge sliders and lists
+/// (arrows). `None` for the rest.
+pub fn pad_menu_key(name: &str) -> Option<(egui::Key, egui::Modifiers)> {
+    use egui::{Key, Modifiers};
+    Some(match name {
+        "PadDPadDown" | "PadStickDown" => (Key::Tab, Modifiers::NONE),
+        "PadDPadUp" | "PadStickUp" => (Key::Tab, Modifiers::SHIFT),
+        "PadSouth" => (Key::Enter, Modifiers::NONE),
+        "PadEast" | "PadStart" => (Key::Escape, Modifiers::NONE),
+        "PadDPadLeft" | "PadStickLeft" | "PadLeftTrigger" => (Key::ArrowLeft, Modifiers::NONE),
+        "PadDPadRight" | "PadStickRight" | "PadRightTrigger" => (Key::ArrowRight, Modifiers::NONE),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pad_presses_drive_the_menus_like_keys() {
+        use egui::{Key, Modifiers};
+        assert_eq!(
+            super::pad_menu_key("PadDPadDown"),
+            Some((Key::Tab, Modifiers::NONE))
+        );
+        assert_eq!(
+            super::pad_menu_key("PadStickUp"),
+            Some((Key::Tab, Modifiers::SHIFT))
+        );
+        assert_eq!(
+            super::pad_menu_key("PadSouth"),
+            Some((Key::Enter, Modifiers::NONE))
+        );
+        assert_eq!(
+            super::pad_menu_key("PadEast"),
+            Some((Key::Escape, Modifiers::NONE))
+        );
+        assert_eq!(super::pad_menu_key("PadNorth"), None);
+    }
+
     use super::*;
 
     #[test]

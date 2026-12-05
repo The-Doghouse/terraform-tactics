@@ -106,7 +106,8 @@ clashes are shown and must be fixed before saving) or in `settings.ron` (see
 [winit `KeyCode`](https://docs.rs/winit/latest/winit/keyboard/enum.KeyCode.html) names.
 
 A gamepad works too and mirrors the keyboard. Its right stick aims by pointing, and it
-rumbles with shots, nearby blasts and hits on your moles. Its buttons are bound like keys,
+rumbles with shots, nearby blasts and hits on your moles. In the menus, the d-pad or left
+stick moves between buttons, South presses one and East goes back. Its buttons are bound like keys,
 as `Pad…` names:
 
 | Action | Default pad button |
@@ -116,6 +117,7 @@ as `Pad…` names:
 | Fine aim (hold) | `PadLeftTrigger2` |
 | Fire (hold to charge) | `PadRightTrigger2` |
 | Weapon grid | `PadNorth` |
+| Weapon wheel (the right stick points, `PadSouth` picks) | `PadRightThumb` |
 | Previous / next weapon (next also enters a vehicle) | `PadLeftTrigger` / `PadRightTrigger` |
 | Target cursor (hold, with the stick) | `PadWest` |
 | Centre on your mole | `PadSelect` |
@@ -129,6 +131,7 @@ as `Pad…` names:
 | Jump (again while crouching: high jump) | `Space` |
 | Back-jump | `Backspace` |
 | Weapon grid (arrows or the mouse move, Enter, Space or a click selects, Esc closes) | `Tab` |
+| Weapon wheel: your recent weapons and quick slots (point and click, or arrows and Enter; Esc closes) | right-click |
 | Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |
 | Quick weapon slots (in the grid: pin the highlighted weapon to that key) | `F1` … `F10` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
@@ -371,7 +374,7 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
 
 Action names are `WalkLeft`, `WalkRight`, `AimUp`, `AimDown`, `Fine`, `Jump`, `BackJump`,
 `WeaponGrid`, `Category(1)`–`Category(9)`, `QuickSlot(0)`–`QuickSlot(11)`, `PrevWeapon`,
-`NextWeapon`, `CycleVariant`, `LastWeapon`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
+`NextWeapon`, `CycleVariant`, `LastWeapon`, `WeaponWheel`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
 `ToggleVehicle`, `VehicleUp`, `VehicleDown`, `VehicleLeft`, `VehicleRight`, `CenterCamera`,
 `CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`, `Chat`, `ZoomIn`,
 `ZoomOut`, `MapView`, `Help`. A file that doesn't

@@ -1119,6 +1119,7 @@ Weapons         Tab           weapon grid
                 Q / E         previous / next weapon in the category
                 `             swap back to the weapon held before (#501)
                 R             cycle variant (vehicle weapons when riding; bounce; girder angle)
+                right-click   weapon wheel (pad: right-stick click, #522)
 Firing          Enter, F      hold to charge, release to fire; tap for fixed power (#407)
                 Space         while charging: cancel (#491)
                 1–5           fuse seconds (timed weapon selected)
@@ -1146,6 +1147,15 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
   walking takes the facing back from the mouse until it moves again. The left mouse button
   holds FIRE (`Game::mouse_fire`) unless the grid or a targeting cursor takes the click. No
   replay or protocol change.
+- **Weapon wheel** (#522, `tt_ui::weapon_wheel`): right-click (a click, not a drag, which
+  still pans) or `WeaponWheel` (`PadRightThumb`) opens up to 8 slices round the pointer or
+  the screen's centre: the team's recent weapons, then its quick slots, usable ones only.
+  The mouse, the right stick or the arrows point; a click, Enter or `PadSouth` picks (an
+  ordinary `SelectWeapon`); Esc closes. While open the mapper treats it like the grid
+  (`set_grid_open`), so the mole doesn't move or fire. The controls card lists the mouse
+  rows.
+- **Pad in the menus** (#522, `menu::pad_menu_key`): the d-pad or left stick moves focus
+  (as Tab / Shift+Tab), South is Enter, East and Start are Escape, the shoulders are arrows.
 - **Rumble** (#522, `settings.ron` `rumble`, 0–1): `Game::queue_rumble` turns each tick's
   events into rumble (this machine's shots, blasts by size and nearness to the view, hits on
   its moles, hit-stop) and `gamepad::Pads::rumble` plays it on every pad that can (not in
