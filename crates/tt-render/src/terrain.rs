@@ -1,6 +1,7 @@
 //! Terrain pass (§5.4, §10.2 step 3): material ids + edge SDF → procedural Worms-style look.
 
 use crate::gpu::Gpu;
+use crate::scars::{Looks, ScarMap, CELL as SCAR_CELL, MAX_HOT};
 use crate::terrain_sdf::{chunk_sdf, DebrisView, SdfScratch, HALO};
 use bytemuck::{Pod, Zeroable};
 use tt_terrain::{materials as m, Terrain, CHUNK, CHUNK_PIXELS};
@@ -162,6 +163,19 @@ struct TerrainInfo {
     _pad: f32,
 }
 
+/// The scar layer's uniform (#513): what the scar texture covers, and the craters still
+/// glowing.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ScarUniform {
+    /// xy: world px the scar texture covers, z: glowing craters, w: unused.
+    size: [f32; 4],
+    /// Per crater: centre xy, radius, intensity.
+    hot: [[f32; 4]; MAX_HOT],
+    /// Per crater: glow colour (HDR).
+    color: [[f32; 4]; MAX_HOT],
+}
+
 /// Upload statistics for one sync.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SyncStats {
@@ -182,6 +196,10 @@ pub struct TerrainRenderer {
     /// Chunks that had falling debris stamped in at the last sync (re-uploaded clean once
     /// the debris has moved on).
     stamped: Vec<usize>,
+    /// Crater scars (#513), kept on the CPU and uploaded where they change.
+    scars: ScarMap,
+    scar_tex: wgpu::Texture,
+    scar_buf: wgpu::Buffer,
 }
 
 pub(crate) fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -218,6 +236,8 @@ pub(crate) fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
             buf(3),
             buf(4),
+            tex(5, wgpu::TextureSampleType::Float { filterable: true }),
+            buf(6),
         ],
     })
 }
@@ -253,6 +273,36 @@ impl TerrainRenderer {
                 view_formats: &[],
             })
         };
+        let scars = ScarMap::new(size.0, size.1);
+        let scar_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain scars"),
+            size: wgpu::Extent3d {
+                width: scars.size().0,
+                height: scars.size().1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let scar_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("terrain scar glow"),
+            size: size_of::<ScarUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut su = ScarUniform::zeroed();
+        su.size = [
+            (scars.size().0 * SCAR_CELL) as f32,
+            (scars.size().1 * SCAR_CELL) as f32,
+            0.0,
+            0.0,
+        ];
+        gpu.queue
+            .write_buffer(&scar_buf, 0, bytemuck::bytes_of(&su));
         let mat_tex = tex("terrain materials", wgpu::TextureFormat::R8Uint);
         let sdf_tex = tex("terrain sdf", wgpu::TextureFormat::R8Unorm);
         let palette_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -311,6 +361,16 @@ impl TerrainRenderer {
                     binding: 4,
                     resource: info.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(
+                        &scar_tex.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: scar_buf.as_entire_binding(),
+                },
             ],
         });
         TerrainRenderer {
@@ -321,7 +381,61 @@ impl TerrainRenderer {
             bind,
             seen: vec![None; (cw * ch) as usize],
             stamped: Vec::new(),
+            scars,
+            scar_tex,
+            scar_buf,
         }
+    }
+
+    /// Mark the scars from events (#513). `now` (the renderer's clock) starts fresh craters
+    /// glowing; `None` rebuilds cold, as after a replay seek.
+    pub fn scar(&mut self, events: &[tt_proto::SimEvent], looks: &Looks<'_>, now: Option<f32>) {
+        self.scars.apply(events, looks, now);
+    }
+
+    /// The scars as they stand.
+    pub fn scars(&self) -> &ScarMap {
+        &self.scars
+    }
+
+    /// Upload changed scar texels and this frame's crater glow.
+    pub(crate) fn upload_scars(&mut self, gpu: &Gpu, now: f32) {
+        if let Some(((x0, y0, x1, y1), data)) = self.scars.take_dirty() {
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.scar_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some((x1 - x0) * 4),
+                    rows_per_image: Some(y1 - y0),
+                },
+                wgpu::Extent3d {
+                    width: x1 - x0,
+                    height: y1 - y0,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let glow = self.scars.glow(now);
+        let mut su = ScarUniform::zeroed();
+        let (w, h) = self.scars.size();
+        su.size = [
+            (w * SCAR_CELL) as f32,
+            (h * SCAR_CELL) as f32,
+            glow.len() as f32,
+            0.0,
+        ];
+        for (i, (hot, color)) in glow.into_iter().take(MAX_HOT).enumerate() {
+            su.hot[i] = hot;
+            su.color[i] = color;
+        }
+        gpu.queue
+            .write_buffer(&self.scar_buf, 0, bytemuck::bytes_of(&su));
     }
 
     /// `true` if this renderer was built for a terrain of these dimensions.

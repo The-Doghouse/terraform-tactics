@@ -1195,7 +1195,7 @@ pub struct SceneState {
     /// Tracers on screen (#511).
     tracers: Vec<crate::tracers::Tracer>,
     /// Each ray weapon's tracer look (#511); [`SceneState::set_weapons`] fills it.
-    tracer_styles: BTreeMap<tt_proto::WeaponId, crate::tracers::TracerStyle>,
+    pub(crate) tracer_styles: BTreeMap<tt_proto::WeaponId, crate::tracers::TracerStyle>,
     /// Hits to react to (#516): who fired, who was hit, whether it died.
     hits: Vec<(WormId, WormId, bool)>,
     /// Emotes to play (#516): the sending team's palette index, and which.

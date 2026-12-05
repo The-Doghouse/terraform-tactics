@@ -593,6 +593,22 @@ impl Renderer {
         self.scene.state.blast_styles = styles;
     }
 
+    /// Mark the terrain's scars from this frame's events (#513): blasts char and soot the
+    /// ground, rays and flames scorch it, frost rimes and acid stains. `now` (the frame
+    /// clock, as in [`FrameParams::time`]) starts fresh craters glowing; pass `None` to
+    /// rebuild cold, as after a replay seek replaced the terrain. Call after
+    /// [`Renderer::set_weapons`] so marks follow each weapon's style.
+    pub fn scar(&mut self, events: &[tt_proto::SimEvent], now: Option<f32>) {
+        let Some(t) = &mut self.terrain else {
+            return;
+        };
+        let looks = crate::scars::Looks {
+            blasts: &self.scene.state.blast_styles,
+            tracers: &self.scene.state.tracer_styles,
+        };
+        t.scar(events, &looks, now);
+    }
+
     /// The current graphics style.
     pub fn style(&self) -> crate::style::GraphicsStyle {
         self.style
@@ -698,6 +714,9 @@ impl Renderer {
         self.uniforms.flush(&gpu.queue);
         self.uniforms.begin_frame();
         self.scene.upload(gpu);
+        if let Some(t) = &mut self.terrain {
+            t.upload_scars(gpu, frame.time);
+        }
         self.hud.upload(gpu);
 
         let mut encoder = gpu
