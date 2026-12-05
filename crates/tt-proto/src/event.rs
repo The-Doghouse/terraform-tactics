@@ -3,7 +3,9 @@
 //! The sim pushes these; it never reads them back, and they are not part of the checksum.
 //! The headless server drops them for free.
 
-use crate::ids::{CrateId, ObjectId, ProjectileId, TeamId, VehicleId, WeaponId, WormId};
+use crate::ids::{
+    CrateId, MaterialId, ObjectId, ProjectileId, TeamId, VehicleId, WeaponId, WormId,
+};
 use crate::IVec2;
 use serde::{Deserialize, Serialize};
 use tt_fixed::{Fx, Vec2Fx};
@@ -54,6 +56,20 @@ pub enum SpeechCue {
     Victory,
     /// Turn timer running low.
     Hurry,
+}
+
+/// What a [`SimEvent::Ray`] ended on (#511).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RayEnd {
+    /// Nothing: it ran its full reach.
+    Nothing,
+    /// Terrain of this material.
+    Terrain(MaterialId),
+    /// A mole (its last pierce).
+    Worm(WormId),
+    /// A map object (mine, barrel).
+    Object(ObjectId),
 }
 
 /// What a crate holds (§9.1). Part of the shared state: a modified client can peek at it
@@ -107,6 +123,19 @@ pub enum SimEvent {
         pos: Vec2Fx,
         /// Launch direction (unit vector) scaled by power.
         dir: Vec2Fx,
+    },
+    /// A hitscan ray or a beam went from `from` to `to` (#511), for tracers, beams and the
+    /// puff where it stopped. Presentation only: the weapon's effects run at its hit points
+    /// as before, and nothing reads this back.
+    Ray {
+        /// The weapon that fired it.
+        weapon: WeaponId,
+        /// Where it starts (the muzzle, or the beam's source).
+        from: Vec2Fx,
+        /// Where it ends: what stopped it, or its full reach.
+        to: Vec2Fx,
+        /// What it ended on.
+        end: RayEnd,
     },
     /// A projectile was spawned (for trails/sprites).
     ProjectileSpawned {

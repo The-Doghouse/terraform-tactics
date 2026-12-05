@@ -13,6 +13,7 @@
 //! - [`post`] — dual-filter bloom + chromatic-aberration pulse ([`post::PostParams`]).
 //! - [`rig`] — the mole rig: parts posed continuously by gait, springs and pose (#442).
 //! - [`scene`] — entity sprites (instanced, one draw per layer), worm animation, GPU particles.
+//! - [`tracers`] — hitscan rays and beams as tracers, by weapon (#511).
 //! - [`atlas`] — sprite atlases from `cargo xtask assets`, with a built-in fallback.
 //! - [`terrain`] — the terrain pass: material ids + edge SDF → procedural crust/fill look.
 //! - [`camera`] — camera data and the follow/zoom/shake controller (§10.4).
@@ -40,6 +41,7 @@ pub mod style;
 pub mod terrain;
 pub mod terrain_sdf;
 mod timing;
+pub mod tracers;
 mod uniforms;
 
 pub use background::{BackgroundTheme, LayerShape, ParallaxLayer};
