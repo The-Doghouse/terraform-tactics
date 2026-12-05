@@ -5,9 +5,11 @@
 
 use crate::plan::{plan, Bus, Context, Listener, PlayRequest, Throttle};
 use crate::speech::SpeechBank;
-use crate::{music, synth};
+use crate::{music, sfx, synth};
+use kira::effect::compressor::CompressorBuilder;
+use kira::effect::filter::{FilterBuilder, FilterMode};
 use kira::sound::static_sound::{StaticSoundData, StaticSoundSettings};
-use kira::track::{TrackBuilder, TrackHandle};
+use kira::track::{MainTrackBuilder, TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Frame, Panning, Tween};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -78,16 +80,26 @@ fn crush(samples: Vec<f32>) -> Vec<f32> {
 /// Placeholder bank in `voicing`: cue → variations. The stings follow the voicing, and the
 /// chip crushes every effect.
 fn bank(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<StaticSoundData>> {
-    let mut b: BTreeMap<&'static str, Vec<StaticSoundData>> = BTreeMap::new();
+    takes(voicing)
+        .into_iter()
+        .map(|(cue, v)| (cue, v.into_iter().map(data).collect()))
+        .collect()
+}
+
+/// Every cue's takes as mono samples at [`synth::RATE`], as the bank plays them in
+/// `voicing` (`sound_check -- wav DIR` writes them out for review, #514).
+pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
+    let mut b: BTreeMap<&'static str, Vec<Vec<f32>>> = BTreeMap::new();
     let chip = voicing == music::Voicing::Chip;
     let mut add = |cue, v: Vec<Vec<f32>>| {
         b.insert(
             cue,
             v.into_iter()
-                .map(|s| data(if chip { crush(s) } else { s }))
+                .map(|s| if chip { crush(s) } else { s })
                 .collect(),
         );
     };
+    // Explosions in layers (#514): four sizes, three takes each, and element layers on top.
     for (i, cue) in [
         "explode/small",
         "explode/medium",
@@ -100,15 +112,64 @@ fn bank(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<StaticSoundData>>
         add(
             cue,
             (0..3)
-                .map(|k| synth::explosion(i as u8, 11 + k + 7 * i as u32))
+                .map(|k| sfx::explosion(i as u8, 11 + k + 7 * i as u32))
                 .collect(),
         );
     }
-    add("fire/generic", vec![synth::shot(3), synth::shot(4)]);
-    add("fire/rocket", vec![synth::launch(5), synth::launch(6)]);
-    add("fire/throw", vec![synth::throw()]);
-    add("bounce", vec![synth::bounce()]);
-    add("splash", vec![synth::splash(8), synth::splash(9)]);
+    for (layer, cue) in sfx::BLAST_LAYERS.iter().zip(BLAST_CUES) {
+        add(
+            cue,
+            (0..2)
+                .map(|k| sfx::blast_layer(layer, 50 + k).unwrap_or_default())
+                .collect(),
+        );
+    }
+    // Loops that follow live things (#514).
+    for kind in sfx::LOOPS {
+        let cue = LOOP_CUES[sfx::LOOPS.iter().position(|k| *k == kind).unwrap_or(0)];
+        add(cue, vec![sfx::loop_sound(kind, 140).unwrap_or_default()]);
+    }
+    // Weapons, a sound per family (#514).
+    let takes = |f: fn(u32) -> Vec<f32>, n: u32, seed: u32| (0..n).map(|k| f(seed + k)).collect();
+    add("fire/generic", takes(sfx::handgun, 2, 3));
+    add("fire/handgun", takes(sfx::handgun, 3, 60));
+    add("fire/shotgun", takes(sfx::shotgun, 2, 63));
+    add("fire/smg", takes(sfx::burst_round, 4, 65));
+    add("fire/minigun", takes(sfx::burst_round, 4, 69));
+    add("fire/railgun", takes(sfx::railgun, 2, 73));
+    add("fire/bow", takes(sfx::bow, 2, 75));
+    add("fire/mortar", takes(sfx::mortar, 2, 77));
+    add("fire/rocket", takes(sfx::rocket, 3, 79));
+    add("fire/throw", takes(sfx::throw, 3, 82));
+    add("fire/flame", takes(sfx::flamethrower, 2, 85));
+    add("fire/zap", takes(sfx::zap, 2, 87));
+    add("fire/rope", takes(sfx::rope, 2, 89));
+    add("fire/jet", takes(sfx::jet, 2, 91));
+    add("fire/fuse", vec![synth::hiss(0.9, 32)]);
+    add("fire/super", vec![synth::power_up()]);
+    add("air/plane", takes(sfx::plane, 2, 93));
+    add("melee/swing", takes(sfx::swing, 3, 95));
+    add("melee/uppercut", takes(sfx::uppercut, 2, 130));
+    add("melee/nudge", takes(sfx::nudge, 2, 132));
+    add("melee/flame_fist", takes(sfx::flame_fist, 2, 134));
+    add("melee/self_destruct", takes(sfx::wind_up, 1, 98));
+    add("place/girder", takes(sfx::girder, 2, 99));
+    add("place/drill", takes(sfx::drill, 2, 101));
+    add("place/mine", takes(sfx::place_mine, 2, 103));
+    add("place/mole", takes(sfx::place_mole, 2, 105));
+    add("place/heal", takes(sfx::heal, 1, 107));
+    add("place/chute", takes(sfx::chute, 2, 108));
+    add("place/bungee", takes(sfx::rope, 2, 110));
+    add("move/whoosh", vec![synth::whoosh(33), synth::whoosh(34)]);
+    // Impacts.
+    add("hit/punch", takes(sfx::punch, 3, 112));
+    add("hit/bat", takes(sfx::bat_hit, 2, 115));
+    add("hit/bullet", takes(sfx::ricochet, 3, 117));
+    add("hit/pellet", takes(sfx::pellets, 2, 120));
+    add("hit/arrow", takes(sfx::arrow_hit, 2, 122));
+    add("bounce", takes(sfx::bounce, 4, 124));
+    add("splash", takes(sfx::splash, 3, 128));
+    // Interface and the rest.
     add("pickup", vec![synth::chime()]);
     add("mine/beep", vec![synth::beep(1200.0)]);
     add("ui/deny", vec![synth::deny()]);
@@ -129,14 +190,6 @@ fn bank(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<StaticSoundData>>
     add("fire/charge", vec![synth::charge()]);
     add("mine/fizzle", vec![synth::fizzle(10)]);
     add("teleport", vec![synth::zap()]);
-    add("fire/zap", vec![synth::zap()]);
-    add("fire/flame", vec![synth::hiss(0.6, 31)]);
-    add("fire/fuse", vec![synth::hiss(0.9, 32)]);
-    add("fire/bow", vec![synth::twang()]);
-    add("fire/super", vec![synth::power_up()]);
-    add("move/whoosh", vec![synth::whoosh(33), synth::whoosh(34)]);
-    add("hit/punch", vec![synth::thud(35), synth::thud(36)]);
-    add("hit/bullet", vec![synth::ricochet(37), synth::ricochet(38)]);
     b
 }
 
@@ -146,9 +199,59 @@ const KEYS: &[&str] = &[
     "explode/medium",
     "explode/large",
     "explode/huge",
+    "blast/fire",
+    "blast/ice",
+    "blast/electric",
+    "blast/acid",
+    "blast/holy",
+    "blast/nuke",
+    "loop/rocket",
+    "loop/whistle",
+    "loop/fuse",
+    "loop/jetpack",
+    "loop/walker",
+    "loop/flight",
+    "loop/tank",
+    "loop/rotor",
+    "loop/hover",
+    "loop/sub",
+    "loop/mech",
+    "loop/drill",
     "fire/generic",
+    "fire/handgun",
+    "fire/shotgun",
+    "fire/smg",
+    "fire/minigun",
+    "fire/railgun",
+    "fire/bow",
+    "fire/mortar",
     "fire/rocket",
     "fire/throw",
+    "fire/flame",
+    "fire/zap",
+    "fire/rope",
+    "fire/jet",
+    "fire/fuse",
+    "fire/super",
+    "air/plane",
+    "melee/swing",
+    "melee/uppercut",
+    "melee/nudge",
+    "melee/flame_fist",
+    "melee/self_destruct",
+    "place/girder",
+    "place/drill",
+    "place/mine",
+    "place/mole",
+    "place/heal",
+    "place/chute",
+    "place/bungee",
+    "move/whoosh",
+    "hit/punch",
+    "hit/bat",
+    "hit/bullet",
+    "hit/pellet",
+    "hit/arrow",
     "bounce",
     "splash",
     "pickup",
@@ -165,19 +268,42 @@ const KEYS: &[&str] = &[
     "fire/charge",
     "mine/fizzle",
     "teleport",
-    "fire/zap",
-    "fire/flame",
-    "fire/fuse",
-    "fire/bow",
-    "fire/super",
-    "move/whoosh",
-    "hit/punch",
-    "hit/bullet",
 ];
 
-/// The bank key a cue plays: itself, else its family (`fire/*` → generic shot,
-/// `explode/*` → medium, launches and planes → rocket, movement tools → whoosh, placing
-/// and melee → throw, blows → thud, bullets and arrows → ricochet).
+/// The loops' cues (`loop/<kind>`, #514), in [`sfx::LOOPS`] order.
+pub const LOOP_CUES: [&str; 12] = [
+    "loop/rocket",
+    "loop/whistle",
+    "loop/fuse",
+    "loop/jetpack",
+    "loop/walker",
+    "loop/flight",
+    "loop/tank",
+    "loop/rotor",
+    "loop/hover",
+    "loop/sub",
+    "loop/mech",
+    "loop/drill",
+];
+
+/// The element layers' cues (`blast/<layer>`, #514), in [`sfx::BLAST_LAYERS`] order.
+pub const BLAST_CUES: [&str; 6] = [
+    "blast/fire",
+    "blast/ice",
+    "blast/electric",
+    "blast/acid",
+    "blast/holy",
+    "blast/nuke",
+];
+
+/// Whether the bank has a sound of its own for `cue` (no family fallback, #514).
+pub fn has_cue(cue: &str) -> bool {
+    KEYS.contains(&cue)
+}
+
+/// The bank key a cue plays: itself, else its family (`explode/*` → medium, the quake →
+/// large, a nudge → punch, other hits → ricochet, melee → swing, placing → throw, anything
+/// else → the generic shot).
 pub fn resolve_cue(cue: &str) -> &'static str {
     if let Some(k) = KEYS.iter().find(|k| **k == cue) {
         return k;
@@ -185,19 +311,42 @@ pub fn resolve_cue(cue: &str) -> &'static str {
     match cue {
         crate::plan::QUAKE_CUE => "explode/large",
         c if c.starts_with("explode/") => "explode/medium",
-        "fire/mortar" | "air/plane" => "fire/rocket",
-        "fire/rope" | "fire/jet" | "place/chute" | "place/bungee" => "move/whoosh",
-        "hit/bat" | "hit/nudge" => "hit/punch",
+        "hit/nudge" => "hit/punch",
         c if c.starts_with("hit/") => "hit/bullet",
-        c if c.starts_with("place/") || c.starts_with("melee/") => "fire/throw",
+        c if c.starts_with("melee/") => "melee/swing",
+        c if c.starts_with("place/") => "fire/throw",
         _ => "fire/generic",
     }
+}
+
+/// One loop playing for a live source (#514): its sound, or nothing in a silent engine.
+struct LoopVoice {
+    handle: Option<kira::sound::static_sound::StaticSoundHandle>,
+    muffled: bool,
 }
 
 struct Live {
     /// Kept alive: dropping the manager stops all sound.
     _manager: AudioManager,
     buses: [TrackHandle; 4],
+    /// Inside the SFX bus: a low-passed track for far-off sounds (#514).
+    far: TrackHandle,
+}
+
+/// Far-off sounds lose their highs above this, Hz (#514).
+const FAR_CUTOFF_HZ: f64 = 900.0;
+/// Big blasts duck the music by this much, dB, for [`DUCK_S`] (#514).
+const DUCK_DB: f32 = 7.0;
+/// How long the music stays ducked after a big blast, seconds.
+const DUCK_S: f64 = 0.9;
+
+/// Whether a request is big enough to duck the music: a large blast on screen.
+fn ducks(r: &PlayRequest) -> bool {
+    !r.muffled
+        && matches!(
+            r.cue.as_str(),
+            "explode/large" | "explode/huge" | "blast/nuke"
+        )
 }
 
 /// Plays sim events. Presentation only: never in the determinism path (§16).
@@ -214,6 +363,10 @@ pub struct AudioEngine {
     started: web_time::Instant,
     /// The charging whine while it plays (#261).
     charge: Option<kira::sound::static_sound::StaticSoundHandle>,
+    /// The music is ducked under a big blast until this time (engine clock, s).
+    duck_until: Option<f64>,
+    /// Loops playing now, by their source's key (#514).
+    loops: BTreeMap<u64, LoopVoice>,
     /// The theme's ambience bed (one of [`synth::AMBIENCE_BEDS`]) and its loop while it plays.
     ambience: &'static str,
     ambience_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
@@ -311,6 +464,8 @@ impl AudioEngine {
             throttle: Throttle::default(),
             started: web_time::Instant::now(),
             charge: None,
+            duck_until: None,
+            loops: BTreeMap::new(),
             ambience: "wind",
             ambience_loop: None,
             beds: BTreeMap::new(),
@@ -439,6 +594,85 @@ impl AudioEngine {
         if self.music_loop.is_none() {
             self.play_music();
         }
+        // The duck under a big blast lets go.
+        let now = self.started.elapsed().as_secs_f64();
+        if self.duck_until.is_some_and(|t| now >= t) {
+            self.duck_until = None;
+            self.music_volume(0.0, 1200);
+        }
+    }
+
+    /// Play exactly these loops (#514): start new sources' loops, move the ones still there
+    /// (pan, level, Doppler pitch), and fade out the ones whose source is gone. Call every
+    /// frame with the frame's sources; an empty list stops them all.
+    pub fn set_loops(&mut self, sources: &[crate::plan::LoopSource], listener: &Listener) {
+        let want = crate::plan::loop_plan(listener, sources);
+        let glide = |ms| Tween {
+            duration: std::time::Duration::from_millis(ms),
+            ..Tween::default()
+        };
+        // Gone (or now out of earshot, or switched between near and far): fade out.
+        let keep: Vec<(u64, bool)> = want.iter().map(|(k, _, m)| (*k, m.muffled)).collect();
+        let stale: Vec<u64> = self
+            .loops
+            .iter()
+            .filter(|(k, v)| !keep.contains(&(**k, v.muffled)))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            if let Some(mut v) = self.loops.remove(&k) {
+                if let Some(h) = &mut v.handle {
+                    h.stop(glide(90));
+                }
+            }
+        }
+        for (key, cue, m) in want {
+            let voice = self.loops.entry(key).or_insert_with(|| LoopVoice {
+                handle: None,
+                muffled: m.muffled,
+            });
+            if voice.handle.is_none() {
+                if let (Some(l), Some(sound)) =
+                    (&mut self.live, self.bank.get(cue).and_then(|v| v.first()))
+                {
+                    let s = sound
+                        .clone()
+                        .loop_region(..)
+                        .volume(Decibels(-40.0))
+                        .panning(Panning(m.pan))
+                        .playback_rate(kira::PlaybackRate(m.rate as f64));
+                    voice.handle = if m.muffled {
+                        l.far.play(s).ok()
+                    } else {
+                        l.buses[bus_index(Bus::Sfx)].play(s).ok()
+                    };
+                }
+            }
+            if let Some(h) = &mut voice.handle {
+                h.set_volume(Decibels(m.gain_db), glide(60));
+                h.set_panning(Panning(m.pan), glide(60));
+                h.set_playback_rate(kira::PlaybackRate(m.rate as f64), glide(60));
+            }
+        }
+    }
+
+    /// The keys of the loops playing now (#514).
+    pub fn loops(&self) -> Vec<u64> {
+        self.loops.keys().copied().collect()
+    }
+
+    /// Set the music bus to its volume less `duck_db`, over `ms` milliseconds.
+    fn music_volume(&mut self, duck_db: f32, ms: u64) {
+        let v = self.volumes;
+        if let Some(l) = &mut self.live {
+            l.buses[bus_index(Bus::Music)].set_volume(
+                Decibels(to_db(v.music * v.master) - duck_db),
+                Tween {
+                    duration: std::time::Duration::from_millis(ms),
+                    ..Tween::default()
+                },
+            );
+        }
     }
 
     /// The ambience bed playing (or that will play once the output opens).
@@ -488,14 +722,35 @@ impl AudioEngine {
         if self.live.is_some() {
             return true;
         }
-        self.live = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
+        // A limiter on the master, so a pile-up of blasts can't clip (#514).
+        let settings = AudioManagerSettings {
+            main_track_builder: MainTrackBuilder::new().with_effect(
+                CompressorBuilder::new()
+                    .threshold(-4.0)
+                    .ratio(12.0)
+                    .attack_duration(std::time::Duration::from_millis(2))
+                    .release_duration(std::time::Duration::from_millis(120)),
+            ),
+            ..AudioManagerSettings::default()
+        };
+        self.live = AudioManager::<DefaultBackend>::new(settings)
             .ok()
             .and_then(|mut manager| {
                 let mut mk = || manager.add_sub_track(TrackBuilder::new()).ok();
-                let buses = [mk()?, mk()?, mk()?, mk()?];
+                let mut buses = [mk()?, mk()?, mk()?, mk()?];
+                let far = buses[bus_index(Bus::Sfx)]
+                    .add_sub_track(
+                        TrackBuilder::new().with_effect(
+                            FilterBuilder::new()
+                                .mode(FilterMode::LowPass)
+                                .cutoff(FAR_CUTOFF_HZ),
+                        ),
+                    )
+                    .ok()?;
                 Some(Live {
                     _manager: manager,
                     buses,
+                    far,
                 })
             });
         self.set_volumes(self.volumes);
@@ -545,6 +800,12 @@ impl AudioEngine {
         self.update();
         let now = self.started.elapsed().as_secs_f64();
         let reqs = self.throttle.filter(plan(events, listener, ctx), now);
+        if reqs.iter().any(ducks) {
+            if self.duck_until.is_none() {
+                self.music_volume(DUCK_DB, 60);
+            }
+            self.duck_until = Some(now + DUCK_S);
+        }
         for r in &reqs {
             let sound = if let Some(rest) = r.cue.strip_prefix("speech:") {
                 self.speech_line(rest)
@@ -558,7 +819,11 @@ impl AudioEngine {
                 continue;
             };
             let s = sound.volume(Decibels(r.gain_db)).panning(Panning(r.pan));
-            let _ = l.buses[bus_index(r.bus)].play(s);
+            let _ = if r.muffled && r.bus == Bus::Sfx {
+                l.far.play(s)
+            } else {
+                l.buses[bus_index(r.bus)].play(s)
+            };
         }
         reqs
     }
@@ -646,6 +911,35 @@ mod tests {
         assert_eq!(e.voicing(), music::Voicing::Orchestral);
         e.set_voicing(music::Voicing::Chip);
         assert_eq!(e.voicing(), music::Voicing::Chip);
+    }
+
+    #[test]
+    fn a_silent_engine_tracks_loops_as_sources_come_and_go() {
+        // #514.
+        let l = Listener {
+            center: [500.0, 300.0],
+            half_extent: [500.0, 300.0],
+        };
+        let src = |key, x| crate::plan::LoopSource {
+            key,
+            cue: "loop/rocket",
+            pos: [x, 300.0],
+            vel: [0.0; 2],
+            rate: 1.0,
+            gain_db: 0.0,
+        };
+        let mut e = AudioEngine::without_output(Vec::new(), Volumes::default());
+        e.set_loops(&[src(1, 400.0), src(2, 600.0)], &l);
+        assert_eq!(e.loops(), [1, 2]);
+        // One gone, one out of earshot, one new.
+        e.set_loops(&[src(2, 5000.0), src(3, 500.0)], &l);
+        assert_eq!(e.loops(), [3]);
+        e.set_loops(&[], &l);
+        assert!(e.loops().is_empty());
+        // Every loop cue is in the bank.
+        for cue in LOOP_CUES {
+            assert!(has_cue(cue), "{cue}");
+        }
     }
 
     #[test]
