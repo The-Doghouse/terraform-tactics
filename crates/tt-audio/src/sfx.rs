@@ -998,6 +998,181 @@ pub fn wind_up(_seed: u32) -> Vec<f32> {
     )
 }
 
+// ------------------------------------------------------------------------------ loops
+
+/// The loops that follow a live entity (#514): the cue suffix after `loop/`.
+pub const LOOPS: [&str; 12] = [
+    "rocket", "whistle", "fuse", "jetpack", "walker", "flight", "tank", "rotor", "hover", "sub",
+    "mech", "drill",
+];
+
+/// `v` made seamless: its last `xfade` seconds faded into its start, and that much cut off,
+/// so playing it on repeat has no seam.
+fn seamless(mut v: Vec<f32>, xfade: f32) -> Vec<f32> {
+    let k = n(xfade).min(v.len() / 2);
+    let len = v.len() - k;
+    for i in 0..k {
+        let a = i as f32 / k as f32;
+        // Equal-power: the tail fades out as the head fades in.
+        v[i] = v[i] * (a * PI / 2.0).sin() + v[len + i] * (a * PI / 2.0).cos();
+    }
+    v.truncate(len);
+    v
+}
+
+/// A loop (one of [`LOOPS`]), about 1–2 s, seamless; `None` for an unknown one.
+pub fn loop_sound(kind: &str, seed: u32) -> Option<Vec<f32>> {
+    let flat = |_: f32| 1.0;
+    let out = match kind {
+        // Rocket burn: a roaring band of noise with a fast flutter.
+        "rocket" => noise(
+            1.6,
+            seed,
+            Mode::Band,
+            0.7,
+            |_| 900.0,
+            |t| 0.8 + 0.2 * (t * 31.0 * TAU).sin(),
+        ),
+        // A falling bomb's whistle (the app lowers the pitch as it falls).
+        "whistle" => {
+            let mut out = tone(1.6, |t| 1250.0 + 12.0 * (t * 6.0 * TAU).sin(), |_| 0.5);
+            add(
+                &mut out,
+                &noise(1.6, seed, Mode::Band, 6.0, |_| 1250.0, flat),
+                0.0,
+                0.6,
+            );
+            out
+        }
+        // A lit fuse: hiss and sparks.
+        "fuse" => {
+            let mut out = noise(
+                1.4,
+                seed,
+                Mode::High,
+                0.7,
+                |_| 4000.0,
+                |t| 0.5 + 0.2 * (t * 9.0 * TAU).sin(),
+            );
+            add(
+                &mut out,
+                &grains(1.4, 40.0, (3000.0, 8000.0), 0.004, seed + 1, 0.8, 1.0),
+                0.0,
+                1.0,
+            );
+            out
+        }
+        // A jetpack's thrust: a lower, steadier roar than a rocket.
+        "jetpack" => noise(
+            1.6,
+            seed,
+            Mode::Band,
+            0.6,
+            |_| 600.0,
+            |t| 0.85 + 0.15 * (t * 13.0 * TAU).sin(),
+        ),
+        // A walking bomb's little feet: two soft steps a beat.
+        "walker" => {
+            let mut out = vec![0.0; n(0.8)];
+            for (k, at) in [0.0, 0.2, 0.4, 0.6].iter().enumerate() {
+                let f = if k % 2 == 0 { 210.0 } else { 180.0 };
+                let step = tone(0.06, move |_| f, |t| env(t, 0.001, 70.0));
+                add(&mut out, &step, *at, 0.6);
+                add(
+                    &mut out,
+                    &noise(
+                        0.03,
+                        seed + k as u32,
+                        Mode::Band,
+                        2.0,
+                        |_| 1500.0,
+                        |t| env(t, 0.0005, 120.0),
+                    ),
+                    *at,
+                    0.3,
+                );
+            }
+            return Some(finish_loop(out, 0.55));
+        }
+        // The super mole's flight: a buzzing propeller-ish drone.
+        "flight" => {
+            let mut ph = 0.0f32;
+            let drone: Vec<f32> = (0..n(1.6))
+                .map(|i| {
+                    ph = (ph + 140.0 / RATE as f32) % 1.0;
+                    (ph * 2.0 - 1.0) * (0.7 + 0.3 * (sec(i) * 24.0 * TAU).sin())
+                })
+                .collect();
+            let mut f = Biquad::new(Mode::Low, 1600.0, 0.8);
+            drone.into_iter().map(|x| f.run(x)).collect()
+        }
+        // Tank treads and a diesel: a low chug and clanking links.
+        "tank" => {
+            let mut out: Vec<f32> = (0..n(1.6))
+                .map(|i| {
+                    let t = sec(i);
+                    let chug =
+                        (t * 55.0 * TAU).sin() * (0.6 + 0.4 * (t * 9.0 * TAU).sin().max(0.0));
+                    chug * 0.6
+                })
+                .collect();
+            add(
+                &mut out,
+                &grains(1.6, 18.0, (700.0, 1800.0), 0.02, seed, 0.5, 1.0),
+                0.0,
+                1.0,
+            );
+            out
+        }
+        // A helicopter rotor: noise chopped at the blade rate.
+        "rotor" => noise(
+            1.6,
+            seed,
+            Mode::Low,
+            0.8,
+            |_| 700.0,
+            |t| 0.25 + 0.75 * ((t * 12.5 * TAU).sin() * 0.5 + 0.5).powi(6),
+        ),
+        // A hovercraft's fan: a steady, airy hum.
+        "hover" => {
+            let mut out = noise(1.6, seed, Mode::Band, 0.9, |_| 450.0, flat);
+            add(&mut out, &tone(1.6, |_| 95.0, |_| 0.3), 0.0, 1.0);
+            out
+        }
+        // A submarine: a deep hum and a slow sonar ping.
+        "sub" => {
+            let mut out = tone(1.6, |_| 48.0, |_| 0.5);
+            add(
+                &mut out,
+                &tone(0.6, |_| 1400.0, |t| env(t, 0.002, 6.0) * 0.25),
+                0.2,
+                1.0,
+            );
+            out
+        }
+        // A mech: servos whining up and down.
+        "mech" => tone(
+            1.6,
+            |t| 420.0 + 160.0 * (t * 1.25 * TAU).sin(),
+            |t| 0.35 + 0.15 * (t * 2.5 * TAU).sin(),
+        ),
+        // A drill rig grinding.
+        "drill" => drill(seed).into_iter().take(n(1.6)).collect(),
+        _ => return None,
+    };
+    Some(finish_loop(out, 0.55))
+}
+
+/// A loop made seamless and scaled to `peak` (no fade-out: it repeats).
+fn finish_loop(v: Vec<f32>, peak: f32) -> Vec<f32> {
+    let mut v = seamless(v, 0.15);
+    let m = v.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if m > 0.0 {
+        v.iter_mut().for_each(|s| *s *= peak / m);
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1061,6 +1236,30 @@ mod tests {
             assert!(v.len() < n(6.0), "{name}: too long");
         }
         assert!(blast_layer("sparkle", 1).is_none());
+    }
+
+    #[test]
+    fn loops_are_seamless() {
+        for kind in LOOPS {
+            let v = loop_sound(kind, 4).unwrap();
+            assert!(v.len() > n(0.5), "{kind}: too short");
+            assert!(
+                v.iter().all(|x| x.is_finite() && x.abs() <= 1.0),
+                "{kind}: clips"
+            );
+            assert!(rms(&v) > 0.02, "{kind}: too quiet");
+            // The wrap from the last sample to the first is no bigger a step than the
+            // loop's ordinary sample-to-sample steps.
+            let steps: Vec<f32> = v.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+            let typical = steps.iter().sum::<f32>() / steps.len() as f32;
+            let wrap = (v[0] - v[v.len() - 1]).abs();
+            let biggest = steps.iter().fold(0.0f32, |m, s| m.max(*s));
+            assert!(
+                wrap <= biggest.max(typical * 8.0),
+                "{kind}: seam {wrap} vs {biggest}"
+            );
+        }
+        assert!(loop_sound("kazoo", 1).is_none());
     }
 
     #[test]

@@ -117,6 +117,78 @@ pub fn explosion_cue(radius_px: f32) -> &'static str {
     }
 }
 
+/// A sound that follows something alive while it lasts (#514): a rocket's burn, a lit fuse,
+/// a vehicle's engine. The app lists them every frame; the engine starts, moves and stops
+/// their loops to match.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoopSource {
+    /// Stable while the thing lives (e.g. its entity id with a kind tag).
+    pub key: u64,
+    /// The loop's cue (`loop/rocket`, …).
+    pub cue: &'static str,
+    /// Where it is, world px.
+    pub pos: [f32; 2],
+    /// How fast it moves, world px per second (for Doppler).
+    pub vel: [f32; 2],
+    /// Its own pitch, 1 = as synthesized (a falling bomb's whistle drops; an engine revs).
+    pub rate: f32,
+    /// Its own level, dB.
+    pub gain_db: f32,
+}
+
+/// How a [`LoopSource`] sounds from the listener: pan, gain (dB), pitch and whether it's
+/// muffled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoopMix {
+    /// −1 (left) to 1 (right).
+    pub pan: f32,
+    /// dB.
+    pub gain_db: f32,
+    /// Playback rate: its own, shifted by Doppler.
+    pub rate: f32,
+    /// Far enough to play through the low-pass.
+    pub muffled: bool,
+}
+
+/// The speed of sound for Doppler, world px per second: slow enough that a rocket's pass is
+/// heard, fast enough that a walking mole isn't.
+pub const SOUND_PX_S: f32 = 1500.0;
+/// At most this many loops play at once, the nearest first.
+pub const MAX_LOOPS: usize = 8;
+
+/// How `s` sounds from `l`; `None` when too far to hear.
+pub fn loop_mix(l: &Listener, s: &LoopSource) -> Option<LoopMix> {
+    let (pan, gain, muffled) = spatial(l, s.pos)?;
+    let to_ear = [l.center[0] - s.pos[0], l.center[1] - s.pos[1]];
+    let d = (to_ear[0] * to_ear[0] + to_ear[1] * to_ear[1])
+        .sqrt()
+        .max(1.0);
+    // Closing speed: positive when it comes toward the listener, raising the pitch.
+    let closing = (s.vel[0] * to_ear[0] + s.vel[1] * to_ear[1]) / d;
+    let doppler = (SOUND_PX_S / (SOUND_PX_S - closing).max(SOUND_PX_S * 0.5)).clamp(0.7, 1.4);
+    Some(LoopMix {
+        pan,
+        gain_db: gain + s.gain_db,
+        rate: (s.rate * doppler).clamp(0.25, 4.0),
+        muffled,
+    })
+}
+
+/// The loops to play now: the audible sources, nearest first, at most [`MAX_LOOPS`].
+pub fn loop_plan(l: &Listener, sources: &[LoopSource]) -> Vec<(u64, &'static str, LoopMix)> {
+    let mut v: Vec<(f32, u64, &'static str, LoopMix)> = sources
+        .iter()
+        .filter_map(|s| {
+            let m = loop_mix(l, s)?;
+            let d = (s.pos[0] - l.center[0]).hypot(s.pos[1] - l.center[1]);
+            Some((d, s.key, s.cue, m))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    v.truncate(MAX_LOOPS);
+    v.into_iter().map(|(_, k, c, m)| (k, c, m)).collect()
+}
+
 /// Beyond this many half-screens from the centre a sound is muffled (#514).
 pub const MUFFLE_AT: f32 = 1.6;
 
@@ -337,6 +409,38 @@ mod tests {
         assert!(p[0].pan < -0.5 && p[1].pan > 0.5);
         assert_eq!(p[1].cue, "explode/huge");
         assert_eq!(p[0].gain_db, 0.0, "on screen: full volume");
+    }
+
+    #[test]
+    fn loops_pan_fade_and_shift_with_doppler() {
+        // #514.
+        let src = |x: f32, vx: f32| LoopSource {
+            key: x as u64,
+            cue: "loop/rocket",
+            pos: [x, 300.0],
+            vel: [vx, 0.0],
+            rate: 1.0,
+            gain_db: 0.0,
+        };
+        // Listener centred at (500, 300), half extent (500, 300).
+        let still = loop_mix(&l(), &src(800.0, 0.0)).unwrap();
+        assert!(still.pan > 0.0 && (still.rate - 1.0).abs() < 1e-6);
+        // Coming toward the listener: higher; going away: lower.
+        let coming = loop_mix(&l(), &src(800.0, -600.0)).unwrap();
+        let going = loop_mix(&l(), &src(800.0, 600.0)).unwrap();
+        assert!(
+            coming.rate > 1.2 && going.rate < 0.8,
+            "{coming:?} {going:?}"
+        );
+        // Far off: muffled and quieter; out of earshot: gone.
+        let far = loop_mix(&l(), &src(500.0 + 900.0, 0.0)).unwrap();
+        assert!(far.muffled && far.gain_db < -5.0);
+        assert!(loop_mix(&l(), &src(500.0 + 2100.0, 0.0)).is_none());
+        // Many at once: the nearest [`MAX_LOOPS`].
+        let many: Vec<LoopSource> = (0..20).map(|k| src(500.0 + k as f32 * 40.0, 0.0)).collect();
+        let p = loop_plan(&l(), &many);
+        assert_eq!(p.len(), MAX_LOOPS);
+        assert_eq!(p[0].0, 500);
     }
 
     #[test]
