@@ -236,31 +236,16 @@ fn audio_context_for(content: &Content, world: &World) -> tt_audio::Context {
 /// and ice by tag, freezing as ice, poison as acid, a non-fire beam as electricity, the
 /// thunder grenade's blessing, and the big supers' long nuclear roll.
 fn blast_layer(w: &tt_content::weapon::ResolvedWeapon) -> Option<&'static str> {
-    use tt_content::weapon::{EffectSpec, Tag};
-    let has = |f: fn(&EffectSpec<tt_proto::Fx>) -> bool| w.effects.iter().any(f);
-    let biggest = w
-        .effects
-        .iter()
-        .filter_map(|e| match e {
-            EffectSpec::Explosion(x) => Some(x.radius_px),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(tt_proto::Fx::ZERO);
-    if w.id == "thunder_grenade" {
-        Some("blast/holy")
-    } else if w.tags.contains(&Tag::Super) && biggest >= tt_proto::Fx::from_int(100) {
-        Some("blast/nuke")
-    } else if w.tags.contains(&Tag::Fire) {
-        Some("blast/fire")
-    } else if w.tags.contains(&Tag::Ice) || has(|e| matches!(e, EffectSpec::Freeze(_))) {
-        Some("blast/ice")
-    } else if has(|e| matches!(e, EffectSpec::Poison(_))) {
-        Some("blast/acid")
-    } else if has(|e| matches!(e, EffectSpec::Beam(_))) {
-        Some("blast/electric")
-    } else {
-        None
+    // The same reading as the blast's look (#512), so sight and sound agree.
+    use tt_render::blasts::Style;
+    match Style::of(w) {
+        Style::Holy => Some("blast/holy"),
+        Style::Nuclear => Some("blast/nuke"),
+        Style::Fire => Some("blast/fire"),
+        Style::Ice => Some("blast/ice"),
+        Style::Acid => Some("blast/acid"),
+        Style::Electric => Some("blast/electric"),
+        Style::Frag | Style::Puff => None,
     }
 }
 

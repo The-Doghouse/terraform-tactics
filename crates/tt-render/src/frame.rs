@@ -583,10 +583,14 @@ impl Renderer {
         self.scene.state.particle_tint = rgb;
     }
 
-    /// Learn the match's weapons' tracer looks (#511): call with the match content at match
+    /// Learn the match's weapons (#511, #512): their tracer looks and blast styles, so rays,
+    /// blasts and their light look like the weapon. Call with the match content at match
     /// start, like [`Renderer::set_particle_tint`].
     pub fn set_weapons(&mut self, content: &tt_content::Content) {
         self.scene.state.set_weapons(content);
+        let styles = crate::blasts::Style::table(&content.weapons);
+        self.lighting.blast_styles = styles.clone();
+        self.scene.state.blast_styles = styles;
     }
 
     /// The current graphics style.

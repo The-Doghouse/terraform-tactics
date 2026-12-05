@@ -1176,8 +1176,15 @@ pub struct SceneState {
     time: f32,
     /// Spin angle of each thrown projectile, integrated from its velocity.
     spins: BTreeMap<ProjectileId, f32>,
-    /// Explosion flipbooks playing (#72): position, radius (world px) and age (s).
-    blasts: Vec<(Vec2, f32, f32)>,
+    /// Blasts playing out (#72, #512).
+    blasts: Vec<crate::blasts::Blast>,
+    /// Each weapon's blast style, by `WeaponId` (#512);
+    /// [`crate::Renderer::set_weapons`] sets it.
+    pub blast_styles: Vec<crate::blasts::Style>,
+    /// Counts blasts, to seed each one's arcs.
+    blast_count: u32,
+    /// Lingering smoke and bubbles (#512).
+    puffs: Vec<crate::blasts::Puff>,
     /// The graphics style (team colours follow it); [`crate::Renderer::set_style`] sets it.
     pub style: GraphicsStyle,
     /// The theme's dust and debris colour, linear RGB (§6.4);
@@ -1274,6 +1281,9 @@ impl Default for SceneState {
             time: 0.0,
             spins: BTreeMap::new(),
             blasts: Vec::new(),
+            blast_styles: Vec::new(),
+            blast_count: 0,
+            puffs: Vec::new(),
             particle_tint: DEFAULT_PARTICLE_TINT,
             style: GraphicsStyle::Classic,
             motes: Default::default(),
@@ -1564,50 +1574,317 @@ impl SceneState {
         }
     }
 
+    /// `count` lingering puffs around `at` (#512), within `spread` px, `size` px across,
+    /// lasting `life` s, rising at `rise` px/s, appearing over `stagger` s.
+    #[allow(clippy::too_many_arguments)]
+    fn plume(
+        &mut self,
+        at: Vec2,
+        count: u32,
+        spread: Vec2,
+        size: (f32, f32),
+        life: (f32, f32),
+        color: [f32; 4],
+        rise: f32,
+        stagger: f32,
+    ) {
+        for _ in 0..count {
+            if self.puffs.len() >= crate::blasts::MAX_PUFFS {
+                self.puffs.remove(0);
+            }
+            let off = Vec2::new(
+                self.rng.range(-spread.x, spread.x),
+                self.rng.range(-spread.y, spread.y),
+            );
+            let puff = crate::blasts::Puff {
+                pos: at + off,
+                vel: Vec2::new(off.x * 0.6, -rise * self.rng.range(0.5, 1.5)),
+                size: self.rng.range(size.0, size.1),
+                grow: self.rng.range(0.8, 1.6),
+                age: -self.rng.range(0.0, stagger),
+                life: self.rng.range(life.0, life.1),
+                color,
+                rise: rise * self.rng.range(0.7, 1.3),
+                drift: 30.0,
+                bubble: size.1 <= 5.0,
+            };
+            self.puffs.push(puff);
+        }
+    }
+
+    /// The particles of a blast at `p` of radius `r` in `style` (#512): sparks, embers, a
+    /// smoke column that lingers and drifts with the wind, and each element's own (shards,
+    /// splatter, fumes, sparkles, a mushroom of smoke).
+    fn blast_particles(&mut self, p: Vec2, r: f32, style: crate::blasts::Style) {
+        use crate::blasts::Style;
+        use ParticleKind::*;
+        let n = (r / 2.0) as u32;
+        // Smoke picks up some of the ground's colour (the theme tint).
+        let smoke = mix_rgb([0.55, 0.52, 0.5], self.particle_tint, 0.3, 0.85);
+        let dark = mix_rgb([0.24, 0.22, 0.21], self.particle_tint, 0.2, 0.55);
+        // A column of smoke that rises above the blast and lingers for a few seconds.
+        let column = |s: &mut Self, color: [f32; 4], count: u32, life: (f32, f32)| {
+            let size = ((r * 0.5).clamp(10.0, 70.0), (r * 0.9).clamp(16.0, 110.0));
+            let spread = Vec2::new(r * 0.35, r * 0.25);
+            s.plume(
+                p - Vec2::new(0.0, r * 0.3),
+                count,
+                spread,
+                size,
+                life,
+                color,
+                22.0,
+                0.5,
+            );
+        };
+        let embers = |s: &mut Self, count: u32, color: [f32; 4]| {
+            s.burst(
+                Spark,
+                p,
+                count,
+                (30.0, 120.0),
+                (0.8, 1.6),
+                (1.5, 2.5),
+                color,
+                Vec2::new(0.0, -90.0),
+            );
+        };
+        let fireball_sparks = |s: &mut Self, color: [f32; 4]| {
+            s.burst(
+                Spark,
+                p,
+                (n * 2).min(96),
+                (60.0, 260.0),
+                (0.2, 0.6),
+                (3.0, 6.0),
+                color,
+                Vec2::ZERO,
+            );
+            s.burst(
+                Spark,
+                p,
+                6,
+                (0.0, 20.0),
+                (0.08, 0.16),
+                (r * 1.2, r * 1.6),
+                [color[0] * 0.75, color[1] * 0.67, color[2] * 0.75, 0.9],
+                Vec2::ZERO,
+            );
+        };
+        let puffs = (r / 8.0).clamp(3.0, 10.0) as u32;
+        match style {
+            Style::Puff => {
+                let dust = mix_rgb(self.particle_tint, [0.7, 0.65, 0.55], 0.5, 0.6);
+                self.burst(Smoke, p, 5, (10.0, 40.0), (0.3, 0.7), (5.0, 9.0), dust, {
+                    Vec2::new(0.0, -15.0)
+                });
+                self.burst(
+                    Spark,
+                    p,
+                    8,
+                    (60.0, 180.0),
+                    (0.08, 0.2),
+                    (1.5, 3.0),
+                    [4.0, 2.6, 1.0, 1.0],
+                    Vec2::ZERO,
+                );
+            }
+            Style::Frag | Style::Nuclear => {
+                self.burst(
+                    Smoke,
+                    p,
+                    n.min(48),
+                    (20.0, 90.0),
+                    (0.8, 1.8),
+                    (14.0, 26.0),
+                    smoke,
+                    Vec2::new(0.0, -20.0),
+                );
+                fireball_sparks(self, [4.0, 2.4, 0.8, 1.0]);
+                embers(self, (n / 2).min(30), [3.0, 1.5, 0.5, 1.0]);
+                let soot = mix_rgb([0.34, 0.32, 0.31], self.particle_tint, 0.2, 0.7);
+                column(self, [soot[0], soot[1], soot[2], 0.7], puffs, (3.0, 5.0));
+                if style == Style::Nuclear {
+                    // A mushroom: a stem of smoke, then a broad cap rolling out above it.
+                    let lit = [smoke[0] * 1.3, smoke[1] * 1.15, smoke[2], 0.8];
+                    for k in 0..12 {
+                        let at = p - Vec2::new(0.0, r * 2.2 * k as f32 / 12.0);
+                        let size = (r * 0.35, r * 0.55);
+                        let color = [dark[0], dark[1], dark[2], 0.8];
+                        self.plume(
+                            at,
+                            1,
+                            Vec2::splat(r * 0.1),
+                            size,
+                            (5.0, 7.0),
+                            color,
+                            6.0,
+                            0.4,
+                        );
+                    }
+                    let cap = p - Vec2::new(0.0, r * 2.4);
+                    let size = (r * 0.5, r * 0.8);
+                    self.plume(
+                        cap,
+                        18,
+                        Vec2::new(r, r * 0.3),
+                        size,
+                        (5.5, 7.5),
+                        lit,
+                        4.0,
+                        0.6,
+                    );
+                }
+            }
+            Style::Fire => {
+                self.burst(
+                    Smoke,
+                    p,
+                    n.min(40),
+                    (20.0, 80.0),
+                    (1.0, 2.2),
+                    (14.0, 28.0),
+                    dark,
+                    Vec2::new(0.0, -30.0),
+                );
+                fireball_sparks(self, [4.4, 2.0, 0.5, 1.0]);
+                embers(self, n.min(60), [3.6, 1.4, 0.3, 1.0]);
+                // Tongues of flame licking up.
+                self.burst(
+                    Spark,
+                    p,
+                    (n / 2).clamp(4, 20),
+                    (20.0, 80.0),
+                    (0.25, 0.5),
+                    (r * 0.25, r * 0.45),
+                    [3.5, 1.4, 0.4, 0.9],
+                    Vec2::new(0.0, -60.0),
+                );
+                column(
+                    self,
+                    [dark[0], dark[1], dark[2], 0.7],
+                    puffs + 3,
+                    (3.5, 6.0),
+                );
+            }
+            Style::Ice => {
+                self.burst(
+                    Debris,
+                    p,
+                    n.min(40),
+                    (80.0, 260.0),
+                    (0.6, 1.2),
+                    (2.0, 4.0),
+                    [0.85, 0.95, 1.2, 1.0],
+                    Vec2::new(0.0, -80.0),
+                );
+                self.burst(
+                    Smoke,
+                    p,
+                    (n / 2).min(24),
+                    (20.0, 70.0),
+                    (0.6, 1.4),
+                    (10.0, 20.0),
+                    [0.8, 0.9, 1.0, 0.5],
+                    Vec2::new(0.0, -10.0),
+                );
+                self.burst(
+                    Spark,
+                    p,
+                    n.min(40),
+                    (20.0, 120.0),
+                    (0.4, 0.9),
+                    (1.0, 2.0),
+                    [3.0, 3.6, 4.4, 1.0],
+                    Vec2::new(0.0, -20.0),
+                );
+            }
+            Style::Acid => {
+                self.burst(
+                    Droplet,
+                    p,
+                    n.min(40),
+                    (60.0, 200.0),
+                    (0.5, 1.0),
+                    (2.5, 4.0),
+                    [0.45, 1.3, 0.25, 0.95],
+                    Vec2::new(0.0, -100.0),
+                );
+                self.burst(
+                    Smoke,
+                    p,
+                    (n / 2).min(24),
+                    (10.0, 50.0),
+                    (1.0, 2.5),
+                    (10.0, 22.0),
+                    [0.4, 0.7, 0.25, 0.5],
+                    Vec2::new(0.0, -15.0),
+                );
+                // Bubbles that sizzle where it landed, and fumes that hang.
+                let spread = Vec2::new(r * 0.6, 3.0);
+                let bubble = [0.6, 1.4, 0.4, 0.9];
+                self.plume(p, 16, spread, (2.0, 4.0), (0.6, 1.2), bubble, 10.0, 1.5);
+                let fume = [0.35, 0.6, 0.22, 0.45];
+                column(self, fume, puffs, (2.5, 4.0));
+            }
+            Style::Electric | Style::Holy => {
+                let (spark, haze) = if style == Style::Holy {
+                    ([4.0, 3.4, 1.6, 1.0], [0.9, 0.85, 0.7, 0.35])
+                } else {
+                    ([2.4, 3.0, 5.0, 1.0], [0.7, 0.72, 0.8, 0.35])
+                };
+                self.burst(
+                    Spark,
+                    p,
+                    (n * 2).min(96),
+                    (40.0, 260.0),
+                    (0.3, 1.2),
+                    (1.5, 3.0),
+                    spark,
+                    Vec2::new(0.0, -30.0),
+                );
+                self.burst(
+                    Smoke,
+                    p,
+                    (n / 2).min(24),
+                    (20.0, 70.0),
+                    (0.8, 1.8),
+                    (12.0, 24.0),
+                    haze,
+                    Vec2::new(0.0, -20.0),
+                );
+                column(self, haze, puffs, (2.0, 3.5));
+            }
+        }
+    }
+
     /// Turn sim events into particles and animation triggers.
     pub fn on_events<'a>(&mut self, events: impl IntoIterator<Item = &'a SimEvent>) {
         use ParticleKind::*;
         for e in events {
             match e {
-                SimEvent::Explosion { pos, radius, .. } => {
+                SimEvent::Explosion {
+                    pos,
+                    radius,
+                    weapon,
+                    ..
+                } => {
                     let (p, r) = (v2(*pos), to_f32(*radius).clamp(4.0, 400.0));
                     if self.blasts.len() >= MAX_BLASTS {
                         self.blasts.remove(0);
                     }
-                    self.blasts.push((p, r, 0.0));
-                    let n = (r / 2.0) as u32;
-                    // Smoke picks up some of the ground's colour (the theme tint).
-                    let smoke = mix_rgb([0.55, 0.52, 0.5], self.particle_tint, 0.3, 0.85);
-                    self.burst(
-                        Smoke,
-                        p,
-                        n.min(48),
-                        (20.0, 90.0),
-                        (0.8, 1.8),
-                        (14.0, 26.0),
-                        smoke,
-                        Vec2::new(0.0, -20.0),
-                    );
-                    self.burst(
-                        Spark,
-                        p,
-                        (n * 2).min(96),
-                        (60.0, 260.0),
-                        (0.2, 0.6),
-                        (3.0, 6.0),
-                        [4.0, 2.4, 0.8, 1.0],
-                        Vec2::ZERO,
-                    );
-                    self.burst(
-                        Spark,
-                        p,
-                        6,
-                        (0.0, 20.0),
-                        (0.08, 0.16),
-                        (r * 1.2, r * 1.6),
-                        [3.0, 1.6, 0.6, 0.9],
-                        Vec2::ZERO,
-                    );
+                    let style = weapon
+                        .and_then(|w| self.blast_styles.get(w.0 as usize).copied())
+                        .unwrap_or_default();
+                    self.blast_count = self.blast_count.wrapping_add(1);
+                    self.blasts.push(crate::blasts::Blast {
+                        pos: p,
+                        radius: r,
+                        age: 0.0,
+                        style,
+                        seed: self.blast_count,
+                    });
+                    self.blast_particles(p, r, style);
                 }
                 SimEvent::TerrainCarved { center, radius } => {
                     let p = Vec2::new(center.x as f32, center.y as f32);
@@ -2237,6 +2514,21 @@ impl SceneState {
             } else {
                 feet + Vec2::new(0.0, sink - hop)
             };
+            // Poison bubbles up off a poisoned mole (#512).
+            if w.poisoned && w.mode != MovementMode::Dead && self.rng.unit() < dt * 5.0 {
+                let at = pos - Vec2::new(0.0, cur.worm_radius * 1.6);
+                let color = [0.5, 1.4, 0.3, 0.95];
+                self.plume(
+                    at,
+                    1,
+                    Vec2::new(4.0, 2.0),
+                    (2.0, 3.2),
+                    (0.8, 1.3),
+                    color,
+                    14.0,
+                    0.0,
+                );
+            }
             if let Some(at) = dig {
                 let tint = self.particle_tint;
                 self.burst(
@@ -2301,7 +2593,7 @@ impl SceneState {
             }
             // Status: icy blue when frozen, sickly green when poisoned.
             let tint = if w.frozen {
-                [tint[0] * 0.6, tint[1] * 0.85, tint[2] * 1.5, tint[3]]
+                [tint[0] * 0.8, tint[1] * 0.92, tint[2] * 1.2, tint[3]]
             } else if w.poisoned {
                 [tint[0] * 0.75, tint[1] * 1.25, tint[2] * 0.6, tint[3]]
             } else {
@@ -2383,6 +2675,19 @@ impl SceneState {
                     }
                     None => self.instances[Layer::Main as usize]
                         .push(SpriteInstance::new(region, feet, rot, facing, tint)),
+                }
+                // A frozen mole stands in a block of ice (#512).
+                if w.frozen && atlas.has("fx/iceblock") {
+                    let r = atlas.region("fx/iceblock");
+                    let h = cur.worm_radius * 5.2;
+                    let size = Vec2::new(h * 0.78, h);
+                    let shimmer = 0.85 + 0.15 * (time * 2.3 + w.id.0.index as f32).sin();
+                    self.instances[Layer::Overlay as usize].push(
+                        SpriteInstance::new(r, feet - Vec2::new(0.0, h * 0.48), rot, 1.0, {
+                            [1.0 * shimmer, 1.15 * shimmer, 1.4 * shimmer, 0.55]
+                        })
+                        .sized(size),
+                    );
                 }
                 // The weapon in its paw (#516), held as its rig says: the round it fires or
                 // the weapon's icon, a radio, a girder overhead; a swing leaves a smear.
@@ -2614,19 +2919,106 @@ impl SceneState {
             ));
         }
 
-        // Explosion flipbooks (#72), over everything in the world; bright, so bloom picks
-        // them up. The art's fireball spans about 52 px at its widest.
-        for b in &mut self.blasts {
-            b.2 += dt;
+        // Lingering smoke and bubbles (#512): in front of the terrain, behind the moles.
+        let wind = cur.wind;
+        for p in &mut self.puffs {
+            p.step(dt, wind);
         }
-        self.blasts.retain(|b| b.2 < BLAST_S);
-        if atlas.has("fx/blast/0") {
-            for &(p, r, age) in &self.blasts {
-                let region = atlas.frame("fx/blast", age, "fx/blast/0");
-                let size = Vec2::from(region.size) * (2.0 * r / 52.0);
-                self.instances[Layer::Overlay as usize].push(
-                    SpriteInstance::new(region, p, 0.0, 1.0, [2.2, 1.8, 1.5, 1.0]).sized(size),
+        self.puffs.retain(|p| !p.done());
+        if atlas.has("fx/smoke") && atlas.has("fx/shield") {
+            let (smoke, bubble) = (atlas.region("fx/smoke"), atlas.region("fx/shield"));
+            for (i, p) in self.puffs.iter().enumerate() {
+                let a = p.alpha();
+                if a <= 0.004 {
+                    continue;
+                }
+                let [r, g, b, _] = p.color;
+                let spin = (i as f32 * 1.7) + p.age * 0.3;
+                // Bubbles are small and crisp, in front; smoke soft, behind the moles.
+                let (region, layer, spin) = if p.bubble {
+                    (bubble, Layer::Overlay, 0.0)
+                } else {
+                    (smoke, Layer::Back, spin)
+                };
+                self.instances[layer as usize].push(
+                    SpriteInstance::new(region, p.pos, spin, 1.0, [r, g, b, a])
+                        .sized(Vec2::splat(p.diameter())),
                 );
+            }
+        }
+
+        // Blasts (#72, #512), over everything in the world, bright so bloom picks them up:
+        // the flash, the fireball flipbook tinted by style (the art's fireball spans about
+        // 52 px at its widest), the shockwave ring, arcs and the pillar of light.
+        for b in &mut self.blasts {
+            b.age += dt;
+        }
+        self.blasts.retain(|b| b.age < b.style.life_s());
+        let overlay = Layer::Overlay as usize;
+        for b in &self.blasts {
+            let (p, r, age, style) = (b.pos, b.radius, b.age, b.style);
+            if atlas.has("fx/glow") && age < style.flash_s() {
+                let t = age / style.flash_s();
+                let size = Vec2::splat(r * 2.2 * (1.0 + 0.6 * t));
+                let k = 6.0 * (1.0 - t);
+                self.instances[overlay].push(
+                    SpriteInstance::new(atlas.region("fx/glow"), p, 0.0, 1.0, [k, k, k, 1.0 - t])
+                        .sized(size),
+                );
+            }
+            let fire_age = age / style.slow();
+            if style.fireball() && fire_age < BLAST_S && atlas.has("fx/blast/0") {
+                let region = atlas.frame("fx/blast", fire_age, "fx/blast/0");
+                let size = Vec2::from(region.size) * (2.0 * r / 52.0);
+                self.instances[overlay]
+                    .push(SpriteInstance::new(region, p, 0.0, 1.0, style.tint()).sized(size));
+            }
+            if style.ring() > 0.0 && age < crate::blasts::RING_S && atlas.has("fx/ring") {
+                let t = age / crate::blasts::RING_S;
+                let grow = 1.0 - (1.0 - t).powi(3);
+                let size = Vec2::splat(r * (0.6 + 2.2 * grow));
+                let [cr, cg, cb, _] = style.tint();
+                let a = style.ring() * (1.0 - t).powi(2) * 0.8;
+                self.instances[overlay].push(
+                    SpriteInstance::new(atlas.region("fx/ring"), p, 0.0, 1.0, {
+                        [cr * 0.8, cg * 0.8, cb * 0.8, a]
+                    })
+                    .sized(size),
+                );
+            }
+            if atlas.has("fx/streak") {
+                let streak = atlas.region("fx/streak");
+                let [cr, cg, cb, _] = style.tint();
+                for bolt in crate::blasts::arcs(b) {
+                    let fade = 1.0 - age / crate::blasts::ARCS_S;
+                    for w in bolt.windows(2) {
+                        let d = w[1] - w[0];
+                        self.instances[overlay].push(
+                            SpriteInstance::new(
+                                streak,
+                                (w[0] + w[1]) * 0.5,
+                                d.y.atan2(d.x),
+                                1.0,
+                                [cr * 1.6, cg * 1.6, cb * 1.6, fade],
+                            )
+                            .sized(Vec2::new(d.length() + 2.0, 2.4)),
+                        );
+                    }
+                }
+                if style == crate::blasts::Style::Holy && age < crate::blasts::PILLAR_S {
+                    let t = age / crate::blasts::PILLAR_S;
+                    let h = 900.0;
+                    self.instances[overlay].push(
+                        SpriteInstance::new(
+                            streak,
+                            p - Vec2::new(0.0, h * 0.5),
+                            std::f32::consts::FRAC_PI_2,
+                            1.0,
+                            [5.0, 4.4, 2.4, (1.0 - t) * 0.8],
+                        )
+                        .sized(Vec2::new(h, r * 0.8 * (1.0 - 0.5 * t))),
+                    );
+                }
             }
         }
 
