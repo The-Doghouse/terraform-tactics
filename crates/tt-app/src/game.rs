@@ -3099,6 +3099,98 @@ impl Game {
     }
 
     /// The camera as audio's listener.
+    /// The sounds that follow live things this frame (#514): rockets and smoking shells in
+    /// flight, falling bombs and meteors (a whistle that drops as they fall), lit fuses on
+    /// charges at rest, walking bombs walking or flying, lit jetpacks in the air, and ridden
+    /// vehicles' engines (revving with speed). None while paused or after the match.
+    pub fn loop_sources(&self) -> Vec<tt_audio::LoopSource> {
+        use tt_content::vehicle::Movement;
+        use tt_content::weapon::LaunchKind;
+        use tt_sim::worm::{MovementMode, Tool};
+        let mut out = Vec::new();
+        if self.paused || self.is_over() {
+            return out;
+        }
+        let f = tt_render::scene::to_f32;
+        let at = |p: tt_proto::Vec2Fx| [f(p.x), f(p.y)];
+        // Velocities are px per tick; the mixer wants px per second.
+        let per_s = |v: tt_proto::Vec2Fx| [f(v.x) * 60.0, f(v.y) * 60.0];
+        let key = |tag: u64, index: u32| (tag << 32) | index as u64;
+        for (id, p) in self.world.projectiles.iter() {
+            let Some(w) = self.content.weapons.get(p.weapon) else {
+                continue;
+            };
+            let k = key(1, id.0.index);
+            let src = |cue, rate, gain_db| tt_audio::LoopSource {
+                key: k,
+                cue,
+                pos: at(p.pos),
+                vel: per_s(p.vel),
+                rate,
+                gain_db,
+            };
+            let falling = (p.weather || matches!(w.launch, LaunchKind::AirStrike(_)))
+                && p.vel.y > tt_proto::Fx::ZERO;
+            if let Some(walker) = &p.walker {
+                if walker.flight.is_some() {
+                    out.push(src("loop/flight", 1.0, -4.0));
+                } else if walker.grounded {
+                    out.push(src("loop/walker", 1.0, -6.0));
+                }
+            } else if p.fuse_ticks.is_some() && (p.resting || p.stuck || p.placed) {
+                out.push(src("loop/fuse", 1.0, -8.0));
+            } else if falling {
+                // The whistle drops as it falls.
+                let t = (p.age_ticks as f32 / 90.0).min(1.0);
+                out.push(src("loop/whistle", 1.3 - 0.45 * t, -8.0));
+            } else if !p.resting
+                && w.launch.projectile_spec().and_then(|s| s.trail.as_deref()) == Some("smoke")
+            {
+                out.push(src("loop/rocket", 1.0, -6.0));
+            }
+        }
+        for (id, w) in self.world.worms.iter() {
+            let lit = matches!(w.motion.tool, Tool::Jetpack { fuel, .. } if fuel > 0);
+            if lit && w.motion.mode != MovementMode::Walk {
+                out.push(tt_audio::LoopSource {
+                    key: key(2, id.0.index),
+                    cue: "loop/jetpack",
+                    pos: at(w.pos),
+                    vel: per_s(w.vel),
+                    rate: 1.0,
+                    gain_db: -6.0,
+                });
+            }
+        }
+        for (id, v) in self.world.vehicles.iter() {
+            if v.rider.is_none() {
+                continue;
+            }
+            let Some(kind) = self.content.vehicles.get(v.kind.0 as usize) else {
+                continue;
+            };
+            let cue = match kind.movement {
+                Movement::Tracked { .. } => "loop/tank",
+                Movement::Rotor { .. } => "loop/rotor",
+                Movement::Hover { .. } => "loop/hover",
+                Movement::Walker { .. } => "loop/mech",
+                Movement::Submarine { .. } => "loop/sub",
+                Movement::Burrow { .. } => "loop/drill",
+            };
+            // Revs up with speed: idle at 0.85, up to 1.25 at 2 px/tick.
+            let speed = f(v.vel.length()).min(2.0);
+            out.push(tt_audio::LoopSource {
+                key: key(3, id.0.index),
+                cue,
+                pos: at(v.pos),
+                vel: per_s(v.vel),
+                rate: 0.85 + 0.2 * speed,
+                gain_db: -7.0,
+            });
+        }
+        out
+    }
+
     pub fn listener(&self) -> tt_audio::Listener {
         let c = self.camera.camera;
         let half = c.viewport / (2.0 * c.zoom);
@@ -3983,6 +4075,45 @@ pub(crate) mod tests {
         assert!((g.camera.target_zoom - whole).abs() < 1e-4, "whole map");
         key(&mut g, "KeyV", 1);
         assert!((g.camera.target_zoom - play).abs() < 1e-4, "and back");
+    }
+
+    #[test]
+    fn live_things_get_their_loops() {
+        // #514: rockets roar, falling bombs whistle, lit fuses hiss, ridden tanks rumble.
+        use tt_proto::{Fx, Vec2Fx};
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let c = g.content.clone();
+        let id = |name: &str| c.weapons.id_of(name).unwrap();
+        let p = Vec2Fx::from_ints(300, 100);
+        let fast = Vec2Fx::new(Fx::from_int(5), Fx::ZERO);
+        let down = Vec2Fx::new(Fx::ZERO, Fx::from_int(3));
+        g.world
+            .spawn_projectile(&c, id("bazooka"), p, fast, None, None);
+        g.world
+            .spawn_projectile(&c, id("air_strike"), p, down, None, None);
+        let dyn_ = g
+            .world
+            .spawn_projectile(&c, id("dynamite"), p, Vec2Fx::ZERO, None, None);
+        g.world.projectiles.get_mut(dyn_).unwrap().resting = true;
+        let tank = c.vehicles.iter().position(|v| v.id == "tank").unwrap() as u16;
+        let v = g
+            .world
+            .spawn_vehicle(&c, tt_proto::VehicleKindId(tank), p)
+            .unwrap();
+        let rider = g.world.worms.iter().next().unwrap().0;
+        g.world.vehicles.get_mut(v).unwrap().rider = Some(rider);
+        let mut cues: Vec<&str> = g.loop_sources().iter().map(|s| s.cue).collect();
+        cues.sort_unstable();
+        assert_eq!(
+            cues,
+            ["loop/fuse", "loop/rocket", "loop/tank", "loop/whistle"]
+        );
+        // Keys are distinct, and nothing plays while paused.
+        let keys: std::collections::BTreeSet<u64> =
+            g.loop_sources().iter().map(|s| s.key).collect();
+        assert_eq!(keys.len(), 4);
+        g.paused = true;
+        assert!(g.loop_sources().is_empty());
     }
 
     #[test]
