@@ -957,8 +957,10 @@ through `gpu::color_pass`.
     audio's element layers): `Frag`, `Puff` (bullets and punches: dust and sparks, no
     fireball), `Fire`, `Ice`, `Acid`, `Electric`, `Holy` (the thunder grenade) and
     `Nuclear`. `Renderer::set_weapons` learns the table at match start; an `Explosion`
-    looks its weapon's style up. A blast layers a flash (`fx/glow`), the ten-frame
-    `fx/blast` flipbook tinted by style and scaled to its radius, a shockwave ring
+    looks its weapon's style up. A blast layers a flash (`fx/glow`), a 20-frame fireball
+    flipbook (`Style::flipbook`: one of three warm variants, `fx/blast`, `fx/blast1`,
+    `fx/blast2`, by the blast's seed, or the neutral `fx/burst` tinted for ice, acid,
+    electric and holy; timed by its animation, about 1.15× the crater wide), a shockwave ring
     (`fx/ring`), crawling arcs and a pillar of light (`fx/streak`), all HDR-bright on the
     Overlay layer (at most 24 at once); GPU particles for sparks, embers, shards and
     splatter; and CPU puffs (`blasts::Puff`, at most 600) for a smoke column that rises,

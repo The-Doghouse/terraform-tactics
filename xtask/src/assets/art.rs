@@ -1663,7 +1663,7 @@ fn effects(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
 const BLAST_FRAMES: usize = 20;
 
 /// One frame of a fireball at `t` (0..1) for flipbook `seed` (#512): its widest lobes span
-/// about 58 px of the 64 px canvas. `warm` colours it by temperature (white, yellow, orange,
+/// about 58 px of the 64 px canvas, and it stays inside the frame as it rises. `warm` colours it by temperature (white, yellow, orange,
 /// red, soot); otherwise white-hot to grey, for the renderer to tint by element.
 fn fireball(t: f32, seed: u32, warm: bool) -> Canvas {
     let mut c = canvas(64, 64);
@@ -1676,8 +1676,8 @@ fn fireball(t: f32, seed: u32, warm: bool) -> Canvas {
     };
     // Swells fast and slows, as a blast does, and rises as it cools.
     let grow = 1.0 - (1.0 - t).powf(2.6);
-    let big = 7.0 + 21.0 * grow;
-    let lift = 6.0 * t * t;
+    let big = 7.0 + 19.0 * grow;
+    let lift = 4.0 * t * t;
     let lobes: Vec<(f32, f32, f32)> = (0..8)
         .map(|k| {
             let a = std::f32::consts::TAU * (k as f32 + 0.6 * rand(k)) / 8.0;
@@ -1693,7 +1693,7 @@ fn fireball(t: f32, seed: u32, warm: bool) -> Canvas {
         u * u * (3.0 - 2.0 * u)
     };
     c.fill(
-        |x, y| circle(32.0, 32.0 - lift, big * 1.25)(x, y),
+        |x, y| circle(32.0, 32.0, 31.5)(x, y),
         move |x, y| {
             // Density: the strongest lobe, plus the core, roughened by turbulence that rolls
             // outward as it grows.
@@ -1708,8 +1708,13 @@ fn fireball(t: f32, seed: u32, warm: bool) -> Canvas {
             let edge = smooth(0.0, 0.18, dens + n * (0.35 + 0.4 * t));
             // Thins away late; smoke puffs carry on in the renderer.
             let fade = 1.0 - smooth(0.6, 1.0, t) * 0.9;
+            // Softly inside the frame, so no wisp is cut off at its edge.
+            let rim = ((x - 32.0).powi(2) + (y - 32.0).powi(2)).sqrt();
+            let fade = fade * (1.0 - smooth(25.0, 31.0, rim));
             // Temperature: hottest deep inside and early, cooling outward and over time.
-            let heat = (dens * 1.4 + n * 0.5 + 0.35 - t * 1.25).clamp(0.0, 1.0);
+            // Mostly by depth from the core, so the lobes don't each glow like petals.
+            let heat =
+                (dens * 0.5 + core.max(0.0) * 1.1 + n * 0.8 + 0.4 - t * 1.25).clamp(0.0, 1.0);
             let col = if warm {
                 let stops = [
                     (0.0, hex(0x2e2724)),

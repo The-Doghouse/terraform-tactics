@@ -1263,8 +1263,12 @@ fn idle_frame(time: f32, index: u32) -> String {
     )
 }
 
-/// How long the `fx/blast` flipbook plays, s (10 frames of 40 ms, #409).
-const BLAST_S: f32 = 0.40;
+/// How long a fireball flipbook plays when the atlas doesn't say, s (#409, #512).
+const BLAST_S: f32 = 0.60;
+/// The fireball art's widest extent, as a fraction of its frame (58 of 64 px, #512).
+const FIREBALL_SPAN: f32 = 58.0 / 64.0;
+/// The fireball's widest extent over the crater's diameter (#512).
+const FIREBALL_OVER: f32 = 1.15;
 /// At most this many flipbooks play at once; a cluster's later blasts replace the oldest.
 const MAX_BLASTS: usize = 24;
 /// At most this many tracers show at once (a minigun's burst is 20).
@@ -2967,11 +2971,20 @@ impl SceneState {
                 );
             }
             let fire_age = age / style.slow();
-            if style.fireball() && fire_age < BLAST_S && atlas.has("fx/blast/0") {
-                let region = atlas.frame("fx/blast", fire_age, "fx/blast/0");
-                let size = Vec2::from(region.size) * (2.0 * r / 52.0);
+            // Older atlases have only `fx/blast`: play that.
+            let book = style.flipbook(b.seed);
+            let (book, tint) = if atlas.duration(book).is_some() {
+                (book, style.flipbook_tint())
+            } else {
+                ("fx/blast", style.tint())
+            };
+            let dur = atlas.duration(book).unwrap_or(BLAST_S);
+            if style.fireball() && fire_age < dur && atlas.has("fx/blast/0") {
+                let region = atlas.frame(book, fire_age, "fx/blast/0");
+                let frame = Vec2::from(region.size);
+                let size = frame * (2.0 * r * FIREBALL_OVER / (frame.x * FIREBALL_SPAN).max(1.0));
                 self.instances[overlay]
-                    .push(SpriteInstance::new(region, p, 0.0, 1.0, style.tint()).sized(size));
+                    .push(SpriteInstance::new(region, p, 0.0, 1.0, tint).sized(size));
             }
             if style.ring() > 0.0 && age < crate::blasts::RING_S && atlas.has("fx/ring") {
                 let t = age / crate::blasts::RING_S;
