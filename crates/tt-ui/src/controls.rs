@@ -32,8 +32,11 @@ pub fn controls_card(b: &Bindings) -> Vec<(&'static str, String)> {
         ("Jump (twice: high jump)", one(Jump)),
         ("Back-jump", one(BackJump)),
         ("Fire (hold to charge)", one(Fire)),
+        // Pointing aims and the buttons fire and pick (#522); not rebindable.
+        ("Aim and fire with the mouse", "Point + L-click".to_owned()),
         ("Fuse seconds (timed weapons)", range(Fuse(1), Fuse(5))),
         ("Weapon grid", one(WeaponGrid)),
+        ("Weapon wheel", "R-click".to_owned()),
         ("Weapon category", range(Category(1), Category(9))),
         (
             "Previous / next weapon",

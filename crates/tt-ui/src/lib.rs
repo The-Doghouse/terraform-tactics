@@ -23,3 +23,4 @@ pub mod scheme_editor;
 pub mod storage;
 pub mod tutorial;
 pub mod weapon_grid;
+pub mod weapon_wheel;

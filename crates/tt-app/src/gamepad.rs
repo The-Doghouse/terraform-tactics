@@ -233,6 +233,7 @@ mod tests {
             "PadStickRight",
             "PadStickUp",
             "PadStickDown",
+            "PadRightThumb",
         ];
         for p in pads {
             assert!(known.contains(&p), "{p}");
@@ -252,6 +253,7 @@ mod tests {
             Button::DPadDown,
             Button::DPadLeft,
             Button::DPadRight,
+            Button::RightThumb,
         ] {
             assert!(known.contains(&button_name(b).unwrap().0.as_str()));
         }

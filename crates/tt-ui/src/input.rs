@@ -70,6 +70,8 @@ pub enum Action {
     CycleVariant,
     /// Swap back to the weapon held before this one (#501).
     LastWeapon,
+    /// Open or close the weapon wheel (#522).
+    WeaponWheel,
     // Firing
     Fire,
     Fuse(u8), // 1–5
@@ -108,7 +110,7 @@ impl Action {
         match self {
             WalkLeft | WalkRight | AimUp | AimDown | Fine | Jump | BackJump => Group::Movement,
             WeaponGrid | Category(_) | QuickSlot(_) | PrevWeapon | NextWeapon | CycleVariant
-            | LastWeapon => Group::Weapons,
+            | LastWeapon | WeaponWheel => Group::Weapons,
             Fire | Fuse(_) => Group::Firing,
             Cursor | ConfirmTarget => Group::Targeting,
             ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
@@ -149,6 +151,8 @@ pub enum UiAction {
     NextWeapon,
     /// Swap back to the weapon held before (#501).
     LastWeapon,
+    /// Open or close the weapon wheel (#522).
+    WeaponWheel,
     /// Weapon grid open: put the highlighted weapon on quick slot `n` (#501).
     AssignSlot(u8),
     CenterCamera,
@@ -211,6 +215,7 @@ impl Default for Bindings {
         bind(Jump, &["Space", "PadSouth"]);
         bind(BackJump, &["Backspace", "PadEast"]);
         bind(WeaponGrid, &["Tab", "PadNorth"]);
+        bind(WeaponWheel, &["PadRightThumb"]);
         for d in 1..=9u8 {
             bind(Category(d), &[&format!("Digit{d}")]);
         }
@@ -810,6 +815,7 @@ impl InputMapper {
                 Action::WeaponGrid => ui.push(UiAction::WeaponGrid),
                 Action::PrevWeapon => ui.push(UiAction::PrevWeapon),
                 Action::LastWeapon => ui.push(UiAction::LastWeapon),
+                Action::WeaponWheel => ui.push(UiAction::WeaponWheel),
                 Action::ToggleVehicle if toggling => {
                     self.commands.push_back(Command::ToggleVehicle)
                 }

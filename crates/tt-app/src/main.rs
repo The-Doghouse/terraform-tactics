@@ -338,6 +338,9 @@ struct State {
     last: Instant,
     cursor: Vec2,
     dragging: bool,
+    /// Where the right button went down, for telling a click (the weapon wheel, #522) from
+    /// a drag (panning).
+    right_at: Option<Vec2>,
     stat_frames: u32,
     stat_time: f64,
     stat_sim: f64,
@@ -777,6 +780,7 @@ impl App {
             last: Instant::now(),
             cursor: Vec2::ZERO,
             dragging: false,
+            right_at: None,
             stat_frames: 0,
             stat_time: 0.0,
             stat_sim: 0.0,
@@ -870,9 +874,13 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     st.audio.update();
     // A pad press while the settings screen waits for a key binds it (#67).
     let menu = &mut st.ui.menu;
+    // Otherwise pad presses drive the menus like keys (#522).
+    let mut pad_keys = Vec::new();
     st.pads.poll(|key, down| {
         if down && menu.capturing() {
             menu.capture_key(key);
+        } else if down {
+            pad_keys.extend(tt_ui::menu::pad_menu_key(&key.0));
         }
     });
     let mut msgs = Vec::new();
@@ -920,7 +928,18 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
             st.splash = None;
         }
     }
-    let raw = st.ui.state.take_egui_input(&st.window);
+    let mut raw = st.ui.state.take_egui_input(&st.window);
+    for (key, modifiers) in pad_keys {
+        for pressed in [true, false] {
+            raw.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            });
+        }
+    }
     let mut action = None;
     let menu = &mut st.ui.menu;
     let splash = st.splash.as_ref();
@@ -1377,9 +1396,23 @@ impl ApplicationHandler for App {
                     }
                 }
                 (MouseButton::Left, ElementState::Released) => game.mouse_fire(false),
-                (MouseButton::Right | MouseButton::Middle, s) => {
-                    st.dragging = s == ElementState::Pressed
+                // Right-click opens the weapon wheel where the pointer is (#522); dragging
+                // with the right or middle button pans.
+                (MouseButton::Right, ElementState::Pressed) => {
+                    st.dragging = true;
+                    st.right_at = Some(st.cursor);
                 }
+                (MouseButton::Right, ElementState::Released) => {
+                    st.dragging = false;
+                    if st
+                        .right_at
+                        .take()
+                        .is_some_and(|at| at.distance(st.cursor) < 6.0)
+                    {
+                        game.toggle_wheel(st.cursor);
+                    }
+                }
+                (MouseButton::Middle, s) => st.dragging = s == ElementState::Pressed,
                 _ => {}
             },
             WindowEvent::MouseWheel { delta, .. } => {
@@ -2388,6 +2421,33 @@ mod tests {
             &mut renderer,
             &game.frame_params(),
             &dir.join("end.png"),
+        )
+        .expect("png");
+        // The weapon wheel (#522), in a fresh match once the turn is ready, the controls
+        // card closed, pointing at its second slice.
+        let mut game = Game::new(&args.match_config(), vp).expect("game");
+        renderer.set_terrain(&gpu, &game.world.terrain, &game.palette());
+        for _ in 0..600 {
+            if game.world.turn.phase == tt_sim::turn::TurnPhase::Aim {
+                break;
+            }
+            game.input.tap(tt_proto::Buttons::FINE);
+            frame(&mut game, &mut renderer, 1);
+        }
+        frame(&mut game, &mut renderer, 30);
+        game.overlay_key("KeyH");
+        let c = vp / 2.0;
+        game.toggle_wheel(c);
+        assert!(game.wheel.is_open(), "the wheel opens on a human's turn");
+        let n = game.wheel.entries().len().max(1) as f32;
+        let a = std::f32::consts::TAU / n;
+        game.mouse_moved(c + Vec2::new(a.sin(), -a.cos()) * 120.0 * vp.y / 1080.0);
+        frame(&mut game, &mut renderer, 2);
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("wheel.png"),
         )
         .expect("png");
     }

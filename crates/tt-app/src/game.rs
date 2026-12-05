@@ -910,6 +910,10 @@ pub struct Game {
     /// Rumble to play this frame (#522): strength `0..=1` and milliseconds. The app drains it
     /// into the pads.
     pub rumble: Vec<(f32, u32)>,
+    /// The weapon wheel (#522).
+    pub wheel: tt_ui::weapon_wheel::WeaponWheel,
+    /// Each local team's weapons, most recently picked first (#522, for the wheel).
+    recent: Vec<(tt_proto::TeamId, Vec<tt_proto::WeaponId>)>,
     /// Display names from team content (#259): `(team names, worm id → name)`.
     names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
     host: Host,
@@ -1301,6 +1305,8 @@ impl Game {
             paused: false,
             point: PointAim::default(),
             rumble: Vec::new(),
+            wheel: Default::default(),
+            recent: Vec::new(),
             confirm: None,
             wall: 0.0,
             strings,
@@ -2081,6 +2087,20 @@ impl Game {
         };
         if let Some(w) = self.world.turn.weapon {
             if self.local_human_team(team) {
+                // The wheel's recent weapons (#522).
+                let i = match self.recent.iter().position(|(t, _)| *t == team) {
+                    Some(i) => i,
+                    None => {
+                        self.recent.push((team, Vec::new()));
+                        self.recent.len() - 1
+                    }
+                };
+                let list = &mut self.recent[i].1;
+                if list.first() != Some(&w) {
+                    list.retain(|x| *x != w);
+                    list.insert(0, w);
+                    list.truncate(tt_ui::weapon_wheel::MAX_SLICES);
+                }
                 match self.last_weapon.iter_mut().find(|(t, _)| *t == team) {
                     Some(e) if e.1 != w => {
                         let before = std::mem::replace(&mut e.1, w);
@@ -2749,7 +2769,11 @@ impl Game {
         if self.point.stick.is_some() {
             self.point.by = Pointer::Stick;
         }
-        if self.point.by == Pointer::Keys || !self.local_human_active() || self.grid.open {
+        if self.point.by == Pointer::Keys
+            || !self.local_human_active()
+            || self.grid.open
+            || self.wheel.is_open()
+        {
             return;
         }
         let phase = self.world.turn.phase;
@@ -2819,7 +2843,11 @@ impl Game {
     /// Whether the left mouse button fires now (#522): this machine's human has the turn
     /// (or steers its walking bomb), with no grid or targeting cursor taking the click.
     pub fn mouse_fires(&self) -> bool {
-        if !self.input.settings.pointer_aim || self.grid.open || self.input.cursor().is_some() {
+        if !self.input.settings.pointer_aim
+            || self.grid.open
+            || self.wheel.is_open()
+            || self.input.cursor().is_some()
+        {
             return false;
         }
         let flying = self.world.turn.phase == TurnPhase::Flight
@@ -2832,6 +2860,57 @@ impl Game {
         self.local_human_active() || flying
     }
 
+    /// Open the weapon wheel at screen `at` (or close it if open) (#522): this machine's
+    /// human's turn, before firing, with the grid closed.
+    pub fn toggle_wheel(&mut self, at: Vec2) {
+        if self.wheel.is_open() {
+            self.wheel.close();
+        } else if self.local_human_active()
+            && self.world.turn.phase == TurnPhase::Aim
+            && self.world.turn.shots == 0
+            && !self.grid.open
+        {
+            let Some(team) = self.world.turn.team else {
+                return;
+            };
+            let recent: Vec<tt_proto::WeaponId> = self
+                .recent
+                .iter()
+                .find(|(t, _)| *t == team)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            let slots: Vec<tt_proto::WeaponId> = self
+                .input
+                .settings
+                .quick_slots
+                .iter()
+                .flatten()
+                .filter_map(|id| self.content.weapons.id_of(id))
+                .collect();
+            let entries = tt_ui::weapon_wheel::entries(&self.grid_entries(), &recent, &slots);
+            if entries.is_empty() {
+                self.refuse("No weapons for the wheel yet");
+            }
+            self.wheel.open(at, entries);
+        }
+        self.input
+            .set_grid_open(self.grid.open || self.wheel.is_open());
+    }
+
+    /// The wheel's HUD scale: the HUD size setting at 1080p, following the window's height.
+    fn wheel_scale(&self) -> f32 {
+        (self.input.settings.hud_scale.clamp(1.0, 2.0) * self.camera.camera.viewport.y / 1080.0)
+            .max(0.5)
+    }
+
+    /// Pick the wheel's pointed weapon (#522), as the grid would.
+    fn wheel_pick(&mut self) {
+        if let Some(weapon) = self.wheel.confirm() {
+            self.input.push_command(Command::SelectWeapon { weapon });
+        }
+        self.input.set_grid_open(self.grid.open);
+    }
+
     /// The left mouse button went down (`true`) or up (#522).
     pub fn mouse_fire(&mut self, down: bool) {
         self.input.set_mouse_fire(down && self.mouse_fires());
@@ -2839,6 +2918,10 @@ impl Game {
 
     /// A pad's right stick (#522): its direction (x right, y up), or `None` when it rests.
     pub fn stick_moved(&mut self, stick: Option<Vec2>) {
+        if self.wheel.is_open() {
+            self.wheel.steer(stick.filter(|d| d.length() >= STICK_AIM));
+            return;
+        }
         self.point.stick = stick.filter(|d| d.length() >= STICK_AIM);
         if self.point.stick.is_none() && self.point.by == Pointer::Stick {
             self.point.by = Pointer::Keys;
@@ -2892,6 +2975,10 @@ impl Game {
 
     pub fn mouse_moved(&mut self, screen: Vec2) {
         self.point.mouse = Some(screen);
+        if self.wheel.is_open() {
+            self.wheel.point(screen, self.wheel_scale());
+            return;
+        }
         if self.point.stick.is_none() {
             self.point.by = Pointer::Mouse;
         }
@@ -3056,6 +3143,12 @@ impl Game {
     /// Left click at screen `pos`: confirm the targeting cursor there if the selected weapon
     /// uses one. Returns whether it did (otherwise the click is free for other uses).
     pub fn click_target(&mut self, screen: Vec2) -> bool {
+        // An open weapon wheel takes the click: it picks the slice pointed at (#522).
+        if self.wheel.is_open() {
+            self.wheel.point(screen, self.wheel_scale());
+            self.wheel_pick();
+            return true;
+        }
         // An open weapon grid takes the click: a cell selects its weapon, as Enter does
         // (#345); a click elsewhere is used up.
         if self.grid.open {
@@ -3100,7 +3193,11 @@ impl Game {
         if !can_pick {
             self.grid.open = false;
         }
-        self.input.set_grid_open(self.grid.open);
+        if !(can_pick && self.local_human_active()) {
+            self.wheel.close();
+        }
+        self.input
+            .set_grid_open(self.grid.open || self.wheel.is_open());
         let riding = self.world.active.is_some_and(|a| {
             self.world
                 .worms
@@ -3136,6 +3233,32 @@ impl Game {
                 }
             }
         }
+        // The weapon wheel (#522): its key opens and closes it; while open, the grid's keys
+        // drive it (arrows point, Enter picks, Esc closes).
+        let mut actions = actions;
+        if can_pick && self.local_human_active() {
+            let screen = self.camera.camera.viewport / 2.0;
+            actions.retain(|a| match *a {
+                UiAction::WeaponWheel => {
+                    self.toggle_wheel(self.point.mouse.unwrap_or(screen));
+                    false
+                }
+                UiAction::GridConfirm if self.wheel.is_open() => {
+                    self.wheel_pick();
+                    false
+                }
+                UiAction::GridClose if self.wheel.is_open() => {
+                    self.wheel.close();
+                    false
+                }
+                UiAction::GridMove(dx, dy) if self.wheel.is_open() => {
+                    self.wheel
+                        .steer(Some(Vec2::new(f32::from(dx), -f32::from(dy))));
+                    false
+                }
+                _ => true,
+            });
+        }
         if can_pick {
             let entries = self.grid_entries();
             for a in &actions {
@@ -3163,7 +3286,8 @@ impl Game {
                     }
                 }
             }
-            self.input.set_grid_open(self.grid.open);
+            self.input
+                .set_grid_open(self.grid.open || self.wheel.is_open());
         }
         for a in &actions {
             // X under `moleSelect: Manual`: switch to the next living teammate before moving.
@@ -3564,6 +3688,9 @@ impl Game {
             camera.viewport,
             self.input.settings.hud_scale.clamp(1.0, 2.0),
         );
+        let wheel_scale =
+            (self.input.settings.hud_scale.clamp(1.0, 2.0) * camera.viewport.y / 1080.0).max(0.5);
+        self.wheel.draw(batch, camera.viewport, wheel_scale);
         if let Some([x, y]) = self.input.cursor() {
             tt_ui::hud::target_cursor(
                 batch,
@@ -4393,6 +4520,55 @@ pub(crate) mod tests {
             g.update(STEP_S);
         }
         assert_ne!(g.world.turn.phase, TurnPhase::Charge, "released, it fired");
+    }
+
+    #[test]
+    fn the_weapon_wheel_opens_points_and_picks() {
+        // #522: the pad's wheel key opens it; pointing and clicking picks through the sim.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        for _ in 0..600 {
+            g.update(STEP_S);
+            if g.world.turn.phase == TurnPhase::Aim && g.world.turn.weapon.is_some() {
+                break;
+            }
+        }
+        let held = g.world.turn.weapon;
+        g.input
+            .key_down(tt_ui::input::KeyName::from("PadRightThumb"));
+        g.ui_actions();
+        g.input
+            .key_up(&tt_ui::input::KeyName::from("PadRightThumb"));
+        assert!(g.wheel.is_open(), "the wheel key opens it");
+        // Its slices are the quick slots (bazooka, grenade, shotgun): point at one that isn't
+        // held and click.
+        let entries = g.wheel.entries().to_vec();
+        assert!(entries.len() >= 3);
+        let (i, want) = entries
+            .iter()
+            .enumerate()
+            .find(|(_, e)| Some(e.weapon) != held)
+            .map(|(i, e)| (i, e.weapon))
+            .unwrap();
+        let c = g.camera.camera.viewport / 2.0;
+        let a = i as f32 * std::f32::consts::TAU / entries.len() as f32;
+        let at = c + Vec2::new(a.sin(), -a.cos()) * 120.0;
+        g.mouse_moved(at);
+        assert_eq!(g.wheel.hovered(), Some(i));
+        // While it's open, the mouse button doesn't fire.
+        assert!(!g.mouse_fires());
+        assert!(g.click_target(at));
+        assert!(!g.wheel.is_open());
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.weapon, Some(want), "picked");
+        // Esc (the grid's close) shuts it without picking.
+        g.toggle_wheel(c);
+        assert!(g.wheel.is_open());
+        g.input.key_down(tt_ui::input::KeyName::from("Escape"));
+        g.ui_actions();
+        assert!(!g.wheel.is_open());
+        assert!(!g.paused, "Esc closed the wheel, not paused the game");
     }
 
     #[test]
