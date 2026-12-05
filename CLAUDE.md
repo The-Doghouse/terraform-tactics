@@ -409,6 +409,18 @@ Classic, pixel8 and mono only; flat and vector keep clean silhouettes. A replay 
 rebuilds them cold from the playback's scar log (`Playback::scars_until`, §15).
 `cargo run -p tt-render --example terrain_showcase` writes `terrain_fight*.png`.
 
+**Debris** (#513, `tt_render::debris`): right after a carve, the ground round a crater is
+what was blown out of it, so `SceneState::read_terrain` (fed each frame's events and the
+world's terrain, before `on_events`) samples two rings just outside each crater for its
+materials (`Ground::sample`, colours from the palette via `MatColors`), and the surface
+2 r + 160 px either side.
+- **Clods** (`fx/clod/<n>`, tinted, up to `MAX_CLODS` = 400) are thrown out in those
+  colours, now and then grass. They bounce off that ground and walls, rest `REST_S` (4 s),
+  then fade; over the sea they fall away.
+- **Fine dust** takes the main material's colour too.
+
+Without a terrain the debris falls back to the theme's tint. `blast_gallery` shows it.
+
 ---
 
 ## 6. Map generation (`tt-mapgen`)

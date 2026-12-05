@@ -232,5 +232,13 @@ fn status(
     let mut r = renderer(root, gpu, content, world)?;
     let snap = SceneSnapshot::capture(world, content);
     let terrain = world.terrain.clone();
-    play(gpu, &mut r, &snap, &[], Vec2::new(515.0, 280.0), 3.0, &terrain)
+    play(
+        gpu,
+        &mut r,
+        &snap,
+        &[],
+        Vec2::new(515.0, 280.0),
+        3.0,
+        &terrain,
+    )
 }
