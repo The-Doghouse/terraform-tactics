@@ -712,6 +712,34 @@ const FOCUS_HOLD_S: f64 = 1.5;
 const CONFIRM_S: f64 = 3.0;
 
 /// The running game.
+/// Which device has the aim (#522).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pointer {
+    /// The keys (or nothing yet).
+    #[default]
+    Keys,
+    /// The mouse pointer.
+    Mouse,
+    /// A pad's right stick.
+    Stick,
+}
+
+/// Aiming by pointing (#522).
+#[derive(Clone, Copy, Debug, Default)]
+struct PointAim {
+    /// Screen px of the mouse pointer, once it has moved.
+    mouse: Option<Vec2>,
+    /// The right stick's direction when pushed past [`STICK_AIM`].
+    stick: Option<Vec2>,
+    /// Who has the aim.
+    by: Pointer,
+    /// When a turn toward the pointer was last sent (sim tick).
+    turned_at: Option<u64>,
+}
+
+/// How far the right stick must be pushed to aim (#522).
+const STICK_AIM: f32 = 0.45;
+
 pub struct Game {
     /// The match definition (also the replay header).
     pub header: ReplayHeader,
@@ -833,6 +861,13 @@ pub struct Game {
     sound_state: (Option<i32>, Option<tt_proto::WeaponId>, bool),
     /// The whole-map view (V) is on: the zoom to go back to.
     map_view: Option<f32>,
+    /// Aiming by pointing (#522): the mouse pointer (screen px) and a pad's right stick
+    /// (x right, y up; `None` at rest), which of them has the aim, and the tick a turn
+    /// toward it was last sent.
+    point: PointAim,
+    /// Rumble to play this frame (#522): strength `0..=1` and milliseconds. The app drains it
+    /// into the pads.
+    pub rumble: Vec<(f32, u32)>,
     /// Display names from team content (#259): `(team names, worm id → name)`.
     names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
     host: Host,
@@ -1222,6 +1257,8 @@ impl Game {
             trajectory_on: false,
             bookmarks: Vec::new(),
             paused: false,
+            point: PointAim::default(),
+            rumble: Vec::new(),
             confirm: None,
             wall: 0.0,
             strings,
@@ -1329,6 +1366,7 @@ impl Game {
             .and_then(|t| self.world.teams.get(t.0 as usize))
             .map(|t| t.player);
         let active = self.world.active.map(|a| a.player).or(flying);
+        self.point_aim_tick();
         let mut mine = self.input.next_tick().input;
         self.explain_refusals(&mine);
         if mine.command.is_none() && !self.pending.is_empty() {
@@ -1510,6 +1548,7 @@ impl Game {
             self.after_tick();
             // The input just sent lets the authority close the next tick.
             self.pump();
+            self.queue_rumble();
             if self.local_only && self.playback.is_none() {
                 self.hit_stop = hit_stop_for(&self.frame_events);
                 if self.hit_stop > 0.0 {
@@ -2622,7 +2661,172 @@ impl Game {
     }
 
     /// The mouse moved to screen `pos`: the targeting cursor follows it (#262).
+    /// Aim by pointing (#522), once a tick before the input goes out: while this machine's
+    /// human aims an angle-aimed weapon and the mouse or the right stick has the aim, send
+    /// the aim toward it (only when it changes) and, when it points behind the worm, a tap
+    /// that turns it round.
+    fn point_aim_tick(&mut self) {
+        if !self.input.settings.pointer_aim {
+            return;
+        }
+        let walking = self
+            .input
+            .held_buttons()
+            .intersects(tt_proto::Buttons::LEFT | tt_proto::Buttons::RIGHT);
+        // Aim keys take the aim back; walking takes the facing back from the mouse until it
+        // moves again (a stick keeps aiming while the other stick walks).
+        if self.input.aiming_by_keys() || (walking && self.point.by == Pointer::Mouse) {
+            self.point.by = Pointer::Keys;
+        }
+        if self.point.stick.is_some() {
+            self.point.by = Pointer::Stick;
+        }
+        if self.point.by == Pointer::Keys || !self.local_human_active() || self.grid.open {
+            return;
+        }
+        let phase = self.world.turn.phase;
+        if !matches!(phase, TurnPhase::Aim | TurnPhase::Charge) {
+            return;
+        }
+        let Some(weapon) = self
+            .world
+            .turn
+            .weapon
+            .and_then(|w| self.content.weapons.get(w))
+        else {
+            return;
+        };
+        let tt_content::weapon::AimMode::Angular { min_deg, max_deg } = weapon.aim else {
+            return;
+        };
+        let Some(id) = self.world.active.map(|a| a.worm) else {
+            return;
+        };
+        let Some(w) = self.world.worms.get(id) else {
+            return;
+        };
+        let f = tt_render::scene::to_f32;
+        let mole = [f(w.pos.x), f(w.pos.y)];
+        let at = match self.point.by {
+            Pointer::Mouse => {
+                let Some(p) = self.point.mouse else {
+                    return;
+                };
+                let wp = self.camera.render_camera().screen_to_world(p);
+                [wp.x, wp.y]
+            }
+            Pointer::Stick => {
+                let Some(d) = self.point.stick else {
+                    return;
+                };
+                [mole[0] + d.x * 100.0, mole[1] - d.y * 100.0]
+            }
+            Pointer::Keys => return,
+        };
+        let facing = w.motion.facing.sign();
+        let (angle, want) =
+            tt_ui::input::point_aim(mole, at, facing, f(min_deg) as f32, f(max_deg) as f32);
+        let now = (f(w.aim) * 100.0).round() as i32;
+        if (angle.0 as i32 - now).abs() >= 10 {
+            self.input.set_aim(angle);
+        }
+        // Turn round, on foot, not mid-charge, and once per input delay (the sim answers
+        // a few ticks later).
+        let settle = u64::from(self.client.delay()) + 2;
+        let waited = self
+            .point
+            .turned_at
+            .is_none_or(|t| self.world.tick >= t + settle);
+        let on_foot = w.motion.mode == tt_sim::worm::MovementMode::Walk;
+        if want != facing && phase == TurnPhase::Aim && on_foot && waited && !walking {
+            self.input.tap(if want < 0 {
+                tt_proto::Buttons::LEFT
+            } else {
+                tt_proto::Buttons::RIGHT
+            });
+            self.point.turned_at = Some(self.world.tick);
+        }
+    }
+
+    /// Whether the left mouse button fires now (#522): this machine's human has the turn
+    /// (or steers its walking bomb), with no grid or targeting cursor taking the click.
+    pub fn mouse_fires(&self) -> bool {
+        if !self.input.settings.pointer_aim || self.grid.open || self.input.cursor().is_some() {
+            return false;
+        }
+        let flying = self.world.turn.phase == TurnPhase::Flight
+            && self
+                .world
+                .turn
+                .team
+                .and_then(|t| self.world.teams.get(t.0 as usize))
+                .is_some_and(|t| self.client.slots().contains(&t.player));
+        self.local_human_active() || flying
+    }
+
+    /// The left mouse button went down (`true`) or up (#522).
+    pub fn mouse_fire(&mut self, down: bool) {
+        self.input.set_mouse_fire(down && self.mouse_fires());
+    }
+
+    /// A pad's right stick (#522): its direction (x right, y up), or `None` when it rests.
+    pub fn stick_moved(&mut self, stick: Option<Vec2>) {
+        self.point.stick = stick.filter(|d| d.length() >= STICK_AIM);
+        if self.point.stick.is_none() && self.point.by == Pointer::Stick {
+            self.point.by = Pointer::Keys;
+        }
+    }
+
+    /// Rumble from this tick's events (#522): this machine's shots, blasts by size and
+    /// nearness, its moles getting hurt, and hit-stop's heavy hits.
+    fn queue_rumble(&mut self) {
+        let strength = self.input.settings.rumble.clamp(0.0, 1.0);
+        if strength <= 0.0 {
+            return;
+        }
+        let f = tt_render::scene::to_f32;
+        let ear = self.camera.camera.center;
+        let half = self.camera.camera.viewport / (2.0 * self.camera.camera.zoom.max(1e-3));
+        let mine = |t: tt_proto::TeamId, g: &Game| g.local_human_team(t);
+        let mut out = Vec::new();
+        for e in &self.frame_events {
+            match e {
+                tt_proto::SimEvent::Fired { worm, .. } => {
+                    let team = self.world.worms.get(*worm).map(|w| w.team);
+                    if team.is_some_and(|t| mine(t, self)) {
+                        out.push((0.35, 70));
+                    }
+                }
+                tt_proto::SimEvent::Explosion { pos, radius, .. } => {
+                    let d = Vec2::new(f(pos.x) as f32, f(pos.y) as f32) - ear;
+                    let near = 1.0 - (d / half.max(Vec2::ONE)).length().min(1.5) / 1.5;
+                    let size = (f(*radius) as f32 / 80.0).min(1.0);
+                    if near > 0.0 {
+                        out.push((0.25 + 0.75 * size * near, (120.0 + 280.0 * size) as u32));
+                    }
+                }
+                tt_proto::SimEvent::Damaged { worm, amount, .. } => {
+                    let team = self.world.worms.get(*worm).map(|w| w.team);
+                    if team.is_some_and(|t| mine(t, self)) {
+                        let hp = f32::from(*amount);
+                        out.push(((0.3 + hp / 60.0).min(1.0), 200));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if hit_stop_for(&self.frame_events) > 0.0 {
+            out.push((1.0, 140));
+        }
+        self.rumble
+            .extend(out.into_iter().map(|(s, ms)| ((s * strength).min(1.0), ms)));
+    }
+
     pub fn mouse_moved(&mut self, screen: Vec2) {
+        self.point.mouse = Some(screen);
+        if self.point.stick.is_none() {
+            self.point.by = Pointer::Mouse;
+        }
         // An open weapon grid takes the mouse: hovering highlights a cell (#345).
         if self.grid.open {
             if let Some(c) = self.grid_cell_at(screen) {
@@ -3945,6 +4149,102 @@ pub(crate) mod tests {
         assert!((g.camera.target_zoom - whole).abs() < 1e-4, "whole map");
         key(&mut g, "KeyV", 1);
         assert!((g.camera.target_zoom - play).abs() < 1e-4, "and back");
+    }
+
+    #[test]
+    fn pointing_the_mouse_turns_and_aims_the_mole_and_its_button_fires() {
+        // #522: through the real input path (mapper → lockstep → sim).
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        for _ in 0..600 {
+            g.update(STEP_S);
+            if g.world.turn.phase == TurnPhase::Aim && g.world.turn.weapon.is_some() {
+                break;
+            }
+        }
+        assert_eq!(g.world.turn.phase, TurnPhase::Aim);
+        let id = g.world.turn.worm.unwrap();
+        let mole = |g: &Game| g.world.worms.get(id).unwrap().clone();
+        let f = tt_render::scene::to_f32;
+        let start = mole(&g);
+        let facing = start.motion.facing.sign();
+        // Point up and behind it, 30° above level.
+        let (px, py) = (f(start.pos.x), f(start.pos.y));
+        let behind = Vec2::new(
+            px - facing as f32 * 100.0,
+            py - 100.0 * 30f32.to_radians().tan(),
+        );
+        let screen = g.camera.render_camera().world_to_screen(behind);
+        for _ in 0..40 {
+            g.mouse_moved(screen);
+            g.update(STEP_S);
+        }
+        let now = mole(&g);
+        assert_eq!(
+            now.motion.facing.sign(),
+            -facing,
+            "turned to face the pointer"
+        );
+        assert!(
+            (f(now.aim) - 30.0).abs() < 1.5,
+            "aimed at it: {}",
+            f(now.aim)
+        );
+        // Moving no further than a turn.
+        assert!((f(now.pos.x) - px).abs() <= 2.0, "it didn't walk");
+        // Holding an aim key takes the aim back; the pointer still has it once moved again.
+        g.input.key_down(tt_ui::input::KeyName::from("KeyW"));
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        g.input.key_up(&tt_ui::input::KeyName::from("KeyW"));
+        assert!(f(mole(&g).aim) > 31.0, "the key aimed higher");
+        // Walking away from the pointer isn't fought by a turn back toward it.
+        let away = if -facing < 0 { "KeyD" } else { "KeyA" };
+        g.input.key_down(tt_ui::input::KeyName::from(away));
+        for _ in 0..20 {
+            g.update(STEP_S);
+        }
+        g.input.key_up(&tt_ui::input::KeyName::from(away));
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert_eq!(
+            mole(&g).motion.facing.sign(),
+            facing,
+            "faces the way it walked"
+        );
+        // The left button fires (holds FIRE: a charge starts).
+        assert!(g.mouse_fires());
+        g.mouse_fire(true);
+        for _ in 0..12 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.phase, TurnPhase::Charge);
+        g.mouse_fire(false);
+        for _ in 0..12 {
+            g.update(STEP_S);
+        }
+        assert_ne!(g.world.turn.phase, TurnPhase::Charge, "released, it fired");
+    }
+
+    #[test]
+    fn rumble_follows_the_action_and_the_setting() {
+        // #522.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let c = g.camera.camera.center;
+        let boom = |x: f32| tt_proto::SimEvent::Explosion {
+            pos: tt_proto::Vec2Fx::from_ints(x as i32, c.y as i32),
+            radius: tt_proto::Fx::from_int(60),
+            shake: tt_proto::Fx::ZERO,
+        };
+        g.frame_events = vec![boom(c.x), boom(c.x + 5000.0)];
+        g.queue_rumble();
+        assert_eq!(g.rumble.len(), 1, "only the blast in view");
+        assert!(g.rumble[0].0 > 0.5);
+        g.rumble.clear();
+        g.input.settings.rumble = 0.0;
+        g.queue_rumble();
+        assert!(g.rumble.is_empty(), "off");
     }
 
     #[test]

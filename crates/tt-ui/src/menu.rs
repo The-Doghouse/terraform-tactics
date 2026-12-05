@@ -759,6 +759,16 @@ impl Menu {
         self.settings.skip_intro = !intro;
         ui.add_space(12.0);
         ui.label(RichText::new(t("settings-controls")).strong());
+        // Aim by pointing and pad rumble (#522).
+        ui.checkbox(&mut self.settings.pointer_aim, t("settings-pointer-aim"));
+        ui.horizontal(|ui| {
+            ui.label(t("settings-rumble"));
+            ui.add(
+                egui::Slider::new(&mut self.settings.rumble, 0.0..=1.0)
+                    .step_by(0.1)
+                    .fixed_decimals(1),
+            );
+        });
         ui.label(t("settings-rebind-hint"));
         let mut remove: Option<(Action, usize)> = None;
         let mut start: Option<(Action, Option<usize>)> = None;
