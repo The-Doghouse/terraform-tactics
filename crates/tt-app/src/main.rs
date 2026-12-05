@@ -256,6 +256,7 @@ fn headless(args: &Args) -> Result<()> {
     };
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
+    renderer.set_weapons(&game.content);
     renderer.set_palette(&gpu, &game.palette());
     files::load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());
@@ -424,6 +425,7 @@ fn prepare_backdrop(st: &mut State) -> bool {
             .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
         st.renderer.set_background(&game.background());
         st.renderer.set_particle_tint(game.particle_tint());
+        st.renderer.set_weapons(&game.content);
         st.audio.set_ambience(game.ambience());
         *shown = true;
     }
@@ -671,6 +673,7 @@ fn replay_list() -> Vec<(String, std::path::PathBuf)> {
 fn dress(renderer: &mut Renderer, audio: &mut AudioEngine, game: &Game) {
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
+    renderer.set_weapons(&game.content);
     audio.set_ambience(game.ambience());
     audio.set_music(game.music());
 }

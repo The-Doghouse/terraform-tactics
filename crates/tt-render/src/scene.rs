@@ -1096,6 +1096,10 @@ pub struct SceneState {
     pub particle_tint: [f32; 3],
     /// Weather motes (#440), drifting with the snapshot's wind.
     pub motes: crate::motes::Motes,
+    /// Tracers on screen (#511).
+    tracers: Vec<crate::tracers::Tracer>,
+    /// Each ray weapon's tracer look (#511); [`SceneState::set_weapons`] fills it.
+    tracer_styles: BTreeMap<tt_proto::WeaponId, crate::tracers::TracerStyle>,
 }
 
 /// How a utility crate's boon reads on the HUD (#365).
@@ -1163,6 +1167,8 @@ fn idle_frame(time: f32, index: u32) -> String {
 const BLAST_S: f32 = 0.40;
 /// At most this many flipbooks play at once; a cluster's later blasts replace the oldest.
 const MAX_BLASTS: usize = 24;
+/// At most this many tracers show at once (a minigun's burst is 20).
+const MAX_TRACERS: usize = 96;
 
 impl Default for SceneState {
     fn default() -> Self {
@@ -1178,11 +1184,227 @@ impl Default for SceneState {
             particle_tint: DEFAULT_PARTICLE_TINT,
             style: GraphicsStyle::Classic,
             motes: Default::default(),
+            tracers: Vec::new(),
+            tracer_styles: BTreeMap::new(),
         }
     }
 }
 
 impl SceneState {
+    /// Learn each weapon's tracer look (#511) from the match's content. Without it every ray
+    /// draws as a plain bullet.
+    pub fn set_weapons(&mut self, content: &Content) {
+        self.tracer_styles = content
+            .weapons
+            .iter()
+            .filter(|(_, w)| {
+                matches!(w.launch, tt_content::weapon::LaunchKind::Hitscan(_))
+                    || w.effects
+                        .iter()
+                        .any(|e| matches!(e, tt_content::weapon::EffectSpec::Beam(_)))
+            })
+            .map(|(id, w)| (id, crate::tracers::TracerStyle::for_weapon(w)))
+            .collect();
+    }
+
+    /// A ray's tracer and the puff where it stopped (#511).
+    fn on_ray(&mut self, weapon: tt_proto::WeaponId, from: Vec2, to: Vec2, end: tt_proto::RayEnd) {
+        use crate::tracers::{Impact, Tracer, TracerStyle};
+        use ParticleKind::*;
+        let style = self
+            .tracer_styles
+            .get(&weapon)
+            .copied()
+            .unwrap_or(TracerStyle::Bullet);
+        if self.tracers.len() >= MAX_TRACERS {
+            self.tracers.remove(0);
+        }
+        let seed = (self.rng.unit() * u32::MAX as f32) as u32;
+        self.tracers.push(Tracer::new(from, to, style, seed));
+        let d = to - from;
+        let len = d.length();
+        let dir = d.normalize_or_zero();
+        // Particles along the line for the beams that are made of stuff.
+        let along = |s: &mut Self, every: f32, cap: usize, f: &mut dyn FnMut(&mut Self, Vec2)| {
+            let n = ((len / every) as usize).clamp(1, cap);
+            for i in 0..n {
+                let t = (i as f32 + s.rng.unit()) / n as f32;
+                f(s, from + d * t);
+            }
+        };
+        match style {
+            TracerStyle::Rail => along(self, 14.0, 60, &mut |s, p| {
+                s.burst(
+                    Spark,
+                    p,
+                    1,
+                    (5.0, 30.0),
+                    (0.3, 0.7),
+                    (1.5, 3.0),
+                    [1.2, 2.2, 3.2, 1.0],
+                    Vec2::ZERO,
+                )
+            }),
+            TracerStyle::Frost => along(self, 10.0, 60, &mut |s, p| {
+                s.burst(
+                    Smoke,
+                    p,
+                    1,
+                    (5.0, 25.0),
+                    (0.5, 1.0),
+                    (4.0, 8.0),
+                    [0.75, 0.9, 1.0, 0.45],
+                    Vec2::new(0.0, -10.0),
+                )
+            }),
+            TracerStyle::Flame => along(self, 4.0, 60, &mut |s, p| {
+                s.burst(
+                    Spark,
+                    p,
+                    1,
+                    (10.0, 50.0),
+                    (0.15, 0.4),
+                    (3.0, 6.0),
+                    [4.0, 1.8, 0.4, 1.0],
+                    dir * 90.0,
+                );
+                if s.rng.unit() < 0.25 {
+                    s.burst(
+                        Smoke,
+                        p,
+                        1,
+                        (5.0, 20.0),
+                        (0.4, 0.8),
+                        (6.0, 10.0),
+                        [0.3, 0.27, 0.25, 0.5],
+                        Vec2::new(0.0, -30.0),
+                    );
+                }
+            }),
+            _ => {}
+        }
+        // The puff, kicked back toward the shooter.
+        let back = -dir * 60.0;
+        let tint = self.particle_tint;
+        match Impact::of(end) {
+            Impact::None => {}
+            Impact::Dirt => {
+                self.burst(
+                    Debris,
+                    to,
+                    6,
+                    (40.0, 140.0),
+                    (0.4, 0.8),
+                    (2.0, 3.5),
+                    [tint[0], tint[1], tint[2], 1.0],
+                    back + Vec2::new(0.0, -80.0),
+                );
+                self.burst(
+                    Smoke,
+                    to,
+                    3,
+                    (10.0, 40.0),
+                    (0.3, 0.6),
+                    (5.0, 8.0),
+                    mix_rgb(tint, [0.7, 0.65, 0.55], 0.5, 0.5),
+                    back * 0.3,
+                );
+            }
+            Impact::Snow => {
+                self.burst(
+                    Smoke,
+                    to,
+                    5,
+                    (15.0, 60.0),
+                    (0.4, 0.8),
+                    (5.0, 9.0),
+                    [0.95, 0.97, 1.0, 0.7],
+                    back * 0.5,
+                );
+            }
+            Impact::Stone => {
+                self.burst(
+                    Debris,
+                    to,
+                    5,
+                    (60.0, 180.0),
+                    (0.3, 0.6),
+                    (1.5, 3.0),
+                    [0.45, 0.44, 0.42, 1.0],
+                    back + Vec2::new(0.0, -60.0),
+                );
+                self.burst(
+                    Spark,
+                    to,
+                    4,
+                    (60.0, 200.0),
+                    (0.08, 0.2),
+                    (1.5, 2.5),
+                    [4.0, 3.0, 1.6, 1.0],
+                    back,
+                );
+                self.burst(
+                    Smoke,
+                    to,
+                    2,
+                    (10.0, 30.0),
+                    (0.3, 0.6),
+                    (5.0, 8.0),
+                    [0.6, 0.6, 0.6, 0.5],
+                    back * 0.3,
+                );
+            }
+            Impact::Ice => {
+                self.burst(
+                    Debris,
+                    to,
+                    8,
+                    (60.0, 200.0),
+                    (0.3, 0.7),
+                    (1.5, 3.0),
+                    [0.75, 0.9, 1.1, 1.0],
+                    back + Vec2::new(0.0, -60.0),
+                );
+            }
+            Impact::Metal => {
+                self.burst(
+                    Spark,
+                    to,
+                    10,
+                    (80.0, 260.0),
+                    (0.1, 0.3),
+                    (1.5, 2.5),
+                    [5.0, 3.6, 1.6, 1.0],
+                    back,
+                );
+            }
+            Impact::Embers => {
+                self.burst(
+                    Spark,
+                    to,
+                    8,
+                    (20.0, 90.0),
+                    (0.3, 0.8),
+                    (2.0, 3.5),
+                    [4.0, 1.4, 0.3, 1.0],
+                    Vec2::new(0.0, -60.0),
+                );
+            }
+            Impact::Mole => {
+                self.burst(
+                    Smoke,
+                    to,
+                    4,
+                    (15.0, 50.0),
+                    (0.25, 0.5),
+                    (4.0, 7.0),
+                    [0.9, 0.88, 0.85, 0.6],
+                    back * 0.4,
+                );
+            }
+        }
+    }
+
     /// Advance a thrown projectile's spin by `dt` seconds at a rate set by its horizontal
     /// speed (2 rad/s per px/tick), so it turns smoothly, reverses on a bounce and stops at
     /// rest. Integrated rather than `time × speed`, which jumped whenever the speed changed.
@@ -1351,6 +1573,12 @@ impl SceneState {
                         d * 40.0,
                     );
                 }
+                SimEvent::Ray {
+                    weapon,
+                    from,
+                    to,
+                    end,
+                } => self.on_ray(*weapon, v2(*from), v2(*to), *end),
                 SimEvent::Damaged { worm, .. } => {
                     self.anims.entry(*worm).or_default().hurt_until = self.time + 0.45;
                 }
@@ -1961,6 +2189,26 @@ impl SceneState {
                 let size = Vec2::from(region.size) * (2.0 * r / 52.0);
                 self.instances[Layer::Overlay as usize].push(
                     SpriteInstance::new(region, p, 0.0, 1.0, [2.2, 1.8, 1.5, 1.0]).sized(size),
+                );
+            }
+        }
+
+        // Tracers (#511): each stroke a stretched white quad, bright enough to bloom.
+        for t in &mut self.tracers {
+            t.age += dt;
+        }
+        self.tracers.retain(|t| t.alive());
+        let white = atlas.region("hud/white");
+        for t in &self.tracers {
+            for s in t.strokes() {
+                let d = s.b - s.a;
+                let len = d.length();
+                if len < 0.01 || s.color[3] <= 0.0 {
+                    continue;
+                }
+                self.instances[Layer::Overlay as usize].push(
+                    SpriteInstance::new(white, (s.a + s.b) * 0.5, d.y.atan2(d.x), 1.0, s.color)
+                        .sized(Vec2::new(len, s.width)),
                 );
             }
         }
