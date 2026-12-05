@@ -329,6 +329,10 @@ mod tests {
             "mole/eyes/blink",
             "mole/eyes/squint",
             "mole/eyes/cross",
+            "mole/eyes/white",
+            "mole/pupils",
+            "mole/bandage",
+            "mole/radio",
             "worm/idle/0",
         ] {
             assert!(items.iter().any(|i| i.name == n), "{n}");

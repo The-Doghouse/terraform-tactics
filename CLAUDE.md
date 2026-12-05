@@ -903,6 +903,22 @@ through `gpu::color_pass`.
     #487) tumbles head over heels with its speed (`PoseKind::Tumble`, wincing) and rights
     itself once at rest. `cargo run -p tt-render --example mole_motion` writes a contact
     sheet of it moving, the last row a point-blank bazooka throw.
+  - Moles act (#516). Each weapon has a `rig::Hold` (`scene::hold_of`, from its launch kind,
+    impact and category): guns level with a kick per round, launchers on the chest rocking
+    back, throws wound back over the head as the charge builds then released, melee raised
+    and swung through with a smear, charges set down kneeling, a radio (`mole/radio`) for
+    strikes and call-ins, girders carried overhead, the paw thrust for tools, self-destruct
+    puffing up. `PoseKind::Aim` holds it while the turn's mole may use it; `PoseKind::Act`
+    plays `Hold::act_s` after each `Fired`. The rig says where the weapon goes
+    (`RigState::grip`); the scene draws `held/<id>` (hand-drawn, for weapons whose icon is
+    tilted or a symbol), else the round it fires, else the icon at a paw's size. Pupils are
+    their own part (`mole/eyes/white`, `mole/pupils`) and follow `Frame::look`: the shot in
+    flight, else the turn's mole, else ahead; the aiming mole looks along its aim. Moles
+    near a lit charge, a walking bomb, a burning mine or a shot coming down cower
+    (`PoseKind::Cower`: ducking, paw over the head, leaning away, sweating). Under
+    `rig::HURT_HP` (30) a mole wears `mole/bandage` and stoops when idle; under `WEAK_HP`
+    (10) it trembles. Older atlases fall back to `mole/eyes/open` and skip the new parts.
+    `cargo run -p tt-render --example mole_actions` writes a sheet of every hold.
   - pixel8 keeps whole frames (#331, #409; `art::Mole::Frames`): an 8-frame walk stepped by
     distance (`WALK_STRIDE`), `idle_frame` breathing, aim, tool, `worm/die` and `worm/drown`
     frames. Drowning sinks and fades and leaves no gravestone.

@@ -64,6 +64,8 @@ hand-painted stage.**
 - **Moles:**
   - Rigged and animated continuously: gait, breathing, squash and stretch, springs (#442).
   - Never popping between poses, never stepping up a ledge in one frame.
+  - Characters with personality (#516): each weapon is held and used its own way, eyes follow
+    the action, moles cower from danger, and hurt moles wear a bandage and tremble.
 - **Atmosphere:**
   - Depth haze on the parallax layers, a glowing sun and gentle light shafts.
   - Explosions light the terrain by its relief.
