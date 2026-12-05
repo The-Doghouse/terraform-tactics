@@ -689,6 +689,10 @@ pub fn explode(
         pos: at,
         radius: spec.radius_px,
         shake: spec.shake,
+        weapon: match source {
+            DamageSource::Weapon { weapon, .. } => Some(weapon),
+            _ => None,
+        },
     });
     let crater = spec.terrain_radius_px.round_int().clamp(0, 4096) as u32;
     if crater > 0 {

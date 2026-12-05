@@ -1,7 +1,9 @@
 //! Gamepads (#67, §11.3): gilrs events become `Pad*` key names (`PadSouth`, `PadDPadLeft`,
 //! `PadStickLeft`, …) fed to the same input mapper as the keyboard, so a pad mirrors the keys
-//! and rebinds like them. The left stick is a four-way d-pad with hysteresis.
+//! and rebinds like them. The left stick is a four-way d-pad with hysteresis. The right stick
+//! aims by pointing, and the pads rumble (#522).
 
+use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Replay, Ticks};
 use gilrs::{Axis, Button, EventType, Gilrs};
 use tt_ui::input::KeyName;
 
@@ -14,6 +16,15 @@ pub struct Pads {
     gilrs: Option<Gilrs>,
     /// Stick directions held: left, right, up, down.
     stick: [bool; 4],
+    /// The right stick's position (x right, y up), last seen.
+    right: [f32; 2],
+    /// Rumble effects still playing (dropping one stops it).
+    effects: Vec<(gilrs::ff::Effect, std::time::Instant)>,
+}
+
+/// The right stick's position as an aim direction (#522): `None` inside the dead zone.
+pub fn stick_aim(x: f32, y: f32) -> Option<[f32; 2]> {
+    ((x * x + y * y).sqrt() >= 0.3).then_some([x, y])
 }
 
 /// A button's key name, e.g. `PadSouth`.
@@ -62,6 +73,59 @@ impl Pads {
         Pads {
             gilrs,
             stick: [false; 4],
+            right: [0.0; 2],
+            effects: Vec::new(),
+        }
+    }
+
+    /// Where the right stick points (x right, y up), or `None` at rest (#522).
+    pub fn right_stick(&self) -> Option<[f32; 2]> {
+        stick_aim(self.right[0], self.right[1])
+    }
+
+    /// Rumble every pad that can, at `strength` (`0..=1`) for `ms` milliseconds (#522).
+    pub fn rumble(&mut self, strength: f32, ms: u32) {
+        let now = std::time::Instant::now();
+        self.effects.retain(|(_, until)| *until > now);
+        let Some(g) = self.gilrs.as_mut() else {
+            return;
+        };
+        let ids: Vec<_> = g
+            .gamepads()
+            .filter(|(_, p)| p.is_ff_supported())
+            .map(|(id, _)| id)
+            .collect();
+        if ids.is_empty() || strength <= 0.0 || self.effects.len() >= 4 {
+            return;
+        }
+        let magnitude = (strength.clamp(0.0, 1.0) * u16::MAX as f32) as u16;
+        let play_for = Ticks::from_ms(ms);
+        let built = EffectBuilder::new()
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Strong { magnitude },
+                scheduling: Replay {
+                    play_for,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Weak {
+                    magnitude: magnitude / 2,
+                },
+                scheduling: Replay {
+                    play_for,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .gamepads(&ids)
+            .finish(g);
+        if let Ok(e) = built {
+            if e.play().is_ok() {
+                let until = now + std::time::Duration::from_millis(u64::from(ms) + 50);
+                self.effects.push((e, until));
+            }
         }
     }
 
@@ -89,7 +153,12 @@ impl Pads {
                         f(k, down);
                     }
                 }
+                EventType::AxisChanged(Axis::RightStickX | Axis::RightStickY, _, _) => {
+                    let pad = g.gamepad(ev.id);
+                    self.right = [pad.value(Axis::RightStickX), pad.value(Axis::RightStickY)];
+                }
                 EventType::Disconnected => {
+                    self.right = [0.0; 2];
                     // Release what the stick held, so nothing sticks down.
                     for (k, down) in stick_changes(&mut self.stick, 0.0, 0.0) {
                         f(k, down);
@@ -104,6 +173,13 @@ impl Pads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_right_stick_aims_outside_its_dead_zone() {
+        assert_eq!(stick_aim(0.1, 0.1), None);
+        assert_eq!(stick_aim(0.6, 0.2), Some([0.6, 0.2]));
+        assert_eq!(stick_aim(0.0, -0.9), Some([0.0, -0.9]));
+    }
 
     #[test]
     fn buttons_and_the_stick_become_pad_key_names() {
@@ -157,6 +233,7 @@ mod tests {
             "PadStickRight",
             "PadStickUp",
             "PadStickDown",
+            "PadRightThumb",
         ];
         for p in pads {
             assert!(known.contains(&p), "{p}");
@@ -176,6 +253,7 @@ mod tests {
             Button::DPadDown,
             Button::DPadLeft,
             Button::DPadRight,
+            Button::RightThumb,
         ] {
             assert!(known.contains(&button_name(b).unwrap().0.as_str()));
         }

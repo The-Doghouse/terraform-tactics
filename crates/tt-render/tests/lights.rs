@@ -39,6 +39,7 @@ fn explosion_light_skips_the_sky_and_lights_the_ground() {
                     pos: Vec2Fx::from_ints(128, 128),
                     radius: Fx::from_int(30),
                     shake: Fx::from_int(0),
+                    weapon: None,
                 }],
                 0.0,
             );

@@ -7,6 +7,7 @@
 //!   output device.
 //! - [`synth`] — placeholder sounds synthesized at startup. Recorded audio can replace them
 //!   later without changing cue names.
+//! - [`sfx`] — layered weapon, impact and explosion sounds (#514).
 //! - [`music`] — themed music tracks (#408), composed and synthesized on first use.
 //! - [`speech`] — team speech banks (`content/teams/*/speech.ron`), spoken as babble for now.
 //!
@@ -21,9 +22,10 @@
 pub mod engine;
 pub mod music;
 pub mod plan;
+pub mod sfx;
 pub mod speech;
 pub mod synth;
 
 pub use engine::{ambience_bed, music_track, resolve_cue, AudioEngine, Volumes};
-pub use plan::{Bus, Context, Listener, PlayRequest, Throttle};
+pub use plan::{Bus, Context, Listener, LoopSource, PlayRequest, Throttle};
 pub use speech::SpeechBank;

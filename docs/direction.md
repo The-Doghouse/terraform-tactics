@@ -92,6 +92,14 @@ hand-painted stage.**
   uses all of it (#502).
 - **Maps are elaborate** (owner, Dec 2026): varied silhouettes (#475), caves with back
   walls (#472), arches, islands and ruins. Every map should look different at a glance.
+- **Make players say "wow"** (owner, Dec 2026): smooth, intuitive controls, weapons that are
+  satisfying to use, amazing gameplay; overhaul where it's needed. The plan is the epic
+  #536: first feel (moles big enough to read, #510; visible shots, #511; a signature blast
+  per weapon, #512; layered sound, #514; mouse and stick aim, #522; moles that act, #516),
+  then gameplay depth (turn-end reckoning with chain reactions, #519; terrain that tumbles
+  and pours, #520, #521), then modes and reasons to come back (#526 onward).
+- **Moles read at a glance** (#510): play zoom puts a mole at about 6% of the screen's
+  height, with a thin outline in its team's colour.
 - **Readability is never traded away** (pillar 6, §11.4). Team colour plus glyph, 14 px
   text and a legible HUD hold in every style. Nameplates and markers stay on top.
 

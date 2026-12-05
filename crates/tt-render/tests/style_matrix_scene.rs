@@ -78,6 +78,7 @@ pub fn render_with(
             pos: Vec2Fx::from_ints(w as i32 / 2, h as i32 / 2),
             radius: Fx::from_int(40),
             shake: Fx::ZERO,
+            weapon: None,
         }],
         0.05,
     );
