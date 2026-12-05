@@ -223,7 +223,44 @@ fn audio_context_for(content: &Content, world: &World) -> tt_audio::Context {
             .iter()
             .map(|(_, w)| w.sounds.impact.clone())
             .collect(),
+        blast_layers: content
+            .weapons
+            .iter()
+            .map(|(_, w)| blast_layer(w).unwrap_or_default().to_string())
+            .collect(),
         team_of: world.worms.iter().map(|(id, w)| (id, w.team.0)).collect(),
+    }
+}
+
+/// The element a weapon's blasts sound of over their size (#514), from its content: fire
+/// and ice by tag, freezing as ice, poison as acid, a non-fire beam as electricity, the
+/// thunder grenade's blessing, and the big supers' long nuclear roll.
+fn blast_layer(w: &tt_content::weapon::ResolvedWeapon) -> Option<&'static str> {
+    use tt_content::weapon::{EffectSpec, Tag};
+    let has = |f: fn(&EffectSpec<tt_proto::Fx>) -> bool| w.effects.iter().any(f);
+    let biggest = w
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            EffectSpec::Explosion(x) => Some(x.radius_px),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(tt_proto::Fx::ZERO);
+    if w.id == "thunder_grenade" {
+        Some("blast/holy")
+    } else if w.tags.contains(&Tag::Super) && biggest >= tt_proto::Fx::from_int(100) {
+        Some("blast/nuke")
+    } else if w.tags.contains(&Tag::Fire) {
+        Some("blast/fire")
+    } else if w.tags.contains(&Tag::Ice) || has(|e| matches!(e, EffectSpec::Freeze(_))) {
+        Some("blast/ice")
+    } else if has(|e| matches!(e, EffectSpec::Poison(_))) {
+        Some("blast/acid")
+    } else if has(|e| matches!(e, EffectSpec::Beam(_))) {
+        Some("blast/electric")
+    } else {
+        None
     }
 }
 
@@ -691,8 +728,13 @@ impl LockstepSim for RecordingSim<'_> {
 type OwedPlan = (std::sync::mpsc::Sender<tt_ai::AiPlayer>, Vec<u8>);
 
 /// The establishing shot's length, seconds (#260).
-/// World px shown top to bottom at the play zoom (#260, #411).
-pub const PLAY_ZOOM_HEIGHT: f32 = 720.0;
+/// World px shown top to bottom at the play zoom (#260, #411, #510). At 400 a standing mole
+/// (about 24 world px) fills about 6% of the screen's height, as in the genre's classics; at
+/// 720 it filled 3% and read smaller than its nameplate.
+pub const PLAY_ZOOM_HEIGHT: f32 = 400.0;
+/// While the turn's mole aims an angle-aimed weapon, the camera leads along the aim by this
+/// fraction of the view's width, so the tighter play zoom (#510) still shows where it points.
+const AIM_LEAD: f32 = 0.22;
 const ESTABLISH_S: f64 = 1.0;
 
 /// A camera showing the whole of `world`'s map, kept within it.
@@ -718,6 +760,34 @@ const FOCUS_HOLD_S: f64 = 1.5;
 const CONFIRM_S: f64 = 3.0;
 
 /// The running game.
+/// Which device has the aim (#522).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pointer {
+    /// The keys (or nothing yet).
+    #[default]
+    Keys,
+    /// The mouse pointer.
+    Mouse,
+    /// A pad's right stick.
+    Stick,
+}
+
+/// Aiming by pointing (#522).
+#[derive(Clone, Copy, Debug, Default)]
+struct PointAim {
+    /// Screen px of the mouse pointer, once it has moved.
+    mouse: Option<Vec2>,
+    /// The right stick's direction when pushed past [`STICK_AIM`].
+    stick: Option<Vec2>,
+    /// Who has the aim.
+    by: Pointer,
+    /// When a turn toward the pointer was last sent (sim tick).
+    turned_at: Option<u64>,
+}
+
+/// How far the right stick must be pushed to aim (#522).
+const STICK_AIM: f32 = 0.45;
+
 pub struct Game {
     /// The match definition (also the replay header).
     pub header: ReplayHeader,
@@ -844,6 +914,17 @@ pub struct Game {
     sound_state: (Option<i32>, Option<tt_proto::WeaponId>, bool),
     /// The whole-map view (V) is on: the zoom to go back to.
     map_view: Option<f32>,
+    /// Aiming by pointing (#522): the mouse pointer (screen px) and a pad's right stick
+    /// (x right, y up; `None` at rest), which of them has the aim, and the tick a turn
+    /// toward it was last sent.
+    point: PointAim,
+    /// Rumble to play this frame (#522): strength `0..=1` and milliseconds. The app drains it
+    /// into the pads.
+    pub rumble: Vec<(f32, u32)>,
+    /// The weapon wheel (#522).
+    pub wheel: tt_ui::weapon_wheel::WeaponWheel,
+    /// Each local team's weapons, most recently picked first (#522, for the wheel).
+    recent: Vec<(tt_proto::TeamId, Vec<tt_proto::WeaponId>)>,
     /// Display names from team content (#259): `(team names, worm id → name)`.
     names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
     host: Host,
@@ -1236,6 +1317,10 @@ impl Game {
             trajectory_on: false,
             bookmarks: Vec::new(),
             paused: false,
+            point: PointAim::default(),
+            rumble: Vec::new(),
+            wheel: Default::default(),
+            recent: Vec::new(),
             confirm: None,
             wall: 0.0,
             strings,
@@ -1382,6 +1467,7 @@ impl Game {
             .and_then(|t| self.world.teams.get(t.0 as usize))
             .map(|t| t.player);
         let active = self.world.active.map(|a| a.player).or(flying);
+        self.point_aim_tick();
         let mut mine = self.input.next_tick().input;
         self.explain_refusals(&mine);
         if mine.command.is_none() && !self.pending.is_empty() {
@@ -1563,6 +1649,7 @@ impl Game {
             self.after_tick();
             // The input just sent lets the authority close the next tick.
             self.pump();
+            self.queue_rumble();
             if self.local_only && self.playback.is_none() {
                 self.hit_stop = hit_stop_for(&self.frame_events);
                 if self.hit_stop > 0.0 {
@@ -2053,6 +2140,20 @@ impl Game {
         };
         if let Some(w) = self.world.turn.weapon {
             if self.local_human_team(team) {
+                // The wheel's recent weapons (#522).
+                let i = match self.recent.iter().position(|(t, _)| *t == team) {
+                    Some(i) => i,
+                    None => {
+                        self.recent.push((team, Vec::new()));
+                        self.recent.len() - 1
+                    }
+                };
+                let list = &mut self.recent[i].1;
+                if list.first() != Some(&w) {
+                    list.retain(|x| *x != w);
+                    list.insert(0, w);
+                    list.truncate(tt_ui::weapon_wheel::MAX_SLICES);
+                }
                 match self.last_weapon.iter_mut().find(|(t, _)| *t == team) {
                     Some(e) if e.1 != w => {
                         let before = std::mem::replace(&mut e.1, w);
@@ -2261,12 +2362,38 @@ impl Game {
                 return None;
             }
             let id = self.world.turn.worm?;
-            self.world.worms.get(id).map(|w| (v2(w.pos), v2(w.vel)))
+            let w = self.world.worms.get(id)?;
+            Some((v2(w.pos) + self.aim_lead(w), v2(w.vel)))
         });
         if let Some((p, v)) = target {
             self.camera.target = Some(p);
             self.camera.target_velocity = v * TICKS_PER_SECOND as f32;
         }
+    }
+
+    /// How far ahead of the turn's mole the camera looks (#510): along its aim while it aims
+    /// an angle-aimed weapon standing still, else nowhere.
+    fn aim_lead(&self, w: &tt_sim::entities::Worm) -> Vec2 {
+        let angular = self
+            .world
+            .turn
+            .weapon
+            .and_then(|id| self.content.weapons.get(id))
+            .is_some_and(|wp| matches!(wp.aim, tt_content::weapon::AimMode::Angular { .. }));
+        let aiming = matches!(self.world.turn.phase, TurnPhase::Aim | TurnPhase::Charge)
+            && w.motion.mode == tt_sim::worm::MovementMode::Walk
+            && w.vel == tt_proto::Vec2Fx::ZERO;
+        // Not while the mouse aims (#522): the view would slide under a still pointer and
+        // drag the aim after it.
+        let mouse = self.point.by == Pointer::Mouse;
+        if !(angular && aiming) || self.camera.manual || mouse {
+            return Vec2::ZERO;
+        }
+        let f = tt_render::scene::to_f32;
+        let r = f(w.aim).to_radians();
+        let dir = Vec2::new(r.cos() * w.motion.facing.sign() as f32, -r.sin());
+        let view = self.camera.camera.viewport / self.camera.camera.zoom.max(1e-3);
+        dir * view.x * AIM_LEAD
     }
 
     /// Between turns, a crate still under its parachute (the next turn waits for it, #346).
@@ -2675,7 +2802,239 @@ impl Game {
     }
 
     /// The mouse moved to screen `pos`: the targeting cursor follows it (#262).
+    /// Aim by pointing (#522), once a tick before the input goes out: while this machine's
+    /// human aims an angle-aimed weapon and the mouse or the right stick has the aim, send
+    /// the aim toward it (only when it changes) and, when it points behind the worm, a tap
+    /// that turns it round.
+    fn point_aim_tick(&mut self) {
+        if !self.input.settings.pointer_aim {
+            return;
+        }
+        let walking = self
+            .input
+            .held_buttons()
+            .intersects(tt_proto::Buttons::LEFT | tt_proto::Buttons::RIGHT);
+        // Aim keys take the aim back; walking takes the facing back from the mouse until it
+        // moves again (a stick keeps aiming while the other stick walks).
+        if self.input.aiming_by_keys() || (walking && self.point.by == Pointer::Mouse) {
+            self.point.by = Pointer::Keys;
+        }
+        if self.point.stick.is_some() {
+            self.point.by = Pointer::Stick;
+        }
+        if self.point.by == Pointer::Keys
+            || !self.local_human_active()
+            || self.grid.open
+            || self.wheel.is_open()
+        {
+            return;
+        }
+        let phase = self.world.turn.phase;
+        if !matches!(phase, TurnPhase::Aim | TurnPhase::Charge) {
+            return;
+        }
+        let Some(weapon) = self
+            .world
+            .turn
+            .weapon
+            .and_then(|w| self.content.weapons.get(w))
+        else {
+            return;
+        };
+        let tt_content::weapon::AimMode::Angular { min_deg, max_deg } = weapon.aim else {
+            return;
+        };
+        let Some(id) = self.world.active.map(|a| a.worm) else {
+            return;
+        };
+        let Some(w) = self.world.worms.get(id) else {
+            return;
+        };
+        let f = tt_render::scene::to_f32;
+        let mole = [f(w.pos.x), f(w.pos.y)];
+        let at = match self.point.by {
+            Pointer::Mouse => {
+                let Some(p) = self.point.mouse else {
+                    return;
+                };
+                let wp = self.camera.render_camera().screen_to_world(p);
+                [wp.x, wp.y]
+            }
+            Pointer::Stick => {
+                let Some(d) = self.point.stick else {
+                    return;
+                };
+                [mole[0] + d.x * 100.0, mole[1] - d.y * 100.0]
+            }
+            Pointer::Keys => return,
+        };
+        let facing = w.motion.facing.sign();
+        let (angle, want) =
+            tt_ui::input::point_aim(mole, at, facing, f(min_deg) as f32, f(max_deg) as f32);
+        let now = (f(w.aim) * 100.0).round() as i32;
+        if (angle.0 as i32 - now).abs() >= 10 {
+            self.input.set_aim(angle);
+        }
+        // Turn round, on foot, not mid-charge, and once per input delay (the sim answers
+        // a few ticks later).
+        let settle = u64::from(self.client.delay()) + 2;
+        let waited = self
+            .point
+            .turned_at
+            .is_none_or(|t| self.world.tick >= t + settle);
+        let on_foot = w.motion.mode == tt_sim::worm::MovementMode::Walk;
+        if want != facing && phase == TurnPhase::Aim && on_foot && waited && !walking {
+            self.input.tap(if want < 0 {
+                tt_proto::Buttons::LEFT
+            } else {
+                tt_proto::Buttons::RIGHT
+            });
+            self.point.turned_at = Some(self.world.tick);
+        }
+    }
+
+    /// Whether the left mouse button fires now (#522): this machine's human has the turn
+    /// (or steers its walking bomb), with no grid or targeting cursor taking the click.
+    pub fn mouse_fires(&self) -> bool {
+        if !self.input.settings.pointer_aim
+            || self.grid.open
+            || self.wheel.is_open()
+            || self.input.cursor().is_some()
+        {
+            return false;
+        }
+        let flying = self.world.turn.phase == TurnPhase::Flight
+            && self
+                .world
+                .turn
+                .team
+                .and_then(|t| self.world.teams.get(t.0 as usize))
+                .is_some_and(|t| self.client.slots().contains(&t.player));
+        self.local_human_active() || flying
+    }
+
+    /// Open the weapon wheel at screen `at` (or close it if open) (#522): this machine's
+    /// human's turn, before firing, with the grid closed.
+    pub fn toggle_wheel(&mut self, at: Vec2) {
+        if self.wheel.is_open() {
+            self.wheel.close();
+        } else if self.local_human_active()
+            && self.world.turn.phase == TurnPhase::Aim
+            && self.world.turn.shots == 0
+            && !self.grid.open
+        {
+            let Some(team) = self.world.turn.team else {
+                return;
+            };
+            let recent: Vec<tt_proto::WeaponId> = self
+                .recent
+                .iter()
+                .find(|(t, _)| *t == team)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            let slots: Vec<tt_proto::WeaponId> = self
+                .input
+                .settings
+                .quick_slots
+                .iter()
+                .flatten()
+                .filter_map(|id| self.content.weapons.id_of(id))
+                .collect();
+            let entries = tt_ui::weapon_wheel::entries(&self.grid_entries(), &recent, &slots);
+            if entries.is_empty() {
+                self.refuse("No weapons for the wheel yet");
+            }
+            self.wheel.open(at, entries);
+        }
+        self.input
+            .set_grid_open(self.grid.open || self.wheel.is_open());
+    }
+
+    /// The wheel's HUD scale: the HUD size setting at 1080p, following the window's height.
+    fn wheel_scale(&self) -> f32 {
+        (self.input.settings.hud_scale.clamp(1.0, 2.0) * self.camera.camera.viewport.y / 1080.0)
+            .max(0.5)
+    }
+
+    /// Pick the wheel's pointed weapon (#522), as the grid would.
+    fn wheel_pick(&mut self) {
+        if let Some(weapon) = self.wheel.confirm() {
+            self.input.push_command(Command::SelectWeapon { weapon });
+        }
+        self.input.set_grid_open(self.grid.open);
+    }
+
+    /// The left mouse button went down (`true`) or up (#522).
+    pub fn mouse_fire(&mut self, down: bool) {
+        self.input.set_mouse_fire(down && self.mouse_fires());
+    }
+
+    /// A pad's right stick (#522): its direction (x right, y up), or `None` when it rests.
+    pub fn stick_moved(&mut self, stick: Option<Vec2>) {
+        if self.wheel.is_open() {
+            self.wheel.steer(stick.filter(|d| d.length() >= STICK_AIM));
+            return;
+        }
+        self.point.stick = stick.filter(|d| d.length() >= STICK_AIM);
+        if self.point.stick.is_none() && self.point.by == Pointer::Stick {
+            self.point.by = Pointer::Keys;
+        }
+    }
+
+    /// Rumble from this tick's events (#522): this machine's shots, blasts by size and
+    /// nearness, its moles getting hurt, and hit-stop's heavy hits.
+    fn queue_rumble(&mut self) {
+        let strength = self.input.settings.rumble.clamp(0.0, 1.0);
+        if strength <= 0.0 {
+            return;
+        }
+        let f = tt_render::scene::to_f32;
+        let ear = self.camera.camera.center;
+        let half = self.camera.camera.viewport / (2.0 * self.camera.camera.zoom.max(1e-3));
+        let mine = |t: tt_proto::TeamId, g: &Game| g.local_human_team(t);
+        let mut out = Vec::new();
+        for e in &self.frame_events {
+            match e {
+                tt_proto::SimEvent::Fired { worm, .. } => {
+                    let team = self.world.worms.get(*worm).map(|w| w.team);
+                    if team.is_some_and(|t| mine(t, self)) {
+                        out.push((0.35, 70));
+                    }
+                }
+                tt_proto::SimEvent::Explosion { pos, radius, .. } => {
+                    let d = Vec2::new(f(pos.x) as f32, f(pos.y) as f32) - ear;
+                    let near = 1.0 - (d / half.max(Vec2::ONE)).length().min(1.5) / 1.5;
+                    let size = (f(*radius) as f32 / 80.0).min(1.0);
+                    if near > 0.0 {
+                        out.push((0.25 + 0.75 * size * near, (120.0 + 280.0 * size) as u32));
+                    }
+                }
+                tt_proto::SimEvent::Damaged { worm, amount, .. } => {
+                    let team = self.world.worms.get(*worm).map(|w| w.team);
+                    if team.is_some_and(|t| mine(t, self)) {
+                        let hp = f32::from(*amount);
+                        out.push(((0.3 + hp / 60.0).min(1.0), 200));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if hit_stop_for(&self.frame_events) > 0.0 {
+            out.push((1.0, 140));
+        }
+        self.rumble
+            .extend(out.into_iter().map(|(s, ms)| ((s * strength).min(1.0), ms)));
+    }
+
     pub fn mouse_moved(&mut self, screen: Vec2) {
+        self.point.mouse = Some(screen);
+        if self.wheel.is_open() {
+            self.wheel.point(screen, self.wheel_scale());
+            return;
+        }
+        if self.point.stick.is_none() {
+            self.point.by = Pointer::Mouse;
+        }
         // An open weapon grid takes the mouse: hovering highlights a cell (#345).
         if self.grid.open {
             if let Some(c) = self.grid_cell_at(screen) {
@@ -2837,6 +3196,12 @@ impl Game {
     /// Left click at screen `pos`: confirm the targeting cursor there if the selected weapon
     /// uses one. Returns whether it did (otherwise the click is free for other uses).
     pub fn click_target(&mut self, screen: Vec2) -> bool {
+        // An open weapon wheel takes the click: it picks the slice pointed at (#522).
+        if self.wheel.is_open() {
+            self.wheel.point(screen, self.wheel_scale());
+            self.wheel_pick();
+            return true;
+        }
         // An open weapon grid takes the click: a cell selects its weapon, as Enter does
         // (#345); a click elsewhere is used up.
         if self.grid.open {
@@ -2881,7 +3246,11 @@ impl Game {
         if !can_pick {
             self.grid.open = false;
         }
-        self.input.set_grid_open(self.grid.open);
+        if !(can_pick && self.local_human_active()) {
+            self.wheel.close();
+        }
+        self.input
+            .set_grid_open(self.grid.open || self.wheel.is_open());
         let riding = self.world.active.is_some_and(|a| {
             self.world
                 .worms
@@ -2917,6 +3286,32 @@ impl Game {
                 }
             }
         }
+        // The weapon wheel (#522): its key opens and closes it; while open, the grid's keys
+        // drive it (arrows point, Enter picks, Esc closes).
+        let mut actions = actions;
+        if can_pick && self.local_human_active() {
+            let screen = self.camera.camera.viewport / 2.0;
+            actions.retain(|a| match *a {
+                UiAction::WeaponWheel => {
+                    self.toggle_wheel(self.point.mouse.unwrap_or(screen));
+                    false
+                }
+                UiAction::GridConfirm if self.wheel.is_open() => {
+                    self.wheel_pick();
+                    false
+                }
+                UiAction::GridClose if self.wheel.is_open() => {
+                    self.wheel.close();
+                    false
+                }
+                UiAction::GridMove(dx, dy) if self.wheel.is_open() => {
+                    self.wheel
+                        .steer(Some(Vec2::new(f32::from(dx), -f32::from(dy))));
+                    false
+                }
+                _ => true,
+            });
+        }
         if can_pick {
             let entries = self.grid_entries();
             for a in &actions {
@@ -2944,7 +3339,8 @@ impl Game {
                     }
                 }
             }
-            self.input.set_grid_open(self.grid.open);
+            self.input
+                .set_grid_open(self.grid.open || self.wheel.is_open());
         }
         for a in &actions {
             // X under `moleSelect: Manual`: switch to the next living teammate before moving.
@@ -3118,6 +3514,98 @@ impl Game {
     }
 
     /// The camera as audio's listener.
+    /// The sounds that follow live things this frame (#514): rockets and smoking shells in
+    /// flight, falling bombs and meteors (a whistle that drops as they fall), lit fuses on
+    /// charges at rest, walking bombs walking or flying, lit jetpacks in the air, and ridden
+    /// vehicles' engines (revving with speed). None while paused or after the match.
+    pub fn loop_sources(&self) -> Vec<tt_audio::LoopSource> {
+        use tt_content::vehicle::Movement;
+        use tt_content::weapon::LaunchKind;
+        use tt_sim::worm::{MovementMode, Tool};
+        let mut out = Vec::new();
+        if self.paused || self.is_over() {
+            return out;
+        }
+        let f = tt_render::scene::to_f32;
+        let at = |p: tt_proto::Vec2Fx| [f(p.x), f(p.y)];
+        // Velocities are px per tick; the mixer wants px per second.
+        let per_s = |v: tt_proto::Vec2Fx| [f(v.x) * 60.0, f(v.y) * 60.0];
+        let key = |tag: u64, index: u32| (tag << 32) | index as u64;
+        for (id, p) in self.world.projectiles.iter() {
+            let Some(w) = self.content.weapons.get(p.weapon) else {
+                continue;
+            };
+            let k = key(1, id.0.index);
+            let src = |cue, rate, gain_db| tt_audio::LoopSource {
+                key: k,
+                cue,
+                pos: at(p.pos),
+                vel: per_s(p.vel),
+                rate,
+                gain_db,
+            };
+            let falling = (p.weather || matches!(w.launch, LaunchKind::AirStrike(_)))
+                && p.vel.y > tt_proto::Fx::ZERO;
+            if let Some(walker) = &p.walker {
+                if walker.flight.is_some() {
+                    out.push(src("loop/flight", 1.0, -4.0));
+                } else if walker.grounded {
+                    out.push(src("loop/walker", 1.0, -6.0));
+                }
+            } else if p.fuse_ticks.is_some() && (p.resting || p.stuck || p.placed) {
+                out.push(src("loop/fuse", 1.0, -8.0));
+            } else if falling {
+                // The whistle drops as it falls.
+                let t = (p.age_ticks as f32 / 90.0).min(1.0);
+                out.push(src("loop/whistle", 1.3 - 0.45 * t, -8.0));
+            } else if !p.resting
+                && w.launch.projectile_spec().and_then(|s| s.trail.as_deref()) == Some("smoke")
+            {
+                out.push(src("loop/rocket", 1.0, -6.0));
+            }
+        }
+        for (id, w) in self.world.worms.iter() {
+            let lit = matches!(w.motion.tool, Tool::Jetpack { fuel, .. } if fuel > 0);
+            if lit && w.motion.mode != MovementMode::Walk {
+                out.push(tt_audio::LoopSource {
+                    key: key(2, id.0.index),
+                    cue: "loop/jetpack",
+                    pos: at(w.pos),
+                    vel: per_s(w.vel),
+                    rate: 1.0,
+                    gain_db: -6.0,
+                });
+            }
+        }
+        for (id, v) in self.world.vehicles.iter() {
+            if v.rider.is_none() {
+                continue;
+            }
+            let Some(kind) = self.content.vehicles.get(v.kind.0 as usize) else {
+                continue;
+            };
+            let cue = match kind.movement {
+                Movement::Tracked { .. } => "loop/tank",
+                Movement::Rotor { .. } => "loop/rotor",
+                Movement::Hover { .. } => "loop/hover",
+                Movement::Walker { .. } => "loop/mech",
+                Movement::Submarine { .. } => "loop/sub",
+                Movement::Burrow { .. } => "loop/drill",
+            };
+            // Revs up with speed: idle at 0.85, up to 1.25 at 2 px/tick.
+            let speed = f(v.vel.length()).min(2.0);
+            out.push(tt_audio::LoopSource {
+                key: key(3, id.0.index),
+                cue,
+                pos: at(v.pos),
+                vel: per_s(v.vel),
+                rate: 0.85 + 0.2 * speed,
+                gain_db: -7.0,
+            });
+        }
+        out
+    }
+
     pub fn listener(&self) -> tt_audio::Listener {
         let c = self.camera.camera;
         let half = c.viewport / (2.0 * c.zoom);
@@ -3256,6 +3744,9 @@ impl Game {
             camera.viewport,
             self.input.settings.hud_scale.clamp(1.0, 2.0),
         );
+        let wheel_scale =
+            (self.input.settings.hud_scale.clamp(1.0, 2.0) * camera.viewport.y / 1080.0).max(0.5);
+        self.wheel.draw(batch, camera.viewport, wheel_scale);
         if let Some([x, y]) = self.input.cursor() {
             tt_ui::hud::target_cursor(
                 batch,
@@ -3773,6 +4264,7 @@ pub(crate) mod tests {
             pos: tt_proto::Vec2Fx::from_ints(far.x as i32, far.y as i32),
             radius: tt_proto::Fx::from_int(40),
             shake: tt_proto::Fx::from_int(0),
+            weapon: None,
         }];
         g.follow();
         assert_eq!(g.camera.target, Some(far));
@@ -3784,10 +4276,17 @@ pub(crate) mod tests {
             g.update(STEP_S);
         }
         let t = g.camera.target.unwrap();
+        // The shooter, leading along its aim (#510).
+        let w = g
+            .world
+            .worms
+            .get(g.world.turn.worm.unwrap())
+            .unwrap()
+            .clone();
+        let back = worm(&g) + g.aim_lead(&w);
         assert!(
-            (t - worm(&g)).length() < 2.0,
-            "back on the shooter: {t} vs {}",
-            worm(&g)
+            (t - back).length() < 2.0,
+            "back on the shooter: {t} vs {back}"
         );
     }
 
@@ -4001,6 +4500,265 @@ pub(crate) mod tests {
         assert!((g.camera.target_zoom - whole).abs() < 1e-4, "whole map");
         key(&mut g, "KeyV", 1);
         assert!((g.camera.target_zoom - play).abs() < 1e-4, "and back");
+    }
+
+    #[test]
+    fn pointing_the_mouse_turns_and_aims_the_mole_and_its_button_fires() {
+        // #522: through the real input path (mapper → lockstep → sim).
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        for _ in 0..600 {
+            g.update(STEP_S);
+            if g.world.turn.phase == TurnPhase::Aim && g.world.turn.weapon.is_some() {
+                break;
+            }
+        }
+        assert_eq!(g.world.turn.phase, TurnPhase::Aim);
+        let id = g.world.turn.worm.unwrap();
+        let mole = |g: &Game| g.world.worms.get(id).unwrap().clone();
+        let f = tt_render::scene::to_f32;
+        let start = mole(&g);
+        let facing = start.motion.facing.sign();
+        // Point up and behind it, 30° above level.
+        let (px, py) = (f(start.pos.x), f(start.pos.y));
+        let behind = Vec2::new(
+            px - facing as f32 * 100.0,
+            py - 100.0 * 30f32.to_radians().tan(),
+        );
+        let screen = g.camera.render_camera().world_to_screen(behind);
+        for _ in 0..40 {
+            g.mouse_moved(screen);
+            g.update(STEP_S);
+        }
+        let now = mole(&g);
+        assert_eq!(
+            now.motion.facing.sign(),
+            -facing,
+            "turned to face the pointer"
+        );
+        assert!(
+            (f(now.aim) - 30.0).abs() < 1.5,
+            "aimed at it: {}",
+            f(now.aim)
+        );
+        // Moving no further than a turn.
+        assert!((f(now.pos.x) - px).abs() <= 2.0, "it didn't walk");
+        // Holding an aim key takes the aim back; the pointer still has it once moved again.
+        g.input.key_down(tt_ui::input::KeyName::from("KeyW"));
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        g.input.key_up(&tt_ui::input::KeyName::from("KeyW"));
+        assert!(f(mole(&g).aim) > 31.0, "the key aimed higher");
+        // Walking away from the pointer isn't fought by a turn back toward it.
+        let away = if -facing < 0 { "KeyD" } else { "KeyA" };
+        g.input.key_down(tt_ui::input::KeyName::from(away));
+        for _ in 0..20 {
+            g.update(STEP_S);
+        }
+        g.input.key_up(&tt_ui::input::KeyName::from(away));
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert_eq!(
+            mole(&g).motion.facing.sign(),
+            facing,
+            "faces the way it walked"
+        );
+        // The left button fires (holds FIRE: a charge starts).
+        assert!(g.mouse_fires());
+        g.mouse_fire(true);
+        for _ in 0..12 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.phase, TurnPhase::Charge);
+        g.mouse_fire(false);
+        for _ in 0..12 {
+            g.update(STEP_S);
+        }
+        assert_ne!(g.world.turn.phase, TurnPhase::Charge, "released, it fired");
+    }
+
+    #[test]
+    fn the_weapon_wheel_opens_points_and_picks() {
+        // #522: the pad's wheel key opens it; pointing and clicking picks through the sim.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        for _ in 0..600 {
+            g.update(STEP_S);
+            if g.world.turn.phase == TurnPhase::Aim && g.world.turn.weapon.is_some() {
+                break;
+            }
+        }
+        let held = g.world.turn.weapon;
+        g.input
+            .key_down(tt_ui::input::KeyName::from("PadRightThumb"));
+        g.ui_actions();
+        g.input
+            .key_up(&tt_ui::input::KeyName::from("PadRightThumb"));
+        assert!(g.wheel.is_open(), "the wheel key opens it");
+        // Its slices are the quick slots (bazooka, grenade, shotgun): point at one that isn't
+        // held and click.
+        let entries = g.wheel.entries().to_vec();
+        assert!(entries.len() >= 3);
+        let (i, want) = entries
+            .iter()
+            .enumerate()
+            .find(|(_, e)| Some(e.weapon) != held)
+            .map(|(i, e)| (i, e.weapon))
+            .unwrap();
+        let c = g.camera.camera.viewport / 2.0;
+        let a = i as f32 * std::f32::consts::TAU / entries.len() as f32;
+        let at = c + Vec2::new(a.sin(), -a.cos()) * 120.0;
+        g.mouse_moved(at);
+        assert_eq!(g.wheel.hovered(), Some(i));
+        // While it's open, the mouse button doesn't fire.
+        assert!(!g.mouse_fires());
+        assert!(g.click_target(at));
+        assert!(!g.wheel.is_open());
+        for _ in 0..10 {
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.weapon, Some(want), "picked");
+        // Esc (the grid's close) shuts it without picking.
+        g.toggle_wheel(c);
+        assert!(g.wheel.is_open());
+        g.input.key_down(tt_ui::input::KeyName::from("Escape"));
+        g.ui_actions();
+        assert!(!g.wheel.is_open());
+        assert!(!g.paused, "Esc closed the wheel, not paused the game");
+    }
+
+    #[test]
+    fn rumble_follows_the_action_and_the_setting() {
+        // #522.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let c = g.camera.camera.center;
+        let boom = |x: f32| tt_proto::SimEvent::Explosion {
+            pos: tt_proto::Vec2Fx::from_ints(x as i32, c.y as i32),
+            radius: tt_proto::Fx::from_int(60),
+            shake: tt_proto::Fx::ZERO,
+            weapon: None,
+        };
+        g.frame_events = vec![boom(c.x), boom(c.x + 5000.0)];
+        g.queue_rumble();
+        assert_eq!(g.rumble.len(), 1, "only the blast in view");
+        assert!(g.rumble[0].0 > 0.5);
+        g.rumble.clear();
+        g.input.settings.rumble = 0.0;
+        g.queue_rumble();
+        assert!(g.rumble.is_empty(), "off");
+    }
+
+    #[test]
+    fn live_things_get_their_loops() {
+        // #514: rockets roar, falling bombs whistle, lit fuses hiss, ridden tanks rumble.
+        use tt_proto::{Fx, Vec2Fx};
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let c = g.content.clone();
+        let id = |name: &str| c.weapons.id_of(name).unwrap();
+        let p = Vec2Fx::from_ints(300, 100);
+        let fast = Vec2Fx::new(Fx::from_int(5), Fx::ZERO);
+        let down = Vec2Fx::new(Fx::ZERO, Fx::from_int(3));
+        g.world
+            .spawn_projectile(&c, id("bazooka"), p, fast, None, None);
+        g.world
+            .spawn_projectile(&c, id("air_strike"), p, down, None, None);
+        let dyn_ = g
+            .world
+            .spawn_projectile(&c, id("dynamite"), p, Vec2Fx::ZERO, None, None);
+        g.world.projectiles.get_mut(dyn_).unwrap().resting = true;
+        let tank = c.vehicles.iter().position(|v| v.id == "tank").unwrap() as u16;
+        let v = g
+            .world
+            .spawn_vehicle(&c, tt_proto::VehicleKindId(tank), p)
+            .unwrap();
+        let rider = g.world.worms.iter().next().unwrap().0;
+        g.world.vehicles.get_mut(v).unwrap().rider = Some(rider);
+        let mut cues: Vec<&str> = g.loop_sources().iter().map(|s| s.cue).collect();
+        cues.sort_unstable();
+        assert_eq!(
+            cues,
+            ["loop/fuse", "loop/rocket", "loop/tank", "loop/whistle"]
+        );
+        // Keys are distinct, and nothing plays while paused.
+        let keys: std::collections::BTreeSet<u64> =
+            g.loop_sources().iter().map(|s| s.key).collect();
+        assert_eq!(keys.len(), 4);
+        g.paused = true;
+        assert!(g.loop_sources().is_empty());
+    }
+
+    #[test]
+    fn every_weapon_sound_has_its_own_voice_and_elements_layer_their_blasts() {
+        // #514: no shipped weapon falls back to a family's sound.
+        let c = tt_content::load::workspace_content();
+        let mut missing = Vec::new();
+        for (_, w) in c.weapons.iter() {
+            for cue in [&w.sounds.fire, &w.sounds.impact] {
+                // Explosions sound by size; an empty cue is silence.
+                if cue.is_empty() || cue.starts_with("explode/") {
+                    continue;
+                }
+                // Known families that share a sound on purpose.
+                if cue == "hit/nudge" {
+                    continue;
+                }
+                if !tt_audio::engine::has_cue(cue) && !missing.contains(cue) {
+                    missing.push(cue.clone());
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "cues with no sound of their own: {missing:?}"
+        );
+        let layer = |id: &str| blast_layer(c.weapons.get(c.weapons.id_of(id).unwrap()).unwrap());
+        assert_eq!(layer("bazooka"), None);
+        assert_eq!(layer("napalm_strike"), Some("blast/fire"));
+        assert_eq!(layer("freeze_ray"), Some("blast/ice"));
+        assert_eq!(layer("lightning_rod"), Some("blast/electric"));
+        assert_eq!(layer("thunder_grenade"), Some("blast/holy"));
+        for cue in [
+            "blast/fire",
+            "blast/ice",
+            "blast/electric",
+            "blast/acid",
+            "blast/holy",
+            "blast/nuke",
+        ] {
+            assert!(tt_audio::engine::has_cue(cue), "{cue}");
+        }
+    }
+
+    #[test]
+    fn camera_leads_along_the_aim_while_aiming() {
+        // #510: at the tighter play zoom the view leans the way the mole aims.
+        let mut g = Game::new(&cfg(false), Vec2::new(1600.0, 900.0)).unwrap();
+        for _ in 0..600 {
+            g.update(STEP_S);
+            let ready = g.world.turn.phase == TurnPhase::Aim
+                && g.world.turn.weapon.is_some()
+                && g.time > ESTABLISH_S + 0.1;
+            if ready {
+                break;
+            }
+        }
+        assert_eq!(g.world.turn.phase, TurnPhase::Aim, "reached a turn");
+        let id = g.world.turn.worm.expect("a mole has the turn");
+        let w = g.world.worms.get(id).unwrap().clone();
+        let lead = g.aim_lead(&w);
+        let view_w = 1600.0 / g.camera.camera.zoom;
+        assert!(
+            (lead.length() - view_w * AIM_LEAD).abs() < 1.0,
+            "{lead} for a view {view_w} wide"
+        );
+        assert_eq!(
+            lead.x.signum(),
+            w.motion.facing.sign() as f32,
+            "toward the facing side"
+        );
+        // A manual pan stops it, as it stops the follow.
+        g.camera.manual = true;
+        assert_eq!(g.aim_lead(&w), Vec2::ZERO);
     }
 
     #[test]
@@ -4311,6 +5069,7 @@ pub(crate) mod tests {
             pos: tt_proto::Vec2Fx::new(tt_proto::Fx::from_int(77), tt_proto::Fx::from_int(66)),
             radius: tt_proto::Fx::from_int(20),
             shake: tt_proto::Fx::ZERO,
+            weapon: None,
         }];
         g.follow();
         assert_eq!(g.camera.target, Some(blast));

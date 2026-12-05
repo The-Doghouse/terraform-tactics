@@ -63,7 +63,10 @@ Each team takes turns. On your turn you control one mole:
 2. **Pick a weapon.** Use Tab for the weapon grid, 1–9 for a category, or F1–F3 for quick
    slots (bazooka, grenade, shotgun). Q and E cycle within a category.
 3. **Aim and fire.**
-   - Aim with W and S, or ↑ ↓ (hold Shift for fine steps).
+   - Aim with W and S, or ↑ ↓ (hold Shift for fine steps). Or just **point with the
+     mouse**: the mole turns and aims at the pointer, and the **left mouse button** fires
+     (hold it to charge). A pad's **right stick** aims the same way. The keys always work;
+     whichever you touched last has the aim, and walking hands the facing back to the keys.
    - Charged weapons fill a power bar while you hold Enter. Release to fire. Press Space
      while charging to take the shot back. A white notch on the bar marks where you let go
      last time with that weapon.
@@ -102,8 +105,10 @@ clashes are shown and must be fixed before saving) or in `settings.ron` (see
 [Settings](#settings)). Key names are
 [winit `KeyCode`](https://docs.rs/winit/latest/winit/keyboard/enum.KeyCode.html) names.
 
-A gamepad works too and mirrors the keyboard. Its buttons are bound like keys, as `Pad…`
-names:
+A gamepad works too and mirrors the keyboard. Its right stick aims by pointing, and it
+rumbles with shots, nearby blasts and hits on your moles. In the menus, the d-pad or left
+stick moves between buttons, South presses one and East goes back. Its buttons are bound like keys,
+as `Pad…` names:
 
 | Action | Default pad button |
 | --- | --- |
@@ -112,6 +117,7 @@ names:
 | Fine aim (hold) | `PadLeftTrigger2` |
 | Fire (hold to charge) | `PadRightTrigger2` |
 | Weapon grid | `PadNorth` |
+| Weapon wheel (the right stick points, `PadSouth` picks) | `PadRightThumb` |
 | Previous / next weapon (next also enters a vehicle) | `PadLeftTrigger` / `PadRightTrigger` |
 | Target cursor (hold, with the stick) | `PadWest` |
 | Centre on your mole | `PadSelect` |
@@ -125,6 +131,7 @@ names:
 | Jump (again while crouching: high jump) | `Space` |
 | Back-jump | `Backspace` |
 | Weapon grid (arrows or the mouse move, Enter, Space or a click selects, Esc closes) | `Tab` |
+| Weapon wheel: your recent weapons and quick slots (point and click, or arrows and Enter; Esc closes) | right-click |
 | Weapon category 1–9 (in the grid: jump to that row) | `Digit1` … `Digit9` |
 | Quick weapon slots (in the grid: pin the highlighted weapon to that key) | `F1` … `F10` (F1 bazooka, F2 grenade, F3 shotgun) |
 | Previous / next weapon in the category | `KeyQ` / `KeyE` |
@@ -359,12 +366,16 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     skip_intro: false,
     // Borderless fullscreen; F11 or Alt+Enter toggles it in the game.
     fullscreen: false,
+    // Aim by pointing with the mouse or a pad's right stick; the left button fires.
+    pointer_aim: true,
+    // Pad rumble, 0.0 (off) to 1.0.
+    rumble: 1.0,
 )
 ```
 
 Action names are `WalkLeft`, `WalkRight`, `AimUp`, `AimDown`, `Fine`, `Jump`, `BackJump`,
 `WeaponGrid`, `Category(1)`–`Category(9)`, `QuickSlot(0)`–`QuickSlot(11)`, `PrevWeapon`,
-`NextWeapon`, `CycleVariant`, `LastWeapon`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
+`NextWeapon`, `CycleVariant`, `LastWeapon`, `WeaponWheel`, `Fire`, `Fuse(1)`–`Fuse(5)`, `Cursor`, `ConfirmTarget`,
 `ToggleVehicle`, `VehicleUp`, `VehicleDown`, `VehicleLeft`, `VehicleRight`, `CenterCamera`,
 `CycleOwnWorms`, `ToggleTrajectory`, `Pause`, `Console`, `Bookmark`, `Chat`, `Emote`, `ZoomIn`,
 `ZoomOut`, `MapView`, `Help`. A file that doesn't

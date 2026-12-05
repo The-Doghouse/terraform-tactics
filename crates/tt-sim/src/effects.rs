@@ -493,9 +493,18 @@ fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
         ctx.dir
     };
     let mut end = at + dir * b.range_px;
+    let mut on = tt_proto::RayEnd::Nothing;
     if let Some(h) = world.terrain.first_solid_along_fx(at, end) {
         end = Vec2Fx::from_ints(h.before.x, h.before.y) + Vec2Fx::new(Fx::HALF, Fx::HALF);
+        on = tt_proto::RayEnd::Terrain(world.terrain.material_at(h.pixel.x, h.pixel.y));
     }
+    // The beam itself, for presentation (#511).
+    world.events.push(SimEvent::Ray {
+        weapon: ctx.weapon,
+        from: at,
+        to: end,
+        end: on,
+    });
     let reach = world.rules.movement.radius + Fx::from_int(3);
     let total = b.damage_per_tick * b.duration_ticks as i32;
     // The worm the beam comes out of (a utility fired from the owner's centre) isn't hit by
@@ -530,6 +539,7 @@ fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
         pos: end,
         radius: Fx::from_int(6),
         shake: Fx::from_ratio(1, 5),
+        weapon: Some(ctx.weapon),
     });
 }
 

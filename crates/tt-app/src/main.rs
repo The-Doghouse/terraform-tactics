@@ -256,6 +256,7 @@ fn headless(args: &Args) -> Result<()> {
     };
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
+    renderer.set_weapons(&game.content);
     renderer.set_palette(&gpu, &game.palette());
     files::load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());
@@ -337,6 +338,9 @@ struct State {
     last: Instant,
     cursor: Vec2,
     dragging: bool,
+    /// Where the right button went down, for telling a click (the weapon wheel, #522) from
+    /// a drag (panning).
+    right_at: Option<Vec2>,
     stat_frames: u32,
     stat_time: f64,
     stat_sim: f64,
@@ -424,6 +428,7 @@ fn prepare_backdrop(st: &mut State) -> bool {
             .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
         st.renderer.set_background(&game.background());
         st.renderer.set_particle_tint(game.particle_tint());
+        st.renderer.set_weapons(&game.content);
         st.audio.set_ambience(game.ambience());
         *shown = true;
     }
@@ -671,6 +676,7 @@ fn replay_list() -> Vec<(String, std::path::PathBuf)> {
 fn dress(renderer: &mut Renderer, audio: &mut AudioEngine, game: &Game) {
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
+    renderer.set_weapons(&game.content);
     audio.set_ambience(game.ambience());
     audio.set_music(game.music());
 }
@@ -774,6 +780,7 @@ impl App {
             last: Instant::now(),
             cursor: Vec2::ZERO,
             dragging: false,
+            right_at: None,
             stat_frames: 0,
             stat_time: 0.0,
             stat_sim: 0.0,
@@ -856,12 +863,24 @@ impl App {
 fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     // The menus have their own track (#408); a match's theme takes over in `dress`.
     st.audio.set_music("music/menu");
+    // No match, nothing alive to hear (#514).
+    st.audio.set_loops(
+        &[],
+        &tt_audio::Listener {
+            center: [0.0; 2],
+            half_extent: [1.0; 2],
+        },
+    );
     st.audio.update();
     // A pad press while the settings screen waits for a key binds it (#67).
     let menu = &mut st.ui.menu;
+    // Otherwise pad presses drive the menus like keys (#522).
+    let mut pad_keys = Vec::new();
     st.pads.poll(|key, down| {
         if down && menu.capturing() {
             menu.capture_key(key);
+        } else if down {
+            pad_keys.extend(tt_ui::menu::pad_menu_key(&key.0));
         }
     });
     let mut msgs = Vec::new();
@@ -909,7 +928,18 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
             st.splash = None;
         }
     }
-    let raw = st.ui.state.take_egui_input(&st.window);
+    let mut raw = st.ui.state.take_egui_input(&st.window);
+    for (key, modifiers) in pad_keys {
+        for pressed in [true, false] {
+            raw.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            });
+        }
+    }
     let mut action = None;
     let menu = &mut st.ui.menu;
     let splash = st.splash.as_ref();
@@ -1355,14 +1385,34 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state, button, .. } => match (button, state) {
                 (MouseButton::Left, ElementState::Pressed) => {
-                    // Cursor weapons take the click (§11.3); otherwise debug carve if enabled.
-                    if !game.click_target(st.cursor) && game.header.debug_input {
-                        game.click(st.cursor)
+                    // Cursor weapons take the click (§11.3); else it fires (#522); else debug
+                    // carve if enabled.
+                    if !game.click_target(st.cursor) {
+                        if game.mouse_fires() {
+                            game.mouse_fire(true);
+                        } else if game.header.debug_input {
+                            game.click(st.cursor)
+                        }
                     }
                 }
-                (MouseButton::Right | MouseButton::Middle, s) => {
-                    st.dragging = s == ElementState::Pressed
+                (MouseButton::Left, ElementState::Released) => game.mouse_fire(false),
+                // Right-click opens the weapon wheel where the pointer is (#522); dragging
+                // with the right or middle button pans.
+                (MouseButton::Right, ElementState::Pressed) => {
+                    st.dragging = true;
+                    st.right_at = Some(st.cursor);
                 }
+                (MouseButton::Right, ElementState::Released) => {
+                    st.dragging = false;
+                    if st
+                        .right_at
+                        .take()
+                        .is_some_and(|at| at.distance(st.cursor) < 6.0)
+                    {
+                        game.toggle_wheel(st.cursor);
+                    }
+                }
+                (MouseButton::Middle, s) => st.dragging = s == ElementState::Pressed,
                 _ => {}
             },
             WindowEvent::MouseWheel { delta, .. } => {
@@ -1393,6 +1443,11 @@ impl ApplicationHandler for App {
                         game.input.key_up(&key);
                     }
                 });
+                // The right stick aims by pointing; the pads rumble with the action (#522).
+                game.stick_moved(st.pads.right_stick().map(Vec2::from));
+                for (strength, ms) in game.rumble.drain(..) {
+                    st.pads.rumble(strength, ms);
+                }
                 // (Esc pauses inside `ui_actions`; quitting takes a second key, #258.)
                 for a in game.ui_actions() {
                     if a == tt_ui::input::UiAction::Chat {
@@ -1476,6 +1531,7 @@ impl ApplicationHandler for App {
                 web::match_state(game.world.tick, game.net_status().as_deref());
                 st.audio
                     .on_events(&game.frame_events, &game.listener(), game.audio_context());
+                st.audio.set_loops(&game.loop_sources(), &game.listener());
                 for cue in game.ui_sounds.drain(..) {
                     st.audio.play_ui(cue);
                 }
@@ -1758,7 +1814,8 @@ fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, _viewport: Ve
     }
 }
 
-/// The current tutorial tip (#68), lower centre on a plate.
+/// The current tutorial tip (#68), on a plate at the bottom edge just above the wind gauge,
+/// clear of the battlefield round the mole at the screen's centre (#510).
 fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     let Some(text) = game.tutorial_text().filter(|_| !game.is_over()) else {
         return;
@@ -1767,7 +1824,11 @@ fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport:
     let size = (20.0 * u).max(14.0);
     let small = (14.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(&text, size).max(300.0 * u);
-    let y = viewport.y * 0.7;
+    // The wind gauge's label tops out at 51 units plus a line of small text above the bottom
+    // (`tt_ui::hud`, "Wind"); the plate sits a gap above it.
+    let height = size + small + 26.0 * u;
+    let bottom = viewport.y - 51.0 * u - small - 10.0 * u;
+    let y = bottom - height + 10.0 * u;
     batch.panel(
         Vec2::new(viewport.x / 2.0 - w / 2.0 - 16.0 * u, y - 10.0 * u),
         Vec2::new(w + 32.0 * u, size + small + 26.0 * u),
@@ -2363,6 +2424,33 @@ mod tests {
             &mut renderer,
             &game.frame_params(),
             &dir.join("end.png"),
+        )
+        .expect("png");
+        // The weapon wheel (#522), in a fresh match once the turn is ready, the controls
+        // card closed, pointing at its second slice.
+        let mut game = Game::new(&args.match_config(), vp).expect("game");
+        renderer.set_terrain(&gpu, &game.world.terrain, &game.palette());
+        for _ in 0..600 {
+            if game.world.turn.phase == tt_sim::turn::TurnPhase::Aim {
+                break;
+            }
+            game.input.tap(tt_proto::Buttons::FINE);
+            frame(&mut game, &mut renderer, 1);
+        }
+        frame(&mut game, &mut renderer, 30);
+        game.overlay_key("KeyH");
+        let c = vp / 2.0;
+        game.toggle_wheel(c);
+        assert!(game.wheel.is_open(), "the wheel opens on a human's turn");
+        let n = game.wheel.entries().len().max(1) as f32;
+        let a = std::f32::consts::TAU / n;
+        game.mouse_moved(c + Vec2::new(a.sin(), -a.cos()) * 120.0 * vp.y / 1080.0);
+        frame(&mut game, &mut renderer, 2);
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("wheel.png"),
         )
         .expect("png");
     }
