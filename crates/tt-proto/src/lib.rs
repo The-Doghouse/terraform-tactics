@@ -21,7 +21,7 @@ mod ids;
 mod input;
 mod map;
 
-pub use event::{Boon, CrateContents, DamageSource, SimEvent, SpeechCue, EXTRA_TIME_S};
+pub use event::{Boon, CrateContents, DamageSource, RayEnd, SimEvent, SpeechCue, EXTRA_TIME_S};
 pub use ids::{
     CrateId, EntityId, FireId, MaterialId, MineId, ObjectId, PlayerId, ProjectileId, SchemeId,
     TeamId, VehicleId, VehicleKindId, WeaponId, WormId,

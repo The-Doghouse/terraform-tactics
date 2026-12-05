@@ -108,7 +108,7 @@ fn renderer(
     r.set_background(&BackgroundTheme::grassland());
     r.set_terrain(gpu, &world.terrain, &TerrainPalette::grassland());
     r.load_sprites(gpu, &root.join("assets/generated"))?;
-    r.set_weapon_fx(&content.weapons);
+    r.set_weapons(content);
     Ok(r)
 }
 
