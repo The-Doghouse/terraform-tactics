@@ -337,7 +337,8 @@ point. Crates, objects and flames share small-body physics in `tt_sim::body`.
 
 `EventQueue` carries `SimEvent`s (explosion, damage, pickup, death, splash, …). Render and
 audio consume them; the sim never reads them back, so presentation stays downstream and the
-headless server drops them for free.
+headless server drops them for free. Adding an event or a field to one changes no checksum:
+fixtures must verify unchanged, with no `SIM_VERSION` bump.
 
 ---
 
@@ -562,7 +563,9 @@ Firing (`tt_sim::firing`):
   `turn.shots < uses_per_turn` (#170). `uses_per_turn`/`ends_turn` decide Aim or Retreat
   after Settle. An effect-less Utility (pass turn) ends the turn at once.
 - Hitscan rays start at the worm's centre (#177) and use the `WEAPON_SPREAD` stream; a beam
-  skips the worm it starts inside (#171). A `HitscanSpec` with `intervalTicks` fires its rays
+  skips the worm it starts inside (#171). Every ray and beam emits `SimEvent::Ray` (#511):
+  from the muzzle to where it ended, and on what (`RayEnd`: terrain material, mole, object or
+  nothing). A `HitscanSpec` with `intervalTicks` fires its rays
   as a burst (#453): one now, then one per interval (`TurnState::burst`, a `Fired` each),
   along the aim it was fired with, holding Flight until the last (minigun 20 rounds every
   2 ticks, SMG 10 every 3). Without it the rays are one volley. Per-ray damage stays low
@@ -903,6 +906,10 @@ through `gpu::color_pass`.
     #487) tumbles head over heels with its speed (`PoseKind::Tumble`, wincing) and rights
     itself once at rest. `cargo run -p tt-render --example mole_motion` writes a contact
     sheet of it moving, the last row a point-blank bazooka throw.
+  - Every living mole has a thin outline in its team's colour (#510, `scene::team_outline`):
+    its parts' silhouettes shifted `OUTLINE_PX` in eight directions behind it, drawn solid by
+    `sprite.wgsl` when an instance's tint alpha is negative. A small team glyph
+    (`MARKER_PX`) sits on its head, under the nameplate.
   - pixel8 keeps whole frames (#331, #409; `art::Mole::Frames`): an 8-frame walk stepped by
     distance (`WALK_STRIDE`), `idle_frame` breathing, aim, tool, `worm/die` and `worm/drown`
     frames. Drowning sinks and fades and leaves no gravestone.
@@ -911,6 +918,15 @@ through `gpu::color_pass`.
   - Winners hop at the end (`hop_height`, #423).
   - Every explosion plays the ten-frame `fx/blast` flipbook scaled to its radius, HDR-bright
     on the Overlay layer (at most 24 at once).
+  - **Tracers** (#511, `tt_render::tracers`): every `Ray` draws as strokes (stretched
+    `hud/white` quads, HDR so they bloom), styled from the weapon's content by
+    `TracerStyle::for_weapon`: `Bullet` and `Burst` (a hot head racing out at 7200 px/s over
+    the line it leaves, a muzzle star), `Rail` (pierce ≥ 2: a lingering beam and glow),
+    `Bolt` (`Beam`: a forked, flickering bolt), `Frost` (`Freeze` or `Ice`) and `Flame`
+    (`Beam` + `Fire`: fire particles along the line). The puff where it stopped follows the
+    material (`Impact`: dirt, snow, stone chips and sparks, ice shards, metal sparks, embers).
+    The app calls `Renderer::set_weapons` with the match content. `cargo run -p tt-render
+    --example weapon_gallery` writes every ray weapon's shot as a contact sheet.
 - **Atmosphere** (#439; classic, pixel8 and mono): parallax layers fade into the sky's
   colour by distance (1 − parallax), most of all low down, and glow on the sun's side; the
   sun has a wide halo and faint, slowly turning shafts. The band above the horizon glows in
@@ -947,9 +963,12 @@ closed form, #409):
   `game::hit_stop_for`): like a pause, nothing steps and no input goes out, so the authority
   waits; only the shake moves. Online matches skip it. Shake lives
   only in `render_camera()`; the HUD never shakes.
-- Default zoom is by on-screen worm size (#260, #411): a match opens on the whole map for 1 s
-  (`ESTABLISH_S`), then eases to `play_zoom` (`viewport.y / 720`). `=`/`-` zoom, V toggles
-  the whole map, Z recentres.
+- Default zoom is by on-screen worm size (#260, #411, #510): a match opens on the whole map
+  for 1 s (`ESTABLISH_S`), then eases to `play_zoom` (`viewport.y / 400`, so a standing mole
+  is about 6% of the screen's height). `=`/`-` zoom, V toggles the whole map, Z recentres.
+  While the turn's mole stands aiming an angle-aimed weapon, the camera leads along the aim
+  by `AIM_LEAD` (22%) of the view's width (`Game::aim_lead`), except while the mouse aims
+  (the view would slide under a still pointer and drag the aim after it).
 - A pan or wheel zoom sets `manual`, which stops the follow until Z, a new turn or a shot
   (#154).
 
@@ -1526,8 +1545,27 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
 - `plan` is pure: events plus the listener give play requests, at most one speech line per
   team per frame. `Throttle` adds a 1.5 s voice cooldown per team (death and victory cut
   through), skips "hurt" for environment damage, and plays one quake rumble at a time.
-- Every sound is synthesized at startup (`synth`). Cue names match `Weapon::sounds`, with
-  family fallbacks (`resolve_cue`). A weapon's `hit/*` cue plays when it hurts a worm.
+- Every sound is synthesized at startup (`synth` for the interface and beds, `sfx` for
+  weapons, #514). Cue names match `Weapon::sounds`, with family fallbacks (`resolve_cue`);
+  every shipped weapon's cues have a sound of their own (a tt-app test checks). A weapon's
+  `hit/*` cue plays when it hurts a worm.
+- **Weapon sounds in layers** (#514, `sfx`): an explosion is a crack, a sub-bass thump, a
+  noise body whose low-pass closes, debris grains and (large, huge) a far rumble, through a
+  small dark room; 4 sizes × 3 takes. Element layers (`blast/fire`, `ice`, `electric`,
+  `acid`, `holy`, `nuke`) play over the size: `Explosion` carries its `weapon`, and the app
+  picks the layer from the weapon's tags and effects (`game::blast_layer`). Guns, throws,
+  swings, impacts, tools and placements each have their own recipe and 1–4 takes.
+- **Loops** (#514): every frame the app lists what's alive and audible
+  (`Game::loop_sources`: rockets and smoking shells in flight, falling bombs and meteors
+  with a whistle that drops, lit fuses at rest, walking bombs walking or flying, lit jetpacks
+  in the air, ridden vehicles' engines revving with speed) and `AudioEngine::set_loops`
+  starts, moves and fades the `loop/*` sounds to match: the nearest `MAX_LOOPS` (8), panned,
+  muffled with distance, and Doppler-shifted (`plan::loop_mix`, `SOUND_PX_S` = 1500 px/s).
+  The menus pass an empty list; nothing plays while paused.
+- **Mix** (#514): sounds more than `MUFFLE_AT` (1.6) half-screens away play through a
+  900 Hz low-pass sub-track of the SFX bus; large blasts on screen duck the music 7 dB for
+  0.9 s; a limiter sits on the master. `cargo run -p tt-audio --example sound_check -- wav
+  DIR` writes every cue's takes, orchestral and chip, as WAVs for review.
   `tt-app` supplies the `Context` (fire cue per weapon, worm → team), since `tt-audio` sees
   only `tt-proto`. Speech banks (`content/teams/*/speech.ron`) are spoken as babble.
 - **Music** (#408, `music`): one track per theme plus `menu`, each a small song (tempo,

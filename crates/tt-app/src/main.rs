@@ -256,6 +256,7 @@ fn headless(args: &Args) -> Result<()> {
     };
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
+    renderer.set_weapons(&game.content);
     renderer.set_palette(&gpu, &game.palette());
     files::load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());
@@ -424,6 +425,7 @@ fn prepare_backdrop(st: &mut State) -> bool {
             .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
         st.renderer.set_background(&game.background());
         st.renderer.set_particle_tint(game.particle_tint());
+        st.renderer.set_weapons(&game.content);
         st.audio.set_ambience(game.ambience());
         *shown = true;
     }
@@ -671,6 +673,7 @@ fn replay_list() -> Vec<(String, std::path::PathBuf)> {
 fn dress(renderer: &mut Renderer, audio: &mut AudioEngine, game: &Game) {
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
+    renderer.set_weapons(&game.content);
     audio.set_ambience(game.ambience());
     audio.set_music(game.music());
 }
@@ -856,6 +859,14 @@ impl App {
 fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     // The menus have their own track (#408); a match's theme takes over in `dress`.
     st.audio.set_music("music/menu");
+    // No match, nothing alive to hear (#514).
+    st.audio.set_loops(
+        &[],
+        &tt_audio::Listener {
+            center: [0.0; 2],
+            half_extent: [1.0; 2],
+        },
+    );
     st.audio.update();
     // A pad press while the settings screen waits for a key binds it (#67).
     let menu = &mut st.ui.menu;
@@ -1487,6 +1498,7 @@ impl ApplicationHandler for App {
                 web::match_state(game.world.tick, game.net_status().as_deref());
                 st.audio
                     .on_events(&game.frame_events, &game.listener(), game.audio_context());
+                st.audio.set_loops(&game.loop_sources(), &game.listener());
                 for cue in game.ui_sounds.drain(..) {
                     st.audio.play_ui(cue);
                 }
@@ -1769,7 +1781,8 @@ fn help_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, _viewport: Ve
     }
 }
 
-/// The current tutorial tip (#68), lower centre on a plate.
+/// The current tutorial tip (#68), on a plate at the bottom edge just above the wind gauge,
+/// clear of the battlefield round the mole at the screen's centre (#510).
 fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2) {
     let Some(text) = game.tutorial_text().filter(|_| !game.is_over()) else {
         return;
@@ -1778,7 +1791,11 @@ fn tutorial_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport:
     let size = (20.0 * u).max(14.0);
     let small = (14.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(&text, size).max(300.0 * u);
-    let y = viewport.y * 0.7;
+    // The wind gauge's label tops out at 51 units plus a line of small text above the bottom
+    // (`tt_ui::hud`, "Wind"); the plate sits a gap above it.
+    let height = size + small + 26.0 * u;
+    let bottom = viewport.y - 51.0 * u - small - 10.0 * u;
+    let y = bottom - height + 10.0 * u;
     batch.panel(
         Vec2::new(viewport.x / 2.0 - w / 2.0 - 16.0 * u, y - 10.0 * u),
         Vec2::new(w + 32.0 * u, size + small + 26.0 * u),
