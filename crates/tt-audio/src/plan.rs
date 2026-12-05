@@ -74,6 +74,9 @@ pub struct PlayRequest {
     pub pan: f32,
     /// Gain, dB (0 = as recorded).
     pub gain_db: f32,
+    /// Far enough off screen to be heard muffled (#514): the engine plays it through a
+    /// low-pass.
+    pub muffled: bool,
 }
 
 /// Where the ears are: the camera.
@@ -93,6 +96,9 @@ pub struct Context {
     /// Impact cue per weapon (`Weapon::sounds.impact`), indexed by `WeaponId`. Played when
     /// the weapon hurts a worm, for `hit/*` cues (explosions already sound by size).
     pub impact_cues: Vec<String>,
+    /// Element layer cue per weapon (`blast/fire`, … or empty), indexed by `WeaponId`:
+    /// played over the size of its explosions (#514).
+    pub blast_layers: Vec<String>,
     /// Team index of each worm (for speech).
     pub team_of: BTreeMap<WormId, u8>,
 }
@@ -111,8 +117,12 @@ pub fn explosion_cue(radius_px: f32) -> &'static str {
     }
 }
 
-/// Pan and gain for a sound at `pos`; `None` when too far off screen to hear.
-pub fn spatial(l: &Listener, pos: [f32; 2]) -> Option<(f32, f32)> {
+/// Beyond this many half-screens from the centre a sound is muffled (#514).
+pub const MUFFLE_AT: f32 = 1.6;
+
+/// Pan and gain for a sound at `pos`, and whether it's far enough to be muffled; `None`
+/// when too far off screen to hear.
+pub fn spatial(l: &Listener, pos: [f32; 2]) -> Option<(f32, f32, bool)> {
     let dx = (pos[0] - l.center[0]) / l.half_extent[0].max(1.0);
     let dy = (pos[1] - l.center[1]) / l.half_extent[1].max(1.0);
     let d = (dx * dx + dy * dy).sqrt();
@@ -122,19 +132,20 @@ pub fn spatial(l: &Listener, pos: [f32; 2]) -> Option<(f32, f32)> {
     let pan = (dx * 0.8).clamp(-1.0, 1.0);
     // Full volume on screen, then −8 dB per screen-width of distance.
     let gain = -8.0 * (d - 1.0).max(0.0);
-    Some((pan, gain))
+    Some((pan, gain, d > MUFFLE_AT))
 }
 
 /// Everything `events` should make heard.
 pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest> {
     let mut out = Vec::new();
     let sfx = |out: &mut Vec<PlayRequest>, cue: &str, pos: Vec2Fx, extra_db: f32| {
-        if let Some((pan, gain)) = spatial(l, [fx(pos.x), fx(pos.y)]) {
+        if let Some((pan, gain, muffled)) = spatial(l, [fx(pos.x), fx(pos.y)]) {
             out.push(PlayRequest {
                 bus: Bus::Sfx,
                 cue: cue.to_string(),
                 pan,
                 gain_db: gain + extra_db,
+                muffled,
             });
         }
     };
@@ -156,8 +167,17 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 let cue = fire_cue(ctx, *weapon);
                 sfx(&mut out, cue, *pos, 0.0);
             }
-            SimEvent::Explosion { pos, radius, .. } => {
-                sfx(&mut out, explosion_cue(fx(*radius)), *pos, 0.0)
+            SimEvent::Explosion {
+                pos,
+                radius,
+                weapon,
+                ..
+            } => {
+                sfx(&mut out, explosion_cue(fx(*radius)), *pos, 0.0);
+                // Its element over the size (#514).
+                if let Some(layer) = weapon.and_then(|w| blast_layer(ctx, w)) {
+                    sfx(&mut out, layer, *pos, -2.0);
+                }
             }
             SimEvent::Bounced { pos, speed, .. } => {
                 let s = fx(*speed);
@@ -179,6 +199,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 cue: QUAKE_CUE.into(),
                 pan: 0.0,
                 gain_db: -10.0,
+                muffled: false,
             }),
             SimEvent::MineTriggered { pos, .. } => sfx(&mut out, "mine/beep", *pos, 0.0),
             SimEvent::MineDud { pos, .. } => sfx(&mut out, "mine/fizzle", *pos, 0.0),
@@ -188,6 +209,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 cue: "pickup".into(),
                 pan: 0.0,
                 gain_db: -2.0,
+                muffled: false,
             }),
             SimEvent::TurnStarted { team, .. } => speech.push((team.0, SpeechCue::TurnStart)),
             // Lava and acid hurt every few ticks: no "ouch" for each one (deaths still speak).
@@ -218,6 +240,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 cue: cue.to_string(),
                 pan: 0.0,
                 gain_db: -2.0,
+                muffled: false,
             });
         }
     }
@@ -230,6 +253,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             cue: format!("speech:{team}:{cue:?}"),
             pan: 0.0,
             gain_db: 0.0,
+            muffled: false,
         });
     }
     out
@@ -242,6 +266,13 @@ fn priority(c: SpeechCue) -> u8 {
         SpeechCue::Hurt => 2,
         _ => 3,
     }
+}
+
+fn blast_layer(ctx: &Context, w: WeaponId) -> Option<&str> {
+    ctx.blast_layers
+        .get(w.0 as usize)
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 fn impact_cue(ctx: &Context, w: WeaponId) -> Option<&str> {
@@ -285,16 +316,19 @@ mod tests {
                 pos: Vec2Fx::from_ints(100, 300),
                 radius: Fx::from_int(20),
                 shake: Fx::ZERO,
+                weapon: None,
             },
             SimEvent::Explosion {
                 pos: Vec2Fx::from_ints(900, 300),
                 radius: Fx::from_int(110),
                 shake: Fx::ZERO,
+                weapon: None,
             },
             SimEvent::Explosion {
                 pos: Vec2Fx::from_ints(9000, 300),
                 radius: Fx::from_int(44),
                 shake: Fx::ZERO,
+                weapon: None,
             },
         ];
         let p = plan(&ev, &l(), &Context::default());
@@ -303,6 +337,41 @@ mod tests {
         assert!(p[0].pan < -0.5 && p[1].pan > 0.5);
         assert_eq!(p[1].cue, "explode/huge");
         assert_eq!(p[0].gain_db, 0.0, "on screen: full volume");
+    }
+
+    #[test]
+    fn element_layers_play_over_the_size_and_far_blasts_are_muffled() {
+        // #514.
+        let ctx = Context {
+            blast_layers: vec![String::new(), "blast/fire".into()],
+            ..Default::default()
+        };
+        let boom = |x: i32, w: Option<u16>| SimEvent::Explosion {
+            pos: Vec2Fx::from_ints(x, 300),
+            radius: Fx::from_int(44),
+            shake: Fx::ZERO,
+            weapon: w.map(WeaponId),
+        };
+        let p = plan(
+            &[boom(500, Some(0)), boom(520, Some(1)), boom(510, None)],
+            &l(),
+            &ctx,
+        );
+        let cues: Vec<&str> = p.iter().map(|r| r.cue.as_str()).collect();
+        assert_eq!(
+            cues,
+            [
+                "explode/medium",
+                "explode/medium",
+                "blast/fire",
+                "explode/medium"
+            ]
+        );
+        assert!(p.iter().all(|r| !r.muffled), "on screen");
+        // Two screens away: still heard, quieter and muffled.
+        let far = plan(&[boom(500 + 800, None)], &l(), &ctx);
+        assert_eq!(far.len(), 1);
+        assert!(far[0].muffled && far[0].gain_db < -5.0, "{:?}", far[0]);
     }
 
     #[test]

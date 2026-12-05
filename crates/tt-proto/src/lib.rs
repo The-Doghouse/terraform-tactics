@@ -151,6 +151,7 @@ mod tests {
                 pos: Vec2Fx::from_ints(10, 20),
                 radius: Fx::from_int(44),
                 shake: Fx::HALF,
+                weapon: None,
             },
             SimEvent::Damaged {
                 worm: w,

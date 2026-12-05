@@ -139,7 +139,9 @@ impl LightState {
     pub fn on_events<'a>(&mut self, events: impl IntoIterator<Item = &'a SimEvent>, now: f32) {
         for e in events {
             match e {
-                SimEvent::Explosion { pos, radius, shake } => {
+                SimEvent::Explosion {
+                    pos, radius, shake, ..
+                } => {
                     let r = crate::scene::to_f32(*radius).clamp(4.0, 400.0);
                     let s = crate::scene::to_f32(*shake).clamp(0.0, 1.0);
                     // A hot white core plus a wider, longer orange wash.
@@ -484,6 +486,7 @@ mod tests {
             pos: Vec2Fx::from_ints(100, 50),
             radius: Fx::from_int(44),
             shake: Fx::HALF,
+            weapon: None,
         }
     }
 
@@ -497,6 +500,25 @@ mod tests {
         assert!(peak > later && later > 0.0, "{peak} {later}");
         assert!(s.gather(2.0).is_empty());
         assert!(s.is_empty(), "expired lights are dropped");
+    }
+
+    #[test]
+    fn weapon_blasts_light_too() {
+        let mut s = LightState::default();
+        let SimEvent::Explosion {
+            pos, radius, shake, ..
+        } = boom()
+        else {
+            unreachable!()
+        };
+        let e = SimEvent::Explosion {
+            pos,
+            radius,
+            shake,
+            weapon: Some(tt_proto::WeaponId(3)),
+        };
+        s.on_events(&[e], 1.0);
+        assert_eq!(s.len(), 2, "a weapon's blast lights the scene like any other");
     }
 
     #[test]
@@ -551,6 +573,7 @@ mod tests {
                 pos: Vec2Fx::from_ints(0, 0),
                 radius: Fx::from_int(5),
                 shake: Fx::ZERO,
+                weapon: None,
             }],
             2.01,
         );

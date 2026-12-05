@@ -539,6 +539,7 @@ fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
         pos: end,
         radius: Fx::from_int(6),
         shake: Fx::from_ratio(1, 5),
+        weapon: Some(ctx.weapon),
     });
 }
 

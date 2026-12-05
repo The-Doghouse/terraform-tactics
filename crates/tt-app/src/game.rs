@@ -217,7 +217,44 @@ fn audio_context_for(content: &Content, world: &World) -> tt_audio::Context {
             .iter()
             .map(|(_, w)| w.sounds.impact.clone())
             .collect(),
+        blast_layers: content
+            .weapons
+            .iter()
+            .map(|(_, w)| blast_layer(w).unwrap_or_default().to_string())
+            .collect(),
         team_of: world.worms.iter().map(|(id, w)| (id, w.team.0)).collect(),
+    }
+}
+
+/// The element a weapon's blasts sound of over their size (#514), from its content: fire
+/// and ice by tag, freezing as ice, poison as acid, a non-fire beam as electricity, the
+/// thunder grenade's blessing, and the big supers' long nuclear roll.
+fn blast_layer(w: &tt_content::weapon::ResolvedWeapon) -> Option<&'static str> {
+    use tt_content::weapon::{EffectSpec, Tag};
+    let has = |f: fn(&EffectSpec<tt_proto::Fx>) -> bool| w.effects.iter().any(f);
+    let biggest = w
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            EffectSpec::Explosion(x) => Some(x.radius_px),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(tt_proto::Fx::ZERO);
+    if w.id == "thunder_grenade" {
+        Some("blast/holy")
+    } else if w.tags.contains(&Tag::Super) && biggest >= tt_proto::Fx::from_int(100) {
+        Some("blast/nuke")
+    } else if w.tags.contains(&Tag::Fire) {
+        Some("blast/fire")
+    } else if w.tags.contains(&Tag::Ice) || has(|e| matches!(e, EffectSpec::Freeze(_))) {
+        Some("blast/ice")
+    } else if has(|e| matches!(e, EffectSpec::Poison(_))) {
+        Some("blast/acid")
+    } else if has(|e| matches!(e, EffectSpec::Beam(_))) {
+        Some("blast/electric")
+    } else {
+        None
     }
 }
 
@@ -3745,6 +3782,7 @@ pub(crate) mod tests {
             pos: tt_proto::Vec2Fx::from_ints(far.x as i32, far.y as i32),
             radius: tt_proto::Fx::from_int(40),
             shake: tt_proto::Fx::from_int(0),
+            weapon: None,
         }];
         g.follow();
         assert_eq!(g.camera.target, Some(far));
@@ -3980,6 +4018,48 @@ pub(crate) mod tests {
         assert!((g.camera.target_zoom - whole).abs() < 1e-4, "whole map");
         key(&mut g, "KeyV", 1);
         assert!((g.camera.target_zoom - play).abs() < 1e-4, "and back");
+    }
+
+    #[test]
+    fn every_weapon_sound_has_its_own_voice_and_elements_layer_their_blasts() {
+        // #514: no shipped weapon falls back to a family's sound.
+        let c = tt_content::load::workspace_content();
+        let mut missing = Vec::new();
+        for (_, w) in c.weapons.iter() {
+            for cue in [&w.sounds.fire, &w.sounds.impact] {
+                // Explosions sound by size; an empty cue is silence.
+                if cue.is_empty() || cue.starts_with("explode/") {
+                    continue;
+                }
+                // Known families that share a sound on purpose.
+                if cue == "hit/nudge" {
+                    continue;
+                }
+                if !tt_audio::engine::has_cue(cue) && !missing.contains(cue) {
+                    missing.push(cue.clone());
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "cues with no sound of their own: {missing:?}"
+        );
+        let layer = |id: &str| blast_layer(c.weapons.get(c.weapons.id_of(id).unwrap()).unwrap());
+        assert_eq!(layer("bazooka"), None);
+        assert_eq!(layer("napalm_strike"), Some("blast/fire"));
+        assert_eq!(layer("freeze_ray"), Some("blast/ice"));
+        assert_eq!(layer("lightning_rod"), Some("blast/electric"));
+        assert_eq!(layer("thunder_grenade"), Some("blast/holy"));
+        for cue in [
+            "blast/fire",
+            "blast/ice",
+            "blast/electric",
+            "blast/acid",
+            "blast/holy",
+            "blast/nuke",
+        ] {
+            assert!(tt_audio::engine::has_cue(cue), "{cue}");
+        }
     }
 
     #[test]
@@ -4322,6 +4402,7 @@ pub(crate) mod tests {
             pos: tt_proto::Vec2Fx::new(tt_proto::Fx::from_int(77), tt_proto::Fx::from_int(66)),
             radius: tt_proto::Fx::from_int(20),
             shake: tt_proto::Fx::ZERO,
+            weapon: None,
         }];
         g.follow();
         assert_eq!(g.camera.target, Some(blast));
