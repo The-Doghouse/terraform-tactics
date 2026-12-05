@@ -139,7 +139,12 @@ impl LightState {
     pub fn on_events<'a>(&mut self, events: impl IntoIterator<Item = &'a SimEvent>, now: f32) {
         for e in events {
             match e {
-                SimEvent::Explosion { pos, radius, shake } => {
+                SimEvent::Explosion {
+                    pos,
+                    radius,
+                    shake,
+                    weapon: None,
+                } => {
                     let r = crate::scene::to_f32(*radius).clamp(4.0, 400.0);
                     let s = crate::scene::to_f32(*shake).clamp(0.0, 1.0);
                     // A hot white core plus a wider, longer orange wash.
@@ -474,6 +479,7 @@ mod tests {
             pos: Vec2Fx::from_ints(100, 50),
             radius: Fx::from_int(44),
             shake: Fx::HALF,
+            weapon: None,
         }
     }
 
@@ -541,6 +547,7 @@ mod tests {
                 pos: Vec2Fx::from_ints(0, 0),
                 radius: Fx::from_int(5),
                 shake: Fx::ZERO,
+                weapon: None,
             }],
             2.01,
         );

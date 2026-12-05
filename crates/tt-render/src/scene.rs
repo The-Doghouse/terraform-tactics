@@ -2658,6 +2658,7 @@ mod tests {
                 pos: tt_fixed::Vec2Fx::from_ints(10, 10),
                 radius: tt_fixed::Fx::from_int(44),
                 shake: tt_fixed::Fx::HALF,
+                weapon: None,
             },
             SimEvent::Damaged {
                 worm,
@@ -2672,6 +2673,7 @@ mod tests {
             pos: tt_fixed::Vec2Fx::from_ints(0, 0),
             radius: tt_fixed::Fx::from_int(10),
             shake: tt_fixed::Fx::ZERO,
+            weapon: None,
         };
         s.on_events(&vec![blast; 40]);
         assert_eq!(s.blasts.len(), MAX_BLASTS, "capped");
