@@ -1629,66 +1629,122 @@ fn effects(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
     });
     items.push(item("crate/parachute", c, [20, 35]));
 
-    // Explosion flipbook (#72, #409): a white flash, then a fireball that swells fast and
-    // slows (eased), cools to orange and red and breaks into smoke, inside a shock ring that
-    // races out and fades. Drawn additively bright by the renderer.
-    const N: usize = 10;
-    let mut frames = Vec::new();
-    for i in 0..N {
-        let t = i as f32 / (N - 1) as f32;
-        // Ease out: most of the growth happens early, as a blast does.
-        let grow = 1.0 - (1.0 - t).powf(2.5);
-        let mut c = canvas(64, 64);
-        let ring_r = 8.0 + 23.0 * grow;
-        let ring_a = (1.0 - t).powf(1.5) * 0.85;
-        if ring_a > 0.04 {
-            let width = 1.6 - 0.8 * t;
-            let ring = move |x: f32, y: f32| (circle(32.0, 32.0, ring_r)(x, y)).abs() - width;
-            c.fill(ring, move |_, _| {
-                let mut k = hex(0xfff4d0);
-                k[3] = ring_a;
-                k
-            });
+    // Explosion flipbooks (#72, #409, #512): a billowing fireball of overlapping lobes and
+    // turbulence that swells fast and slows, rises, cools from white through yellow, orange
+    // and red to soot, and thins away; the ring, flash and lingering smoke are separate.
+    // Three warm variants (`fx/blast`, `fx/blast1`, `fx/blast2`) and a neutral one to tint
+    // by element (`fx/burst`: white-hot to grey). 20 frames of 30 ms each.
+    for (name, seed, warm) in [
+        ("fx/blast", 11u32, true),
+        ("fx/blast1", 23, true),
+        ("fx/blast2", 37, true),
+        ("fx/burst", 51, false),
+    ] {
+        let mut frames = Vec::new();
+        for i in 0..BLAST_FRAMES {
+            let t = i as f32 / (BLAST_FRAMES - 1) as f32;
+            let c = fireball(t, seed, warm);
+            let frame = format!("{name}/{i}");
+            frames.push(frame.clone());
+            items.push(item(&frame, c, [32, 32]));
         }
-        if i == 0 {
-            // The flash: a white-hot disk, gone by the next frame.
-            c.fill(circle(32.0, 32.0, 13.0), |x, y| {
-                let d = (((x - 32.0).powi(2) + (y - 32.0).powi(2)).sqrt() / 13.0).min(1.0);
-                let mut k = hex(0xffffff);
-                k[3] = 1.0 - 0.4 * d * d;
-                k
-            });
-        } else {
-            let r = 9.0 + 17.0 * grow.sqrt();
-            let core = mix(hex(0xfffff0), hex(0x6a5a50), t);
-            let edge = mix(hex(0xffa020), hex(0x3a302a), t);
-            let alpha = 1.0 - 0.6 * t * t;
-            // Lumpy outline once it starts to break up.
-            let lump = move |x: f32, y: f32| {
-                let a = (y - 32.0).atan2(x - 32.0);
-                let k = i as f32 * 0.6;
-                circle(32.0, 32.0, r)(x, y)
-                    - t * (2.2 * (a * 7.0 + k).sin() + 1.3 * (a * 11.0 - 2.0 * k).sin())
-            };
-            c.fill(lump, move |x, y| {
-                let d = (((x - 32.0).powi(2) + (y - 32.0).powi(2)).sqrt() / r).clamp(0.0, 1.0);
-                let mut k = mix(core, edge, d * d);
-                k[3] = alpha;
-                k
-            });
-        }
-        let name = format!("fx/blast/{i}");
-        frames.push(name.clone());
-        items.push(item(&name, c, [32, 32]));
+        anims.insert(
+            name.into(),
+            Animation {
+                frames,
+                frame_ms: 30,
+                looping: false,
+            },
+        );
     }
-    anims.insert(
-        "fx/blast".into(),
-        Animation {
-            frames,
-            frame_ms: 40,
-            looping: false,
+}
+
+/// Frames in each explosion flipbook (#512).
+const BLAST_FRAMES: usize = 20;
+
+/// One frame of a fireball at `t` (0..1) for flipbook `seed` (#512): its widest lobes span
+/// about 58 px of the 64 px canvas, and it stays inside the frame as it rises. `warm` colours it by temperature (white, yellow, orange,
+/// red, soot); otherwise white-hot to grey, for the renderer to tint by element.
+fn fireball(t: f32, seed: u32, warm: bool) -> Canvas {
+    let mut c = canvas(64, 64);
+    let rand = |k: u32| {
+        let mut h = seed.wrapping_mul(0x9E37_79B9) ^ k.wrapping_mul(0x85EB_CA6B);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 12;
+        (h & 0xFFFF) as f32 / 65536.0
+    };
+    // Swells fast and slows, as a blast does, and rises as it cools.
+    let grow = 1.0 - (1.0 - t).powf(2.6);
+    let big = 7.0 + 19.0 * grow;
+    let lift = 4.0 * t * t;
+    let lobes: Vec<(f32, f32, f32)> = (0..8)
+        .map(|k| {
+            let a = std::f32::consts::TAU * (k as f32 + 0.6 * rand(k)) / 8.0;
+            let d = big * (0.3 + 0.25 * rand(k + 10));
+            let r = big * (0.45 + 0.25 * rand(k + 20));
+            // Upper lobes rise more: the cloud leans into a cap.
+            let up = (-a.sin()).max(0.0) * lift;
+            (32.0 + a.cos() * d, 32.0 + a.sin() * d - lift - up, r)
+        })
+        .collect();
+    let smooth = |a: f32, b: f32, x: f32| {
+        let u = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    };
+    c.fill(
+        |x, y| circle(32.0, 32.0, 31.5)(x, y),
+        move |x, y| {
+            // Density: the strongest lobe, plus the core, roughened by turbulence that rolls
+            // outward as it grows.
+            let mut dens: f32 = 0.0;
+            for &(cx, cy, r) in &lobes {
+                let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() / r;
+                dens = dens.max(1.0 - d);
+            }
+            let core = 1.0 - ((x - 32.0).powi(2) + (y - 32.0 + lift).powi(2)).sqrt() / (big * 0.7);
+            dens = dens.max(core);
+            let n = tile_fbm(x + t * 9.0, y - t * 14.0, 64.0, 6, 4, seed) - 0.5;
+            let edge = smooth(0.0, 0.18, dens + n * (0.35 + 0.4 * t));
+            // Thins away late; smoke puffs carry on in the renderer.
+            let fade = 1.0 - smooth(0.6, 1.0, t) * 0.9;
+            // Softly inside the frame, so no wisp is cut off at its edge.
+            let rim = ((x - 32.0).powi(2) + (y - 32.0).powi(2)).sqrt();
+            let fade = fade * (1.0 - smooth(25.0, 31.0, rim));
+            // Temperature: hottest deep inside and early, cooling outward and over time.
+            // Mostly by depth from the core, so the lobes don't each glow like petals.
+            let heat =
+                (dens * 0.5 + core.max(0.0) * 1.1 + n * 0.8 + 0.4 - t * 1.25).clamp(0.0, 1.0);
+            let col = if warm {
+                let stops = [
+                    (0.0, hex(0x2e2724)),
+                    (0.18, hex(0x5a1e10)),
+                    (0.38, hex(0xd2501a)),
+                    (0.62, hex(0xffa832)),
+                    (0.82, hex(0xfff0b0)),
+                    (1.0, hex(0xffffff)),
+                ];
+                ramp(&stops, heat)
+            } else {
+                let g = 0.35 + 0.65 * heat;
+                [g, g, g, 1.0]
+            };
+            [col[0], col[1], col[2], edge * fade]
         },
     );
+    c
+}
+
+/// A colour ramp through `stops` (position, colour), at `x`.
+fn ramp(stops: &[(f32, Rgba)], x: f32) -> Rgba {
+    let x = x.clamp(0.0, 1.0);
+    for w in stops.windows(2) {
+        let ((a, ca), (b, cb)) = (w[0], w[1]);
+        if x <= b {
+            return mix(ca, cb, (x - a) / (b - a).max(1e-6));
+        }
+    }
+    stops.last().map_or([1.0; 4], |s| s.1)
 }
 
 // ---------------------------------------------------------------------- terrain tiles

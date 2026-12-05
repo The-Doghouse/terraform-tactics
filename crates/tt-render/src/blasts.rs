@@ -92,6 +92,28 @@ impl Style {
         }
     }
 
+    /// The fireball flipbook a blast plays (#512): one of three warm variants for fire and
+    /// high explosive, picked by the blast's seed so a cluster's blasts don't all match, or
+    /// the neutral `fx/burst` that [`Style::tint`] colours for the elements.
+    pub fn flipbook(self, seed: u32) -> &'static str {
+        match self {
+            Style::Ice | Style::Acid | Style::Electric | Style::Holy => "fx/burst",
+            _ => ["fx/blast", "fx/blast1", "fx/blast2"][seed as usize % 3],
+        }
+    }
+
+    /// The tint the flipbook is drawn with: the warm art carries its own colour, so it only
+    /// gets an HDR lift (warmer for fire, hotter for nuclear); the neutral burst takes the
+    /// style's colour.
+    pub fn flipbook_tint(self) -> [f32; 4] {
+        match self {
+            Style::Frag | Style::Puff => [2.0, 1.9, 1.8, 1.0],
+            Style::Fire => [2.6, 1.9, 1.4, 1.0],
+            Style::Nuclear => [3.0, 2.7, 2.3, 1.0],
+            _ => self.tint(),
+        }
+    }
+
     /// The light it throws: a hot core and a wider wash (HDR colours).
     pub fn light(self) -> ([f32; 3], [f32; 3]) {
         match self {
@@ -148,9 +170,10 @@ impl Style {
     /// How long its blast layers (flash, fireball, ring, arcs, pillar) last, s.
     pub fn life_s(self) -> f32 {
         match self {
-            Style::Nuclear => 1.4,
+            // At least the 0.6 s fireball, times its slow-down.
+            Style::Nuclear => 1.6,
             Style::Holy => 1.0,
-            _ => 0.6,
+            _ => 0.62,
         }
     }
 }
@@ -288,6 +311,29 @@ pub fn arcs(b: &Blast) -> Vec<Vec<Vec2>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fire_varies_and_the_elements_tint_one_burst() {
+        // A cluster's blasts cycle through the three warm fireballs.
+        let books: std::collections::BTreeSet<_> =
+            (0..3).map(|s| Style::Frag.flipbook(s)).collect();
+        assert_eq!(books.len(), 3);
+        for s in [Style::Ice, Style::Acid, Style::Electric, Style::Holy] {
+            assert_eq!(s.flipbook(7), "fx/burst");
+            assert_eq!(
+                s.flipbook_tint(),
+                s.tint(),
+                "the neutral art takes the colour"
+            );
+        }
+        // Warm art carries its colour, so its lift stays near neutral.
+        let [r, g, b, _] = Style::Frag.flipbook_tint();
+        assert!(r / b < 1.3, "{r} {g} {b}");
+        // Every layer lives as long as the slowed fireball.
+        for s in [Style::Frag, Style::Fire, Style::Holy, Style::Nuclear] {
+            assert!(s.life_s() >= 0.6 * s.slow(), "{s:?}");
+        }
+    }
 
     #[test]
     fn shipped_weapons_get_the_styles_they_should() {
