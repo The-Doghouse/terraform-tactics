@@ -280,7 +280,9 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
   (`air_steer`, capped at `air_steer_max`). A Jump pressed up to 8 ticks before landing
   crouches on touchdown (`JUMP_BUFFER_TICKS`, #481). Back-jump is immediate. All are fixed impulses;
   the rig squats through the crouch (`PoseKind::Crouch`). Fall damage is
-  `(fall − threshold) × scale`, capped. Leaving the map or entering water drowns.
+  `(fall − threshold) × scale`, capped, measured from the fall's highest point; the threshold
+  (`FALL_THRESHOLD_PX`, 150 px, #561) is about twice the high jump, so jumps and hops down a
+  step never hurt. Leaving the map or entering water drowns.
 - A buried worm is pushed out (up, else sideways or down); a worm pinned on a wall it can't
   slide down steps ½ px off and falls. `World::active` is the one worm receiving input.
 - **Movement tools** (#112) are `LaunchKind::Movement` weapons calling `worm::enter_tool`.

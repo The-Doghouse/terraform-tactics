@@ -87,6 +87,9 @@ pub struct MovementParams {
 /// How far either side anti-sink looks for land to put a sinking mole on, px (#523).
 pub const ANTI_SINK_REACH: i32 = 1024;
 
+/// Fall height (px, from the highest point of the fall) a mole takes no damage from (#561).
+pub const FALL_THRESHOLD_PX: i32 = 150;
+
 impl Default for MovementParams {
     fn default() -> Self {
         let r = Fx::from_ratio;
@@ -103,7 +106,9 @@ impl Default for MovementParams {
             jump_windup_ticks: 27, // 0.45 s
             air_steer: r(1, 20),
             air_steer_max: r(1, 2),
-            fall_threshold_px: Fx::from_int(72),
+            // About twice the high jump (#561): jumps and hops never hurt, even down a step a
+            // couple of moles tall; a drop of a third of the screen does.
+            fall_threshold_px: Fx::from_int(FALL_THRESHOLD_PX),
             fall_damage_scale: r(1, 4),
             fall_damage_cap: Fx::from_int(30),
             wall_restitution: r(1, 4),
@@ -1758,14 +1763,52 @@ mod tests {
         assert_eq!(m.pos, n.pos, "no air control on a forward jump");
     }
 
+    /// A ledge (top 200) for x < 120 above ground `step` px lower.
+    fn cliff(step: i32) -> Terrain {
+        let mut t = Terrain::new(512, 512, &MaterialTable::standard());
+        for x in 0..512 {
+            let top = if x < 120 { 200 } else { 200 + step };
+            for y in top..512 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.finish_tick();
+        t
+    }
+
+    #[test]
+    fn jumping_down_a_step_does_not_hurt() {
+        // #561: a forward jump off a 90 px ledge, and a steered high jump off a 60 px one,
+        // land below for free.
+        let mut w = worm_at(110, 200);
+        run(&mut w, &cliff(90), 30, |_| Buttons::empty());
+        run(&mut w, &cliff(90), 200, |i| {
+            if i == 0 {
+                Buttons::JUMP
+            } else {
+                Buttons::empty()
+            }
+        });
+        assert!(w.pos.y > Fx::from_int(280), "landed below: {:?}", w.pos);
+        assert_eq!(w.health, Fx::from_int(100));
+        let mut w = worm_at(112, 200);
+        run(&mut w, &cliff(60), 30, |_| Buttons::empty());
+        run(&mut w, &cliff(60), 200, |i| match i {
+            0 | 5 => Buttons::JUMP,
+            _ => Buttons::RIGHT,
+        });
+        assert!(w.pos.y > Fx::from_int(250), "landed below: {:?}", w.pos);
+        assert_eq!(w.health, Fx::from_int(100));
+    }
+
     #[test]
     fn long_falls_hurt_and_are_capped() {
-        let t = level();
+        let t = cliff(0);
         let p = MovementParams::default();
-        let mut w = worm_at(30, 0); // ~100 px above the floor
-        let ev = run(&mut w, &t, 120, |_| Buttons::empty());
-        let drop = 100;
-        let want = ((drop - 72) as i64 / 4).min(30);
+        let drop = 190;
+        let mut w = worm_at(30, 200 - drop);
+        let ev = run(&mut w, &t, 200, |_| Buttons::empty());
+        let want = ((drop - FALL_THRESHOLD_PX) as i64 / 4).min(30);
         assert_eq!(w.health, Fx::from_int(100 - want as i32), "{:?}", w.health);
         let dmg: Vec<_> = ev.clone().drain().collect();
         assert!(matches!(
