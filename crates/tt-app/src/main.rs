@@ -808,6 +808,10 @@ impl App {
         st.ui.menu.tip = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as usize);
+        // Quick Match's seed and theme (#534).
+        st.ui.menu.entropy = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
         // The title card (#422): not before a command-line match or replay, nor when the
         // player turned it off.
         if !settings.skip_intro && !self.args.direct && self.args.replay.is_none() {
@@ -1085,6 +1089,14 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     match action {
         Some(MenuAction::Start(setup)) => match config_from(&setup, args) {
             Ok(cfg) => {
+                // The next Quick Match and custom match start from these choices (#534).
+                if setup.net == Net::Local && !cfg!(test) {
+                    let mut s = game_settings();
+                    s.last_match = st.ui.menu.settings().last_match.clone();
+                    if let Err(e) = game::write_settings(&s) {
+                        eprintln!("settings: {e}");
+                    }
+                }
                 let status = match setup.net {
                     Net::Local => "Building the map",
                     Net::Host { .. } => "Waiting for players",
@@ -1480,6 +1492,8 @@ impl ApplicationHandler for App {
                     quit(game);
                     st.mode = Mode::Menu;
                     st.ui.menu.set_replays(replay_list());
+                    // The match may have written settings (the controls card, quick slots).
+                    st.ui.menu.refresh_settings(game_settings());
                     if watched {
                         st.ui.menu.screen = tt_ui::menu::Screen::Replays;
                         return;
@@ -2494,6 +2508,8 @@ mod tests {
         for (name, screen) in [
             ("main", Screen::Main),
             ("play", Screen::Play),
+            ("multiplayer", Screen::Multiplayer),
+            ("workshop", Screen::Workshop),
             ("host", Screen::Host),
             ("join", Screen::Join),
             ("settings", Screen::Settings),
