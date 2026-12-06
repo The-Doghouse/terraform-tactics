@@ -316,6 +316,12 @@ mod tests {
             "hangs from the bottom centre"
         );
         // Three warm fireballs and a neutral burst to tint (#512), 20 frames each.
+        // Three looping flames (#551), 12 frames each.
+        for name in ["fx/flame", "fx/flame1", "fx/flame2"] {
+            let flame = &anims[name];
+            assert_eq!(flame.frames.len(), 12, "{name}");
+            assert!(flame.looping);
+        }
         for name in ["fx/blast", "fx/blast1", "fx/blast2", "fx/burst"] {
             let blast = &anims[name];
             assert_eq!(blast.frames.len(), 20, "{name}");

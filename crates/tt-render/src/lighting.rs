@@ -48,6 +48,43 @@ impl PointLight {
     }
 }
 
+/// Firelight (#551): flames bucketed into 40-px cells, a warm light per cell that grows with
+/// how many burn there and how much burn they have left, flickering with `time` (at most
+/// `max`, the brightest first). Steady lights: pass them with the lava's to
+/// [`LightState::set_steady`] each frame.
+pub fn fire_lights(fires: &[crate::scene::FireSnap], time: f32, max: usize) -> Vec<PointLight> {
+    const CELL: f32 = 40.0;
+    let mut cells: std::collections::BTreeMap<(i32, i32), (Vec2, f32, u32)> = Default::default();
+    for f in fires {
+        let key = (
+            (f.pos.x / CELL).floor() as i32,
+            (f.pos.y / CELL).floor() as i32,
+        );
+        let e = cells.entry(key).or_insert((Vec2::ZERO, 0.0, 0));
+        e.0 += f.pos;
+        e.1 += f.burn.clamp(0.0, 1.0);
+        e.2 += 1;
+    }
+    let mut out: Vec<PointLight> = cells
+        .into_iter()
+        .map(|((cx, cy), (sum, burn, n))| {
+            let phase = time * 13.0 + (cx * 7 + cy * 13) as f32;
+            let flick = 0.85 + 0.1 * phase.sin() + 0.05 * (phase * 2.7).sin();
+            let heat = (burn / n as f32).sqrt() * (n as f32).sqrt().min(2.5) * flick;
+            PointLight {
+                pos: sum / n as f32 - Vec2::new(0.0, 4.0),
+                radius: (26.0 + 10.0 * (n as f32).sqrt()).min(60.0),
+                color: [0.7 * heat, 0.32 * heat, 0.08 * heat],
+                born: 0.0,
+                life: f32::INFINITY,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| b.color[0].total_cmp(&a.color[0]));
+    out.truncate(max);
+    out
+}
+
 /// Lava glow: sample the visible terrain on a 16-px grid, bucket lava into 96-px cells,
 /// and make a warm light per cell scaled by how much lava it holds (at most `max`, the
 /// fullest first). `view` is the visible world rectangle.
@@ -568,6 +605,27 @@ mod tests {
         t.finish_tick();
         let view = (Vec2::ZERO, Vec2::new(512.0, 256.0));
         let ls = lava_lights(&t, view, 24);
+        // Firelight (#551): one light per cluster, brighter with more flames and more burn.
+        let flame = |x: f32, burn: f32| crate::scene::FireSnap {
+            pos: Vec2::new(x, 100.0),
+            burn,
+            stuck: true,
+            seed: 0,
+        };
+        let lone = fire_lights(&[flame(10.0, 1.0)], 0.0, 8);
+        let crowd = fire_lights(
+            &[flame(10.0, 1.0), flame(14.0, 1.0), flame(18.0, 1.0)],
+            0.0,
+            8,
+        );
+        let dying = fire_lights(&[flame(10.0, 0.1)], 0.0, 8);
+        assert_eq!((lone.len(), crowd.len()), (1, 1), "clustered");
+        assert!(crowd[0].color[0] > lone[0].color[0] && crowd[0].radius > lone[0].radius);
+        assert!(dying[0].color[0] < lone[0].color[0], "guttering flames dim");
+        assert_eq!(
+            fire_lights(&[flame(10.0, 1.0), flame(300.0, 1.0)], 0.0, 1).len(),
+            1
+        );
         assert!(!ls.is_empty() && ls.len() <= 24);
         assert!(ls.iter().all(|l| (100.0..200.0).contains(&l.pos.x)));
         assert!(lava_lights(&t, (Vec2::new(300.0, 0.0), Vec2::new(512.0, 256.0)), 24).is_empty());

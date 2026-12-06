@@ -1675,10 +1675,75 @@ fn effects(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
             },
         );
     }
+    // Flames (#551): three looping tongues of fire, 12 frames of 50 ms each.
+    for (name, seed) in [("fx/flame", 61u32), ("fx/flame1", 73), ("fx/flame2", 89)] {
+        let mut frames = Vec::new();
+        for i in 0..FLAME_FRAMES {
+            let c = flame(i as f32 / FLAME_FRAMES as f32, seed);
+            let frame = format!("{name}/{i}");
+            frames.push(frame.clone());
+            items.push(item(&frame, c, [8, 25]));
+        }
+        anims.insert(
+            name.into(),
+            Animation {
+                frames,
+                frame_ms: 50,
+                looping: true,
+            },
+        );
+    }
 }
+
+/// Frames in each looping flame flipbook (#551).
+const FLAME_FRAMES: usize = 12;
 
 /// Frames in each explosion flipbook (#512).
 const BLAST_FRAMES: usize = 20;
+
+/// One frame of a looping flame at phase `t` (0..1) for flipbook `seed` (#551): a tongue of
+/// fire on a 16 x 28 canvas with its base at (8, 25), licked upward by turbulence that scrolls
+/// one full tile per loop, so the last frame runs into the first. Hot white-yellow at the
+/// root, orange, then red tips thinning into nothing.
+fn flame(t: f32, seed: u32) -> Canvas {
+    let mut c = canvas(16, 28);
+    let smooth = |a: f32, b: f32, x: f32| {
+        let u = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    };
+    c.fill(
+        |_, _| -1.0,
+        move |x, y| {
+            // Height up the flame: 0 at the base, 1 at the tip.
+            let h = (25.0 - y) / 23.0;
+            if !(-0.12..=1.0).contains(&h) {
+                return [0.0; 4];
+            }
+            // Turbulence scrolling up, tiling in y so the loop is seamless.
+            let n1 = tile_fbm(x * 1.3, y * 1.3 + t * 36.0, 36.0, 4, 3, seed) - 0.5;
+            let n2 = tile_fbm(x * 2.1 + 7.0, y * 2.1 + t * 72.0, 72.0, 6, 3, seed + 5) - 0.5;
+            // The tongue sways more towards its tip.
+            let sway = (n1 * 7.0 + (t * std::f32::consts::TAU + seed as f32).sin() * 1.2) * h;
+            let hw = 6.2 * (1.0 - h).max(0.0).powf(0.8) * (0.55 + 0.45 * smooth(-0.12, 0.25, h));
+            let dx = (x - 8.0 - sway).abs();
+            let dens = 1.0 - dx / hw.max(0.3) - n2 * 0.9 * h;
+            let edge = smooth(0.0, 0.35, dens);
+            let heat = (dens * 0.75 + (1.0 - h) * 0.5 + n2 * 0.45 - 0.3).clamp(0.0, 1.0);
+            let stops = [
+                (0.0, hex(0x5a1e10)),
+                (0.25, hex(0xc0381a)),
+                (0.5, hex(0xff7a20)),
+                (0.75, hex(0xffc84a)),
+                (1.0, hex(0xfff6d0)),
+            ];
+            let col = ramp(&stops, heat);
+            // Thin, ragged tips; the root fades into the ground.
+            let a = edge * (1.0 - smooth(0.7, 1.0, h)) * smooth(-0.12, 0.02, h);
+            [col[0], col[1], col[2], a]
+        },
+    );
+    c
+}
 
 /// One frame of a fireball at `t` (0..1) for flipbook `seed` (#512): its widest lobes span
 /// about 58 px of the 64 px canvas, and it stays inside the frame as it rises. `warm` colours it by temperature (white, yellow, orange,

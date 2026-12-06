@@ -974,6 +974,12 @@ through `gpu::color_pass`.
   - Gravestones are presentation: they fall onto the ground found under the dead worm
     (`grave_floor`, `step_grave`), fall again when it's carved away, and sink in the sea.
   - Winners hop at the end (`hop_height`, #423).
+  - **Flames** (#551): each `tt_sim::fires` flame draws a looping flipbook (`fx/flame`,
+    `fx/flame1`, `fx/flame2`, picked and staggered by its slot; `scene::flame_look`), HDR
+    just past 1 at its root, flickering in size and brightness, leaning with the wind, and
+    guttering smaller, redder and dimmer over its last third of burn (`FireSnap::burn`).
+    `lighting::fire_lights` gives each 40-px cluster a flickering warm light, set as steady
+    lights with the lava's. `cargo run -p tt-render --example fire_gallery` writes a sheet.
   - **Tracers** (#511, `tt_render::tracers`): every `Ray` draws as strokes (stretched
     `hud/white` quads, HDR so they bloom), styled from the weapon's content by
     `TracerStyle::for_weapon`: `Bullet` and `Burst` (a hot head racing out at 7200 px/s over
