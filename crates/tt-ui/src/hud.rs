@@ -2448,11 +2448,13 @@ mod tests {
     }
 
     #[test]
-    fn vehicles_are_drawn_the_size_they_collide_at() {
-        use tt_render::scene::vehicle_draw_size;
+    fn vehicles_are_drawn_in_proportion_to_their_hull() {
+        // #537: the frame is VEHICLE_ART × the hull's diameter tall, aspect kept.
+        use tt_render::scene::{vehicle_draw_size, VEHICLE_ART};
         let s = vehicle_draw_size(Vec2::new(28.0, 32.0), 13.0);
+        let h = 26.0 * VEHICLE_ART;
         assert!(
-            (s.y - 26.0).abs() < 1e-4 && (s.x - 22.75).abs() < 1e-4,
+            (s.y - h).abs() < 1e-3 && (s.x - h * 28.0 / 32.0).abs() < 1e-3,
             "{s}"
         );
     }

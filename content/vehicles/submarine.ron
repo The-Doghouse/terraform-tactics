@@ -5,7 +5,7 @@ Vehicle(
     name: "Submarine",
     sprite: "veh/submarine",
     movement: Submarine(speed: 1.2),
-    radius_px: 10,
+    radius_px: 13,
     health: 100,
     damage_scale: 0.8,
     fuel_ticks: 0,

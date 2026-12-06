@@ -5,7 +5,7 @@ Vehicle(
     name: "Helicopter",
     sprite: "veh/helicopter",
     movement: Rotor(thrust: 0.32, strafe: 0.12, max_speed: 4.0),
-    radius_px: 11,
+    radius_px: 15,
     health: 80,
     damage_scale: 1.0,
     fuel_ticks: 900,

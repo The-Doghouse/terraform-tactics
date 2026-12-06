@@ -5,7 +5,7 @@ Vehicle(
     name: "Mech",
     sprite: "veh/mech",
     movement: Walker(speed: 0.5, max_step_px: 8, jump: 4.5),
-    radius_px: 13,
+    radius_px: 17,
     health: 180,
     damage_scale: 0.5,
     fuel_ticks: 0,

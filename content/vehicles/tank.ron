@@ -4,7 +4,7 @@ Vehicle(
     name: "Tank",
     sprite: "veh/tank",
     movement: Tracked(speed: 0.7, max_step_px: 5),
-    radius_px: 12,
+    radius_px: 16,
     health: 150,
     damage_scale: 0.6,
     fuel_ticks: 0,
