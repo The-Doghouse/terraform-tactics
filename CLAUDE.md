@@ -808,8 +808,9 @@ A distinct entity (`tt_sim::vehicles`, #55). Kinds are content (`content/vehicle
   `tt_content::vehicle::apply_overrides`, #148). `intermediate` enables a tank call-in from
   round 4 and crate-only others (#339). Refused call-ins name their reason; the weapon grid
   hides call-ins the match can't use.
-- **Presentation:** sprites are scaled so their height is the hull's diameter
-  (`scene::vehicle_draw_size`); a fuel gauge shows under a ridden fuel-burner (#271).
+- **Presentation:** sprites draw `VEHICLE_ART` (1.7) times the hull's diameter tall
+  (`scene::vehicle_draw_size`, #537), standing on the hull's bottom, so a tank (`radiusPx`
+  16) reads about 1.5 moles tall; a fuel gauge shows under a ridden fuel-burner (#271).
 
 ### 9.3 Mines, objects and scenery
 
@@ -818,7 +819,8 @@ A distinct entity (`tt_sim::vehicles`, #55). Kinds are content (`content/vehicle
 damage and chain after a short delay. Objects fall, rest, get flung, and stop projectiles and
 rays. Going off runs a `Fragment` blast weapon (`mine_blast`, `barrel_blast`). The
 `SpawnEntity` effect places objects (mine, proximity charge, landmine cluster, mine strike).
-Mapgen's `object_points` (`object_density`, 7:3 mines to barrels) remove nearby spawn points.
+Mapgen's `object_points` (`object_density`, default 0.15 so objects are an accent, #537;
+7:3 mines to barrels) remove nearby spawn points.
 
 **Scenery** (#367, `tt_mapgen::scenery`): theme props (`Prop::for_theme`: signposts,
 boulders, cacti, snowmen, spires, junk crates, ruined walls, crystals) stamped as ordinary

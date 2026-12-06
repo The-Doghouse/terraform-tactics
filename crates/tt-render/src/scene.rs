@@ -104,13 +104,19 @@ pub struct VehSnap {
     pub rider: Option<WormId>,
 }
 
-/// The size a vehicle sprite is drawn at (#271): scaled uniformly so its height is the
-/// hull's diameter, so it looks the size it collides at.
+/// How tall a vehicle sprite's frame draws over its hull's diameter (#537). Like a mole,
+/// which draws well past its 5 px collision disk, a vehicle draws bigger than its hull so
+/// a tank reads about 1.6 moles tall; the frame's padding and turret take the rest.
+pub const VEHICLE_ART: f32 = 1.7;
+
+/// The size a vehicle sprite is drawn at (#271, #537): scaled uniformly so its frame is
+/// [`VEHICLE_ART`] times the hull's diameter tall. Sprites pivot at their base, so it stands
+/// on the hull's bottom.
 pub fn vehicle_draw_size(sprite: Vec2, radius: f32) -> Vec2 {
     if sprite.y <= 0.0 {
         return sprite;
     }
-    sprite * (2.0 * radius / sprite.y)
+    sprite * (VEHICLE_ART * 2.0 * radius / sprite.y)
 }
 
 /// A mole's team outline (#510): each part's silhouette (`parts`, already tinted the team's

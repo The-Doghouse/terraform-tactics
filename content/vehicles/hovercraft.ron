@@ -5,7 +5,7 @@ Vehicle(
     name: "Hovercraft",
     sprite: "veh/hovercraft",
     movement: Hover(speed: 1.0, max_step_px: 3),
-    radius_px: 11,
+    radius_px: 15,
     health: 90,
     damage_scale: 0.9,
     fuel_ticks: 0,

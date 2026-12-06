@@ -318,7 +318,8 @@ impl Default for SchemeMap {
             theme: String::from("grassland"),
             size: MapSize::Medium,
             cavern: false,
-            object_density: 0.3,
+            // Mines and barrels as an accent, not clutter (#537).
+            object_density: 0.15,
         }
     }
 }
