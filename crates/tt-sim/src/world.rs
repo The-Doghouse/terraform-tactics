@@ -130,6 +130,7 @@ impl Rules {
             let misc = &m.def.misc;
             r.artillery = misc.artillery_mode;
             r.no_friendly_fire = !misc.friendly_fire;
+            r.movement.anti_sink = misc.anti_sink;
             r.worm_select = match misc.mole_select {
                 tt_content::scheme::WormSelect::Sequential => WormSelect::Sequential,
                 tt_content::scheme::WormSelect::Random => WormSelect::Random,
@@ -842,6 +843,21 @@ mod tests {
     }
 
     #[test]
+    fn scheme_anti_sink_reaches_the_movement_rules() {
+        // #523: misc.antiSink is read, not just validated.
+        let base = tt_content::load::workspace_content();
+        let mut scheme = base.schemes.get("intermediate").expect("preset").clone();
+        assert!(
+            !Rules::for_content(&base.for_match(&scheme, None).expect("ok"))
+                .movement
+                .anti_sink
+        );
+        scheme.misc.anti_sink = true;
+        let c = base.for_match(&scheme, None).expect("ok");
+        assert!(Rules::for_content(&c).movement.anti_sink);
+    }
+
+    #[test]
     fn golden_checksum() {
         let c = content();
         let mut w = populated(0xC0FFEE);
@@ -858,5 +874,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x55b2_0506_6da9_c1eb_9c81_1c72_9e7c_2894;
+    const GOLDEN: u128 = 0x276b_9ebd_e3d5_3619_dc42_7a37_7f3e_4205;
 }

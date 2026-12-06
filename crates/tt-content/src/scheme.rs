@@ -476,10 +476,11 @@ pub struct Misc {
     /// Dead worms leave their ammo for others.
     #[serde(alias = "donor_cards")]
     pub donor_cards: bool,
-    /// Worms cannot drown (they float).
+    /// A mole that falls into the sea is put back on the nearest land instead of drowning
+    /// (#523); leaving the map still kills.
     #[serde(alias = "anti_sink")]
     pub anti_sink: bool,
-    /// Gore particles.
+    /// Red flecks when a mole is hit (#523). Presentation only.
     pub blood: bool,
     /// Save a replay when the match ends.
     #[serde(alias = "replay_auto_save")]

@@ -79,7 +79,13 @@ pub struct MovementParams {
     pub fall_damage_cap: Fx,
     /// Fraction of the into-surface speed reflected off walls and ceilings while airborne.
     pub wall_restitution: Fx,
+    /// `misc.antiSink` (#523): a mole that falls into the sea is put back on the nearest land
+    /// instead of drowning ([`ANTI_SINK_REACH`]). Leaving the map still kills.
+    pub anti_sink: bool,
 }
+
+/// How far either side anti-sink looks for land to put a sinking mole on, px (#523).
+pub const ANTI_SINK_REACH: i32 = 1024;
 
 impl Default for MovementParams {
     fn default() -> Self {
@@ -101,6 +107,7 @@ impl Default for MovementParams {
             fall_damage_scale: r(1, 4),
             fall_damage_cap: Fx::from_int(30),
             wall_restitution: r(1, 4),
+            anti_sink: false,
         }
     }
 }
@@ -730,7 +737,7 @@ pub fn step(
 
     // Water and the map edge kill in every mode, grounded or buried too (§4.4): the sea
     // can rise over a standing worm, and a worm can walk down into it.
-    if drown_if_out(worm, id, t, r, events) {
+    if drown_if_out(worm, id, t, p, events) {
         return;
     }
 
@@ -1012,7 +1019,7 @@ pub fn step(
                         if disk_free(t, off, r) {
                             worm.pos = off;
                         }
-                        drown_if_out(worm, id, t, r, events);
+                        drown_if_out(worm, id, t, p, events);
                         return;
                     }
                 }
@@ -1044,7 +1051,7 @@ pub fn step(
         wrap_rope(worm, t);
     }
 
-    drown_if_out(worm, id, t, r, events);
+    drown_if_out(worm, id, t, p, events);
 }
 
 /// Length of the wrapped (fixed) part of a rope: the bends' segments up to `anchor`.
@@ -1167,17 +1174,41 @@ fn skid(
 }
 
 /// Kill `worm` if its centre is in the sea or it has left the world. Returns whether it died.
+/// With anti-sink (#523), a mole in the sea is put back on land instead (see [`rescue_spot`]),
+/// emitting a splash and a `Teleported`; that doesn't count as dying.
 fn drown_if_out(
     worm: &mut crate::entities::Worm,
     id: WormId,
     t: &Terrain,
-    r: Fx,
+    p: &MovementParams,
     events: &mut EventQueue,
 ) -> bool {
-    let out = worm.pos.y >= t.water_level
-        || worm.pos.y > Fx::from_int(t.height() as i32) + r * 2
+    let r = p.radius;
+    let gone = worm.pos.y > Fx::from_int(t.height() as i32) + r * 2
         || worm.pos.x < -(r * 8)
         || worm.pos.x > Fx::from_int(t.width() as i32) + r * 8;
+    let sea = worm.pos.y >= t.water_level;
+    if sea && !gone && p.anti_sink {
+        if let Some(to) = rescue_spot(t, worm.pos, r) {
+            events.push(SimEvent::Splash {
+                pos: worm.pos,
+                strength: Fx::ONE,
+            });
+            events.push(SimEvent::Teleported {
+                worm: id,
+                from: worm.pos,
+                to,
+            });
+            worm.pos = to;
+            worm.vel = Vec2Fx::ZERO;
+            worm.motion.tool = Tool::None;
+            worm.motion.flung = Fling::No;
+            worm.motion.mode = MovementMode::Air;
+            worm.motion.peak_y = to.y;
+            return false;
+        }
+    }
+    let out = sea || gone;
     if out {
         events.push(SimEvent::Splash {
             pos: worm.pos,
@@ -1187,6 +1218,26 @@ fn drown_if_out(
         damage(worm, id, hp, DamageSource::Drown, events);
     }
     out
+}
+
+/// Where anti-sink puts a mole sinking at `from` (#523): standing on the nearest column's top
+/// surface above the sea within [`ANTI_SINK_REACH`] px, nearest first and ties to −x, with
+/// room for its disk. Scans every other column. `None` when there's no land at all.
+fn rescue_spot(t: &Terrain, from: Vec2Fx, r: Fx) -> Option<Vec2Fx> {
+    let x0 = from.x.round_int() as i32;
+    let sea = t.water_level.floor_int().clamp(0, t.height() as i64) as i32;
+    let lift = r.ceil_int() as i32 + 1;
+    let column = |x: i32| -> Option<Vec2Fx> {
+        if x < 0 || x >= t.width() as i32 {
+            return None;
+        }
+        let top = (0..sea).find(|&y| t.solid_at(x, y))?;
+        let at = Vec2Fx::new(Fx::from_int(x), Fx::from_int(top - lift));
+        (top > lift && disk_free(t, at, r)).then_some(at)
+    };
+    (0..=ANTI_SINK_REACH)
+        .step_by(2)
+        .find_map(|d| column(x0 - d).or_else(|| column(x0 + d)))
 }
 
 #[cfg(test)]
@@ -1232,7 +1283,17 @@ mod tests {
     }
 
     fn run(w: &mut Worm, t: &Terrain, ticks: u32, f: impl Fn(u32) -> Buttons) -> EventQueue {
-        let p = MovementParams::default();
+        run_with(w, t, ticks, &MovementParams::default(), f)
+    }
+
+    fn run_with(
+        w: &mut Worm,
+        t: &Terrain,
+        ticks: u32,
+        p: &MovementParams,
+        f: impl Fn(u32) -> Buttons,
+    ) -> EventQueue {
+        let p = p.clone();
         let mut ev = EventQueue::default();
         let mut prev = Buttons::empty();
         for i in 0..ticks {
@@ -1276,6 +1337,43 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn anti_sink_puts_a_sinking_mole_back_on_the_nearest_land() {
+        // #523: the sea rises over a mole on the low floor (x < 60, top 100) while the step
+        // (x >= 60, top 94) stays dry; it lands on the step instead of drowning.
+        let mut t = level();
+        let p = MovementParams {
+            anti_sink: true,
+            ..MovementParams::default()
+        };
+        let mut w = worm_at(40, 100);
+        run_with(&mut w, &t, 10, &p, |_| Buttons::empty());
+        // The mole's centre is at y = 95; the step's surface (94) stays just above the sea.
+        t.water_level = Fx::from_int(95);
+        let mut ev = run_with(&mut w, &t, 1, &p, |_| Buttons::empty());
+        let ev: Vec<_> = ev.drain().collect();
+        assert!(ev.iter().any(|e| matches!(e, SimEvent::Teleported { .. })));
+        assert!(!ev.iter().any(|e| matches!(e, SimEvent::Died { .. })));
+        assert!(
+            w.pos.x >= Fx::from_int(60),
+            "on the nearest dry land: {:?}",
+            w.pos
+        );
+        run_with(&mut w, &t, 30, &p, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Walk, "standing: {:?}", w.pos);
+        assert!(w.health == Fx::from_int(100), "unhurt");
+        // With nothing above the sea at all, it drowns after all.
+        t.water_level = Fx::from_int(60);
+        run_with(&mut w, &t, 1, &p, |_| Buttons::empty());
+        assert_eq!(w.motion.mode, MovementMode::Dead);
+        // And leaving the map still kills.
+        let mut gone = worm_at(40, 100);
+        gone.pos.x = Fx::from_int(-200);
+        let t = level();
+        run_with(&mut gone, &t, 1, &p, |_| Buttons::empty());
+        assert_eq!(gone.motion.mode, MovementMode::Dead);
     }
 
     #[test]
