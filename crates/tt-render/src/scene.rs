@@ -1260,6 +1260,9 @@ pub struct SceneState {
     /// The theme's dust and debris colour, linear RGB (§6.4);
     /// [`crate::Renderer::set_particle_tint`] sets it.
     pub particle_tint: [f32; 3],
+    /// Red flecks when a mole is hurt (`misc.blood`, #523); [`SceneState::set_weapons`] reads
+    /// it from the match's scheme.
+    pub blood: bool,
     /// Weather motes (#440), drifting with the snapshot's wind.
     pub motes: crate::motes::Motes,
     /// Tracers on screen (#511).
@@ -1364,6 +1367,7 @@ impl Default for SceneState {
             pending_ground: Default::default(),
             clods: Vec::new(),
             particle_tint: DEFAULT_PARTICLE_TINT,
+            blood: false,
             style: GraphicsStyle::Classic,
             motes: Default::default(),
             tracers: Vec::new(),
@@ -1384,6 +1388,7 @@ impl SceneState {
     /// Learn each weapon's tracer look (#511) from the match's content. Without it every ray
     /// draws as a plain bullet.
     pub fn set_weapons(&mut self, content: &Content) {
+        self.blood = content.scheme.as_ref().is_some_and(|s| s.def.misc.blood);
         self.tracer_styles = content
             .weapons
             .iter()
@@ -1622,6 +1627,29 @@ impl SceneState {
         )
         .sized(Vec2::new(width, width * 0.32));
         self.instances[Layer::Back as usize].push(shadow);
+    }
+
+    /// Red flecks from a hurt mole (`misc.blood`, #523), more for a bigger hit. Not for
+    /// drowning, poison or sudden death, which aren't wounds.
+    fn bleed(&mut self, worm: WormId, amount: u32, source: &tt_proto::DamageSource) {
+        use tt_proto::DamageSource::{Drown, Poison, SuddenDeath};
+        if !self.blood || amount == 0 || matches!(source, Drown | Poison | SuddenDeath) {
+            return;
+        }
+        let Some(at) = self.anims.get(&worm).and_then(|a| a.last_pos) else {
+            return;
+        };
+        let n = (amount / 3).clamp(3, 16);
+        self.burst(
+            ParticleKind::Debris,
+            at,
+            n,
+            (40.0, 110.0),
+            (0.5, 0.9),
+            (1.5, 3.0),
+            [0.45, 0.02, 0.03, 1.0],
+            Vec2::new(0.0, -60.0),
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2111,6 +2139,7 @@ impl SceneState {
                     {
                         self.hits.push((*by, *worm, false));
                     }
+                    self.bleed(*worm, u32::from(*amount), source);
                 }
                 // A puff where the worm was, covering the swap to its gravestone (#252).
                 SimEvent::Died { worm, source } => {
@@ -4012,6 +4041,29 @@ mod tests {
             s.spawns.iter().map(|p| p.color).collect::<Vec<_>>()
         };
         let (snow, ash) = (colors(arctic), colors(volcanic));
+        // misc.blood (#523): a hit mole sheds red flecks only when the scheme asks for it.
+        let hurt = |blood| {
+            let mut s = SceneState {
+                blood,
+                ..SceneState::default()
+            };
+            let w = WormId(tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            });
+            s.anims.entry(w).or_default().last_pos = Some(Vec2::new(10.0, 10.0));
+            let hit = |source| SimEvent::Damaged {
+                worm: w,
+                amount: 30,
+                source,
+            };
+            s.on_events(&[hit(tt_proto::DamageSource::Fall)]);
+            let wounds = s.spawns.len();
+            s.on_events(&[hit(tt_proto::DamageSource::Drown)]);
+            (wounds, s.spawns.len())
+        };
+        assert_eq!(hurt(false), (0, 0));
+        assert_eq!(hurt(true), (10, 10), "drowning is no wound");
         assert!(!snow.is_empty());
         assert!(
             snow.iter().all(|c| c[..3] == arctic[..]),

@@ -1606,6 +1606,11 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
 - `moleSelect: Manual`: `Command::SelectWorm` (X) switches to a living teammate until the worm
   moves or fires. `Random` uses the `WORM_SELECT` stream.
 - `teamHealthPool`: split evenly over the team's worms, replacing `moleHealth`.
+- `antiSink` (#523): a mole that falls into the sea is put back, unhurt, on the nearest land
+  above it within `worm::ANTI_SINK_REACH` (1024 px; a column scan, nearest first, ties to
+  −x), else it drowns; leaving the map still kills.
+- `blood` (#523): red flecks fly from a hurt mole (not drowning, poison or sudden death).
+  Presentation only; the renderer reads it in `set_weapons`.
 
 ---
 
