@@ -253,8 +253,9 @@ pub fn wind_loop(seconds: f32, seed: u32) -> Vec<f32> {
 /// How much longer than its loop a bed is rendered: the tail is crossfaded into the head.
 const LOOP_FADE_S: f32 = 0.5;
 
-/// Length of every ambience bed's loop, s.
-pub const BED_S: f32 = 6.0;
+/// Length of every ambience bed's loop, s. Long enough that its noise doesn't pattern; the
+/// bed holds no recognisable event, those are [`spots`] (#562).
+pub const BED_S: f32 = 12.0;
 
 /// Make a bed rendered `LOOP_FADE_S` longer than its loop loop seamlessly: its tail is
 /// crossfaded (equal power) into its head, so the last sample runs straight into the first.
@@ -351,21 +352,14 @@ pub fn ambience(bed: &str) -> Option<Vec<f32>> {
                 0.4,
             )
         }
-        // Grassland: a light breeze and birdsong.
+        // Grassland: a light breeze with leaves stirring in its gusts. The birds are spots
+        // (#562), so no birdsong repeats with the loop.
         "meadow" => {
-            let mut out = normalize(lp_noise(len, 300.0, 43), 0.12);
-            let mut r = Noise(44);
-            for at in when(7) {
-                let f = 2900.0 + 900.0 * r.next();
-                let notes = 2 + (r.next().abs() * 3.0) as usize;
-                for k in 0..notes {
-                    let up = sweep(0.07, f, f * 1.25, 18.0, 0.09);
-                    add_at(&mut out, at + 0.09 * k as f32, &up);
-                }
-            }
-            normalize(out, 0.3)
+            let breeze = shaped(normalize(lp_noise(len, 300.0, 43), 1.0), &swell(3.0, 0.45));
+            let leaves = shaped(normalize(lp_noise(len, 2600.0, 44), 1.0), &swell(5.0, 0.8));
+            normalize(layer(breeze, &leaves, 0.12), 0.3)
         }
-        // Jungle: dense insects pulsing over a humid hush, with distant calls.
+        // Jungle: dense insects pulsing over a humid hush (the calls are spots, #562).
         "jungle" => {
             let mut out = normalize(lp_noise(len, 500.0, 45), 0.12);
             let mut phase = 0.0f32;
@@ -376,19 +370,12 @@ pub fn ambience(bed: &str) -> Option<Vec<f32>> {
                 let swell = 0.5 + 0.5 * (TAU * t / secs).sin().abs();
                 *o += phase.sin() * pulse * swell * 0.05;
             }
-            for at in when(3) {
-                add_at(&mut out, at, &sweep(0.22, 1400.0, 900.0, 6.0, 0.08));
-                add_at(&mut out, at + 0.3, &sweep(0.22, 1400.0, 900.0, 6.0, 0.06));
-            }
             normalize(out, 0.3)
         }
-        // Volcanic: a deep ground rumble with slow heaves and the odd distant thump.
+        // Volcanic: a deep ground rumble with slow heaves (the thumps are spots, #562).
         "rumble" => {
             let heave = swell(2.0, 0.5);
-            let mut out = shaped(normalize(lp_noise(len, 90.0, 46), 1.0), &heave);
-            for at in when(3) {
-                add_at(&mut out, at, &sweep(0.6, 55.0, 30.0, 5.0, 0.6));
-            }
+            let out = shaped(normalize(lp_noise(len, 90.0, 46), 1.0), &heave);
             normalize(out, 0.45)
         }
         // Alien: a beating drone with a faint rising shimmer.
@@ -415,20 +402,251 @@ pub fn ambience(bed: &str) -> Option<Vec<f32>> {
             }
             normalize(out, 0.3)
         }
-        // Urban: traffic hush over a low drone, and two distant horns.
+        // Urban: traffic hush over a low drone (the horns are spots, #562).
         "city" => {
             let hush = normalize(lp_noise(len, 700.0, 49), 1.0);
-            let mut out = layer(hush, &normalize(lp_noise(len, 110.0, 50), 1.0), 0.8);
-            out = normalize(out, 1.0);
-            for at in when(2) {
-                add_at(&mut out, at, &sweep(0.35, 440.0, 440.0, 3.0, 0.12));
-                add_at(&mut out, at, &sweep(0.35, 554.0, 554.0, 3.0, 0.08));
-            }
+            let out = layer(hush, &normalize(lp_noise(len, 110.0, 50), 1.0), 0.8);
             normalize(out, 0.3)
         }
         _ => return None,
     };
     Some(looped(bed))
+}
+
+/// A bed's spot sounds (#562): one-shots the engine plays over the bed at random times, with
+/// a random take, pan, level and a slight pitch change, so the soundscape never repeats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spots {
+    /// The cue in the bank (one of [`SPOT_CUES`]).
+    pub cue: &'static str,
+    /// Seconds between one spot and the next, drawn evenly from this range.
+    pub gap_s: (f32, f32),
+    /// Level range, dB.
+    pub gain_db: (f32, f32),
+    /// Chance that another one answers from elsewhere 0.6–2.5 s later.
+    pub answer: f32,
+}
+
+/// Every spot cue [`spot_takes`] makes.
+pub const SPOT_CUES: &[&str] = &["spot/birds", "spot/calls", "spot/thump", "spot/horn"];
+
+/// The spots played over `bed` (one of [`AMBIENCE_BEDS`]), if any.
+pub fn spots(bed: &str) -> Option<Spots> {
+    let (cue, gap_s, gain_db, answer) = match bed {
+        "meadow" => ("spot/birds", (3.0, 11.0), (-18.0, -8.0), 0.35),
+        "jungle" => ("spot/calls", (5.0, 14.0), (-14.0, -6.0), 0.3),
+        "rumble" => ("spot/thump", (9.0, 22.0), (-10.0, -3.0), 0.0),
+        "city" => ("spot/horn", (10.0, 26.0), (-18.0, -10.0), 0.25),
+        _ => return None,
+    };
+    Some(Spots {
+        cue,
+        gap_s,
+        gain_db,
+        answer,
+    })
+}
+
+/// One tone of `seconds`, its frequency following `f(u)` for `u` in 0..1, with a little
+/// second harmonic (`bright`) and a soft envelope (`attack` as a fraction of the note).
+fn note(seconds: f32, attack: f32, bright: f32, f: impl Fn(f32) -> f32) -> Vec<f32> {
+    let n = samples(seconds).max(1);
+    let mut phase = 0.0f32;
+    (0..n)
+        .map(|i| {
+            let u = i as f32 / n as f32;
+            phase += TAU * f(u) / RATE as f32;
+            let env = (u / attack.max(1e-3)).min(1.0) * (1.0 - u).powf(1.4);
+            (phase.sin() + bright * (2.0 * phase).sin()) * env
+        })
+        .collect()
+}
+
+/// Put `notes` (start s, samples) into one buffer.
+fn phrase(notes: Vec<(f32, Vec<f32>)>) -> Vec<f32> {
+    let end = notes
+        .iter()
+        .map(|(at, v)| samples(*at) + v.len())
+        .max()
+        .unwrap_or(0);
+    let mut out = vec![0.0; end];
+    for (at, v) in &notes {
+        add_at(&mut out, *at, v);
+    }
+    out
+}
+
+/// Heard from across the field: the top dulled and a faint slap back off the land.
+fn distant(v: Vec<f32>, cutoff: f32, peak: f32) -> Vec<f32> {
+    let a = (-TAU * cutoff / RATE as f32).exp();
+    let mut lp = 0.0f32;
+    let dry: Vec<f32> = v
+        .into_iter()
+        .map(|x| {
+            lp = a * lp + (1.0 - a) * x;
+            lp
+        })
+        .collect();
+    let mut out = dry.clone();
+    out.resize(dry.len() + samples(0.3), 0.0);
+    add_at(
+        &mut out,
+        0.11,
+        &dry.iter().map(|x| x * 0.16).collect::<Vec<_>>(),
+    );
+    add_at(
+        &mut out,
+        0.23,
+        &dry.iter().map(|x| x * 0.06).collect::<Vec<_>>(),
+    );
+    normalize(out, peak)
+}
+
+/// One bird's call (#562): `kind` 0 a two-note whistle, 1 a falling trill, 2 a caroled
+/// phrase, 3 a few sharp chips; `seed` varies pitch, length and rhythm.
+pub fn bird(kind: u32, seed: u32) -> Vec<f32> {
+    let mut r = Noise(seed.wrapping_mul(2_654_435_761) | 1);
+    let mut rv = || r.next();
+    let notes = match kind % 4 {
+        0 => {
+            let base = 2900.0 + 350.0 * rv();
+            let mut v = vec![
+                (0.0, note(0.3, 0.25, 0.08, |u| base * (1.04 - 0.05 * u))),
+                (
+                    0.4,
+                    note(0.36, 0.2, 0.08, |u| {
+                        base * 0.85 * (1.0 - 0.05 * u) * (1.0 + 0.012 * (TAU * 9.0 * u).sin())
+                    }),
+                ),
+            ];
+            if rv() > 0.2 {
+                let more = 1.15 + 0.3 * rv().abs();
+                v.push((more, note(0.3, 0.25, 0.08, |u| base * (1.04 - 0.05 * u))));
+                v.push((
+                    more + 0.4,
+                    note(0.36, 0.2, 0.08, |u| base * 0.85 * (1.0 - 0.05 * u)),
+                ));
+            }
+            v
+        }
+        1 => {
+            let count = 7 + (rv().abs() * 7.0) as usize;
+            let top = 4700.0 + 400.0 * rv();
+            let space = 0.055 + 0.015 * rv().abs();
+            (0..count)
+                .map(|i| {
+                    let fi = top - i as f32 * 1300.0 / count as f32;
+                    let level =
+                        0.45 + 0.55 * (std::f32::consts::PI * i as f32 / count as f32).sin();
+                    let v = note(0.045, 0.1, 0.2, move |u| fi + 600.0 * (1.0 - u) - 250.0 * u);
+                    (i as f32 * space, v.into_iter().map(|x| x * level).collect())
+                })
+                .collect()
+        }
+        2 => {
+            let count = 3 + (rv().abs() * 3.0) as usize;
+            let mut at = 0.0;
+            (0..count)
+                .map(|_| {
+                    let pitch = 2500.0 + 700.0 * rv();
+                    let len = 0.12 + 0.08 * rv().abs();
+                    let arc = 0.12 + 0.12 * rv();
+                    let start = at;
+                    at += len + 0.07 + 0.09 * rv().abs();
+                    let v = note(len, 0.15, 0.12, move |u| {
+                        pitch * (1.0 + arc * (std::f32::consts::PI * u).sin())
+                    });
+                    (start, v)
+                })
+                .collect()
+        }
+        _ => {
+            let count = 2 + (rv().abs() * 3.0) as usize;
+            let pitch = 4800.0 + 500.0 * rv();
+            let mut at = 0.0;
+            (0..count)
+                .map(|_| {
+                    let start = at;
+                    at += 0.14 + 0.22 * rv().abs();
+                    (
+                        start,
+                        note(0.03, 0.05, 0.3, move |u| pitch * (1.15 - 0.4 * u)),
+                    )
+                })
+                .collect()
+        }
+    };
+    distant(phrase(notes), 6500.0, 0.35)
+}
+
+/// The takes of a spot cue (one of [`SPOT_CUES`]); empty for any other name.
+pub fn spot_takes(cue: &str) -> Vec<Vec<f32>> {
+    match cue {
+        // Four kinds of bird, three voices each.
+        "spot/birds" => (0..12).map(|k| bird(k % 4, 100 + k)).collect(),
+        // Jungle: hooting runs and a parrot's squawk.
+        "spot/calls" => (0..4u32)
+            .map(|k| {
+                let mut r = Noise(300 + k);
+                if k % 2 == 0 {
+                    let p = 750.0 + 450.0 * r.next().abs();
+                    let reps = 2 + (r.next().abs() * 3.0) as usize;
+                    let notes = (0..reps)
+                        .map(|i| {
+                            let v = note(0.22, 0.2, 0.15, move |u| p * (1.5 - 0.5 * u));
+                            (i as f32 * 0.3, v)
+                        })
+                        .collect();
+                    distant(phrase(notes), 3000.0, 0.35)
+                } else {
+                    let p = 1500.0 + 300.0 * r.next();
+                    let mut n = Noise(400 + k);
+                    let squawk: Vec<f32> = note(0.28, 0.08, 0.6, move |u| p * (1.1 - 0.25 * u))
+                        .into_iter()
+                        .map(|x| x * (0.7 + 0.3 * n.next()))
+                        .collect();
+                    distant(
+                        phrase(vec![(0.0, squawk.clone()), (0.36, squawk)]),
+                        3500.0,
+                        0.35,
+                    )
+                }
+            })
+            .collect(),
+        // Volcanic: a deep thump from somewhere under the ground.
+        "spot/thump" => (0..3u32)
+            .map(|k| {
+                let mut r = Noise(500 + k);
+                let f = 52.0 + 8.0 * r.next();
+                let mut v = sweep(0.8, f, f * 0.55, 4.5, 0.6);
+                add_at(
+                    &mut v,
+                    0.0,
+                    &normalize(lp_noise(samples(0.5), 140.0, 510 + k), 0.25),
+                );
+                normalize(v, 0.45)
+            })
+            .collect(),
+        // Urban: a car horn a few streets away, now and then a double honk.
+        "spot/horn" => (0..3u32)
+            .map(|k| {
+                let mut r = Noise(600 + k);
+                let p = 400.0 + 120.0 * r.next();
+                let len = 0.25 + 0.3 * r.next().abs();
+                let honk = mix(
+                    note(len, 0.05, 0.4, move |_| p),
+                    note(len, 0.05, 0.4, move |_| p * 1.26),
+                );
+                let notes = if k == 1 {
+                    vec![(0.0, honk.clone()), (len + 0.12, honk)]
+                } else {
+                    vec![(0.0, honk)]
+                };
+                distant(phrase(notes), 1800.0, 0.3)
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Gibberish speech: `syllables` vowel-ish blips around `pitch` Hz.
@@ -479,6 +697,58 @@ mod tests {
         assert!(
             explosion(3, 1).len() > explosion(0, 1).len(),
             "bigger booms last longer"
+        );
+    }
+
+    #[test]
+    fn spots_are_varied_and_every_bed_naming_one_has_takes() {
+        for bed in AMBIENCE_BEDS {
+            if let Some(sp) = spots(bed) {
+                assert!(SPOT_CUES.contains(&sp.cue), "{bed}: {}", sp.cue);
+                assert!(
+                    sp.gap_s.0 >= 2.0 && sp.gap_s.1 > sp.gap_s.0,
+                    "{bed}: sparse"
+                );
+            }
+        }
+        for cue in SPOT_CUES {
+            let takes = spot_takes(cue);
+            assert!(takes.len() >= 3, "{cue}: {} takes", takes.len());
+            for t in &takes {
+                let peak = t.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                assert!(peak > 0.1 && peak <= 0.5, "{cue}: peak {peak}");
+                assert!(t.len() < samples(4.0), "{cue}: a spot is short");
+            }
+            // No two takes are the same sound.
+            for (i, a) in takes.iter().enumerate() {
+                for b in &takes[i + 1..] {
+                    assert!(a != b, "{cue}: duplicate takes");
+                }
+            }
+        }
+        assert!(spot_takes("spot/lounge").is_empty());
+        // The four birds sound different: their lengths and pitches spread out.
+        let lens: Vec<usize> = (0..4).map(|k| bird(k, 1).len()).collect();
+        assert!(lens.iter().max() > lens.iter().min(), "{lens:?}");
+    }
+
+    #[test]
+    fn beds_hold_no_repeating_events() {
+        // #562: the meadow bed is a breeze, not a loop of chirps. Chirps are bursts of high
+        // frequencies; the breeze's high band (its sample-to-sample change) stays even, the
+        // loudest 50 ms under 1.8 times the average (the old chirping bed scored 2.35).
+        let s = ambience("meadow").expect("meadow");
+        let win = samples(0.05);
+        let d: Vec<f32> = s.windows(2).map(|w| w[1] - w[0]).collect();
+        let rms: Vec<f32> = d
+            .chunks(win)
+            .map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt())
+            .collect();
+        let mean = rms.iter().sum::<f32>() / rms.len() as f32;
+        let top = rms.iter().fold(0.0f32, |m, v| m.max(*v));
+        assert!(
+            top < mean * 1.8,
+            "a burst stands out of the bed: {top} vs {mean}"
         );
     }
 
