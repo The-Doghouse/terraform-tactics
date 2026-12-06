@@ -129,6 +129,10 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
         let cue = LOOP_CUES[sfx::LOOPS.iter().position(|k| *k == kind).unwrap_or(0)];
         add(cue, vec![sfx::loop_sound(kind, 140).unwrap_or_default()]);
     }
+    // Spot sounds over the ambience beds (#562): birds, calls, thumps, horns.
+    for cue in synth::SPOT_CUES {
+        add(cue, synth::spot_takes(cue));
+    }
     // Weapons, a sound per family (#514).
     let takes = |f: fn(u32) -> Vec<f32>, n: u32, seed: u32| (0..n).map(|k| f(seed + k)).collect();
     add("fire/generic", takes(sfx::handgun, 2, 3));
@@ -268,6 +272,10 @@ const KEYS: &[&str] = &[
     "fire/charge",
     "mine/fizzle",
     "teleport",
+    "spot/birds",
+    "spot/calls",
+    "spot/thump",
+    "spot/horn",
 ];
 
 /// The loops' cues (`loop/<kind>`, #514), in [`sfx::LOOPS`] order.
@@ -372,6 +380,8 @@ pub struct AudioEngine {
     ambience_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
     /// Beds rendered so far (synthesized on first use).
     beds: BTreeMap<&'static str, StaticSoundData>,
+    /// When the bed's next spot sound plays (#562).
+    spots: SpotClock,
     /// The music track wanted (one of [`music::TRACKS`]), and its loop while it plays.
     music: Option<&'static str>,
     music_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
@@ -389,6 +399,91 @@ pub struct AudioEngine {
             std::sync::mpsc::Receiver<Vec<music::Stereo>>,
         ),
     >,
+}
+
+/// One spot sound to play now (#562).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpotPlay {
+    /// Which take of the cue.
+    pub take: usize,
+    /// Pan, −1 (left) to 1 (right).
+    pub pan: f32,
+    /// Level, dB.
+    pub gain_db: f32,
+    /// Playback rate (a slight pitch change).
+    pub rate: f32,
+}
+
+/// When the next spot sound over an ambience bed plays, and how (#562): random gaps from the
+/// bed's [`synth::Spots`], a random take never twice running, a random side, level and pitch,
+/// and now and then an answer from the other side. Presentation only, on its own RNG.
+#[derive(Clone, Debug)]
+pub struct SpotClock {
+    rng: u64,
+    next: Option<f64>,
+    last: Option<usize>,
+    answer_pan: Option<f32>,
+}
+
+impl SpotClock {
+    /// A clock seeded with `seed`.
+    pub fn new(seed: u64) -> SpotClock {
+        SpotClock {
+            rng: seed | 1,
+            next: None,
+            last: None,
+            answer_pan: None,
+        }
+    }
+
+    /// Start over (a new bed): the first spot comes a few seconds after the next call.
+    pub fn reset(&mut self) {
+        self.next = None;
+        self.answer_pan = None;
+    }
+
+    fn unit(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// The spot to play at `now` (s, any steady clock), if one is due, for a cue of `takes`
+    /// takes.
+    pub fn due(&mut self, now: f64, sp: &synth::Spots, takes: usize) -> Option<SpotPlay> {
+        let Some(at) = self.next else {
+            self.next = Some(now + 1.5 + 3.0 * self.unit() as f64);
+            return None;
+        };
+        if now < at || takes == 0 {
+            return None;
+        }
+        let mut take = (self.unit() * takes as f32) as usize % takes;
+        if takes > 1 && Some(take) == self.last {
+            take = (take + 1) % takes;
+        }
+        self.last = Some(take);
+        let pan = match self.answer_pan.take() {
+            Some(p) => p,
+            None => (self.unit() * 2.0 - 1.0) * 0.85,
+        };
+        let gain_db = sp.gain_db.0 + (sp.gain_db.1 - sp.gain_db.0) * self.unit();
+        let rate = 0.94 + 0.12 * self.unit();
+        let gap = if self.unit() < sp.answer {
+            self.answer_pan = Some((-pan * 0.8 + 0.3 * (self.unit() - 0.5)).clamp(-0.9, 0.9));
+            0.6 + 1.9 * self.unit()
+        } else {
+            sp.gap_s.0 + (sp.gap_s.1 - sp.gap_s.0) * self.unit()
+        };
+        self.next = Some(now + gap as f64);
+        Some(SpotPlay {
+            take,
+            pan,
+            gain_db,
+            rate,
+        })
+    }
 }
 
 /// How long one music track fades into the next.
@@ -469,6 +564,7 @@ impl AudioEngine {
             ambience: "wind",
             ambience_loop: None,
             beds: BTreeMap::new(),
+            spots: SpotClock::new(0x9E37_79B9_7F4A_7C15),
             music: None,
             music_loop: None,
             tracks: BTreeMap::new(),
@@ -594,8 +690,26 @@ impl AudioEngine {
         if self.music_loop.is_none() {
             self.play_music();
         }
-        // The duck under a big blast lets go.
         let now = self.started.elapsed().as_secs_f64();
+        // A spot sound over the bed, when one is due (#562).
+        if let (Some(sp), true) = (synth::spots(self.ambience), self.live.is_some()) {
+            let takes = self.bank.get(sp.cue).map_or(0, Vec::len);
+            if let Some(play) = self.spots.due(now, &sp, takes) {
+                let sound = self
+                    .bank
+                    .get(sp.cue)
+                    .and_then(|v| v.get(play.take))
+                    .cloned();
+                if let (Some(l), Some(sound)) = (&mut self.live, sound) {
+                    let s = sound
+                        .volume(Decibels(play.gain_db))
+                        .panning(Panning(play.pan))
+                        .playback_rate(kira::PlaybackRate(play.rate as f64));
+                    let _ = l.buses[bus_index(Bus::Ambience)].play(s);
+                }
+            }
+        }
+        // The duck under a big blast lets go.
         if self.duck_until.is_some_and(|t| now >= t) {
             self.duck_until = None;
             self.music_volume(0.0, 1200);
@@ -689,6 +803,7 @@ impl AudioEngine {
             return;
         }
         self.ambience = bed;
+        self.spots.reset();
         if let Some(mut old) = self.ambience_loop.take() {
             old.stop(Tween {
                 duration: AMBIENCE_FADE,
@@ -978,6 +1093,46 @@ mod tests {
         assert_eq!(e.ambience(), "rumble");
         e.set_ambience("ambience/lounge");
         assert_eq!(e.ambience(), "wind", "unknown beds fall back to wind");
+        assert!(
+            synth::SPOT_CUES
+                .iter()
+                .all(|c| e.bank.get(c).is_some_and(|t| t.len() >= 3)),
+            "the bank holds every spot cue's takes (#562)"
+        );
+    }
+
+    #[test]
+    fn spots_come_at_irregular_times_from_both_sides() {
+        // #562: ten minutes of meadow: birds every few seconds, never on a beat, from both
+        // sides, at varied levels, and never the same take twice running.
+        let sp = synth::spots("meadow").expect("meadow has birds");
+        let mut c = SpotClock::new(7);
+        let (mut plays, mut times) = (Vec::new(), Vec::new());
+        let mut t = 0.0;
+        while t < 600.0 {
+            if let Some(p) = c.due(t, &sp, 12) {
+                plays.push(p);
+                times.push(t);
+            }
+            t += 1.0 / 60.0;
+        }
+        assert!((50..=260).contains(&plays.len()), "{} spots", plays.len());
+        let gaps: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
+        let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+        let sd = (gaps.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / gaps.len() as f64).sqrt();
+        assert!(sd > 1.0, "gaps vary: mean {mean} sd {sd}");
+        assert!(gaps.iter().all(|g| *g >= 0.5), "never a pile-up");
+        assert!(plays.iter().any(|p| p.pan < -0.3) && plays.iter().any(|p| p.pan > 0.3));
+        assert!(plays.windows(2).all(|w| w[0].take != w[1].take));
+        let (lo, hi) = plays.iter().fold((0.0f32, -99.0f32), |(l, h), p| {
+            (l.min(p.gain_db), h.max(p.gain_db))
+        });
+        assert!(hi - lo > 5.0 && hi <= sp.gain_db.1 && lo >= sp.gain_db.0);
+        assert!(plays.iter().all(|p| (0.94..=1.06).contains(&p.rate)));
+        // A bed without spots plays none; a reset waits again before the first.
+        c.reset();
+        assert_eq!(c.due(t, &sp, 12), None);
+        assert!(synth::spots("wind").is_none());
     }
 
     #[test]

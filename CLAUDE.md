@@ -527,7 +527,8 @@ agree. Only `weather` is in the content hash; the rest is presentation.
   `scene::particle_tint` tints crater debris (dust half, smoke 30%).
 - With `themeBias`, `Rules::apply_theme_bias` scales the scheme's event weights.
 - `ambience: "ambience/<bed>"` names one of `tt_audio::synth::AMBIENCE_BEDS`, a synthesized
-  seamless 6 s loop (#364); `music: "music/<track>"` names one of `tt_audio::music::TRACKS`
+  seamless 12 s loop (#364) holding no recognisable event; its birds, calls, thumps or horns
+  are spots (§16, #562); `music: "music/<track>"` names one of `tt_audio::music::TRACKS`
   (§16). A tt-app test requires every theme to name its own bed.
 - `tt-app --map <type> --theme <id>` overrides the scheme's map section. The app's `dress`
   applies background, tint, ambience and music at match start, restart and replay.
@@ -1668,6 +1669,11 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   DIR` writes every cue's takes, orchestral and chip, as WAVs for review.
   `tt-app` supplies the `Context` (fire cue per weapon, worm → team), since `tt-audio` sees
   only `tt-proto`. Speech banks (`content/teams/*/speech.ron`) are spoken as babble.
+- **Spots** (#562, `synth::spots`, `engine::SpotClock`): over the meadow, jungle, volcanic
+  and city beds the engine plays one-shots (`spot/birds`: four kinds of bird, three voices
+  each; `spot/calls`, `spot/thump`, `spot/horn`) at random gaps (birds 3–11 s, sometimes
+  answered from the other side), with a random take (never twice running), pan, level and
+  ±6% pitch, so the soundscape never repeats.
 - **Music** (#408, `music`): one track per theme plus `menu`, each a small song (tempo,
   scale, chords, bass, drum and chord patterns, instruments, and a seeded melody in four-bar
   sections, #454: A is a motif and its answer ending on the dominant, A' ornamented and

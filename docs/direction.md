@@ -78,6 +78,9 @@ hand-painted stage.**
   - Voiced by the graphics style: orchestral or acoustic for classic and mono, chiptune for
     pixel8, clean synth for vector and flat (#441).
   - Changing the style changes the sound.
+  - **Ambience never loops audibly** (owner, Dec 2026: the grassland birdsong was "very
+    repetitive, hard to listen to"). Beds are calm, even textures; birds, calls and horns
+    come now and then, each different, quiet and from either side (#562).
 - **Controls feel like Worms** (owner, Dec 2026):
   - One press of Jump crouches for about half a second, then makes a high parabolic jump
     forward. A second press during the crouch makes a vertical jump instead, steerable a
@@ -112,6 +115,8 @@ hand-painted stage.**
   flat HUD skin on a lit world.
 - Make atmosphere compete with the play: no bright, fast or dense foreground effects, and
   nothing in front of the moles that hides them.
+- Bake a recognisable sound (a chirp, a call, a horn) into a loop: anything a listener can
+  pick out must vary each time (#562).
 - Let a presentation change touch the simulation (§3). Weather motes, rigs, springs and
   music are presentation, so they use the presentation RNG and never enter the hash.
 
