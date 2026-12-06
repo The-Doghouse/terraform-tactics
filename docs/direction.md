@@ -90,6 +90,8 @@ hand-painted stage.**
   (#497), rotating girders (#498), rope momentum (#499), two-stage homing, predictable
   clusters and aimed melee (#500), weapon recall and a retreat cue (#501), and an AI that
   uses all of it (#502).
+- **Falls are forgiving** (owner, Dec 2026): a jump or a hop down a step never hurts; only
+  a real fall (about a third of the screen) does (#561).
 - **Maps are elaborate** (owner, Dec 2026): varied silhouettes (#475), caves with back
   walls (#472), arches, islands and ruins. Every map should look different at a glance.
 - **Make players say "wow"** (owner, Dec 2026): smooth, intuitive controls, weapons that are
