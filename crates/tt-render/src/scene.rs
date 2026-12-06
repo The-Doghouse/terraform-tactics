@@ -170,6 +170,54 @@ pub struct WormSnap {
     pub flung: bool,
 }
 
+/// One flame as the renderer sees it (#551).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FireSnap {
+    /// Centre, world px.
+    pub pos: Vec2,
+    /// How much burn it has left, 1 when lit, 0 when it goes out.
+    pub burn: f32,
+    /// Stuck where it landed (else still falling).
+    pub stuck: bool,
+    /// Its arena slot, to pick and stagger its animation.
+    pub seed: u32,
+}
+
+/// A lit flame's size over its art's (#551).
+pub const FLAME_SCALE: f32 = 0.43;
+
+/// How a flame draws at `time` (#551): its flipbook, HDR tint and size scale. Flickering
+/// in size and brightness, and guttering (smaller, redder, dimmer) over its last third.
+/// Without the flame art it falls back to a hot pellet.
+pub fn flame_look(f: &FireSnap, time: f32, art: bool) -> (&'static str, [f32; 4], Vec2) {
+    let phase = time * 19.0 + f.seed as f32 * 1.7;
+    let flick = 1.0 + 0.12 * phase.sin() + 0.08 * (phase * 2.3 + 1.0).sin();
+    let alive = {
+        let u = (f.burn / 0.35).clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    };
+    let falling = if f.stuck { 1.0 } else { 0.7 };
+    if !art {
+        let k = 1.8 * flick * (0.5 + 0.5 * alive);
+        return (
+            "proj/pellet",
+            [3.5 * flick, 1.5 * flick, 0.35, 1.0],
+            Vec2::new(k, k * 1.3),
+        );
+    }
+    let book = ["fx/flame", "fx/flame1", "fx/flame2"][f.seed as usize % 3];
+    // The art is 28 px tall; a lit flame stands about 12, a little under a mole.
+    let k = FLAME_SCALE * (0.45 + 0.55 * alive) * falling;
+    // Just past 1 at the hot root, so only that blooms; the body keeps its orange.
+    let tint = [
+        1.2 * flick,
+        (0.7 + 0.3 * alive) * flick,
+        (0.45 + 0.25 * alive) * flick,
+        0.6 + 0.4 * alive,
+    ];
+    (book, tint, Vec2::new(k * (0.95 + 0.1 * flick), k * flick))
+}
+
 /// One projectile as the renderer sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjSnap {
@@ -282,8 +330,8 @@ pub struct SceneSnapshot {
     pub object_radius: f32,
     /// Crates in arena order.
     pub crates: Vec<CrateSnap>,
-    /// Burning flames, world px (arena order).
-    pub fires: Vec<Vec2>,
+    /// Burning flames (arena order).
+    pub fires: Vec<FireSnap>,
     /// Crate collision radius, px.
     pub crate_radius: f32,
     /// The controlled worm, if any.
@@ -812,7 +860,16 @@ impl SceneSnapshot {
                 })
                 .collect(),
             crate_radius: to_f32(tt_sim::crates::RADIUS),
-            fires: world.fires.iter().map(|(_, f)| v2(f.pos)).collect(),
+            fires: world
+                .fires
+                .iter()
+                .map(|(id, f)| FireSnap {
+                    pos: v2(f.pos),
+                    burn: (f.ticks_left as f32 / tt_sim::fires::FLAME_TICKS as f32).min(1.0),
+                    stuck: f.stuck,
+                    seed: id.0.index,
+                })
+                .collect(),
             env_incoming: world
                 .env
                 .pending
@@ -2949,20 +3006,23 @@ impl SceneState {
             ));
         }
 
-        // Flames: hot HDR sprites (they bloom) with a cheap per-flame flicker, plus sparks.
-        for (i, &p) in cur.fires.iter().enumerate() {
-            let phase = time * 23.0 + i as f32 * 1.7;
-            let flick = 1.0 + 0.25 * phase.sin() + 0.15 * (phase * 2.3).sin();
-            let mut flame = SpriteInstance::new(
-                atlas.region("proj/pellet"),
-                p - Vec2::new(0.0, 2.0),
-                0.0,
-                1.0,
-                [3.5 * flick, 1.5 * flick, 0.35, 1.0],
-            );
-            let k = 1.8 * flick;
-            flame.size = [flame.size[0] * k, flame.size[1] * k * 1.3];
-            self.instances[Layer::Main as usize].push(flame);
+        // Flames (#551): a looping flipbook per flame (one of three, staggered by its slot),
+        // HDR so it blooms, flickering in size and brightness, leaning with the wind, and
+        // guttering smaller and redder as its burn runs out.
+        let lean = (cur.wind * 0.45).clamp(-0.6, 0.6);
+        for f in &cur.fires {
+            let (book, tint, size) = flame_look(f, time, atlas.has("fx/flame/0"));
+            let region = if book == "proj/pellet" {
+                atlas.region(book)
+            } else {
+                atlas.frame(book, time + f.seed as f32 * 0.37, "fx/flame/0")
+            };
+            // The base sits on the ground under it; a falling flame streams from its centre.
+            let base = f.pos + Vec2::new(0.0, if f.stuck { 2.0 } else { 0.0 });
+            let tilt = if f.stuck { lean } else { lean * 0.5 };
+            let mut inst = SpriteInstance::new(region, base, tilt, 1.0, tint);
+            inst.size = [inst.size[0] * size.x, inst.size[1] * size.y];
+            self.instances[Layer::Main as usize].push(inst);
         }
 
         // Crates (pivot at the base). Under its parachute a crate sways, and the canopy (#72)

@@ -433,12 +433,17 @@ fn prepare_backdrop(st: &mut State) -> bool {
         *shown = true;
     }
     game.idle(dt);
-    let lava = if game.has_lava() {
+    let mut lava = if game.has_lava() {
         let view = game.camera.render_camera().visible_rect(64.0);
         tt_render::lighting::lava_lights(&game.world.terrain, (view.0, view.1), 24)
     } else {
         Vec::new()
     };
+    lava.extend(tt_render::lighting::fire_lights(
+        &game.snapshots.1.fires,
+        game.time(),
+        12,
+    ));
     st.renderer.lighting().set_steady(lava);
     let (prev, cur) = &game.snapshots;
     st.renderer
@@ -2147,12 +2152,18 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
         .lighting()
         .on_events(&game.frame_events, game.time());
     // Lava glow for whatever is on screen, on maps that have lava (#166).
-    let lava = if game.has_lava() {
+    let mut lava = if game.has_lava() {
         let view = game.camera.render_camera().visible_rect(64.0);
         tt_render::lighting::lava_lights(&game.world.terrain, (view.0, view.1), 24)
     } else {
         Vec::new()
     };
+    // Firelight (#551).
+    lava.extend(tt_render::lighting::fire_lights(
+        &game.snapshots.1.fires,
+        game.time(),
+        12,
+    ));
     renderer.lighting().set_steady(lava);
     renderer.scar(&game.frame_events, Some(game.time()));
     let scene = renderer.scene();
