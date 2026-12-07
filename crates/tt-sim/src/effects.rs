@@ -277,7 +277,8 @@ pub(crate) fn blast(
         let Some(w) = world.worms.get_mut(wid) else {
             continue;
         };
-        if !w.is_alive() {
+        // Doomed moles (#519) are still thrown about; `damage` passes them by.
+        if !w.is_present() {
             continue;
         }
         let offset = w.pos - at;
@@ -449,7 +450,7 @@ fn worms_near(world: &World, ctx: &EffectCtx, at: Vec2Fx, radius: Fx) -> Vec<Wor
         .worms
         .iter()
         .filter(|(id, w)| {
-            Some(*id) != ctx.immune && w.is_alive() && (w.pos - at).length() - r <= radius
+            Some(*id) != ctx.immune && w.is_present() && (w.pos - at).length() - r <= radius
         })
         .map(|(id, _)| id)
         .collect()
@@ -521,7 +522,7 @@ fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
         .filter(|(id, w)| {
             Some(*id) != ctx.immune
                 && Some(*id) != source
-                && w.is_alive()
+                && w.is_present()
                 && crate::projectile::segment_disk(at, end - at, w.pos, reach).is_some()
         })
         .map(|(id, _)| id)

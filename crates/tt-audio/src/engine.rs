@@ -1136,7 +1136,10 @@ mod tests {
         b.pitch = 1.1;
         let mut e = AudioEngine::without_output(vec![b], Volumes::default());
         assert!(e.voice.is_empty());
-        assert!(e.speech_line("0:Flung").is_some(), "flung falls back to hurt");
+        assert!(
+            e.speech_line("0:Flung").is_some(),
+            "flung falls back to hurt"
+        );
         assert!(e.speech_line("0:Victory").is_none(), "no lines, no sound");
         assert_eq!(e.voice.len(), 1);
         e.set_voicing(music::Voicing::Chip);

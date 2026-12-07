@@ -2325,6 +2325,24 @@ impl Game {
             self.camera.target_velocity = Vec2::ZERO;
             return;
         }
+        // The reckoning (#519): visit each doomed mole for its beat before it goes off; its
+        // blast is then the outcome to hold on.
+        if let TurnPhase::Reckoning {
+            settling: false, ..
+        } = self.world.turn.phase
+        {
+            if let Some((_, w)) = self
+                .world
+                .worms
+                .iter()
+                .find(|(_, w)| w.is_present() && w.doom.is_some())
+            {
+                self.focus = None;
+                self.camera.target = Some(v2(w.pos));
+                self.camera.target_velocity = Vec2::ZERO;
+                return;
+            }
+        }
         // Follow what flies, not a charge left burning on the ground (the worm retreats).
         let flying: Vec<(Vec2, Vec2)> = self
             .world
@@ -2347,7 +2365,10 @@ impl Game {
         .or_else(|| {
             // Between turns, stay on the outcome rather than cut back to the last shooter;
             // the next turn's worm takes the camera when it deploys (#347).
-            if matches!(self.world.turn.phase, TurnPhase::Interlude { .. }) {
+            if matches!(
+                self.world.turn.phase,
+                TurnPhase::Interlude { .. } | TurnPhase::Reckoning { .. }
+            ) {
                 return None;
             }
             let id = self.world.turn.worm?;

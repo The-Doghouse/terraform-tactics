@@ -49,6 +49,11 @@ pub struct Rules {
     pub artillery: bool,
     /// `misc.friendlyFire` off: weapons don't hurt the shooter's teammates.
     pub no_friendly_fire: bool,
+    /// `misc.deferredDeath` (#519): moles out of health stay in the world until the turn is
+    /// over, then blow up ([`crate::reckoning`]).
+    pub deferred_death: bool,
+    /// The blast a doomed mole goes off with (the `death_blast` weapon), if loaded.
+    pub death_blast: Option<tt_proto::WeaponId>,
     /// `misc.wormSelect`: which worm plays each turn.
     pub worm_select: WormSelect,
     /// `match.teamHealthPool`: each team's HP, split evenly across its worms at setup
@@ -131,6 +136,8 @@ impl Rules {
             r.artillery = misc.artillery_mode;
             r.no_friendly_fire = !misc.friendly_fire;
             r.movement.anti_sink = misc.anti_sink;
+            r.deferred_death = misc.deferred_death;
+            r.death_blast = content.weapons.id_of("death_blast");
             r.worm_select = match misc.mole_select {
                 tt_content::scheme::WormSelect::Sequential => WormSelect::Sequential,
                 tt_content::scheme::WormSelect::Random => WormSelect::Random,
@@ -579,6 +586,7 @@ impl World {
         // Liquid terrain (1/6 rate, budgeted).
         crate::liquid::step(self);
 
+        crate::reckoning::step(self, content);
         crate::turn::post_step(self);
         self.terrain.finish_tick();
 
@@ -596,7 +604,9 @@ impl World {
             tt_fixed::Fx::from_int(feet.x) + tt_fixed::Fx::HALF,
             tt_fixed::Fx::from_int(feet.y + 1) - r,
         );
-        self.worms.insert(Worm::new(team, pos, health))
+        let mut w = Worm::new(team, pos, health);
+        w.defer_death = self.rules.deferred_death;
+        self.worms.insert(w)
     }
 
     /// FNV-1a-128 over the canonical encoding of all state (§3.4).
@@ -874,5 +884,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x283b_2fd8_d0ce_78df_1a3b_d893_cd5b_2bd3;
+    const GOLDEN: u128 = 0xae12_3f6a_6a05_4f45_95b4_0b02_ec4a_1bf4;
 }

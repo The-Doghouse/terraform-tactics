@@ -6,7 +6,8 @@ Scheme(
     physics: (wind_range: 0.3, fall_damage_scale: 0.5),
     crates: (rate: 0.5, health_amount: 50.0, trap_chance: 0.0),
     sudden_death: (trigger_turn: 60),
-    misc: (trajectory_hint: true),
+    // Instant deaths are easier to read for new players (#519).
+    misc: (trajectory_hint: true, deferred_death: false),
     weapons: {
         "thunder_grenade": (ammo: Limited(2), delay_turns: 0),
         "turnip_bomb": (ammo: Limited(2), delay_turns: 0),

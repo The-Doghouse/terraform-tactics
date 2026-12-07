@@ -5,5 +5,5 @@ Scheme(
     match: (turn_time_s: 30.0, retreat_time_s: 0.0),
     physics: (fall_damage_scale: 0.0),
     crates: (rate: 0.2),
-    misc: (artillery_mode: true),
+    misc: (artillery_mode: true, deferred_death: false),
 )

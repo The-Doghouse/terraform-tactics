@@ -482,6 +482,11 @@ pub struct Misc {
     pub anti_sink: bool,
     /// Red flecks when a mole is hit (#523). Presentation only.
     pub blood: bool,
+    /// A mole out of health stays in the world until the turn is over, can still be thrown
+    /// about or into the sea, then blows itself up, perhaps taking others with it (#519).
+    /// Off, moles die the moment their health runs out.
+    #[serde(alias = "deferred_death")]
+    pub deferred_death: bool,
     /// Save a replay when the match ends.
     #[serde(alias = "replay_auto_save")]
     pub replay_auto_save: bool,
@@ -500,6 +505,7 @@ impl Default for Misc {
             donor_cards: false,
             anti_sink: false,
             blood: true,
+            deferred_death: true,
             replay_auto_save: true,
             trajectory_hint: false,
         }
