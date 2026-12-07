@@ -56,6 +56,14 @@ pub enum SpeechCue {
     Victory,
     /// Turn timer running low.
     Hurry,
+    /// Thrown by a big hit (#517): a scream.
+    Flung,
+    /// Drowning (#517): a gurgle.
+    Drowning,
+    /// Killed an enemy mole (#517).
+    Kill,
+    /// Collected a crate (#517).
+    CrateGet,
 }
 
 /// What a [`SimEvent::Ray`] ended on (#511).

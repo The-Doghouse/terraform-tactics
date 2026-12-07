@@ -79,6 +79,24 @@ fn crush(samples: Vec<f32>) -> Vec<f32> {
 
 /// Placeholder bank in `voicing`: cue → variations. The stings follow the voicing, and the
 /// chip crushes every effect.
+/// Every bank's lines for every cue, spoken (#517): each in its team's voice and its cue's
+/// mood (a cue the bank leaves out says its fallback's lines in its own mood), as the 8-bit
+/// style's blips when `chip`. `voices -- DIR` writes them for review.
+pub fn voices(speech: &[SpeechBank], chip: bool) -> BTreeMap<(usize, SpeechCue, usize), Vec<f32>> {
+    let mut out = BTreeMap::new();
+    for (bi, b) in speech.iter().enumerate() {
+        let v = b.voice();
+        for cue in crate::speech::CUES {
+            for (li, line) in b.lines_for(cue).iter().enumerate() {
+                let seed = (bi as u32) << 16 ^ (li as u32) << 8 ^ cue as u32;
+                let s = crate::voice::speak(line, &v, crate::voice::mood_of(cue), chip, seed);
+                out.insert((bi, cue, li), s);
+            }
+        }
+    }
+    out
+}
+
 fn bank(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<StaticSoundData>> {
     takes(voicing)
         .into_iter()
@@ -362,7 +380,8 @@ pub struct AudioEngine {
     live: Option<Live>,
     bank: BTreeMap<&'static str, Vec<StaticSoundData>>,
     speech: Vec<SpeechBank>,
-    /// Pre-rendered babble per (bank, cue, line).
+    /// Lines spoken so far per (bank, cue, line), in the current voicing (#517). Each takes a
+    /// couple of milliseconds, so they're rendered on first use rather than at startup.
     voice: BTreeMap<(usize, SpeechCue, usize), StaticSoundData>,
     rng: u64,
     volumes: Volumes,
@@ -539,16 +558,7 @@ impl AudioEngine {
     /// plays until [`AudioEngine::start_output`]. Browsers only let a page start sound after
     /// the player clicks or presses a key, so the web build opens the output then (#371).
     pub fn without_output(speech: Vec<SpeechBank>, volumes: Volumes) -> AudioEngine {
-        let mut voice = BTreeMap::new();
-        for (bi, b) in speech.iter().enumerate() {
-            for (cue, lines) in &b.lines {
-                for (li, line) in lines.iter().enumerate() {
-                    let seed = (bi as u32) << 16 ^ (li as u32) << 8 ^ line.len() as u32;
-                    let s = synth::babble(SpeechBank::syllables(line), 180.0 * b.pitch, seed);
-                    voice.insert((bi, *cue, li), data(s));
-                }
-            }
-        }
+        let voice = BTreeMap::new();
         AudioEngine {
             live: None,
             bank: bank(music::Voicing::default()),
@@ -653,6 +663,7 @@ impl AudioEngine {
         }
         self.voicing = voicing;
         self.bank = bank(voicing);
+        self.voice.clear();
         self.tracks.clear();
         #[cfg(not(target_arch = "wasm32"))]
         self.rendering.clear();
@@ -990,13 +1001,28 @@ impl AudioEngine {
         }
         let (team, cue) = rest.split_once(':')?;
         let bank = team.parse::<usize>().ok()? % self.speech.len();
-        let (cue, lines) = self.speech[bank]
-            .lines
-            .iter()
-            .find(|(c, _)| format!("{c:?}") == cue)
-            .map(|(c, l)| (*c, l.len()))?;
+        let cue = crate::speech::CUES
+            .into_iter()
+            .find(|c| format!("{c:?}") == cue)?;
+        let lines = self.speech[bank].lines_for(cue).len();
+        if lines == 0 {
+            return None;
+        }
         let li = self.rand(lines);
-        self.voice.get(&(bank, cue, li)).cloned()
+        let chip = self.voicing == music::Voicing::Chip;
+        let b = &self.speech[bank];
+        let clip = self.voice.entry((bank, cue, li)).or_insert_with(|| {
+            let seed = (bank as u32) << 16 ^ (li as u32) << 8 ^ cue as u32;
+            let line = &b.lines_for(cue)[li];
+            data(crate::voice::speak(
+                line,
+                &b.voice(),
+                crate::voice::mood_of(cue),
+                chip,
+                seed,
+            ))
+        });
+        Some(clip.clone())
     }
 }
 
@@ -1099,6 +1125,22 @@ mod tests {
                 .all(|c| e.bank.get(c).is_some_and(|t| t.len() >= 3)),
             "the bank holds every spot cue's takes (#562)"
         );
+    }
+
+    #[test]
+    fn lines_are_spoken_on_first_use_and_cached() {
+        // #517: no line is rendered up front; asking renders and caches it, a cue the bank
+        // leaves out speaks its fallback's lines, and a style change re-voices them.
+        let mut b = SpeechBank::from_ron(r#"SpeechBank(name: "T", lines: { hurt: ["Ow!"] })"#)
+            .expect("bank");
+        b.pitch = 1.1;
+        let mut e = AudioEngine::without_output(vec![b], Volumes::default());
+        assert!(e.voice.is_empty());
+        assert!(e.speech_line("0:Flung").is_some(), "flung falls back to hurt");
+        assert!(e.speech_line("0:Victory").is_none(), "no lines, no sound");
+        assert_eq!(e.voice.len(), 1);
+        e.set_voicing(music::Voicing::Chip);
+        assert!(e.voice.is_empty());
     }
 
     #[test]

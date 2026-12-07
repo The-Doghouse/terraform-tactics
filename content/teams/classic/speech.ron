@@ -1,6 +1,10 @@
+// The Classic voice and lines (CLAUDE.md §16, #517), spoken by tt_audio::voice.
 SpeechBank(
     name: "Classic",
     pitch: 1.0,
+    formant: 1.3,
+    speed: 1.0,
+    timbre: Natural,
     lines: {
         turnStart: ["Let's go!", "My turn!", "Watch this"],
         fire: ["Fire in the hole!", "Take that"],
@@ -11,5 +15,9 @@ SpeechBank(
         death: ["Bye bye", "I'll be back"],
         victory: ["We win!", "Too easy"],
         hurry: ["Hurry up!"],
+        flung: ["Waaaah!", "Not again!"],
+        drowning: ["Glub glub", "Can't swim!"],
+        kill: ["Got one!", "See ya!"],
+        crateGet: ["Ooh, a present!", "Mine!"],
     },
 )

@@ -1,0 +1,23 @@
+// The Vikings voice and lines (CLAUDE.md §16, #517), spoken by tt_audio::voice.
+SpeechBank(
+    name: "Vikings",
+    pitch: 0.7,
+    formant: 0.98,
+    speed: 0.85,
+    timbre: Gruff,
+    lines: {
+        turnStart: ["To battle!", "Odin watches", "Skal!"],
+        fire: ["For Valhalla!", "Feel my fury!", "Raaagh!"],
+        hurt: ["Hah, tickles", "Grr!", "My beard!"],
+        hit: ["Glorious!", "A saga blow!"],
+        friendlyFire: ["Ehh, sorry cousin", "Loki made me"],
+        miss: ["The gods mock me", "Bah!"],
+        death: ["Valhalla calls", "Save me a mead"],
+        victory: ["Feast tonight!", "Skal to us!"],
+        hurry: ["Row faster!", "Move, you oaf!"],
+        flung: ["I fly like a raven!", "Whoaaa!"],
+        drowning: ["Ran out of longship", "Glub, Odin"],
+        kill: ["To Hel with you!", "Another for the saga"],
+        crateGet: ["Plunder!", "Loot!"],
+    },
+)

@@ -1,0 +1,23 @@
+// The Astronauts voice and lines (CLAUDE.md §16, #517), spoken by tt_audio::voice.
+SpeechBank(
+    name: "Astronauts",
+    pitch: 1.1,
+    formant: 1.25,
+    speed: 1.05,
+    timbre: Radio,
+    lines: {
+        turnStart: ["Commencing EVA", "Houston, my turn", "Go for launch"],
+        fire: ["Ignition!", "Liftoff!", "Payload away"],
+        hurt: ["Hull breach!", "Suit damage", "Oof, zero G"],
+        hit: ["Touchdown confirmed", "Bullseye, Houston"],
+        friendlyFire: ["Houston, we have a problem", "Wrong orbit, sorry"],
+        miss: ["Trajectory nominal-ish", "Lost in space"],
+        death: ["Floating away...", "Tell mission control..."],
+        victory: ["One small step!", "Mission accomplished"],
+        hurry: ["T minus five!", "Oxygen low, hurry"],
+        flung: ["Waaah, escape velocity!", "Into orbit!"],
+        drowning: ["Splashdown!", "Not the ocean!"],
+        kill: ["Target deorbited", "Scrub that one"],
+        crateGet: ["Supply drop!", "Space snacks!"],
+    },
+)

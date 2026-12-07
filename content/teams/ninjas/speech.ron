@@ -1,0 +1,23 @@
+// The Ninjas voice and lines (CLAUDE.md §16, #517), spoken by tt_audio::voice.
+SpeechBank(
+    name: "Ninjas",
+    pitch: 1.05,
+    formant: 1.3,
+    speed: 1.25,
+    timbre: Breathy,
+    lines: {
+        turnStart: ["Silent as night", "I move", "Hai!"],
+        fire: ["Hyah!", "Strike!", "Swift!"],
+        hurt: ["Ugh!", "A scratch", "Hss!"],
+        hit: ["Precise", "Too slow"],
+        friendlyFire: ["Dishonour...", "My mistake"],
+        miss: ["The wind moved", "Hmph"],
+        death: ["I vanish", "Smoke..."],
+        victory: ["The shadows win", "None saw us"],
+        hurry: ["Be swift!", "No time!"],
+        flung: ["Whoaaa!", "Not stealthy!"],
+        drowning: ["Water style... fail", "Glub"],
+        kill: ["One less", "Gone"],
+        crateGet: ["A scroll!", "Mine now"],
+    },
+)

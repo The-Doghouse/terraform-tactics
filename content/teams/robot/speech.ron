@@ -1,6 +1,10 @@
+// The Robots voice and lines (CLAUDE.md §16, #517), spoken by tt_audio::voice.
 SpeechBank(
-    name: "Robot",
-    pitch: 1.4,
+    name: "Robots",
+    pitch: 1.2,
+    formant: 1.2,
+    speed: 1.0,
+    timbre: Robot,
     lines: {
         turnStart: ["Initiating turn", "Executing"],
         fire: ["Launching payload", "Weapon discharged"],
@@ -11,5 +15,9 @@ SpeechBank(
         death: ["Shutting down", "System failure"],
         victory: ["Mission complete", "Humans defeated"],
         hurry: ["Time limit approaching"],
+        flung: ["Gyroscope failure", "Does not compute!"],
+        drowning: ["Water in circuits", "Short circuit"],
+        kill: ["Target deleted", "Unit terminated"],
+        crateGet: ["Upgrade received", "Downloading"],
     },
 )

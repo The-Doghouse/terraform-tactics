@@ -9,7 +9,8 @@
 //!   later without changing cue names.
 //! - [`sfx`] — layered weapon, impact and explosion sounds (#514).
 //! - [`music`] — themed music tracks (#408), composed and synthesized on first use.
-//! - [`speech`] — team speech banks (`content/teams/*/speech.ron`), spoken as babble for now.
+//! - [`speech`] — team speech banks (`content/teams/*/speech.ron`): each team's voice and lines.
+//! - [`voice`] — the procedural formant voice that speaks them (#517).
 //!
 //! Weapon cues come from content (`Weapon::sounds`). The app passes them in
 //! ([`plan::Context`]) because this crate depends only on `tt-proto` (CLAUDE.md §2). Audio is
@@ -25,6 +26,7 @@ pub mod plan;
 pub mod sfx;
 pub mod speech;
 pub mod synth;
+pub mod voice;
 
 pub use engine::{ambience_bed, music_track, resolve_cue, AudioEngine, Volumes};
 pub use plan::{Bus, Context, Listener, LoopSource, PlayRequest, Throttle};
