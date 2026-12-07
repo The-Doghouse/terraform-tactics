@@ -172,7 +172,7 @@ fn step_one(world: &mut World, content: &Content, id: ObjectId) {
             let near = world
                 .worms
                 .iter()
-                .any(|(_, w)| w.is_alive() && (w.pos - o.pos).length() <= reach);
+                .any(|(_, w)| w.is_present() && (w.pos - o.pos).length() <= reach);
             if near {
                 if let Some(slot) = world.objects.get_mut(id) {
                     *slot = o.clone();

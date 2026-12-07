@@ -493,10 +493,11 @@ fn watchable_pacing_gives_people_time_to_follow_the_turn() {
     let c = content();
     // A seed whose first shot is aimed, so the sweep shows (on some maps the AI's best
     // first move is a strike or a tool, with nothing to sweep).
-    let fast = first_shot(&c, 6, AiPlayer::new(Profile::for_difficulty(5), 7));
+    // (Seed 7 since #519: on 6 the first move became a jetpack hop.)
+    let fast = first_shot(&c, 7, AiPlayer::new(Profile::for_difficulty(5), 7));
     let slow = first_shot(
         &c,
-        6,
+        7,
         AiPlayer::new(Profile::for_difficulty(5), 7).with_pacing(tt_ai::Pacing::WATCHABLE),
     );
     assert!(slow.0 >= 180, "first shot after {} ticks", slow.0);

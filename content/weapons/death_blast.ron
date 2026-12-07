@@ -1,0 +1,19 @@
+// What a doomed mole goes off with at the end of the turn (#519). Never selectable.
+Weapon(
+    id: "death_blast",
+    name: "Death Blast",
+    category: Placed,
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Utility,
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 25, radius_px: 30, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 20, shake: 0.4,
+        )),
+    ],
+    sounds: (impact: "explode/small"),
+    tags: [Fragment],
+)

@@ -241,7 +241,7 @@ fn walk(
     // Any worm but its owner sets it off on touch.
     let reach = world.rules.movement.radius + RADIUS;
     let touched = world.worms.iter().any(|(wid, o)| {
-        o.is_alive()
+        o.is_present()
             && Some(wid) != p.owner
             && o.motion.mode != crate::worm::MovementMode::Riding
             && (o.pos - p.pos).length() <= reach
@@ -444,7 +444,7 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
         }
         for (wid, w) in world.worms.iter() {
             // Riders are inside their vehicle: the hull is what gets hit.
-            if !w.is_alive()
+            if !w.is_present()
                 || w.motion.mode == crate::worm::MovementMode::Riding
                 || (p.owner == Some(wid) && p.age_ticks <= OWNER_GRACE_TICKS)
                 || p.last_hit == Some(wid)

@@ -117,6 +117,15 @@ pub enum TurnPhase {
     },
     /// Turn finished: check for a winner.
     EndTurn,
+    /// The doomed moles blow up, one at a time (#519, [`crate::reckoning`]): a beat on
+    /// each, its blast, then a wait for the world to settle. Moles doomed by a blast join
+    /// the queue.
+    Reckoning {
+        /// Ticks spent on the current step.
+        ticks: u32,
+        /// Waiting for the last blast to settle (else counting down to the next).
+        settling: bool,
+    },
     /// Sudden-death trigger check (stub).
     SuddenDeathCheck,
     /// Crate drop (stub, #32).
@@ -706,6 +715,13 @@ fn transitions(world: &mut World) {
                 } else {
                     world.turn.phase = TurnPhase::EndTurn;
                 }
+            }
+            TurnPhase::EndTurn if crate::reckoning::pending(world) => {
+                world.active = None;
+                world.turn.phase = TurnPhase::Reckoning {
+                    ticks: 0,
+                    settling: false,
+                };
             }
             TurnPhase::EndTurn => {
                 world.active = None;

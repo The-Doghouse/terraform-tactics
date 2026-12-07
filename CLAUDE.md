@@ -238,7 +238,7 @@ desync immediately and loudly rather than subtly.
 Idle → Deploy(team) → Ready → Aim → Charge → Fire → Flight → Settle → Retreat → EndTurn
                                    ↑_________________|   (multi-shot weapons)
                       ↓ any state can fall through to Settle on timeout
-EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Interlude → Deploy(next team)
+EndTurn → [Reckoning] → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Interlude → Deploy(next team)
 ```
 
 `tt_sim::turn` (`World::turn` state, `Rules::turn` timers):
@@ -259,6 +259,18 @@ EndTurn → SuddenDeathCheck → CrateDrop → EnvironmentalTick → Interlude �
   `turn::spread_points` (#172) picks them at least 150 px apart, relaxing by ⅛ until every
   worm fits, dealing worms to teams round-robin. Weapons enter Flight via
   `turn::fired(world, more_shots)`.
+- **Reckoning** (#519, `tt_sim::reckoning`, `misc.deferredDeath`): a mole whose health runs
+  out is *doomed* (`Worm::doom`, the source that did it), not killed. It stays physical: the
+  killing blow throws it like any hit, later blasts, pushes and ropes move it, the sea or
+  leaving the map kills it at once (no blast); it takes no more damage and plays no turns.
+  `Worm::is_alive` means in the game (not dead, not doomed: turns, team survival, targets,
+  heals, pickups); `is_present` means in the world (blasts, projectile and ray hits, mines,
+  rope knocks). After the turn settles, `EndTurn` enters `Reckoning` while any doomed mole
+  is left: the camera visits each in worm index order for `BEAT_TICKS` (0.6 s), it dies
+  (`Died` with the original source, so kills are credited) and goes off with the
+  `death_blast` weapon (25 HP, 30 px, a 20 px crater), then the world settles. Moles doomed
+  by a death blast join the queue (chain reactions); each dies once. Off (`beginner`,
+  `artillery`, scheme-less matches), moles die the moment their health runs out.
 - **Sudden death** (`tt_sim::sudden_death`) starts after `trigger_turn` turns or
   `round_time_limit_min` minutes of match ticks, telegraphed three turns ahead. `HealthTo1`
   drops every worm to 1 HP, `Doomsday` starts the `doomsday` event each turn, and in every
@@ -1593,7 +1605,8 @@ ai:       difficulty, think_ms, takeover_on_drop
 weapons:  per-weapon overrides (§7.4)
 vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns, overrides
 misc:     artillery_mode, mole_select(Random|Sequential|Manual), place_moles_manually,
-          friendly_fire, donor_cards, anti_sink, blood, replay_auto_save, trajectory_hint
+          friendly_fire, donor_cards, anti_sink, blood, deferred_death, replay_auto_save,
+          trajectory_hint
 ```
 
 Presets: `beginner`, `intermediate` (the default), `pro`, `shopper`, `crazy_crates`,
@@ -1612,6 +1625,8 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
 - `antiSink` (#523): a mole that falls into the sea is put back, unhurt, on the nearest land
   above it within `worm::ANTI_SINK_REACH` (1024 px; a column scan, nearest first, ties to
   −x), else it drowns; leaving the map still kills.
+- `deferredDeath` (#519, default on; off in `beginner` and `artillery`): the reckoning
+  (§4.3).
 - `blood` (#523): red flecks fly from a hurt mole (not drowning, poison or sudden death).
   Presentation only; the renderer reads it in `set_weapons`.
 

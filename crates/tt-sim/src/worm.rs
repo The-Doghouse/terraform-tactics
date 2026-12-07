@@ -303,7 +303,7 @@ pub(crate) fn rope_knock(world: &mut crate::world::World) {
         .iter()
         .filter(|(id, o)| {
             *id != me
-                && o.is_alive()
+                && o.is_present()
                 && o.motion.mode != MovementMode::Riding
                 && (o.pos - pos).length() <= reach
                 && (o.pos - pos).dot(vel) > Fx::ZERO // swinging into it, not away
@@ -617,7 +617,8 @@ pub fn damage(
     } else {
         amount
     };
-    hurt(worm, id, amount, source, events);
+    let defer = worm.defer_death;
+    hurt(worm, id, amount, source, events, defer);
 }
 
 /// The worm gives its life (self-destruct): all of its health, whatever shields it.
@@ -628,18 +629,46 @@ pub fn sacrifice(
     events: &mut EventQueue,
 ) {
     let hp = worm.health;
-    hurt(worm, id, hp, source, events);
+    hurt(worm, id, hp, source, events, false);
 }
 
+/// The mole dies now: `Died`, and it stops where it is.
+pub fn die(
+    worm: &mut crate::entities::Worm,
+    id: WormId,
+    source: DamageSource,
+    events: &mut EventQueue,
+) {
+    worm.health = Fx::ZERO;
+    worm.motion.mode = MovementMode::Dead;
+    worm.motion.tool = Tool::None;
+    worm.vel = Vec2Fx::ZERO;
+    worm.doom = None;
+    events.push(SimEvent::Died { worm: id, source });
+}
+
+/// `defer`: at zero health the mole is doomed rather than killed (#519), unless it drowned.
 fn hurt(
     worm: &mut crate::entities::Worm,
     id: WormId,
     amount: Fx,
     source: DamageSource,
     events: &mut EventQueue,
+    defer: bool,
 ) {
     // Dead worms take nothing; riders are shielded by their vehicle (§9.2).
-    if matches!(worm.motion.mode, MovementMode::Dead | MovementMode::Riding) || amount <= Fx::ZERO {
+    if matches!(worm.motion.mode, MovementMode::Dead | MovementMode::Riding) {
+        return;
+    }
+    // A doomed mole is past hurting; only the sea (or leaving the map) ends it early, and
+    // then without a blast. (Drowning deals its remaining health, which is none.)
+    if worm.doom.is_some() {
+        if source == DamageSource::Drown {
+            die(worm, id, source, events);
+        }
+        return;
+    }
+    if amount <= Fx::ZERO {
         return;
     }
     let dealt = amount.min(worm.health);
@@ -650,10 +679,22 @@ fn hurt(
         source,
     });
     if worm.health <= Fx::ZERO {
-        worm.health = Fx::ZERO;
-        worm.motion.mode = MovementMode::Dead;
-        worm.vel = Vec2Fx::ZERO;
-        events.push(SimEvent::Died { worm: id, source });
+        if defer && source != DamageSource::Drown {
+            // It keeps flying: a killing blow throws it like any other (#519). It lets go of
+            // any rope, jetpack or parachute.
+            worm.health = Fx::ZERO;
+            worm.doom = Some(source);
+            worm.motion.tool = Tool::None;
+            if matches!(
+                worm.motion.mode,
+                MovementMode::Rope | MovementMode::Jetpack | MovementMode::Parachute
+            ) {
+                worm.motion.mode = MovementMode::Air;
+                worm.motion.peak_y = worm.pos.y;
+            }
+        } else {
+            die(worm, id, source, events);
+        }
     }
 }
 
@@ -1153,7 +1194,7 @@ fn skid(
                 .floor()
                 .min(p.fall_damage_cap);
             damage(worm, id, dmg, DamageSource::Fall, events);
-            if !worm.is_alive() {
+            if !worm.is_present() {
                 return Some(Vec2Fx::ZERO);
             }
         }

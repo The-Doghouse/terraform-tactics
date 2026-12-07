@@ -82,6 +82,14 @@ pub struct Worm {
     pub shield_turns: u32,
     /// Damage multiplier while shielded (`EffectSpec::Shield::factor`).
     pub shield_factor: Fx,
+    /// Out of health but still in the world until the turn's reckoning (#519): what did it.
+    /// A doomed mole can be thrown, pushed and drowned, takes no more damage and plays no
+    /// turns; [`crate::reckoning`] blows it up when the turn is over.
+    #[serde(default)]
+    pub doom: Option<tt_proto::DamageSource>,
+    /// Its death waits for the reckoning (`misc.deferredDeath`; set at spawn).
+    #[serde(default)]
+    pub defer_death: bool,
 }
 
 impl Worm {
@@ -101,11 +109,20 @@ impl Worm {
             frozen_turns: 0,
             shield_turns: 0,
             shield_factor: Fx::ONE,
+            doom: None,
+            defer_death: false,
         }
     }
 
-    /// `true` unless dead.
+    /// Still in the game: neither dead nor doomed (#519). Turns, team survival, targets,
+    /// heals and pickups go by this.
     pub fn is_alive(&self) -> bool {
+        self.motion.mode != crate::worm::MovementMode::Dead && self.doom.is_none()
+    }
+
+    /// Physically in the world, doomed or not (#519): what blasts throw, projectiles hit,
+    /// mines sense and ropes knock.
+    pub fn is_present(&self) -> bool {
         self.motion.mode != crate::worm::MovementMode::Dead
     }
 }
