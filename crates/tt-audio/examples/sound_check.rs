@@ -5,6 +5,7 @@
 //!
 //! `-- wav DIR` instead writes every cue's takes as WAV files (`DIR/<cue>-<take>.wav`, `/` in
 //! cue names as `_`), in the orchestral and chip voicings, for review without a device (#514).
+//! It also writes every team's lines (`DIR/voices/<team>-<cue>-<line>.wav`, and `-chip`, #517).
 
 use std::time::Duration;
 use tt_audio::{AudioEngine, Context, Listener, SpeechBank, Volumes};
@@ -106,6 +107,21 @@ fn write_wavs(dir: &std::path::Path) {
         }
         println!("{n} files in {}", out.display());
     }
+    // Every team's lines, in the team's voice (#517).
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    let speech = SpeechBank::load_all(&root).unwrap_or_default();
+    let out = dir.join("voices");
+    std::fs::create_dir_all(&out).expect("create the WAV folder");
+    let mut n = 0;
+    for (chip, tag) in [(false, ""), (true, "-chip")] {
+        for ((bank, cue, line), s) in tt_audio::engine::voices(&speech, chip) {
+            let team = speech[bank].name.to_lowercase();
+            let path = out.join(format!("{team}-{cue:?}-{line}{tag}.wav"));
+            std::fs::write(&path, wav(&s)).expect("write a WAV");
+            n += 1;
+        }
+    }
+    println!("{n} files in {}", out.display());
 }
 
 /// A 16-bit mono PCM WAV at the synth's rate.

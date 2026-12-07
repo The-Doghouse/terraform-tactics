@@ -1668,7 +1668,19 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   0.9 s; a limiter sits on the master. `cargo run -p tt-audio --example sound_check -- wav
   DIR` writes every cue's takes, orchestral and chip, as WAVs for review.
   `tt-app` supplies the `Context` (fire cue per weapon, worm → team), since `tt-audio` sees
-  only `tt-proto`. Speech banks (`content/teams/*/speech.ron`) are spoken as babble.
+  only `tt-proto`.
+- **Voices** (#517, `voice`, `speech`): every team folder has a `speech.ron` with its voice
+  (`pitch`, `formant`, `speed`, `timbre`: natural, gruff, robot, breathy or radio) and lines
+  per cue. `voice::speak` says each line from its own letters with a small formant
+  synthesizer (a buzz through three vowel resonators, noise for s/f/h, stops, murmurs) in
+  the cue's mood (`voice::mood_of`): a shouted fire, a rising cheer, a yelp when hurt, a
+  scream when a weapon hit of `plan::FLUNG_HP` (25) or more throws the mole, a falling
+  groan, a gurgle with bubbles when drowning; square-wave blips in pixel8. `plan` adds
+  `Flung`, `Drowning`, `Kill` (the shooter's team, enemies only) and `CrateGet`; a cue a
+  bank lacks speaks its fallback's lines (`speech::fallback`). Lines render on first use and
+  are cached per voicing. Banks pair with teams by order (`files::speech_banks` follows
+  `load_teams`: Classic, Pirates, Robots, then by id). `sound_check -- wav DIR` writes
+  every team's lines to `DIR/voices/`.
 - **Spots** (#562, `synth::spots`, `engine::SpotClock`): over the meadow, jungle, volcanic
   and city beds the engine plays one-shots (`spot/birds`: four kinds of bird, three voices
   each; `spot/calls`, `spot/thump`, `spot/horn`) at random gaps (birds 3–11 s, sometimes

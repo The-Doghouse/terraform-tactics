@@ -38,7 +38,7 @@ impl Throttle {
                 else {
                     return true;
                 };
-                let urgent = cue == "Death" || cue == "Victory";
+                let urgent = matches!(cue, "Death" | "Drowning" | "Victory");
                 let until = self.voice_until.entry(team).or_insert(f64::MIN);
                 if now_s < *until && !urgent {
                     return false;
@@ -276,24 +276,58 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             SimEvent::MineTriggered { pos, .. } => sfx(&mut out, "mine/beep", *pos, 0.0),
             SimEvent::MineDud { pos, .. } => sfx(&mut out, "mine/fizzle", *pos, 0.0),
             SimEvent::Teleported { to, .. } => sfx(&mut out, "teleport", *to, 0.0),
-            SimEvent::CrateCollected { .. } | SimEvent::Healed { .. } => out.push(PlayRequest {
-                bus: Bus::Sfx,
-                cue: "pickup".into(),
-                pan: 0.0,
-                gain_db: -2.0,
-                muffled: false,
-            }),
+            SimEvent::CrateCollected { worm, .. } | SimEvent::Healed { worm, .. } => {
+                if let (SimEvent::CrateCollected { .. }, Some(t)) = (e, ctx.team_of.get(worm)) {
+                    speech.push((*t, SpeechCue::CrateGet));
+                }
+                out.push(PlayRequest {
+                    bus: Bus::Sfx,
+                    cue: "pickup".into(),
+                    pan: 0.0,
+                    gain_db: -2.0,
+                    muffled: false,
+                })
+            }
             SimEvent::TurnStarted { team, .. } => speech.push((team.0, SpeechCue::TurnStart)),
             // Lava and acid hurt every few ticks: no "ouch" for each one (deaths still speak).
             SimEvent::Damaged { source, .. } if *source == DamageSource::Environment => {}
-            SimEvent::Damaged { worm, .. } => {
+            // A big weapon hit throws the mole: it screams instead of saying ouch (#517).
+            SimEvent::Damaged {
+                worm,
+                amount,
+                source,
+            } => {
                 if let Some(t) = ctx.team_of.get(worm) {
-                    speech.push((*t, SpeechCue::Hurt));
+                    let thrown =
+                        matches!(source, DamageSource::Weapon { .. }) && *amount >= FLUNG_HP;
+                    speech.push((
+                        *t,
+                        if thrown {
+                            SpeechCue::Flung
+                        } else {
+                            SpeechCue::Hurt
+                        },
+                    ));
                 }
             }
-            SimEvent::Died { worm, .. } => {
-                if let Some(t) = ctx.team_of.get(worm) {
-                    speech.push((*t, SpeechCue::Death));
+            SimEvent::Died { worm, source } => {
+                let victim = ctx.team_of.get(worm).copied();
+                if let Some(t) = victim {
+                    let drowned = *source == DamageSource::Drown;
+                    speech.push((
+                        t,
+                        if drowned {
+                            SpeechCue::Drowning
+                        } else {
+                            SpeechCue::Death
+                        },
+                    ));
+                }
+                // The shooter's team crows over an enemy it killed.
+                if let DamageSource::Weapon { by: Some(by), .. } = source {
+                    if let Some(k) = ctx.team_of.get(by).copied().filter(|k| Some(*k) != victim) {
+                        speech.push((k, SpeechCue::Kill));
+                    }
                 }
             }
             SimEvent::MatchEnded { winner: Some(t) } => speech.push((t.0, SpeechCue::Victory)),
@@ -316,7 +350,8 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             });
         }
     }
-    // One line per team per frame (the most important: death > victory > hurt > rest).
+    // One line per team per frame (the most important: death > victory > flung > hurt >
+    // kill > rest).
     speech.sort_by_key(|(t, c)| (*t, priority(*c)));
     speech.dedup_by_key(|(t, _)| *t);
     for (team, cue) in speech {
@@ -331,12 +366,17 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
     out
 }
 
+/// A weapon hit this big (HP) makes the victim scream ([`SpeechCue::Flung`], #517).
+pub const FLUNG_HP: u16 = 25;
+
 fn priority(c: SpeechCue) -> u8 {
     match c {
-        SpeechCue::Death => 0,
+        SpeechCue::Death | SpeechCue::Drowning => 0,
         SpeechCue::Victory => 1,
-        SpeechCue::Hurt => 2,
-        _ => 3,
+        SpeechCue::Flung => 2,
+        SpeechCue::Hurt => 3,
+        SpeechCue::Kill => 4,
+        _ => 5,
     }
 }
 
@@ -584,5 +624,64 @@ mod tests {
             .map(|r| r.cue.as_str())
             .collect();
         assert_eq!(voice, ["speech:0:TurnStart", "speech:1:Death"]);
+    }
+
+    #[test]
+    fn big_hits_scream_drowning_gurgles_and_killers_crow() {
+        // #517.
+        let mut ctx = Context::default();
+        ctx.team_of.insert(worm(0), 0);
+        ctx.team_of.insert(worm(1), 1);
+        let voice = |events: &[SimEvent]| -> Vec<String> {
+            plan(events, &l(), &ctx)
+                .into_iter()
+                .filter(|r| r.bus == Bus::Voice)
+                .map(|r| r.cue)
+                .collect()
+        };
+        let by = DamageSource::Weapon {
+            weapon: WeaponId(0),
+            by: Some(worm(0)),
+        };
+        let hit = |amount| SimEvent::Damaged {
+            worm: worm(1),
+            amount,
+            source: by,
+        };
+        assert_eq!(voice(&[hit(10)]), ["speech:1:Hurt"]);
+        assert_eq!(voice(&[hit(40)]), ["speech:1:Flung"]);
+        let drowned = SimEvent::Died {
+            worm: worm(1),
+            source: DamageSource::Drown,
+        };
+        assert_eq!(voice(&[drowned]), ["speech:1:Drowning"]);
+        let killed = SimEvent::Died {
+            worm: worm(1),
+            source: by,
+        };
+        assert_eq!(voice(&[killed]), ["speech:0:Kill", "speech:1:Death"]);
+        // Killing your own teammate is no boast.
+        let own = SimEvent::Died {
+            worm: worm(1),
+            source: DamageSource::Weapon {
+                weapon: WeaponId(0),
+                by: Some(worm(1)),
+            },
+        };
+        assert_eq!(voice(&[own]), ["speech:1:Death"]);
+        // Drowning cuts through the voice cooldown like death.
+        let mut th = Throttle::default();
+        let reqs = |c: &str| {
+            vec![PlayRequest {
+                bus: Bus::Voice,
+                cue: c.into(),
+                pan: 0.0,
+                gain_db: 0.0,
+                muffled: false,
+            }]
+        };
+        assert_eq!(th.filter(reqs("speech:1:Hurt"), 0.0).len(), 1);
+        assert_eq!(th.filter(reqs("speech:1:Hurt"), 0.5).len(), 0);
+        assert_eq!(th.filter(reqs("speech:1:Drowning"), 0.6).len(), 1);
     }
 }

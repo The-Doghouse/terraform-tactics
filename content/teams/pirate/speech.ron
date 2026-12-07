@@ -1,6 +1,10 @@
+// The Pirates voice and lines (CLAUDE.md §16, #517), spoken by tt_audio::voice.
 SpeechBank(
-    name: "Pirate",
+    name: "Pirates",
     pitch: 0.8,
+    formant: 1.05,
+    speed: 0.95,
+    timbre: Gruff,
     lines: {
         turnStart: ["Arr, me turn", "Hoist the colours"],
         fire: ["Fire the cannons!", "Broadside!"],
@@ -11,5 +15,9 @@ SpeechBank(
         death: ["Davy Jones awaits", "Abandon ship"],
         victory: ["The treasure be ours", "Yo ho ho"],
         hurry: ["Make haste, ye dogs"],
+        flung: ["Man overboard!", "Arrrgh!"],
+        drowning: ["To the locker...", "Glub, arr"],
+        kill: ["Walk the plank!", "Dead men tell no tales"],
+        crateGet: ["Booty!", "Doubloons!"],
     },
 )

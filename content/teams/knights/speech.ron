@@ -1,0 +1,23 @@
+// The Knights voice and lines (CLAUDE.md §16, #517), spoken by tt_audio::voice.
+SpeechBank(
+    name: "Knights",
+    pitch: 0.85,
+    formant: 1.12,
+    speed: 0.9,
+    timbre: Natural,
+    lines: {
+        turnStart: ["For the realm!", "Have at thee", "Onward!"],
+        fire: ["Charge!", "For honour!", "Taste steel!"],
+        hurt: ["A mere flesh wound", "Curses!", "Alas"],
+        hit: ["Huzzah!", "A fine blow"],
+        friendlyFire: ["Forgive me, brother", "Most unchivalrous"],
+        miss: ["Fie!", "A poor stroke"],
+        death: ["I yield...", "Avenge me"],
+        victory: ["Victory is ours!", "Long live the king!"],
+        hurry: ["Make haste!", "Time presses, sire"],
+        flung: ["By my beard!", "Unhorsed!"],
+        drowning: ["My armour!", "Sinking like a stone"],
+        kill: ["Vanquished!", "Go thee hence"],
+        crateGet: ["A boon!", "Treasure, ho!"],
+    },
+)

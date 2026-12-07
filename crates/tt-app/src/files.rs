@@ -99,32 +99,53 @@ pub fn load_content() -> anyhow::Result<Content> {
     }
 }
 
-/// Shipped team content (`content/teams/*/team.ron`, #259), teams with a speech bank first
-/// (audio deals banks round-robin in directory order, so names and voices line up).
-/// Empty if none load: the HUD falls back to "Team N".
+/// The teams that come first, in this order; the rest follow by id (#259, #517).
+const LEAD_TEAMS: [&str; 3] = ["classic", "pirate", "robot"];
+
+/// Shipped team content (`content/teams/*/team.ron`, #259): Classic, Pirates and Robots
+/// first, then the rest by id. Team `i` of a match takes team `i` (wrapping), and speaks with
+/// [`speech_banks`]`[i]`, which follows the same order. Empty if none load: the HUD falls
+/// back to "Team N".
 pub fn load_teams() -> Vec<tt_content::team::TeamDef> {
     with_content(|src| {
         let mut t = tt_content::load::read_teams_from(src).ok()?;
-        let voiced = |id: &str| src.read(&format!("teams/{id}/speech.ron")).is_ok();
-        t.sort_by_key(|d| (!voiced(&d.id), d.id.clone()));
+        t.sort_by_key(|d| {
+            let lead = LEAD_TEAMS.iter().position(|l| *l == d.id);
+            (lead.unwrap_or(LEAD_TEAMS.len()), d.id.clone())
+        });
         Some(t)
     })
     .flatten()
     .unwrap_or_default()
 }
 
-/// Every `teams/*/speech.ron`, in directory-name order (what `SpeechBank::load_all` reads).
+/// One speech bank per team of [`load_teams`], in its order (#517): the team folder's
+/// `speech.ron`, or for a team without one, the first team's bank at a different pitch, so
+/// voices never slide out of step with names.
 pub fn speech_banks() -> Vec<tt_audio::SpeechBank> {
+    let teams = load_teams();
     with_content(|src| {
-        let mut dirs = src.list("teams").unwrap_or_default();
-        dirs.sort();
-        dirs.iter()
-            .filter_map(|d| {
-                let path = format!("teams/{d}/speech.ron");
-                let text = String::from_utf8(src.read(&path).ok()?).ok()?;
-                tt_audio::SpeechBank::from_ron(&text)
-                    .map_err(|e| eprintln!("speech banks: {path}: {e}"))
-                    .ok()
+        let read = |id: &str| {
+            let path = format!("teams/{id}/speech.ron");
+            let text = String::from_utf8(src.read(&path).ok()?).ok()?;
+            tt_audio::SpeechBank::from_ron(&text)
+                .map_err(|e| eprintln!("speech banks: {path}: {e}"))
+                .ok()
+        };
+        let banks: Vec<Option<tt_audio::SpeechBank>> = teams.iter().map(|t| read(&t.id)).collect();
+        let spare = banks.iter().flatten().next().cloned();
+        banks
+            .into_iter()
+            .zip(&teams)
+            .enumerate()
+            .filter_map(|(i, (b, t))| {
+                b.or_else(|| {
+                    spare.clone().map(|mut s| {
+                        s.name = t.name.clone();
+                        s.pitch *= 0.85 + 0.1 * (i % 4) as f32;
+                        s
+                    })
+                })
             })
             .collect()
     })
@@ -213,8 +234,13 @@ mod tests {
         let (web, report) = tt_content::load::load_from(&embedded_source(None)).expect("embedded");
         assert!(report.ok);
         assert_eq!(web.hash, native.hash);
-        assert!(!speech_banks().is_empty());
-        assert!(!load_teams().is_empty());
+        // Names and voices pair up: bank i is team i's (#517).
+        let (teams, banks) = (load_teams(), speech_banks());
+        assert!(!teams.is_empty());
+        assert_eq!(banks.len(), teams.len());
+        for (t, b) in teams.iter().zip(&banks) {
+            assert_eq!(b.name, t.name, "{}", t.id);
+        }
     }
 
     /// Saved editor files join the embedded content, as they would from `localStorage`.
