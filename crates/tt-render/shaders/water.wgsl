@@ -7,15 +7,32 @@ struct WaterParams {
     shallow: vec4<f32>, // the theme's water colour, linear (#461)
     deep: vec4<f32>,
     sun: vec4<f32>,     // sun colour, normalised
+    // The waves' height field (#515): x = world x of cell 0, y = cell width, z = cells.
+    waves: vec4<f32>,
 };
 
 @group(1) @binding(0) var scene: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
 @group(1) @binding(2) var<uniform> wp: WaterParams;
+@group(1) @binding(3) var heights: texture_2d<f32>;
+
+// The waves at world x (#515), interpolated between cells; calm outside the field.
+fn wave(x: f32) -> f32 {
+    let n = i32(wp.waves.z);
+    if (n < 2) {
+        return 0.0;
+    }
+    let f = clamp((x - wp.waves.x) / wp.waves.y - 0.5, 0.0, f32(n - 1));
+    let i = i32(floor(f));
+    let a = textureLoad(heights, vec2<i32>(i, 0), 0).r;
+    let b = textureLoad(heights, vec2<i32>(min(i + 1, n - 1), 0), 0).r;
+    return mix(a, b, f - f32(i));
+}
 
 fn surface(x: f32) -> f32 {
     let a = wp.level.y;
     return wp.level.x
+        + wave(x)
         + sin(x * 0.045 + g.time * 1.6) * a
         + sin(x * 0.13 - g.time * 2.3) * a * 0.45;
 }
@@ -82,7 +99,9 @@ fn fs_water(in: FullscreenOut) -> @location(0) vec4<f32> {
         c = c + wp.sun.rgb * crest * col * exp(-depth * 0.02) * 1.4;
     }
     // Foam line on the surface (about 2 world px), slightly HDR so it sparkles in bloom.
-    let foam = 1.0 - smoothstep(0.0, 2.2, depth);
+    // It froths where the waves are steep (#515).
+    let slope = abs(wave(w.x + 3.0) - wave(w.x - 3.0)) / 6.0;
+    let foam = 1.0 - smoothstep(0.0, 2.2 + 6.0 * min(slope, 1.0), depth);
     c = mix(c, vec3<f32>(1.1, 1.2, 1.25), foam * 0.8);
     return vec4<f32>(c, 1.0);
 }

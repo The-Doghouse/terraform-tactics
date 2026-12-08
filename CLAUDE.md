@@ -980,13 +980,24 @@ GPU particle pool is off (blasts keep their flipbook). Atlases load through a `F
 2. Background       — sky gradient + N parallax layers (theme), one instanced draw
 3. Terrain          — material + edge-distance → procedural colour
 4. Water/Lava       — a mirror of the scene above the line (#461), refraction, theme tint,
-                      glints under the sun, caustics, foam
+                      glints under the sun, caustics, foam; the surface follows the
+                      waves' height field (#515)
 5. Entities         — sprite instances (worms, vehicles, crates, projectiles), by layer
 6. Particles        — GPU-simulated (compute) for cosmetics; CPU spawns from SimEvents
 7. Lighting         — point lights (explosions, lava) into the HDR target
 8. Post             — bloom, chromatic aberration, tonemap
 9. UI               — HUD overlays then egui, in sRGB, unaffected by shake
 ```
+
+**Waves** (#515, `tt_render::waves`): the sea's surface is a row of 4 px cells across the
+map and 1024 px past each side, stepped on the CPU (a damped wave equation, 240 Hz
+sub-steps). A `Splash` pushes it down with a raised rim (zero net push, so it makes rings
+rather than a lasting hollow); a hovercraft or a submarine near the surface trails a wake.
+Cells where the surface is inside solid ground are shore: held still, so waves come back
+off them (found again in `read_terrain` when the sea level moves or a crater opens near
+the line). `water.wgsl` adds the heights (an `R32Float` row, uploaded only while it moves)
+to the surface, so the mirror and the foam follow them, and froths on steep waves.
+`cargo run -p tt-render --example wave_gallery` films a splash.
 
 An HDR `Rgba16Float` scene target is resolved to the swapchain. Every colour-target pass goes
 through `gpu::color_pass`.

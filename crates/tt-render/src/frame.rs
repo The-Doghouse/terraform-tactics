@@ -1074,7 +1074,27 @@ impl Renderer {
                 let wl = self.palette.looks[tt_terrain::materials::WATER.0 as usize];
                 let sun = self.bg_theme.sun_color;
                 let peak = sun[0].max(sun[1]).max(sun[2]).max(1e-3);
-                let params: [f32; 16] = [
+                // The waves (#515), uploaded when they moved.
+                let waves = &mut self.scene.state.waves;
+                if waves.dirty && !waves.is_empty() {
+                    waves.dirty = false;
+                    gpu.queue.write_texture(
+                        self.water.heights.as_image_copy(),
+                        bytemuck::cast_slice(waves.heights()),
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: None,
+                            rows_per_image: None,
+                        },
+                        wgpu::Extent3d {
+                            width: waves.len() as u32,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+                let (wx0, wn) = (waves.x0(), waves.len() as f32);
+                let params: [f32; 20] = [
                     level,
                     2.0,
                     self.bg_theme.sun_pos[0],
@@ -1094,6 +1114,10 @@ impl Renderer {
                     sun[0] / peak,
                     sun[1] / peak,
                     sun[2] / peak,
+                    0.0,
+                    wx0,
+                    crate::waves::CELL,
+                    wn,
                     0.0,
                 ];
                 gpu.queue
@@ -1237,6 +1261,9 @@ struct WaterGpu {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     params: wgpu::Buffer,
+    /// The surface's wave heights (#515), one texel a cell, world px (+ down).
+    heights: wgpu::Texture,
+    heights_view: wgpu::TextureView,
 }
 
 impl WaterGpu {
@@ -1270,11 +1297,36 @@ impl WaterGpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
+        let heights = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("wave heights"),
+            size: wgpu::Extent3d {
+                width: crate::waves::MAX_CELLS as u32,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let heights_view = heights.create_view(&Default::default());
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("water params"),
-            size: 64,
+            size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1297,6 +1349,8 @@ impl WaterGpu {
             layout,
             pipeline,
             params,
+            heights,
+            heights_view,
         }
     }
 
@@ -1321,6 +1375,10 @@ impl WaterGpu {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: self.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.heights_view),
                 },
             ],
         })
