@@ -105,6 +105,7 @@ impl Voicing {
                 Snare | Clap | Brush => ChipNoise(0.16),
                 Hat | Shaker | Block => ChipNoise(0.035),
                 OpenHat => ChipNoise(0.12),
+                Crash => ChipNoise(0.5),
                 other => other,
             },
         }
@@ -114,6 +115,7 @@ impl Voicing {
     fn drum_gain(self, d: Drum) -> f32 {
         match (self, d) {
             (Voicing::Orchestral, Drum::Shaker | Drum::Brush) => 0.55,
+            (Voicing::Orchestral, Drum::Crash) => 0.6,
             _ => 1.0,
         }
     }
@@ -233,6 +235,8 @@ enum Drum {
     ChipTom(f32),
     /// Chip noise burst, s long.
     ChipNoise(f32),
+    /// A crash cymbal (a suspended cymbal in the hall): a bright wash ringing out (#650).
+    Crash,
 }
 
 /// A two-pole state-variable filter (Chamberlin), low-pass output.
@@ -910,6 +914,26 @@ fn hit(d: Drum, rng: &mut Rng) -> Vec<f32> {
         .into_iter()
         .map(|v| v * 0.55)
         .collect(),
+        Drum::Crash => {
+            // Bright noise and a cluster of inharmonic square partials (a cymbal's metal),
+            // a soft attack, ringing out over two seconds.
+            let n = len_s(2.2);
+            let ring = [345.0f32, 527.0, 811.0, 1043.0, 1377.0, 1789.0];
+            let mut ph = [0.0f32; 6];
+            let wash = noise(n, 1.6, true);
+            (0..n)
+                .map(|i| {
+                    let t = secs(i);
+                    let mut m = 0.0;
+                    for (p, f) in ph.iter_mut().zip(ring) {
+                        *p = (*p + f / RATE as f32) % 1.0;
+                        m += if *p < 0.5 { 1.0 } else { -1.0 };
+                    }
+                    let attack = (t / 0.006).min(1.0);
+                    (wash[i] * 0.6 + m * 0.03 * (-t * 3.0).exp()) * attack * 0.45
+                })
+                .collect()
+        }
         Drum::Block => tone(len_s(0.08), 1100.0, 1000.0, 45.0, 10.0)
             .into_iter()
             .map(|v| v * 0.4)
@@ -1000,7 +1024,8 @@ struct Song {
     chords: &'static [i32],
     /// Add the seventh to chords.
     sevenths: bool,
-    bars: usize,
+    /// The form, a slot per bar (#650): set from the tempo by [`form_for`].
+    form: Vec<Slot>,
     /// Delay of the off 16ths, as a fraction of a step.
     swing: f32,
     parts: Vec<Part>,
@@ -1019,6 +1044,76 @@ const PHRYGIAN_DOM: &[i32] = &[0, 1, 4, 5, 7, 8, 10];
 const WHOLE_TONE: &[i32] = &[0, 2, 4, 6, 8, 10];
 
 fn song(id: &str) -> Option<Song> {
+    let mut s = written(id)?;
+    s.form = form_for(s.bpm, cfg!(target_arch = "wasm32"));
+    Some(s)
+}
+
+/// A section of the form (#650).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sec {
+    /// The bed alone, the rhythm and bass joining halfway, a hint of the motif.
+    Intro,
+    /// The motif and its answer, ending on the dominant.
+    A,
+    /// The same, ornamented, home to the tonic.
+    A2,
+    /// A contrasting idea over its own progression, the climax.
+    B,
+    /// The motif back, home.
+    A3,
+    /// The breakdown: drums out, the counter-melody alone over the bed.
+    Break,
+    /// The build: everything climbing back in over the B progression, a roll into the
+    /// next pass.
+    Build,
+    /// The wind-down, leading round into the intro.
+    Outro,
+}
+
+/// Where a bar sits in the form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Slot {
+    sec: Sec,
+    /// Which pass through A A' B A'' (0 first); the bridges and the outro take the pass
+    /// before them.
+    pass: usize,
+    /// The bar within its four-bar section.
+    bar: usize,
+}
+
+/// The form at `bpm` (#650): the intro, then passes of A A' B A'' with a bridge
+/// (breakdown and build) between them, then the outro, which leads back into the intro.
+/// Two passes, or three when two would be under two minutes, so every track runs two to
+/// three minutes before it repeats. `short` (the browser, which renders on the main
+/// thread) plays one pass.
+fn form_for(bpm: f32, short: bool) -> Vec<Slot> {
+    let bar_s = 240.0 / bpm;
+    let passes = if short {
+        1
+    } else if 48.0 * bar_s >= 120.0 {
+        2
+    } else {
+        3
+    };
+    let mut out = Vec::new();
+    let mut push = |sec: Sec, pass: usize| out.extend((0..4).map(|bar| Slot { sec, pass, bar }));
+    push(Sec::Intro, 0);
+    for pass in 0..passes {
+        if pass > 0 {
+            push(Sec::Break, pass - 1);
+            push(Sec::Build, pass - 1);
+        }
+        for sec in [Sec::A, Sec::A2, Sec::B, Sec::A3] {
+            push(sec, pass);
+        }
+    }
+    push(Sec::Outro, passes - 1);
+    out
+}
+
+/// The song as written, before its form is set.
+fn written(id: &str) -> Option<Song> {
     use Drum::*;
     use Inst::*;
     let p = |inst, pattern, octave, gain, pan| Part {
@@ -1036,7 +1131,7 @@ fn song(id: &str) -> Option<Song> {
             scale: MAJOR,
             chords: &[0, 5, 3, 4],
             sevenths: true,
-            bars: 16,
+            form: Vec::new(),
             swing: 0.0,
             parts: vec![
                 p(Pad, "X---------------", -1, 0.5, 0.0),
@@ -1062,7 +1157,7 @@ fn song(id: &str) -> Option<Song> {
             scale: MAJOR,
             chords: &[0, 4, 5, 3],
             sevenths: false,
-            bars: 16,
+            form: Vec::new(),
             swing: 0.0,
             parts: vec![
                 p(SawBass, "R.R.F.R.R.O.F.R.", -2, 0.45, 0.0),
@@ -1091,7 +1186,7 @@ fn song(id: &str) -> Option<Song> {
             scale: PHRYGIAN_DOM,
             chords: &[0, 1, 0, 6],
             sevenths: false,
-            bars: 16,
+            form: Vec::new(),
             swing: 0.1,
             parts: vec![
                 p(SubBass, "R-----R-----R---", -2, 0.5, 0.0),
@@ -1120,7 +1215,7 @@ fn song(id: &str) -> Option<Song> {
             scale: LYDIAN,
             chords: &[0, 1, 5, 4],
             sevenths: true,
-            bars: 12,
+            form: Vec::new(),
             swing: 0.0,
             parts: vec![
                 p(Pad, "X---------------", -1, 0.45, 0.0),
@@ -1145,7 +1240,7 @@ fn song(id: &str) -> Option<Song> {
             scale: MINOR,
             chords: &[0, 5, 6, 0],
             sevenths: false,
-            bars: 12,
+            form: Vec::new(),
             swing: 0.0,
             parts: vec![
                 p(SawBass, "R---R---R-R-F---", -2, 0.5, 0.0),
@@ -1174,7 +1269,7 @@ fn song(id: &str) -> Option<Song> {
             scale: DORIAN,
             chords: &[0, 3, 0, 6],
             sevenths: true,
-            bars: 16,
+            form: Vec::new(),
             swing: 0.18,
             parts: vec![
                 p(FunkBass, "R..R..O.R.F.R..T", -2, 0.55, 0.0),
@@ -1204,7 +1299,7 @@ fn song(id: &str) -> Option<Song> {
             scale: MAJOR,
             chords: &[0, 3, 5, 4],
             sevenths: false,
-            bars: 16,
+            form: Vec::new(),
             swing: 0.12,
             parts: vec![
                 p(SubBass, "R..R..F.R..R..O.", -2, 0.5, 0.0),
@@ -1234,7 +1329,7 @@ fn song(id: &str) -> Option<Song> {
             scale: WHOLE_TONE,
             chords: &[0, 1, 2, 1],
             sevenths: false,
-            bars: 16,
+            form: Vec::new(),
             swing: 0.0,
             parts: vec![
                 p(Pad, "X---------------", -1, 0.4, 0.0),
@@ -1263,7 +1358,7 @@ fn song(id: &str) -> Option<Song> {
             scale: MAJOR,
             chords: &[0, 3, 5, 3],
             sevenths: true,
-            bars: 8,
+            form: Vec::new(),
             swing: 0.0,
             parts: vec![
                 p(Pad, "X---------------", -1, 0.5, 0.0),
@@ -1290,31 +1385,38 @@ impl Song {
     fn step_s(&self) -> f32 {
         60.0 / self.bpm / 4.0
     }
+    fn bars(&self) -> usize {
+        self.form.len()
+    }
     fn loop_len(&self) -> usize {
-        len_s(self.step_s() * 16.0 * self.bars as f32)
+        len_s(self.step_s() * 16.0 * self.bars() as f32)
+    }
+    /// Where bar `bar` sits in the form (it repeats past the end).
+    fn slot(&self, bar: usize) -> Slot {
+        self.form[bar % self.form.len()]
+    }
+    /// The last pass's index.
+    fn last_pass(&self) -> usize {
+        self.form.iter().map(|s| s.pass).max().unwrap_or(0)
     }
     /// MIDI note of scale degree `deg` in octave `oct` (degrees past the scale wrap upwards).
     fn pitch(&self, deg: i32, oct: i32) -> f32 {
         let n = self.scale.len() as i32;
         (self.root + 12 * (oct + deg.div_euclid(n)) + self.scale[deg.rem_euclid(n) as usize]) as f32
     }
-    /// The song's section at `bar` (#454): bars run A, A', B, A'' in fours, so 0..=3.
-    fn section(&self, bar: usize) -> usize {
-        (bar / 4) % 4
-    }
-
-    /// The chord degrees in bar `bar`. The B section leaves home for its own progression,
-    /// ending on the dominant to lead back in: vi IV ii V in a major key, VI III iv v in a
-    /// minor one (#454).
+    /// The chord degrees in bar `bar`. B and the build leave home for their own
+    /// progression, ending on the dominant to lead back in: vi IV ii V in a major key,
+    /// VI III iv v in a minor one (#454). The outro turns on the dominant into the intro.
     fn chord(&self, bar: usize) -> Vec<i32> {
-        let d = if self.section(bar) == 2 {
-            match (self.scale.len(), self.scale.get(2)) {
-                (7, Some(4)) => [5, 3, 1, 4][bar % 4],
-                (7, _) => [5, 2, 3, 4][bar % 4],
-                _ => self.chords[(bar + 2) % self.chords.len()],
-            }
-        } else {
-            self.chords[bar % self.chords.len()]
+        let slot = self.slot(bar);
+        let d = match slot.sec {
+            Sec::B | Sec::Build => match (self.scale.len(), self.scale.get(2)) {
+                (7, Some(4)) => [5, 3, 1, 4][slot.bar],
+                (7, _) => [5, 2, 3, 4][slot.bar],
+                _ => self.chords[(slot.bar + 2) % self.chords.len()],
+            },
+            Sec::Outro if slot.bar == 3 && self.scale.len() == 7 => 4,
+            _ => self.chords[slot.bar % self.chords.len()],
         };
         let mut c = vec![d, d + 2, d + 4];
         if self.sevenths {
@@ -1537,14 +1639,20 @@ fn ornament(notes: &mut Vec<(usize, usize, i32)>) {
     *notes = out;
 }
 
-/// The lead melody: `(step, length in steps, scale degree)` over the whole song (#454).
+/// A melody note: `(step, length in steps, scale degree, gain)`.
+type MelodyNote = (usize, usize, i32, f32);
+
+/// The lead melody over the whole form (#454, #650).
 ///
 /// Each four-bar section is a question and an answer: a two-bar motif, then the motif again
 /// (sequenced) ending on a long cadence note. A ends on the dominant (a half cadence), A' on
 /// the tonic, and A' is ornamented with passing tones. B is a contrasting motif higher up,
 /// climbing to the song's highest note before falling back to the dominant. A'' brings the
-/// opening back and closes on the tonic.
-fn compose(song: &Song, lead: &Lead, rng: &mut Rng) -> Vec<(usize, usize, i32)> {
+/// opening back and closes on the tonic. The motif stays the same through every pass (it's
+/// the tune) while the answers are new each time, and the last pass climbs a step higher.
+/// The intro hints at the motif; the outro answers it once more, home; the bridges leave
+/// the lead out.
+fn compose(song: &Song, lead: &Lead, rng: &mut Rng) -> Vec<MelodyNote> {
     let n = song.scale.len() as i32;
     let (mine, other) = if lead.max_len >= 6 || lead.density < 0.5 {
         (SPARSE_RHYTHMS, DENSE_RHYTHMS)
@@ -1558,49 +1666,83 @@ fn compose(song: &Song, lead: &Lead, rng: &mut Rng) -> Vec<(usize, usize, i32)> 
     let dominant = home + 4;
     // The motif's pitches, made once and reused, so A is recognisable each time.
     let rise = 3 + rng.below(3) as i32;
-    let motif = line(song, ra, 0, home, home + rise, home + 2, rng);
+    let motif = line(song, ra, 4, home, home + rise, home + 2, rng);
+    let last = song.last_pass();
     let mut notes = Vec::new();
-    for section in 0..song.bars / 4 {
-        let bar0 = section * 4;
-        let kind = section % 4;
+    for bar0 in (0..song.bars()).step_by(4) {
+        let slot = song.slot(bar0);
         let base = bar0 * 16;
+        let lift = i32::from(slot.pass == last && last > 0);
+        let mut gain = 1.0;
         let mut sec: Vec<(usize, usize, i32)> = Vec::new();
-        if kind == 2 {
-            // B: a new idea, higher, reaching the climax in its third bar.
-            let q = line(song, rb, bar0, home + 2, home + rise + 2, home + 4, rng);
-            let ans = cadence(rb);
-            let a = line(
-                song,
-                &ans,
-                bar0 + 2,
-                home + 4,
-                home + rise + 3,
-                dominant,
-                rng,
-            );
-            sec.extend(rb.iter().zip(&q).map(|(&(st, l), &d)| (st, l, d)));
-            sec.extend(ans.iter().zip(&a).map(|(&(st, l), &d)| (st + 32, l, d)));
-        } else {
-            // A, A', A'': the motif, then its answer a step higher or lower, ending on the
-            // dominant (A) or the tonic.
-            let shift = if rng.unit() < 0.5 { 1 } else { -1 };
-            let end = if kind == 0 { dominant } else { home };
-            let ans = cadence(ra);
-            let a = line(
-                song,
-                &ans,
-                bar0 + 2,
-                home + shift,
-                home + rise + shift,
-                end,
-                rng,
-            );
-            // Keep the motif's opening notes (its identity), let the rest follow the chords.
-            sec.extend(ra.iter().zip(&motif).map(|(&(st, l), &d)| (st, l, d)));
-            sec.extend(ans.iter().zip(&a).map(|(&(st, l), &d)| (st + 32, l, d)));
-            if kind == 1 {
-                ornament(&mut sec);
+        match slot.sec {
+            Sec::B => {
+                // A new idea, higher, reaching the climax in its third bar.
+                let q = line(
+                    song,
+                    rb,
+                    bar0,
+                    home + 2,
+                    home + rise + 2 + lift,
+                    home + 4,
+                    rng,
+                );
+                let ans = cadence(rb);
+                let a = line(
+                    song,
+                    &ans,
+                    bar0 + 2,
+                    home + 4,
+                    home + rise + 3 + lift,
+                    dominant,
+                    rng,
+                );
+                sec.extend(rb.iter().zip(&q).map(|(&(st, l), &d)| (st, l, d)));
+                sec.extend(ans.iter().zip(&a).map(|(&(st, l), &d)| (st + 32, l, d)));
             }
+            Sec::A | Sec::A2 | Sec::A3 => {
+                // The motif, then its answer a step higher or lower, ending on the
+                // dominant (A) or the tonic.
+                let shift = if rng.unit() < 0.5 { 1 } else { -1 };
+                let end = if slot.sec == Sec::A { dominant } else { home };
+                let ans = cadence(ra);
+                let a = line(
+                    song,
+                    &ans,
+                    bar0 + 2,
+                    home + shift,
+                    home + rise + shift + lift,
+                    end,
+                    rng,
+                );
+                // Keep the motif's opening notes (its identity), let the rest follow the
+                // chords.
+                sec.extend(ra.iter().zip(&motif).map(|(&(st, l), &d)| (st, l, d)));
+                sec.extend(ans.iter().zip(&a).map(|(&(st, l), &d)| (st + 32, l, d)));
+                if slot.sec == Sec::A2 || (slot.sec == Sec::A3 && slot.pass > 0) {
+                    ornament(&mut sec);
+                }
+            }
+            Sec::Intro => {
+                // The motif's first bar, quietly, in the third bar; the dominant held
+                // into A.
+                sec.extend(
+                    ra.iter()
+                        .zip(&motif)
+                        .filter(|(r, _)| r.0 < 16)
+                        .map(|(&(st, l), &d)| (st + 32, l, d)),
+                );
+                sec.push((48, 16, dominant));
+                gain = 0.6;
+            }
+            Sec::Outro => {
+                // The answer once more, home.
+                let ans = cadence(ra);
+                let a = line(song, &ans, bar0, home + 1, home + rise, home, rng);
+                sec.extend(ans.iter().zip(&a).map(|(&(st, l), &d)| (st, l, d)));
+                gain = 0.7;
+            }
+            Sec::Break | Sec::Build => {}
         }
         // Strong beats sit on the section's own chords (the motif was written over A's).
         for note in &mut sec {
@@ -1614,15 +1756,109 @@ fn compose(song: &Song, lead: &Lead, rng: &mut Rng) -> Vec<(usize, usize, i32)> 
                 }
             }
         }
-        notes.extend(sec.into_iter().map(|(st, l, d)| (base + st, l, d)));
+        notes.extend(sec.into_iter().map(|(st, l, d)| (base + st, l, d, gain)));
     }
     // Long notes may not run into the next.
     for i in 0..notes.len() {
-        if let Some(&(next, _, _)) = notes.get(i + 1) {
+        if let Some(&(next, _, _, _)) = notes.get(i + 1) {
             notes[i].1 = notes[i].1.min(next - notes[i].0).max(1);
         }
     }
     notes
+}
+
+/// The counter-melody (#650), an octave under the lead: a chord tone every half bar (every
+/// bar in the breakdown, where it sings alone), moving by step where it can and against
+/// the lead's direction, never doubling the lead's note or rising past it. It enters on
+/// the second pass, carries the breakdown, and answers in the outro.
+fn counter(song: &Song, lead: &[MelodyNote], lead_oct: i32, oct: i32) -> Vec<MelodyNote> {
+    let n = song.scale.len() as i32;
+    let lead_at = |step: usize| {
+        lead.iter()
+            .rev()
+            .find(|x| x.0 <= step)
+            .map(|x| song.pitch(x.2, lead_oct))
+    };
+    let mut prev = n + 2;
+    let mut out = Vec::new();
+    for bar in 0..song.bars() {
+        let slot = song.slot(bar);
+        let (len, gain) = match slot.sec {
+            Sec::Break => (16, 1.25),
+            Sec::A | Sec::A2 | Sec::A3 | Sec::B if slot.pass > 0 => (8, 1.0),
+            Sec::Outro if slot.bar < 2 => (8, 0.7),
+            _ => continue,
+        };
+        let chord = song.chord(bar);
+        for half in (0..16).step_by(len) {
+            let s = bar * 16 + half;
+            let now = lead_at(s);
+            let dir = match (now, lead_at(s + len)) {
+                (Some(a), Some(b)) => (b - a).signum() as i32,
+                _ => 0,
+            };
+            let score = |c: i32| -> i32 {
+                let mv = c - prev;
+                let mut k = mv.abs() * 10;
+                if mv == 0 {
+                    k += 15;
+                }
+                if mv.abs() > 3 {
+                    k += 40;
+                }
+                if dir != 0 && mv.signum() == dir {
+                    k += 25;
+                }
+                if let Some(l) = now {
+                    let p = song.pitch(c, oct);
+                    if ((l - p) as i32).rem_euclid(12) == 0 {
+                        k += 30;
+                    }
+                    if p > l - 3.0 {
+                        k += 60;
+                    }
+                }
+                k
+            };
+            let best = (n - 3..=2 * n)
+                .filter(|d| chord.iter().any(|c| (d - c).rem_euclid(n) == 0))
+                .min_by_key(|&c| (score(c), c));
+            if let Some(c) = best {
+                out.push((s, len, c, gain));
+                prev = c;
+            }
+        }
+    }
+    out
+}
+
+/// A chord's notes (MIDI, root position) voiced as close to the last chord as they can be
+/// (#650): every inversion, an octave down or not, scored by how far the voices move and
+/// how far the whole drifts from root position, so the chords glide instead of jumping in
+/// blocks.
+fn voice_lead(root_pos: &[f32], prev: Option<&[f32]>) -> Vec<f32> {
+    let Some(prev) = prev.filter(|p| p.len() == root_pos.len()) else {
+        return root_pos.to_vec();
+    };
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+    let home = mean(root_pos);
+    let mut best: Option<(f32, Vec<f32>)> = None;
+    for rot in 0..root_pos.len() {
+        for shift in [-12.0, 0.0] {
+            let mut c: Vec<f32> = root_pos
+                .iter()
+                .enumerate()
+                .map(|(i, &m)| m + shift + if i < rot { 12.0 } else { 0.0 })
+                .collect();
+            c.sort_by(f32::total_cmp);
+            let cost = c.iter().zip(prev).map(|(a, b)| (a - b).abs()).sum::<f32>()
+                + 0.5 * (mean(&c) - home).abs();
+            if best.as_ref().is_none_or(|(b, _)| cost < *b) {
+                best = Some((cost, c));
+            }
+        }
+    }
+    best.map_or_else(|| root_pos.to_vec(), |b| b.1)
 }
 
 /// A hall (#457): a short pre-delay, a few early reflections off near walls, then
@@ -1706,13 +1942,18 @@ fn reverb(buf: &mut [Stereo], wet: f32) {
 
 /// The short stings (not loops) the music's instruments also play: `"intro"`, under the
 /// title card (#422), and `"fanfare"`, at a match's end (#423).
-pub const STINGS: &[&str] = &["intro", "fanfare", "warning", "sudden"];
+pub const STINGS: &[&str] = &["intro", "fanfare", "defeat", "warning", "sudden"];
 
 /// A sting's note: `(at s, instrument, midi, hold s, gain, pan)`.
 type StingNote = (f32, Inst, f32, f32, f32, f32);
 
 /// Sting `id` (one of [`STINGS`]) in `voicing`, mono at [`RATE`], peaking near 0.6.
 pub fn sting(id: &str, voicing: Voicing) -> Option<Vec<f32>> {
+    sting_in(id, voicing, 0)
+}
+
+/// Sting `id` moved `shift` semitones, into a track's key (#650).
+pub fn sting_in(id: &str, voicing: Voicing, shift: i32) -> Option<Vec<f32>> {
     let mut rng = Rng(0x5eed_1234);
     // Notes, then drums `(at s, drum, gain)`, then the length in s.
     let (notes, drums, len): (Vec<StingNote>, Vec<(f32, Drum, f32)>, f32) = match id {
@@ -1785,6 +2026,27 @@ pub fn sting(id: &str, voicing: Voicing) -> Option<Vec<f32>> {
             ];
             (n, d, 2.6)
         }
+        // A match lost to the AI (#650): a horn line falling to the tonic over a soft
+        // timpani roll, landing on a dark minor chord in the strings, quietly.
+        "defeat" => {
+            let mut n = Vec::new();
+            for (i, (at, m)) in [(0.0, 67.0), (0.38, 63.0), (0.76, 62.0)]
+                .into_iter()
+                .enumerate()
+            {
+                n.push((at, Inst::Horn, m, 0.36, 0.26 - 0.02 * i as f32, -0.1));
+            }
+            n.push((1.14, Inst::Horn, 60.0, 1.3, 0.26, -0.1));
+            for (i, m) in [48.0, 55.0, 60.0, 63.0].into_iter().enumerate() {
+                n.push((1.14, Inst::Strings, m, 1.5, 0.15, -0.3 + 0.2 * i as f32));
+            }
+            n.push((1.14, Inst::SubBass, 36.0, 1.5, 0.4, 0.0));
+            let mut d: Vec<_> = (0..14)
+                .map(|i| (0.08 * i as f32, Drum::Tom(68.0), 0.05 + 0.012 * i as f32))
+                .collect();
+            d.push((1.14, Drum::Taiko, 0.45));
+            (n, d, 3.0)
+        }
         // The round running out (#647): two low horn calls a fourth apart over a soft
         // timpani roll, unresolved, so it says "soon" without alarm.
         "warning" => {
@@ -1829,7 +2091,12 @@ pub fn sting(id: &str, voicing: Voicing) -> Option<Vec<f32>> {
     for (at, inst, m, hold, gain, pan) in notes {
         mix.add(
             len_s(at),
-            &note(voicing.inst(inst), midi_hz(m), hold, &mut rng),
+            &note(
+                voicing.inst(inst),
+                midi_hz(m + shift as f32),
+                hold,
+                &mut rng,
+            ),
             gain,
             pan,
         );
@@ -1869,61 +2136,241 @@ fn chip_arp(hzs: &[f32], hold: f32) -> Vec<f32> {
     })
 }
 
-/// The loop for track `id` (one of [`TRACKS`]) in `voicing`, stereo at [`RATE`], peaking
-/// near 0.5; `None` for an unknown track.
-pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
-    let song = song(id)?;
+/// The loudness every track is mastered to, LUFS (#650).
+pub const TRACK_LUFS: f32 = -16.0;
+/// The tension layer's loudness: under the track, adding drive.
+pub const TENSION_LUFS: f32 = -20.0;
+/// The sudden-death layer's loudness: it takes over as the track ducks.
+pub const DREAD_LUFS: f32 = -17.0;
+
+/// What a part does in the arrangement (#650).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Bass,
+    /// Held chords under everything.
+    Bed,
+    /// Arpeggios, comping, ostinatos.
+    Rhythm,
+    Lead,
+    Counter,
+}
+
+impl Part {
+    fn role(&self) -> Role {
+        use Inst::*;
+        if matches!(self.inst, SawBass | SubBass | FunkBass | Upright | Triangle) {
+            Role::Bass
+        } else if self.pattern.contains('X') && self.pattern.matches('-').count() >= 6 {
+            Role::Bed
+        } else {
+            Role::Rhythm
+        }
+    }
+}
+
+impl Role {
+    /// Everything but the bass is high-passed, so the low end belongs to the bass and the
+    /// kick (#650), Hz.
+    fn highpass(self) -> f32 {
+        match self {
+            Role::Bass => 0.0,
+            Role::Bed => 140.0,
+            Role::Rhythm => 170.0,
+            Role::Lead => 190.0,
+            Role::Counter => 150.0,
+        }
+    }
+}
+
+/// How loud a part in `role` plays at `step` of the form, 0 to about 1.1 (#650): the
+/// arrangement. Each pass is a little fuller than the last, every four-bar phrase swells
+/// to its middle, the breakdown strips back to the bed and the counter-melody, the build
+/// climbs, and the outro thins out. An added bed (`auto_bed`, for songs written without
+/// one) waits for the second pass.
+fn level(song: &Song, role: Role, step: usize, auto_bed: bool) -> f32 {
+    let slot = song.slot(step / 16);
+    let t = (slot.bar * 16 + step % 16) as f32 / 64.0;
+    let last = song.last_pass().max(1) as f32;
+    let pass = 0.86 + 0.14 * slot.pass as f32 / last;
+    let swell = 1.0 + 0.07 * (std::f32::consts::PI * t).sin();
+    match slot.sec {
+        Sec::Intro => match role {
+            Role::Bed => 0.55 + 0.3 * t,
+            Role::Rhythm | Role::Bass if slot.bar >= 2 => 0.6,
+            Role::Lead => 1.0,
+            _ => 0.0,
+        },
+        Sec::A | Sec::A2 | Sec::A3 | Sec::B => {
+            if role == Role::Bed && auto_bed && slot.pass == 0 {
+                0.0
+            } else {
+                pass * swell
+            }
+        }
+        Sec::Break => match role {
+            Role::Bed | Role::Counter => 1.0,
+            Role::Rhythm => 0.45,
+            Role::Bass => 0.6,
+            Role::Lead => 0.0,
+        },
+        Sec::Build => {
+            let r = 0.4 + 0.6 * t;
+            match role {
+                Role::Bed => 0.7 + 0.3 * t,
+                Role::Rhythm => r,
+                Role::Bass => r.max(0.7),
+                _ => 0.0,
+            }
+        }
+        Sec::Outro => {
+            let fall = 1.0 - 0.5 * t;
+            match role {
+                Role::Bed => 0.1 + 0.9 * fall,
+                Role::Rhythm => 0.8 * fall,
+                Role::Bass => 0.75,
+                Role::Lead | Role::Counter => 1.0,
+            }
+        }
+    }
+}
+
+/// How loud drum `index` (written as `drum`) plays at `step` (#650): out in the intro,
+/// the hats held back in the first A, lighter through B, only the light ones in the
+/// breakdown, climbing back through the build (the kick from its third bar), fading in
+/// the outro.
+fn drum_level(song: &Song, index: usize, drum: Drum, step: usize) -> f32 {
+    let slot = song.slot(step / 16);
+    let t = (slot.bar * 16 + step % 16) as f32 / 64.0;
+    let last = song.last_pass().max(1) as f32;
+    let pass = 0.86 + 0.14 * slot.pass as f32 / last;
+    let light = matches!(
+        drum,
+        Drum::Hat | Drum::Shaker | Drum::Block | Drum::OpenHat | Drum::HandHi
+    );
+    match slot.sec {
+        Sec::Intro => 0.0,
+        Sec::A | Sec::A2 | Sec::A3 => {
+            pass * if slot.pass == 0 && slot.sec == Sec::A && light {
+                0.75
+            } else {
+                1.0
+            }
+        }
+        Sec::B => pass * if index != 0 { 0.75 } else { 1.0 },
+        Sec::Break => {
+            if light {
+                0.35
+            } else {
+                0.0
+            }
+        }
+        Sec::Build => {
+            if index == 0 && slot.bar < 2 {
+                0.0
+            } else {
+                0.35 + 0.65 * t
+            }
+        }
+        Sec::Outro => (0.7 - 0.6 * t).max(0.0),
+    }
+}
+
+/// A rendered note: (instrument, MIDI note, hold's bits, take, high-pass's bits).
+type NoteKey = (Inst, i32, u32, usize, u32);
+
+/// Renders notes for one track, each (instrument, pitch, length, take, high-pass) once:
+/// the notes are most of a track's cost.
+struct Players {
+    voicing: Voicing,
+    takes: usize,
+    notes: BTreeMap<NoteKey, Rc<Vec<f32>>>,
+}
+
+impl Players {
+    fn new(voicing: Voicing) -> Players {
+        Players {
+            voicing,
+            // Players (#457): in the hall, each note is one of two takes.
+            takes: if voicing == Voicing::Orchestral { 2 } else { 1 },
+            notes: BTreeMap::new(),
+        }
+    }
+
+    /// The note `inst` (as written) plays at `midi` for `hold` s, high-passed at `hp` Hz.
+    fn play(&mut self, inst: Inst, midi: f32, hold: f32, hp: f32, rng: &mut Rng) -> Rc<Vec<f32>> {
+        let inst = self.voicing.inst(inst);
+        let take = rng.below(self.takes);
+        // Struck instruments ring the same whatever the hold.
+        let hold_key = if matches!(
+            inst,
+            Inst::Bell | Inst::Marimba | Inst::Celesta | Inst::Harp
+        ) {
+            0
+        } else {
+            hold.to_bits()
+        };
+        self.notes
+            .entry((inst, midi as i32, hold_key, take, hp.to_bits()))
+            .or_insert_with(|| {
+                let mut v = note(inst, midi_hz(midi), hold, rng);
+                if hp > 0.0 {
+                    crate::master::highpass(&mut v, hp);
+                }
+                Rc::new(v)
+            })
+            .clone()
+    }
+}
+
+/// The written part that adds a bed to songs written without one (#650): strings (a pad
+/// in synth, a pulse in chip) holding the chord from the second pass and the bridges.
+const AUTO_BED: Part = Part {
+    inst: Inst::Pad,
+    pattern: "X-------X-------",
+    octave: -1,
+    gain: 0.2,
+    pan: 0.0,
+};
+
+/// The main loop of `song` in `voicing`, mastered to [`TRACK_LUFS`].
+fn render_main(song: &Song, voicing: Voicing) -> Vec<Stereo> {
     let len = song.loop_len();
     let mut mix = Mix {
         buf: vec![[0.0; 2]; len],
     };
     let mut rng = Rng(song.seed.wrapping_mul(2_654_435_761) | 1);
     let step_s = song.step_s();
-    // A note repeats with the progression, so each (instrument, pitch, length) is rendered
-    // once: it is most of the cost of a track.
-    let mut notes: BTreeMap<(Inst, i32, u32, usize), Rc<Vec<f32>>> = BTreeMap::new();
-    // Players (#457): in the hall, each note is one of two takes, a few ms off the grid
-    // and a little louder or softer, so nothing repeats like a machine.
-    let takes = if voicing == Voicing::Orchestral { 2 } else { 1 };
+    let mut players = Players::new(voicing);
     let human = voicing == Voicing::Orchestral;
-    let loop_n = len;
-    let mut play = |inst: Inst, midi: f32, hold: f32, rng: &mut Rng| -> Rc<Vec<f32>> {
-        let inst = voicing.inst(inst);
-        notes
-            // Struck instruments ring the same whatever the hold.
-            .entry((
-                inst,
-                midi as i32,
-                if matches!(
-                    inst,
-                    Inst::Bell | Inst::Marimba | Inst::Celesta | Inst::Harp
-                ) {
-                    0
-                } else {
-                    hold.to_bits()
-                },
-                rng.below(takes),
-            ))
-            .or_insert_with(|| Rc::new(note(inst, midi_hz(midi), hold, rng)))
-            .clone()
-    };
     let feel = |at: usize, rng: &mut Rng| -> (usize, f32) {
         if !human {
             return (at, 1.0);
         }
+        // A few ms off the grid and a little louder or softer (#457).
         let off = (rng.signed() * 0.006 * RATE as f32) as i64;
         (
-            (at as i64 + off).rem_euclid(loop_n as i64) as usize,
+            (at as i64 + off).rem_euclid(len as i64) as usize,
             0.9 + 0.2 * rng.unit(),
         )
     };
-    let steps = 16 * song.bars;
-    for part in &song.parts {
+    let steps = 16 * song.bars();
+    let auto_bed = !song.parts.iter().any(|p| p.role() == Role::Bed);
+    let mut parts: Vec<Part> = song.parts.clone();
+    if auto_bed {
+        parts.push(AUTO_BED);
+    }
+    for part in &parts {
+        let role = part.role();
         let pat: Vec<char> = part.pattern.chars().collect();
         let mut arp = 0usize;
+        let mut voiced: Option<Vec<f32>> = None;
         for step in 0..steps {
             let ch = pat[step % pat.len()];
             if matches!(ch, '-' | '.') {
+                continue;
+            }
+            let lv = level(song, role, step, auto_bed);
+            if lv <= 0.001 {
                 continue;
             }
             let mut held = 1;
@@ -1932,12 +2379,19 @@ pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
             }
             let hold = held as f32 * step_s * 0.9;
             let chord = song.chord(step / 16);
-            let degs: Vec<i32> = match ch {
-                'R' => vec![chord[0]],
-                'F' => vec![chord[0] + 4],
-                'O' => vec![chord[0] + song.scale.len() as i32],
-                'T' => vec![chord[0] + 2],
-                'X' => chord.clone(),
+            let midis: Vec<f32> = match ch {
+                'R' => vec![song.pitch(chord[0], part.octave)],
+                'F' => vec![song.pitch(chord[0] + 4, part.octave)],
+                'O' => vec![song.pitch(chord[0] + song.scale.len() as i32, part.octave)],
+                'T' => vec![song.pitch(chord[0] + 2, part.octave)],
+                'X' => {
+                    // Voice-led from the last chord (#650).
+                    let root: Vec<f32> =
+                        chord.iter().map(|&d| song.pitch(d, part.octave)).collect();
+                    let v = voice_lead(&root, voiced.as_deref());
+                    voiced = Some(v.clone());
+                    v
+                }
                 'a' => {
                     let up = arp % (chord.len() * 2 - 2).max(1);
                     let i = if up < chord.len() {
@@ -1946,67 +2400,116 @@ pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
                         2 * chord.len() - 2 - up
                     };
                     arp += 1;
-                    vec![chord[i]]
+                    vec![song.pitch(chord[i], part.octave)]
                 }
                 _ => continue,
             };
             let accent = if step % 4 == 0 { 1.0 } else { 0.85 };
-            if voicing == Voicing::Chip && degs.len() > 1 {
-                let hzs: Vec<f32> = degs
-                    .iter()
-                    .map(|&d| midi_hz(song.pitch(d, part.octave)))
-                    .collect();
-                mix.add(
-                    song.at(step),
-                    &chip_arp(&hzs, hold),
-                    part.gain * accent,
-                    part.pan,
-                );
+            let gain = part.gain * accent * lv;
+            if voicing == Voicing::Chip && midis.len() > 1 {
+                let hzs: Vec<f32> = midis.iter().map(|&m| midi_hz(m)).collect();
+                mix.add(song.at(step), &chip_arp(&hzs, hold), gain, part.pan);
                 continue;
             }
-            for d in degs {
-                let s = play(part.inst, song.pitch(d, part.octave), hold, &mut rng);
+            for m in midis {
+                let s = players.play(part.inst, m, hold, role.highpass(), &mut rng);
                 let (at, g) = feel(song.at(step), &mut rng);
-                mix.add(at, &s, part.gain * accent * g, part.pan);
+                mix.add(at, &s, gain * g, part.pan);
             }
         }
     }
     if let Some(lead) = &song.lead {
-        for (step, len, deg) in compose(&song, lead, &mut rng) {
+        let melody = compose(song, lead, &mut rng);
+        for &(step, len, deg, g0) in &melody {
+            let lv = level(song, Role::Lead, step, auto_bed);
+            if lv <= 0.001 {
+                continue;
+            }
             let hold = len as f32 * step_s * 0.92;
-            let s = play(lead.inst, song.pitch(deg, lead.octave), hold, &mut rng);
+            let s = players.play(
+                lead.inst,
+                song.pitch(deg, lead.octave),
+                hold,
+                Role::Lead.highpass(),
+                &mut rng,
+            );
             // Phrasing: a note on the beat leans in, the ones between are lighter.
             let lean = if step % 4 == 0 { 1.0 } else { 0.88 };
             let (at, g) = feel(song.at(step), &mut rng);
-            mix.add(at, &s, lead.gain * lean * g, lead.pan);
+            mix.add(at, &s, lead.gain * lean * g * g0 * lv, lead.pan);
+        }
+        // The counter-melody: a flute (a horn under a flute lead), an octave down, across
+        // the stage from the lead.
+        let inst = if lead.inst == Inst::Flute {
+            Inst::Brass
+        } else {
+            Inst::Flute
+        };
+        let oct = lead.octave - 1;
+        let pan = (-lead.pan * 1.5).clamp(-0.6, 0.6);
+        for (step, len, deg, g0) in counter(song, &melody, lead.octave, oct) {
+            let lv = level(song, Role::Counter, step, auto_bed);
+            let hold = len as f32 * step_s * 0.95;
+            let s = players.play(
+                inst,
+                song.pitch(deg, oct),
+                hold,
+                Role::Counter.highpass(),
+                &mut rng,
+            );
+            let (at, g) = feel(song.at(step), &mut rng);
+            mix.add(at, &s, lead.gain * 0.5 * g * g0 * lv, pan);
         }
     }
-    for (index, &(drum, pattern, gain)) in song.drums.iter().enumerate() {
-        let drum = voicing.drum(drum);
+    drums(song, voicing, &mut mix, &mut rng);
+    reverb(&mut mix.buf, voicing.reverb(song.reverb));
+    crate::master::master(&mut mix.buf, TRACK_LUFS);
+    mix.buf
+}
+
+/// The kit (#454, #650): each drum's pattern at its level, fills into B, the breakdown
+/// and the outro, a fill out of the intro, a roll building through the last bar of the
+/// build, and a crash on the downbeat each new pass lands on.
+fn drums(song: &Song, voicing: Voicing, mix: &mut Mix, rng: &mut Rng) {
+    let steps = 16 * song.bars();
+    let fill_index = 1.min(song.drums.len().saturating_sub(1));
+    let last = song.last_pass();
+    for (index, &(written, pattern, gain)) in song.drums.iter().enumerate() {
+        let drum = voicing.drum(written);
         let pat: Vec<char> = pattern.chars().collect();
         // Four takes of each drum, picked at random, so repeats don't sound identical.
-        let takes: Vec<Vec<f32>> = (0..4).map(|_| hit(drum, &mut rng)).collect();
+        let takes: Vec<Vec<f32>> = (0..4).map(|_| hit(drum, rng)).collect();
         for step in 0..steps {
             let ch = pat[step % pat.len()];
             let bar = step / 16;
-            // Arrangement (#454): a fill on the second drum in the bar before the B section
-            // and before the loop comes round, and a lighter kit through B.
-            let fill = index == 1.min(song.drums.len() - 1)
-                && bar % 4 == 3
-                && (song.section(bar + 1) == 2 || bar + 1 == song.bars)
-                && matches!(step % 16, 10 | 12 | 13 | 14 | 15);
-            if ch == '.' && !fill {
+            let slot = song.slot(bar);
+            let next = song.slot(bar + 1);
+            let in_bar = step % 16;
+            let filler = index == fill_index;
+            // A fill in the last bar of a section heading somewhere new.
+            let fill = filler
+                && slot.bar == 3
+                && matches!(slot.sec, Sec::A | Sec::A2 | Sec::A3)
+                && matches!(next.sec, Sec::B | Sec::Break | Sec::Outro)
+                && matches!(in_bar, 10 | 12 | 13 | 14 | 15);
+            let intro_fill = filler && slot.sec == Sec::Intro && slot.bar == 3 && in_bar >= 8;
+            let roll = filler && slot.sec == Sec::Build && slot.bar == 3;
+            let g = if roll {
+                gain * (0.25 + 0.85 * in_bar as f32 / 15.0)
+            } else if intro_fill {
+                gain * (0.3 + 0.6 * (in_bar - 8) as f32 / 7.0)
+            } else if fill {
+                gain * (0.7 + 0.06 * in_bar as f32 / 4.0)
+            } else if ch == '.' {
+                continue;
+            } else {
+                gain * drum_level(song, index, written, step)
+            };
+            if g <= 0.001 {
                 continue;
             }
-            let gain = if fill {
-                gain * (0.7 + 0.06 * (step % 16) as f32 / 4.0)
-            } else if song.section(bar) == 2 && index != 0 {
-                gain * 0.75
-            } else {
-                gain
-            };
             let s = &takes[rng.below(takes.len())];
-            let g = gain
+            let g = g
                 * voicing.drum_gain(drum)
                 * if ch == 'X' { 1.2 } else { 1.0 }
                 * (0.9 + 0.1 * rng.unit());
@@ -2019,20 +2522,144 @@ pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
             mix.add(song.at(step), s, g, pan);
         }
     }
-    reverb(&mut mix.buf, voicing.reverb(song.reverb));
-    // Soft-clip, then bring every track to the same peak.
-    let mut buf: Vec<Stereo> = mix.buf.iter().map(|s| [s[0].tanh(), s[1].tanh()]).collect();
-    let peak = buf
-        .iter()
-        .fold(0.0f32, |m, s| m.max(s[0].abs()).max(s[1].abs()));
-    if peak > 0.0 {
-        let k = 0.5 / peak;
-        for s in &mut buf {
-            s[0] *= k;
-            s[1] *= k;
+    // Crashes where a new pass lands, and on the last pass's B (the climax). Only for a
+    // kit: a quiet song with a block or no drums stays quiet.
+    if song.drums.len() >= 2 {
+        let crash = hit(voicing.drum(Drum::Crash), rng);
+        for bar in 0..song.bars() {
+            let slot = song.slot(bar);
+            let lands = (slot.sec == Sec::A && slot.bar == 0 && slot.pass > 0)
+                || (slot.sec == Sec::B && slot.bar == 0 && slot.pass == last && last > 0);
+            if lands {
+                mix.add(
+                    song.at(bar * 16),
+                    &crash,
+                    0.5 * voicing.drum_gain(voicing.drum(Drum::Crash)),
+                    0.35,
+                );
+            }
         }
     }
-    Some(buf)
+}
+
+/// A four-bar layer that plays in time over the track (#650): `dread` false is the
+/// tension layer (a driving ostinato on the tonic, a pedal, taiko and toms, ticking
+/// hats), true the sudden-death layer (a low drone of the tonic and fifth with the minor
+/// second creeping in above, a heartbeat, a tolling bell). Both stay on the tonic, so they
+/// sit over any chord of the song.
+fn render_stem(song: &Song, voicing: Voicing, dread: bool) -> Vec<Stereo> {
+    let len = len_s(song.step_s() * 64.0);
+    let mut mix = Mix {
+        buf: vec![[0.0; 2]; len],
+    };
+    let mut rng =
+        Rng(song.seed.wrapping_mul(0x9E37_79B9) ^ if dread { 0xD4EAD } else { 0x7E45 } | 1);
+    let mut players = Players::new(voicing);
+    let step_s = song.step_s();
+    let tonic = song.root as f32;
+    let at = |step: usize| song.at(step);
+    let drum = |mix: &mut Mix, d: Drum, step: usize, gain: f32, pan: f32, rng: &mut Rng| {
+        let d = voicing.drum(d);
+        let s = hit(d, rng);
+        mix.add(at(step), &s, gain * voicing.drum_gain(d), pan);
+    };
+    if !dread {
+        for step in (0..64).step_by(2) {
+            let m = tonic - 12.0 + if step % 8 == 6 { 7.0 } else { 0.0 };
+            let s = players.play(Inst::Square, m, step_s * 1.6, 120.0, &mut rng);
+            let g = if step % 4 == 0 { 0.26 } else { 0.18 };
+            mix.add(at(step), &s, g, 0.25);
+        }
+        for step in [0, 32] {
+            let s = players.play(Inst::SubBass, tonic - 24.0, step_s * 30.0, 0.0, &mut rng);
+            mix.add(at(step), &s, 0.35, 0.0);
+        }
+        for bar in 0..4 {
+            let b = bar * 16;
+            for (k, g) in [(0, 0.8), (6, 0.55), (8, 0.7)] {
+                drum(&mut mix, Drum::Taiko, b + k, g, 0.0, &mut rng);
+            }
+            let toms: &[usize] = if bar == 3 {
+                &[4, 8, 10, 12, 13, 14, 15]
+            } else {
+                &[4, 12, 14]
+            };
+            for (i, &k) in toms.iter().enumerate() {
+                let f = 150.0 - 8.0 * i as f32;
+                drum(&mut mix, Drum::Tom(f), b + k, 0.4, 0.2, &mut rng);
+            }
+            for k in (0..16).filter(|k| k % 4 != 1) {
+                let g = if k % 4 == 0 { 0.3 } else { 0.18 };
+                drum(&mut mix, Drum::Hat, b + k, g, 0.35, &mut rng);
+            }
+        }
+    } else {
+        for step in [0, 32] {
+            for (m, g, pan) in [(tonic - 12.0, 0.3, -0.25), (tonic - 5.0, 0.24, 0.25)] {
+                let s = players.play(Inst::Pad, m, step_s * 31.0, 60.0, &mut rng);
+                mix.add(at(step), &s, g, pan);
+            }
+        }
+        let s = players.play(Inst::Pad, tonic + 1.0, step_s * 31.0, 150.0, &mut rng);
+        mix.add(at(32), &s, 0.12, 0.4);
+        for bar in 0..4 {
+            let b = bar * 16;
+            drum(&mut mix, Drum::Kick, b, 0.9, 0.0, &mut rng);
+            drum(&mut mix, Drum::Kick, b + 3, 0.6, 0.0, &mut rng);
+        }
+        drum(&mut mix, Drum::Taiko, 0, 0.5, 0.0, &mut rng);
+        for step in [0, 32] {
+            let s = players.play(Inst::Bell, tonic, step_s * 16.0, 0.0, &mut rng);
+            mix.add(at(step), &s, 0.22, -0.3);
+        }
+    }
+    reverb(&mut mix.buf, voicing.reverb(song.reverb));
+    crate::master::master(&mut mix.buf, if dread { DREAD_LUFS } else { TENSION_LUFS });
+    mix.buf
+}
+
+/// A track with everything the game layers over it (#650).
+pub struct Score {
+    /// The track's loop, mastered to [`TRACK_LUFS`].
+    pub main: Vec<Stereo>,
+    /// The tension layer: four bars that loop in time with `main`.
+    pub tension: Vec<Stereo>,
+    /// The sudden-death layer: four bars that loop in time with `main`.
+    pub dread: Vec<Stereo>,
+    /// The victory sting in the track's key, mono.
+    pub victory: Vec<f32>,
+    /// The defeat sting in the track's key, mono.
+    pub defeat: Vec<f32>,
+}
+
+/// The loop for track `id` (one of [`TRACKS`]) in `voicing`, stereo at [`RATE`], mastered
+/// to [`TRACK_LUFS`]; `None` for an unknown track.
+pub fn render(id: &str, voicing: Voicing) -> Option<Vec<Stereo>> {
+    Some(render_main(&song(id)?, voicing))
+}
+
+/// Track `id` with its layers and stings (#650); `None` for an unknown track.
+pub fn score(id: &str, voicing: Voicing) -> Option<Score> {
+    let song = song(id)?;
+    let shift = key_shift(song.root);
+    Some(Score {
+        main: render_main(&song, voicing),
+        tension: render_stem(&song, voicing, false),
+        dread: render_stem(&song, voicing, true),
+        victory: sting_in("fanfare", voicing, shift)?,
+        defeat: sting_in("defeat", voicing, shift)?,
+    })
+}
+
+/// The stings are written in C; this many semitones takes them to the key of a song on
+/// `root` (by the shorter way).
+fn key_shift(root: i32) -> i32 {
+    let d = (root - 60).rem_euclid(12);
+    if d > 6 {
+        d - 12
+    } else {
+        d
+    }
 }
 
 #[cfg(test)]
@@ -2115,11 +2742,15 @@ mod tests {
     }
 
     #[test]
-    fn every_track_loops_seamlessly_and_lasts_half_a_minute() {
+    fn every_track_loops_seamlessly_and_lasts_two_to_three_minutes() {
         for (id, v) in TRACKS.iter().flat_map(|id| VOICINGS.map(|v| (id, v))) {
             let s = render(id, v).unwrap_or_else(|| panic!("{id} has no song"));
             let secs = s.len() as f32 / RATE as f32;
-            assert!((25.0..=65.0).contains(&secs), "{id} {v:?}: {secs} s");
+            assert!((120.0..=185.0).contains(&secs), "{id} {v:?}: {secs} s");
+            // Mastered (#650): at the loudness target, under the ceiling.
+            let l = crate::master::loudness(&s);
+            assert!((l - TRACK_LUFS).abs() < 1.0, "{id} {v:?}: {l} LUFS");
+            assert!(crate::master::peak(&s) <= crate::master::CEILING + 1e-6);
             let rms =
                 |ch: usize| (s.iter().map(|v| v[ch] * v[ch]).sum::<f32>() / s.len() as f32).sqrt();
             for ch in 0..2 {
@@ -2162,7 +2793,7 @@ mod tests {
         assert!(a.len() > 16, "{}", a.len());
         // Strong beats sit on chord tones.
         let n = song.scale.len() as i32;
-        for &(step, _, deg) in &a {
+        for &(step, _, deg, _) in &a {
             if step % 8 == 0 {
                 let chord = song.chord(step / 16);
                 assert!(
@@ -2175,5 +2806,121 @@ mod tests {
         for w in a.windows(2) {
             assert!(w[0].0 + w[0].1 <= w[1].0, "{w:?}");
         }
+        // The bridges leave the lead out; every A section opens with the same motif.
+        for &(step, ..) in &a {
+            let sec = song.slot(step / 16).sec;
+            assert!(!matches!(sec, Sec::Break | Sec::Build), "{step}: {sec:?}");
+        }
+        let opening = |bar: usize| -> Vec<(usize, i32)> {
+            a.iter()
+                .filter(|n| n.0 >= bar * 16 && n.0 < bar * 16 + 6)
+                .map(|n| (n.0 - bar * 16, n.2))
+                .collect()
+        };
+        let firsts: Vec<usize> = (0..song.bars())
+            .filter(|&b| song.slot(b).sec == Sec::A && song.slot(b).bar == 0)
+            .collect();
+        assert!(firsts.len() >= 2);
+        for &b in &firsts[1..] {
+            assert_eq!(opening(b), opening(firsts[0]), "bar {b}");
+        }
+    }
+
+    #[test]
+    fn the_form_has_an_intro_passes_bridges_and_an_outro() {
+        for id in TRACKS {
+            let song = song(id).unwrap();
+            let secs: Vec<Sec> = song.form.iter().step_by(4).map(|s| s.sec).collect();
+            assert_eq!(secs.first(), Some(&Sec::Intro), "{id}");
+            assert_eq!(secs.last(), Some(&Sec::Outro), "{id}");
+            let passes = secs.iter().filter(|s| **s == Sec::A).count();
+            assert!((2..=3).contains(&passes), "{id}: {passes} passes");
+            assert_eq!(
+                secs.iter().filter(|s| **s == Sec::Break).count(),
+                passes - 1,
+                "{id}: a bridge between passes"
+            );
+            let secs_long = song.loop_len() as f32 / RATE as f32;
+            assert!((120.0..=185.0).contains(&secs_long), "{id}: {secs_long} s");
+        }
+    }
+
+    #[test]
+    fn the_counter_melody_sings_under_the_lead_on_chord_tones() {
+        for id in TRACKS {
+            let song = song(id).unwrap();
+            let lead = song.lead.unwrap();
+            let melody = compose(&song, &lead, &mut Rng(9));
+            let c = counter(&song, &melody, lead.octave, lead.octave - 1);
+            assert!(!c.is_empty(), "{id}");
+            let n = song.scale.len() as i32;
+            for &(step, _, deg, _) in &c {
+                let chord = song.chord(step / 16);
+                assert!(
+                    chord.iter().any(|t| (deg - t).rem_euclid(n) == 0),
+                    "{id} {step}"
+                );
+                // Under the lead's note there.
+                if let Some(l) = melody.iter().rev().find(|x| x.0 <= step) {
+                    let (p, lp) = (
+                        song.pitch(deg, lead.octave - 1),
+                        song.pitch(l.2, lead.octave),
+                    );
+                    assert!(p <= lp, "{id} {step}: {p} over the lead's {lp}");
+                }
+                // Not in the first pass's A (it enters on the second).
+                let slot = song.slot(step / 16);
+                assert!(!(slot.sec == Sec::A && slot.pass == 0), "{id} {step}");
+            }
+            // Mostly by step: the median move is at most a third.
+            let mut moves: Vec<i32> = c.windows(2).map(|w| (w[1].2 - w[0].2).abs()).collect();
+            moves.sort_unstable();
+            assert!(moves[moves.len() / 2] <= 2, "{id}: {moves:?}");
+        }
+    }
+
+    #[test]
+    fn chords_are_voice_led() {
+        // C major to F major from root position: the nearest inversion holds C and moves
+        // the others by a step or two (C E G -> C F A), not the whole chord up a fourth.
+        let v = voice_lead(&[65.0, 69.0, 72.0], Some(&[60.0, 64.0, 67.0]));
+        assert_eq!(v, vec![60.0, 65.0, 69.0]);
+        let moved: f32 = v
+            .iter()
+            .zip([60.0, 64.0, 67.0])
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(moved <= 3.0);
+        assert_eq!(
+            voice_lead(&[60.0, 64.0, 67.0], None),
+            vec![60.0, 64.0, 67.0]
+        );
+    }
+
+    #[test]
+    fn the_layers_loop_in_time_with_the_track() {
+        for id in ["grassland", "underwater"] {
+            let sc = score(id, Voicing::Synth).unwrap();
+            let bar4 = sc.tension.len();
+            assert_eq!(sc.dread.len(), bar4);
+            // The track is a whole number of four-bar layers, within a sample a loop.
+            let k = (sc.main.len() as f32 / bar4 as f32).round() as usize;
+            assert!(sc.main.len().abs_diff(k * bar4) <= k, "{id}");
+            for (layer, target) in [(&sc.tension, TENSION_LUFS), (&sc.dread, DREAD_LUFS)] {
+                let l = crate::master::loudness(layer);
+                assert!((l - target).abs() < 1.0, "{id}: {l}");
+            }
+            // The stings are in the track's key: the victory isn't the C fanfare unless
+            // the track is in C.
+            let song = song(id).unwrap();
+            assert_eq!(
+                key_shift(song.root) == 0,
+                sc.victory == sting("fanfare", Voicing::Synth).unwrap(),
+                "{id}"
+            );
+        }
+        assert_eq!(key_shift(60), 0);
+        assert_eq!(key_shift(55), -5);
+        assert_eq!(key_shift(51), 3);
     }
 }

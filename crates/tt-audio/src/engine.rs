@@ -245,6 +245,10 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
         "ui/fanfare",
         music::sting("fanfare", voicing).into_iter().collect(),
     );
+    add(
+        "ui/defeat",
+        music::sting("defeat", voicing).into_iter().collect(),
+    );
     add("ui/crate", vec![synth::crate_drop()]);
     // The round running out and sudden death (#647).
     add(
@@ -358,6 +362,7 @@ const KEYS: &[&str] = &[
     "equip/brace",
     "ui/intro",
     "ui/fanfare",
+    "ui/defeat",
     "ui/crate",
     "ui/warning",
     "ui/sudden",
@@ -432,6 +437,54 @@ struct Live {
     buses: [TrackHandle; 4],
     /// Inside the SFX bus: a low-passed track for far-off sounds (#514).
     far: TrackHandle,
+    /// Starts the music and its layers on the same sample (#650).
+    clock: kira::clock::ClockHandle,
+}
+
+/// A rendered track and what plays over it (#650).
+struct Track {
+    main: StaticSoundData,
+    tension: StaticSoundData,
+    dread: StaticSoundData,
+    victory: StaticSoundData,
+    defeat: StaticSoundData,
+}
+
+impl Track {
+    fn from_score(s: music::Score) -> Track {
+        Track {
+            main: stereo_data(s.main),
+            tension: stereo_data(s.tension),
+            dread: stereo_data(s.dread),
+            victory: data(s.victory),
+            defeat: data(s.defeat),
+        }
+    }
+}
+
+/// The music plays this much under its mastered level, dB, so the louder masters (#650)
+/// sit where the old tracks did against the effects.
+const MUSIC_TRIM_DB: f32 = -1.5;
+/// Under the sudden-death layer the track drops this much, dB.
+const DREAD_DUCK_DB: f32 = 6.0;
+/// How long the game's layers take to come in or go, seconds.
+const LAYER_FADE_S: f32 = 1.5;
+
+/// How intense the music is (#650): `tension` 0–1 brings in the tension layer (the last
+/// seconds of a turn, the round's last minute), `dread` the sudden-death layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Intensity {
+    /// The tension layer's level, 0–1.
+    pub tension: f32,
+    /// Sudden death: the dread layer over a ducked track.
+    pub dread: bool,
+}
+
+/// The music's loops while they play: the track and its two layers.
+struct Playing {
+    main: kira::sound::static_sound::StaticSoundHandle,
+    tension: kira::sound::static_sound::StaticSoundHandle,
+    dread: kira::sound::static_sound::StaticSoundHandle,
 }
 
 /// Far-off sounds lose their highs above this, Hz (#514).
@@ -476,11 +529,14 @@ pub struct AudioEngine {
     beds: BTreeMap<&'static str, StaticSoundData>,
     /// When the bed's next spot sound plays (#562).
     spots: SpotClock,
-    /// The music track wanted (one of [`music::TRACKS`]), and its loop while it plays.
+    /// The music track wanted (one of [`music::TRACKS`]), and its loops while they play.
     music: Option<&'static str>,
-    music_loop: Option<kira::sound::static_sound::StaticSoundHandle>,
-    /// Tracks rendered so far, in [`AudioEngine::voicing`].
-    tracks: BTreeMap<&'static str, StaticSoundData>,
+    music_loop: Option<Playing>,
+    /// Tracks rendered so far, in [`AudioEngine::voicing`] (the wanted one and the menu's;
+    /// a track of two or three minutes is tens of megabytes).
+    tracks: BTreeMap<&'static str, Track>,
+    /// How intense the music is now (#650).
+    intensity: Intensity,
     /// How the music and stings are voiced (#441): follows the graphics style.
     voicing: music::Voicing,
     /// Tracks being rendered on a worker thread (native only; a track takes a few hundred
@@ -490,7 +546,7 @@ pub struct AudioEngine {
         &'static str,
         (
             music::Voicing,
-            std::sync::mpsc::Receiver<Vec<music::Stereo>>,
+            std::sync::mpsc::Receiver<Option<music::Score>>,
         ),
     >,
 }
@@ -653,6 +709,7 @@ impl AudioEngine {
             music: None,
             music_loop: None,
             tracks: BTreeMap::new(),
+            intensity: Intensity::default(),
             voicing: music::Voicing::default(),
             #[cfg(not(target_arch = "wasm32"))]
             rendering: BTreeMap::new(),
@@ -674,13 +731,71 @@ impl AudioEngine {
             return;
         }
         self.music = track;
+        self.stop_music();
+        // Keep the menu's track and the new one; let the rest go.
+        self.tracks.retain(|t, _| Some(*t) == track || *t == "menu");
+        self.play_music();
+    }
+
+    /// Fade the playing track and its layers out over [`MUSIC_FADE`].
+    fn stop_music(&mut self) {
         if let Some(mut old) = self.music_loop.take() {
-            old.stop(Tween {
+            let fade = Tween {
                 duration: MUSIC_FADE,
                 ..Tween::default()
-            });
+            };
+            old.main.stop(fade);
+            old.tension.stop(fade);
+            old.dread.stop(fade);
         }
-        self.play_music();
+    }
+
+    /// Set how intense the music is (#650): the layers fade to match over
+    /// [`LAYER_FADE_S`]. Call every frame; nothing changes unless it does.
+    pub fn set_intensity(&mut self, i: Intensity) {
+        let i = Intensity {
+            tension: i.tension.clamp(0.0, 1.0),
+            dread: i.dread,
+        };
+        if (i.tension - self.intensity.tension).abs() < 0.02 && i.dread == self.intensity.dread {
+            return;
+        }
+        self.intensity = i;
+        self.mix_layers(LAYER_FADE_S);
+    }
+
+    /// The intensity the music is set to.
+    pub fn intensity(&self) -> Intensity {
+        self.intensity
+    }
+
+    /// The track's and layers' levels for the intensity, dB: (main, tension, dread).
+    fn layer_levels(i: Intensity) -> (f32, f32, f32) {
+        let silent = -80.0;
+        let tension = if i.tension > 0.001 {
+            MUSIC_TRIM_DB + 20.0 * i.tension.log10()
+        } else {
+            silent
+        };
+        if i.dread {
+            (MUSIC_TRIM_DB - DREAD_DUCK_DB, tension, MUSIC_TRIM_DB)
+        } else {
+            (MUSIC_TRIM_DB, tension, silent)
+        }
+    }
+
+    /// Move the playing loops to the intensity's levels over `secs`.
+    fn mix_layers(&mut self, secs: f32) {
+        let (m, t, d) = Self::layer_levels(self.intensity);
+        if let Some(p) = &mut self.music_loop {
+            let tw = Tween {
+                duration: std::time::Duration::from_secs_f32(secs),
+                ..Tween::default()
+            };
+            p.main.set_volume(Decibels(m), tw);
+            p.tension.set_volume(Decibels(t), tw);
+            p.dread.set_volume(Decibels(d), tw);
+        }
     }
 
     /// Start the wanted track if it's ready and the output is open, or start rendering it.
@@ -700,7 +815,7 @@ impl AudioEngine {
                 self.rendering.entry(track).or_insert_with(|| {
                     let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
-                        let _ = tx.send(music::render(track, voicing).unwrap_or_default());
+                        let _ = tx.send(music::score(track, voicing));
                     });
                     (voicing, rx)
                 });
@@ -709,18 +824,45 @@ impl AudioEngine {
             // click, so that's when the menu track is made.
             #[cfg(target_arch = "wasm32")]
             {
-                let data = stereo_data(music::render(track, self.voicing).unwrap_or_default());
-                self.tracks.insert(track, data);
-                self.play_music();
+                if let Some(sc) = music::score(track, self.voicing) {
+                    self.tracks.insert(track, Track::from_score(sc));
+                    self.play_music();
+                }
             }
             return;
         };
         let Some(l) = &mut self.live else { return };
-        let s = sound.loop_region(..).fade_in_tween(Tween {
+        // The track and its layers start on the same clock tick, a little ahead, so the
+        // four-bar layers stay locked to its bars (#650).
+        let mut at = l.clock.time();
+        at.ticks += 40;
+        let (m, t, d) = Self::layer_levels(self.intensity);
+        let fade = Tween {
             duration: MUSIC_FADE,
             ..Tween::default()
+        };
+        let bus = &mut l.buses[bus_index(Bus::Music)];
+        let mut start = |data: &StaticSoundData, db: f32| {
+            bus.play(
+                data.loop_region(..)
+                    .start_time(at)
+                    .volume(Decibels(db))
+                    .fade_in_tween(fade),
+            )
+            .ok()
+        };
+        let (Some(main), Some(tension), Some(dread)) = (
+            start(&sound.main, m),
+            start(&sound.tension, t),
+            start(&sound.dread, d),
+        ) else {
+            return;
+        };
+        self.music_loop = Some(Playing {
+            main,
+            tension,
+            dread,
         });
-        self.music_loop = l.buses[bus_index(Bus::Music)].play(s).ok();
     }
 
     /// How the music and stings are voiced.
@@ -742,12 +884,7 @@ impl AudioEngine {
         self.tracks.clear();
         #[cfg(not(target_arch = "wasm32"))]
         self.rendering.clear();
-        if let Some(mut old) = self.music_loop.take() {
-            old.stop(Tween {
-                duration: MUSIC_FADE,
-                ..Tween::default()
-            });
-        }
+        self.stop_music();
         self.play_music();
     }
 
@@ -763,8 +900,8 @@ impl AudioEngine {
                 .filter_map(|(t, (v, rx))| rx.try_recv().ok().map(|s| (*t, *v, s)))
                 .map(|(t, v, s)| {
                     // A track rendered for a voicing since replaced is dropped.
-                    if v == voicing {
-                        self.tracks.insert(t, stereo_data(s));
+                    if let (true, Some(s)) = (v == voicing, s) {
+                        self.tracks.insert(t, Track::from_score(s));
                     }
                     t
                 })
@@ -948,10 +1085,15 @@ impl AudioEngine {
                         ),
                     )
                     .ok()?;
+                let mut clock = manager
+                    .add_clock(kira::clock::ClockSpeed::TicksPerSecond(1000.0))
+                    .ok()?;
+                clock.start();
                 Some(Live {
                     _manager: manager,
                     buses,
                     far,
+                    clock,
                 })
             });
         self.set_volumes(self.volumes);
@@ -1084,7 +1226,16 @@ impl AudioEngine {
             _ => {}
         }
         let key = resolve_cue(cue);
-        let sound = self.bank.get(key).and_then(|v| v.first()).cloned();
+        // The match's last word is sung in the track's key (#650).
+        let in_key = self
+            .music
+            .and_then(|t| self.tracks.get(t))
+            .and_then(|t| match key {
+                "ui/fanfare" => Some(t.victory.clone()),
+                "ui/defeat" => Some(t.defeat.clone()),
+                _ => None,
+            });
+        let sound = in_key.or_else(|| self.bank.get(key).and_then(|v| v.first()).cloned());
         if let (Some(sound), Some(l)) = (sound, &mut self.live) {
             let _ = l.buses[bus_index(Bus::Sfx)].play(sound);
         }

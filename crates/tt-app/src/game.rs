@@ -2286,7 +2286,20 @@ impl Game {
                 // A charge taken back (#491): the whine stops (`charge:stop` below) and a
                 // soft click confirms it.
                 tt_proto::SimEvent::ChargeCancelled { .. } => self.ui_sounds.push("ui/click"),
-                tt_proto::SimEvent::MatchEnded { .. } => self.ui_sounds.push("ui/fanfare"),
+                // Victory, or (#650) defeat when the local players lost: the AI or someone
+                // remote won, or it was a draw. Watching AIs play, it's a victory.
+                tt_proto::SimEvent::MatchEnded { winner } => {
+                    let humans: Vec<tt_proto::TeamId> = self
+                        .header
+                        .players
+                        .iter()
+                        .map(|p| p.team)
+                        .filter(|&t| self.local_human_team(t))
+                        .collect();
+                    let won = humans.is_empty() || winner.is_some_and(|w| humans.contains(&w));
+                    self.ui_sounds
+                        .push(if won { "ui/fanfare" } else { "ui/defeat" });
+                }
                 // A crate on its way down between turns (#346): a call and a note; the
                 // camera follows it (`follow`).
                 tt_proto::SimEvent::CrateDropped { .. } => {
@@ -4203,7 +4216,34 @@ impl Game {
         self.lava.0
     }
 
-    /// The camera as audio's listener.
+    /// How intense the music should be (#650): the tension layer through a turn's last
+    /// ten seconds and the round's last minute, the dread layer in sudden death, nothing
+    /// once the match is over.
+    pub fn music_intensity(&self) -> tt_audio::Intensity {
+        use tt_render::scene::RoundClock;
+        if self.is_over() {
+            return tt_audio::Intensity::default();
+        }
+        let clock = RoundClock::of(&self.world);
+        // The turn's last ten seconds, coming in over four.
+        let turn = if matches!(self.world.turn.phase, TurnPhase::Aim | TurnPhase::Charge) {
+            let left = self.world.turn.turn_ticks_left as f32 / TICKS_PER_SECOND as f32;
+            ((10.0 - left) / 4.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // The round's last minute, held a little under the turn's.
+        let round = match clock {
+            Some(RoundClock::Seconds(s)) => ((60.0 - s) / 5.0).clamp(0.0, 1.0) * 0.7,
+            Some(RoundClock::Next) => 0.7,
+            _ => 0.0,
+        };
+        tt_audio::Intensity {
+            tension: turn.max(round),
+            dread: matches!(clock, Some(RoundClock::On)),
+        }
+    }
+
     /// The sounds that follow live things this frame (#514): rockets and smoking shells in
     /// flight, falling bombs and meteors (a whistle that drops as they fall), lit fuses on
     /// charges at rest, walking bombs walking or flying, lit jetpacks in the air, and ridden
@@ -4308,6 +4348,7 @@ impl Game {
         out
     }
 
+    /// The camera as audio's listener.
     pub fn listener(&self) -> tt_audio::Listener {
         let c = self.camera.camera;
         let half = c.viewport / (2.0 * c.zoom);
@@ -5072,6 +5113,27 @@ pub(crate) mod tests {
             }
         }
         assert!(seen > 10, "the shot flew for {seen} frames");
+    }
+
+    #[test]
+    fn the_music_tenses_at_the_end_of_a_turn_and_dreads_sudden_death() {
+        // #650.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        g.world.turn.turn_ticks_left = 30 * TICKS_PER_SECOND;
+        assert_eq!(g.music_intensity(), tt_audio::Intensity::default());
+        g.world.turn.turn_ticks_left = 8 * TICKS_PER_SECOND;
+        let i = g.music_intensity();
+        assert!((0.4..=0.6).contains(&i.tension), "{i:?}");
+        g.world.turn.turn_ticks_left = 3 * TICKS_PER_SECOND;
+        assert_eq!(g.music_intensity().tension, 1.0);
+        assert!(!g.music_intensity().dread);
+        if g.world.rules.sudden_death.mode.is_some() {
+            g.world.turn.sudden_death = true;
+            assert!(g.music_intensity().dread);
+        }
     }
 
     #[test]
