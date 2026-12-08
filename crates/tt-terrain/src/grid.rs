@@ -384,6 +384,10 @@ impl Terrain {
                 h.u64(d.position().x.raw() as u64);
                 h.u64(d.position().y.raw() as u64);
                 h.u64(d.velocity_y().raw() as u64);
+                // The pose (#520): sideways speed, angle and spin.
+                h.u64(d.velocity().x.raw() as u64);
+                h.u64(d.angle().raw() as u64);
+                h.u64(d.spin().raw() as u64);
                 for &b in d.pixels() {
                     h.byte(b);
                 }

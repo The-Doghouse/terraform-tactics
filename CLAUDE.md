@@ -392,8 +392,15 @@ tint). Most queries early-out on empty or full chunks.
 - **Islands:** `Terrain::detach_islands(region, &DebrisConfig)` runs connected components
   (8-connected solids; liquids aren't mass) over the affected chunks plus a one-chunk halo.
   Anchors are flagged borders, the bottom row, indestructible pixels and the halo edge.
-  Unanchored components become falling debris (`Terrain::step_debris`, once per tick): they
-  fall straight down, land exactly, merge into air only and sink below an open bottom.
+  Unanchored components become falling debris (`Terrain::step_debris`, once per tick), rigid
+  bodies (#520): a blast's cut (`detach_islands_blast`, from `projectile::explode`) throws
+  them away from it, lighter ones faster, tumbling the way they go. Each keeps its mask and
+  a pose (centre, velocity, angle, spin); turning re-samples the mask (inverse
+  nearest-neighbour with the trig tables, so no error builds), lifting ≤ 2 px to pivot
+  over a corner. Touching ground on one side of its centre of mass tips it over that
+  corner; held up on both sides and slow (< 1.5 px/tick), it lands, merging into air only
+  and never more pixels than it has. After 240 contacts it lands where it is. Bodies sink
+  below an open bottom or 256 px past a side.
   Over `max_debris`, the largest pieces fall and the rest drop instantly, lowest first.
   In-flight debris is part of `Terrain::state_hash`.
 - **Falling terrain hurts** (#520, `tt_sim::crush`, each tick before `step_debris`): a body
