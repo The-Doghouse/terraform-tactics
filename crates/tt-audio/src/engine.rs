@@ -200,6 +200,8 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     add("ui/select", vec![synth::select()]);
     add("ui/hover", vec![synth::hover()]);
     add("ui/click", vec![synth::click()]);
+    add("ui/open", vec![synth::pane_open()]);
+    add("ui/close", vec![synth::pane_close()]);
     add(
         "ui/intro",
         music::sting("intro", voicing).into_iter().collect(),
@@ -284,6 +286,8 @@ const KEYS: &[&str] = &[
     "ui/select",
     "ui/hover",
     "ui/click",
+    "ui/open",
+    "ui/close",
     "ui/intro",
     "ui/fanfare",
     "ui/crate",

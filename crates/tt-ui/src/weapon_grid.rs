@@ -104,12 +104,31 @@ impl GridEntry {
 }
 
 /// Grid state (presentation only).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WeaponGrid {
     /// Shown.
     pub open: bool,
     /// Highlighted cell `(row, column)`.
     pub cursor: (usize, usize),
+    /// How far the pane has slid in, 0 (away) to 1 (in place) (#588).
+    pub reveal: f32,
+}
+
+/// How long the pane takes to slide in, s (#588); out is a little quicker.
+pub const SLIDE_IN_S: f32 = 0.2;
+/// How long it takes to slide away, s.
+pub const SLIDE_OUT_S: f32 = 0.14;
+
+/// Ease out with a small overshoot past 1 (the pane lands and settles).
+fn ease_out_back(x: f32) -> f32 {
+    let c = 1.15;
+    let y = x - 1.0;
+    1.0 + (c + 1.0) * y * y * y + c * y * y
+}
+
+/// Ease out, cubic.
+fn ease_out(x: f32) -> f32 {
+    1.0 - (1.0 - x).powi(3)
 }
 
 /// Rows of `entries` (by [`ROWS`] order, then content order within a row).
@@ -203,6 +222,33 @@ fn layout_at(entries: &[GridEntry], viewport: Vec2, u: f32) -> Layout {
 }
 
 impl WeaponGrid {
+    /// Slide the pane toward open or away by `dt` seconds (#588). It works from the first
+    /// frame either way: input never waits for the animation.
+    pub fn animate(&mut self, dt: f32) {
+        let dt = dt.max(0.0);
+        self.reveal = if self.open {
+            (self.reveal + dt / SLIDE_IN_S).min(1.0)
+        } else {
+            (self.reveal - dt / SLIDE_OUT_S).max(0.0)
+        };
+    }
+
+    /// The pane is on screen (open, or still sliding away).
+    pub fn visible(&self) -> bool {
+        self.open || self.reveal > 0.0
+    }
+
+    /// How far it sits from its place, as a fraction of the distance it slides: in with a
+    /// small overshoot, out accelerating away.
+    fn slide(&self) -> f32 {
+        let r = self.reveal.clamp(0.0, 1.0);
+        if self.open {
+            1.0 - ease_out_back(r)
+        } else {
+            (1.0 - r) * (1.0 - r)
+        }
+    }
+
     /// React to a UI action. Returns a weapon to select (send `SelectWeapon`), if any.
     /// `current` is the selected weapon.
     pub fn handle(
@@ -344,7 +390,7 @@ impl WeaponGrid {
         viewport: Vec2,
         scale: f32,
     ) {
-        if !self.open {
+        if !self.visible() {
             return;
         }
         let Layout {
@@ -362,6 +408,26 @@ impl WeaponGrid {
             shown,
         } = layout(entries, viewport, scale);
         let grid = rows(entries);
+        // The pane slides in from the right edge (#588), the world dimming behind it; its
+        // rows follow a beat apart. Open (as here, with a whole reveal) it sits centred.
+        let r = self.reveal.clamp(0.0, 1.0);
+        let shown_frac = if self.open { r.max(0.0) } else { r };
+        batch.rect(Vec2::ZERO, viewport, [0.0, 0.0, 0.0, 0.32 * shown_frac]);
+        let travel = viewport.x - origin.x + 24.0 * u;
+        let origin = origin + Vec2::new(travel * self.slide(), 0.0);
+        let row_dx = |i: usize| {
+            if !self.open {
+                return 0.0;
+            }
+            let p = ((r - 0.25 - i as f32 * 0.05) / 0.6).clamp(0.0, 1.0);
+            (1.0 - ease_out(p)) * 48.0 * u
+        };
+        // A soft shadow under the pane.
+        batch.rect(
+            origin + Vec2::new(-10.0 * u, 12.0 * u),
+            Vec2::new(w + 20.0 * u, h),
+            [0.0, 0.0, 0.0, 0.25 * shown_frac],
+        );
         batch.panel(origin, Vec2::new(w, h), [0.06, 0.047, 0.038, 0.94]);
         // Header (#421): the highlighted weapon's icon, its name with ammo or lock, and
         // what it does; the keys on the right.
@@ -415,6 +481,7 @@ impl WeaponGrid {
         );
         for (i, &r) in shown.iter().enumerate() {
             let y = origin.y + head + i as f32 * (ch + gap);
+            let origin = origin + Vec2::new(row_dx(i), 0.0);
             // The row's label after a strip in its category's colour.
             batch.rect(
                 Vec2::new(origin.x + gap * 2.0, y + 6.0 * u),
@@ -659,12 +726,52 @@ mod tests {
     }
 
     #[test]
+    fn the_pane_slides_in_from_the_right_and_out_again() {
+        // #588: it slides like a pane, overshooting a touch, and keeps drawing while it
+        // slides away.
+        let (mut g, s) = (WeaponGrid::default(), set());
+        let vp = Vec2::new(1920.0, 1080.0);
+        let pane_x = |g: &WeaponGrid| {
+            let mut b = HudBatch::default();
+            g.draw(&mut b, &s, None, vp, 1.0);
+            b.items.iter().find_map(|i| match i {
+                tt_render::hud::HudItem::Panel { min, .. } => Some(min.x),
+                _ => None,
+            })
+        };
+        g.handle(UiAction::WeaponGrid, &s, None);
+        g.animate(1.0);
+        let rest = pane_x(&g).expect("open");
+        g.reveal = 0.0;
+        g.animate(SLIDE_IN_S * 0.3);
+        let early = pane_x(&g).expect("sliding in");
+        assert!(
+            early > rest + 100.0,
+            "still coming from the right: {early} vs {rest}"
+        );
+        let mut xs = Vec::new();
+        for _ in 0..20 {
+            g.animate(SLIDE_IN_S / 20.0);
+            xs.push(pane_x(&g).expect("sliding"));
+        }
+        assert!(xs.iter().any(|x| *x < rest - 0.5), "a small overshoot");
+        assert!((xs.last().unwrap() - rest).abs() < 0.5, "and it settles");
+        g.handle(UiAction::WeaponGrid, &s, None);
+        assert!(!g.open);
+        g.animate(SLIDE_OUT_S * 0.5);
+        assert!(pane_x(&g).expect("sliding away") > rest);
+        g.animate(SLIDE_OUT_S);
+        assert!(!g.visible() && pane_x(&g).is_none(), "gone");
+    }
+
+    #[test]
     fn the_mouse_finds_the_cell_it_points_at() {
         // #345: hover and click use the same layout as drawing.
         let (mut g, s) = (WeaponGrid::default(), set());
         let vp = Vec2::new(1920.0, 1080.0);
         assert_eq!(g.cell_at(&s, vp, 1.0, vp / 2.0), None, "closed");
         g.handle(UiAction::WeaponGrid, &s, Some(WeaponId(3)));
+        g.animate(1.0); // slid in (#588)
         let mut b = HudBatch::default();
         g.draw(&mut b, &s, None, vp, 1.0);
         // Each drawn cell (66 x 58 at 1080p) maps back to a distinct cell.

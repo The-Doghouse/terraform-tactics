@@ -159,6 +159,49 @@ pub fn click() -> Vec<f32> {
     a
 }
 
+/// A pane sliding (#588): band-passed noise swept up (`open`) or down, ending in a soft
+/// wooden latch.
+fn swish(open: bool) -> Vec<f32> {
+    let len = samples(0.2);
+    let mut n = Noise(if open { 0x51ed } else { 0x2c1b });
+    let (mut lp, mut hp_in, mut hp) = (0.0f32, 0.0f32, 0.0f32);
+    let mut out: Vec<f32> = (0..len)
+        .map(|i| {
+            let t = i as f32 / len as f32;
+            let k = if open { t } else { 1.0 - t };
+            let cutoff = 700.0 + 3800.0 * k * k;
+            let a = (-TAU * cutoff / RATE as f32).exp();
+            lp = lp * a + n.next() * (1.0 - a);
+            // A gentle high-pass keeps it airy, not rumbly.
+            hp = 0.97 * (hp + lp - hp_in);
+            hp_in = lp;
+            let env = (t * 6.0).min(1.0) * (1.0 - t).powf(1.6);
+            hp * env * 0.55
+        })
+        .collect();
+    // The latch: a short low knock as the pane lands.
+    let knock = sweep(0.05, if open { 520.0 } else { 440.0 }, 260.0, 60.0, 0.22);
+    let at = out.len() - samples(0.06);
+    for (i, k) in knock.into_iter().enumerate() {
+        if let Some(o) = out.get_mut(at + i) {
+            *o += k;
+        } else {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// The weapon pane slides open (#588).
+pub fn pane_open() -> Vec<f32> {
+    swish(true)
+}
+
+/// The weapon pane slides shut (#588).
+pub fn pane_close() -> Vec<f32> {
+    swish(false)
+}
+
 /// Refusal buzz (an input the game can't act on): two short falling low notes.
 pub fn deny() -> Vec<f32> {
     let mut a = sweep(0.07, 330.0, 300.0, 14.0, 0.3);
