@@ -17,6 +17,9 @@ struct Background {
 };
 
 @group(1) @binding(0) var<uniform> bg: Background;
+// Per screen column and layer (#587), from `fs_columns`: x = the layer's surface (layer px),
+// y = its slope, z = the screen y below which nearer opaque layers hide it.
+@group(2) @binding(0) var bg_cols: texture_2d<f32>;
 
 const SHAPE_HILLS: u32 = 0u;
 const SHAPE_MOUNTAINS: u32 = 1u;
@@ -36,6 +39,11 @@ const SHAPE_KELP: u32 = 12u;
 
 @fragment
 fn fs_sky(in: FullscreenOut) -> @location(0) vec4<f32> {
+    // Behind the opaque layers (#587): the column table's first row says where the nearer
+    // layers hide everything behind the first.
+    if (bg.anchor.z > 0.5 && in.pos.y > textureLoad(bg_cols, vec2<i32>(i32(in.pos.x), 0), 0).z) {
+        discard;
+    }
     // Slight S-curve so the horizon band is wider than a linear lerp.
     var t = smoothstep(0.0, 1.0, in.uv.y);
     if (is_flat()) {
@@ -61,16 +69,21 @@ fn fs_sky(in: FullscreenOut) -> @location(0) vec4<f32> {
         // slowly. Not in the flat or vector looks.
         if (!is_flat() && !is_vector()) {
             let halo = exp(-d * 0.2) * 0.08;
-            let ang = atan2(rel.y, rel.x);
-            let rays = noise1(ang * 6.0 + g.time * 0.03, 91u) * 0.7
-                + noise1(ang * 15.0 - g.time * 0.05, 92u) * 0.3;
-            let shafts = smoothstep(0.5, 1.0, rays) * exp(-d * 0.35) * smoothstep(1.0, 3.0, d) * 0.035;
+            // Shafts fade out by ~16 radii (#587: not computed past that).
+            var shafts = 0.0;
+            if (d < 16.0) {
+                let ang = atan2(rel.y, rel.x);
+                let rays = noise1(ang * 6.0 + g.time * 0.03, 91u) * 0.7
+                    + noise1(ang * 15.0 - g.time * 0.05, 92u) * 0.3;
+                shafts = smoothstep(0.5, 1.0, rays) * exp(-d * 0.35) * smoothstep(1.0, 3.0, d) * 0.035;
+            }
             c = c + bg.sun_color.rgb * (halo + shafts);
         }
     }
     // Distant birds (#576): two small flocks crossing slowly, wings beating, darker than
     // the sky behind them. `sun.w` is how much of the flock shows.
-    if (bg.sun.w > 0.0) {
+    // The flocks fly between 10% and 36% of the way down (#587: only there).
+    if (bg.sun.w > 0.0 && in.uv.y > 0.08 && in.uv.y < 0.38) {
         let unit = g.viewport.y / 1080.0;
         var ink = 0.0;
         for (var k = 0u; k < 9u; k = k + 1u) {
@@ -335,6 +348,57 @@ fn layer_origin(l: Layer) -> vec2<f32> {
     return vec2<f32>(g.cam.x * p, bg.anchor.y + (g.cam.y - bg.anchor.y) * p);
 }
 
+// Layer `l`'s surface at screen x `sx` (layer px), and with `slope`, its slope (#587).
+fn layer_surface(l: Layer, sx: f32, with_slope: bool) -> vec2<f32> {
+    let s = layer_scale(l);
+    let o = layer_origin(l);
+    let wl = l.noise.x;
+    let seed = u32(l.noise.y);
+    let lx = ((sx - g.viewport.x * 0.5) / s + o.x + l.noise.z * g.time) / wl;
+    let shape = u32(l.shape.x);
+    let surf = bg.anchor.y + l.shape.z - l.shape.w * silhouette(shape, lx, seed);
+    var slope = 0.0;
+    if (with_slope) {
+        let dx = 0.02;
+        slope = (silhouette(shape, lx + dx, seed) - silhouette(shape, lx - dx, seed)) / (2.0 * dx);
+    }
+    return vec2<f32>(surf, slope);
+}
+
+// Whether layer `l` hides what's behind it below its surface, down to the screen's bottom.
+fn occluder(l: Layer) -> bool {
+    let shape = u32(l.shape.x);
+    if (shape == SHAPE_CLOUDS || shape == SHAPE_KELP || l.color.a < 0.999) { return false; }
+    let bottom = (bg.anchor.y + l.shape.z + l.shape.w * 64.0 - layer_origin(l).y) * layer_scale(l)
+        + g.viewport.y * 0.5;
+    return bottom >= g.viewport.y;
+}
+
+// The column table (#587): one texel per screen column (x) and layer (y). Each layer's
+// silhouette depends only on x, so it's evaluated once per column, not per pixel, and the
+// nearer layers' surfaces say where a layer can't be seen.
+@fragment
+fn fs_columns(in: FullscreenOut) -> @location(0) vec4<f32> {
+    let i = u32(in.pos.y);
+    let n = min(u32(bg.anchor.z), 8u);
+    if (i >= n) { return vec4<f32>(0.0, 0.0, 1e9, 0.0); }
+    let l = bg.layers[i];
+    var sv = vec2<f32>(0.0);
+    if (u32(l.shape.x) != SHAPE_CLOUDS) {
+        sv = layer_surface(l, in.pos.x, true);
+    }
+    var occ = 1e9;
+    for (var j = i + 1u; j < n; j = j + 1u) {
+        let lj = bg.layers[j];
+        if (occluder(lj)) {
+            let y = (layer_surface(lj, in.pos.x, false).x - layer_origin(lj).y) * layer_scale(lj)
+                + g.viewport.y * 0.5;
+            occ = min(occ, y + 1.5);
+        }
+    }
+    return vec4<f32>(sv.x, sv.y, occ, 0.0);
+}
+
 @vertex
 fn vs_layer(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> LayerOut {
     let l = bg.layers[i];
@@ -366,6 +430,9 @@ fn vs_layer(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> L
 
 @fragment
 fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
+    let col = textureLoad(bg_cols, vec2<i32>(i32(in.pos.x), i32(in.layer)), 0);
+    // Hidden behind nearer layers (#587).
+    if (in.pos.y > col.z) { discard; }
     let l = bg.layers[in.layer];
     let s = layer_scale(l);
     let o = layer_origin(l);
@@ -405,7 +472,7 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
             c = c + sun_tint * (1.0 - smoothstep(0.42, 0.52, dens)) * 0.12;
         }
     } else {
-        let surface = base - amp * silhouette(shape, lx / wl, seed);
+        let surface = col.x;
         var depth = lp.y - surface; // layer px below the silhouette edge
         if (shape == SHAPE_KELP) {
             // Kelp (#576): strands rooted in the sea bed, swaying, thinner at the tips.
@@ -439,8 +506,7 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
             c = c * (1.0 + 0.12 * rim) * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0));
             // Painted light on the slopes (#460): the silhouette's own slope, and on
             // mountains gullies running down from the crest, lit on the sun's side.
-            let dx = 0.02;
-            let slope = (silhouette(shape, lx / wl + dx, seed) - silhouette(shape, lx / wl - dx, seed)) / (2.0 * dx);
+            let slope = col.y;
             var facing = clamp(slope * sun_side * 0.5, -1.0, 1.0) * (1.0 - smoothstep(0.0, amp * 0.8, depth));
             if (shape == SHAPE_MOUNTAINS) {
                 let gq = vec2<f32>(lx / wl * 6.0, depth / max(amp, 1.0) * 1.6);

@@ -42,6 +42,17 @@ struct Scars {
 @group(1) @binding(5) var scar_tex: texture_2d<f32>;
 @group(1) @binding(6) var<uniform> scars: Scars;
 
+// The baked shade (#587): cave occlusion (R) and the cave back wall (G) at a quarter of
+// world resolution, rendered by `fs_bake` where the terrain changed, so the full-screen pass
+// reads one texel instead of ~150 distance samples per air pixel.
+@group(2) @binding(0) var bake_tex: texture_2d<f32>;
+// The relief's gradient (#587) at world resolution, baked by `fs_relief` where materials
+// change: sign(g) * sqrt(|g| / RELIEF_RANGE) mapped to 0..1, so gentle slopes keep their
+// precision in 8 bits.
+@group(2) @binding(1) var relief_tex: texture_2d<f32>;
+const RELIEF_RANGE: f32 = 8.0;
+const BAKE_CELL: f32 = 4.0;
+
 fn scar_at(w: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(scar_tex, lin, w / scars.size.xy, 0.0);
 }
@@ -351,6 +362,92 @@ fn cave_wall(w: vec2<f32>) -> vec3<f32> {
     return mix(c * 0.5, pal.shade.rgb * 0.22, 0.25) + vec3<f32>(0.012);
 }
 
+// How much of a cave's back wall shows at `w` (0..1): rock over it, and around it.
+fn wall_factor(w: vec2<f32>) -> f32 {
+    var wall = 0.0;
+    // Rock over it: solid samples in the ~320 px straight up, counted rather than
+    // taking the first hit, since a cave's ceiling is thick rock and a floating island
+    // over a valley is a thin slab with sky above it. Columns either side are averaged
+    // in, so an island's thin drips don't count as thick. Sky pixels stop after one.
+    var roof = 0.0;
+    let thick = roof_thickness(w);
+    if (thick > 2.5) {
+        let avg = (thick + roof_thickness(w - vec2<f32>(14.0, 0.0))
+            + roof_thickness(w + vec2<f32>(14.0, 0.0))) / 3.0;
+        roof = smoothstep(3.0, 5.0, avg);
+    }
+    if (roof > 0.01) {
+        var sides = 0.0;
+        var lr = 1.0;
+        for (var k = 0; k < 8; k = k + 1) {
+            let a = f32(k) * 0.7854;
+            let dir = vec2<f32>(cos(a), sin(a));
+            // Level rays reach further, so long halls count as caves too.
+            let level = k == 0 || k == 4;
+            let n = select(10, 12, level);
+            var hit = 0.0;
+            for (var r = 1; r <= n; r = r + 1) {
+                let d = f32(r) * 14.0 + f32(r * r) * 3.0;
+                hit = max(hit, smoothstep(-2.0, 2.0, sd_at(w + dir * d)));
+            }
+            sides = sides + hit;
+            // Rock to the left and right as well as above: open air under a floating
+            // island isn't a cave.
+            if (level) {
+                lr = lr * hit;
+            }
+        }
+        wall = roof * lr * smoothstep(5.0, 7.5, sides);
+    }
+    return wall;
+}
+
+// Ambient occlusion at `w` (0..1): how much of the surrounding ring is solid, the ring
+// above counting most.
+fn cave_occ(w: vec2<f32>) -> f32 {
+    var occ = 0.0;
+    var wsum = 0.0;
+    for (var k = 0; k < 8; k = k + 1) {
+        let a = f32(k) * 0.7854;
+        let dir = vec2<f32>(cos(a), sin(a));
+        let wt = 1.0 - 0.6 * dir.y;
+        occ = occ + wt * (smoothstep(-2.0, 2.0, sd_at(w + dir * 14.0))
+            + smoothstep(-2.0, 2.0, sd_at(w + dir * 34.0)));
+        wsum = wsum + 2.0 * wt;
+    }
+    return smoothstep(0.3, 0.8, occ / wsum);
+}
+
+fn baked_at(w: vec2<f32>) -> vec4<f32> {
+    let uv = w / (vec2<f32>(textureDimensions(bake_tex)) * BAKE_CELL);
+    return textureSampleLevel(bake_tex, lin, uv, 0.0);
+}
+
+fn relief_grad_at(w: vec2<f32>) -> vec2<f32> {
+    let e = textureSampleLevel(relief_tex, lin, w / vec2<f32>(textureDimensions(relief_tex)), 0.0).xy * 2.0 - 1.0;
+    return sign(e) * e * e * RELIEF_RANGE;
+}
+
+// Relief bake (#587): one texel per world px, the gradient of its own material's relief.
+@fragment
+fn fs_relief(in: FullscreenOut) -> @location(0) vec4<f32> {
+    let m = mat_at(vec2<i32>(in.pos.xy));
+    if (m == 0u) { return vec4<f32>(0.5, 0.5, 0.0, 0.0); }
+    let kind = i32(pal.looks[min(m, 15u)].params.x + 0.5);
+    let w = in.pos.xy;
+    let h0 = relief(kind, w);
+    let hg = vec2<f32>(relief(kind, w + vec2<f32>(1.0, 0.0)) - h0, relief(kind, w + vec2<f32>(0.0, 1.0)) - h0);
+    let e = sign(hg) * sqrt(min(abs(hg) / RELIEF_RANGE, vec2<f32>(1.0)));
+    return vec4<f32>(e * 0.5 + 0.5, 0.0, 0.0);
+}
+
+// Bake pass (#587): one texel per BAKE_CELL world px.
+@fragment
+fn fs_bake(in: FullscreenOut) -> @location(0) vec4<f32> {
+    let w = in.pos.xy * BAKE_CELL;
+    return vec4<f32>(cave_occ(w), wall_factor(w), 0.0, 1.0);
+}
+
 // ---------------------------------------------------------------- main
 
 @fragment
@@ -373,57 +470,14 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (coverage < 0.999 && !is_flat() && !is_vector()) {
         drop = max(drop, smoothstep(-8.0, 2.0, sd_at(w + ldir * 12.0)) * 0.75);
         drop = max(drop, smoothstep(-10.0, 2.0, sd_at(w + ldir * 22.0)) * 0.5);
-        var occ = 0.0;
-        var wsum = 0.0;
-        for (var k = 0; k < 8; k = k + 1) {
-            let a = f32(k) * 0.7854;
-            let dir = vec2<f32>(cos(a), sin(a));
-            let wt = 1.0 - 0.6 * dir.y;
-            occ = occ + wt * (smoothstep(-2.0, 2.0, sd_at(w + dir * 14.0))
-                + smoothstep(-2.0, 2.0, sd_at(w + dir * 34.0)));
-            wsum = wsum + 2.0 * wt;
-        }
-        cave = smoothstep(0.3, 0.8, occ / wsum) * 0.5;
+        cave = baked_at(w).r * 0.5;
     }
     let shadow = max(drop * pal.light.z, cave) * (1.0 - coverage);
     // Cave back walls (#472): air with ground over it and around it is the inside of the
     // land, so it shows dim rock rather than the sky and hills behind the map.
     var wall = 0.0;
     if (coverage < 0.999 && !is_flat() && !is_vector()) {
-        // Rock over it: solid samples in the ~320 px straight up, counted rather than
-        // taking the first hit, since a cave's ceiling is thick rock and a floating island
-        // over a valley is a thin slab with sky above it. Columns either side are averaged
-        // in, so an island's thin drips don't count as thick. Sky pixels stop after one.
-        var roof = 0.0;
-        let thick = roof_thickness(w);
-        if (thick > 2.5) {
-            let avg = (thick + roof_thickness(w - vec2<f32>(14.0, 0.0))
-                + roof_thickness(w + vec2<f32>(14.0, 0.0))) / 3.0;
-            roof = smoothstep(3.0, 5.0, avg);
-        }
-        if (roof > 0.01) {
-            var sides = 0.0;
-            var lr = 1.0;
-            for (var k = 0; k < 8; k = k + 1) {
-                let a = f32(k) * 0.7854;
-                let dir = vec2<f32>(cos(a), sin(a));
-                // Level rays reach further, so long halls count as caves too.
-                let level = k == 0 || k == 4;
-                let n = select(10, 12, level);
-                var hit = 0.0;
-                for (var r = 1; r <= n; r = r + 1) {
-                    let d = f32(r) * 14.0 + f32(r * r) * 3.0;
-                    hit = max(hit, smoothstep(-2.0, 2.0, sd_at(w + dir * d)));
-                }
-                sides = sides + hit;
-                // Rock to the left and right as well as above: open air under a floating
-                // island isn't a cave.
-                if (level) {
-                    lr = lr * hit;
-                }
-            }
-            wall = roof * lr * smoothstep(5.0, 7.5, sides);
-        }
+        wall = baked_at(w).g;
     }
 
     if (coverage <= 0.001 && !is_vector()) {
@@ -606,10 +660,22 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         var nrm = vec3<f32>(n * u, sqrt(max(1.0 - u * u, 0.0)) + 0.1);
         let detail = smoothstep(0.15, 0.6, g.cam.z) * (1.0 - u * 0.6);
         if (detail > 0.01) {
-            let re = clamp(px, 0.6, 2.0);
-            let h0 = relief(kind, w);
-            let hg = vec2<f32>(relief(kind, w + vec2<f32>(re, 0.0)) - h0,
+            var hg: vec2<f32>;
+            if (g.flags.y == 0u) {
+                // High quality: the relief itself, a fraction of a screen pixel apart.
+                let re = clamp(px, 0.6, 2.0);
+                let h0 = relief(kind, w);
+                hg = vec2<f32>(relief(kind, w + vec2<f32>(re, 0.0)) - h0,
                                relief(kind, w + vec2<f32>(0.0, re)) - h0) / re;
+            } else {
+                // Baked (#587); zoomed out, four taps a screen pixel apart smooth it.
+                hg = relief_grad_at(w);
+                if (px > 1.2) {
+                    let o = px * 0.35;
+                    hg = (hg + relief_grad_at(w + vec2<f32>(o, o)) + relief_grad_at(w + vec2<f32>(-o, o))
+                        + relief_grad_at(w + vec2<f32>(o, -o))) * 0.25;
+                }
+            }
             nrm = nrm + vec3<f32>(-hg * 0.7 * detail, 0.0);
         }
         nrm = normalize(nrm);

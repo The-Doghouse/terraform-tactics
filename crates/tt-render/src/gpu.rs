@@ -92,7 +92,9 @@ impl Gpu {
         });
         let surface = make_surface(&instance);
         let options = |fallback: bool| wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            // `WGPU_POWER_PREF=low` picks the integrated GPU, to measure there (#587).
+            power_preference: wgpu::PowerPreference::from_env()
+                .unwrap_or(wgpu::PowerPreference::HighPerformance),
             force_fallback_adapter: fallback,
             compatible_surface: surface.as_ref(),
             ..Default::default()

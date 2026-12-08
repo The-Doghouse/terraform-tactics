@@ -50,7 +50,7 @@ mod uniforms;
 pub mod vehicle_rig;
 
 pub use background::{BackgroundTheme, LayerShape, ParallaxLayer};
-pub use frame::{FrameParams, PassId, Renderer, HDR_FORMAT};
+pub use frame::{FrameParams, PassId, Quality, Renderer, HDR_FORMAT};
 pub use gpu::{Gpu, GpuError};
 pub use timing::PassTiming;
 pub use uniforms::UniformRing;

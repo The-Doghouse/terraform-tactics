@@ -367,8 +367,10 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     // The first-turn tips were finished or turned off.
     tutorial_done: false,
     // How the game looks: "classic", "pixel8" (8-bit), "vector", "flat" or "mono"
-    // (one hue), and mono's tint.
-    graphics: (style: "classic", mono_tint: "#d9b38c"),
+    // (one hue), mono's tint, and the quality: Auto (steps down if frames run long and
+    // remembers what this machine kept up with), High, Medium (baked terrain relief) or
+    // Low (as Medium, the scene drawn at 75% and scaled up; the HUD stays sharp).
+    graphics: (style: "classic", mono_tint: "#d9b38c", quality: Auto),
     // Online: ping, input delay and how far behind the host you are, bottom right.
     net_stats: true,
     // Start at the menu, without the title card.

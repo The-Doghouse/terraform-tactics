@@ -200,6 +200,15 @@ pub struct TerrainRenderer {
     scars: ScarMap,
     scar_tex: wgpu::Texture,
     scar_buf: wgpu::Buffer,
+    /// The baked shade (#587): cave occlusion and back walls at 1/`BAKE_CELL` resolution.
+    pub(crate) bake_view: wgpu::TextureView,
+    pub(crate) bake_bind: wgpu::BindGroup,
+    /// Texels of the bake still to render (x0, y0, x1, y1), after terrain changes.
+    bake_dirty: Option<[u32; 4]>,
+    /// The relief gradient at world resolution (#587), and the chunks to re-bake (`None`:
+    /// all of it).
+    pub(crate) relief_view: wgpu::TextureView,
+    relief_dirty: Option<Vec<usize>>,
 }
 
 pub(crate) fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -242,6 +251,34 @@ pub(crate) fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+/// World px per texel of the baked shade (#587); `BAKE_CELL` in `terrain.wgsl`.
+pub(crate) const BAKE_CELL: u32 = 4;
+/// How far a terrain change reaches in the baked shade, world px: the back wall's level
+/// rays (12 steps, 600 px) sideways, its roof scan (320 px) and vertical rays (440 px) up
+/// and down.
+const BAKE_REACH: (i32, i32) = (608, 448);
+/// The baked shade's format.
+pub(crate) const BAKE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The baked relief gradient's format (#587).
+pub(crate) const RELIEF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
+
+/// The terrain pass's group 2: the baked shade (#587).
+pub(crate) fn bake_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("terrain bake"),
+        entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }),
+    })
+}
+
 impl TerrainRenderer {
     /// A view of the edge distance field (for the lights, #439).
     pub(crate) fn sdf_view(&self) -> wgpu::TextureView {
@@ -251,6 +288,7 @@ impl TerrainRenderer {
     pub(crate) fn new(
         gpu: &Gpu,
         layout: &wgpu::BindGroupLayout,
+        bake_layout: &wgpu::BindGroupLayout,
         terrain: &Terrain,
         palette: &TerrainPalette,
     ) -> Self {
@@ -373,7 +411,57 @@ impl TerrainRenderer {
                 },
             ],
         });
+        let bake_size = (size.0 / BAKE_CELL, size.1 / BAKE_CELL);
+        let bake_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain bake"),
+            size: wgpu::Extent3d {
+                width: bake_size.0,
+                height: bake_size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: BAKE_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let bake_view = bake_tex.create_view(&Default::default());
+        let relief_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain relief"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: RELIEF_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let relief_view = relief_tex.create_view(&Default::default());
+        let bake_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("terrain bake"),
+            layout: bake_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&bake_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&relief_view),
+                },
+            ],
+        });
         TerrainRenderer {
+            relief_view,
+            relief_dirty: None,
+            bake_view,
+            bake_bind,
+            bake_dirty: Some([0, 0, bake_size.0, bake_size.1]),
             chunks: (cw, ch),
             mat_tex,
             sdf_tex,
@@ -476,6 +564,50 @@ impl TerrainRenderer {
         );
     }
 
+    /// Mark world px `x0..x1, y0..y1` for re-baking, growing the pending region.
+    fn dirty_bake(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+        let (bw, bh) = (
+            self.chunks.0 * CHUNK / BAKE_CELL,
+            self.chunks.1 * CHUNK / BAKE_CELL,
+        );
+        let cell = BAKE_CELL as i32;
+        let r = [
+            (x0.div_euclid(cell)).clamp(0, bw as i32) as u32,
+            (y0.div_euclid(cell)).clamp(0, bh as i32) as u32,
+            ((x1 + cell - 1).div_euclid(cell)).clamp(0, bw as i32) as u32,
+            ((y1 + cell - 1).div_euclid(cell)).clamp(0, bh as i32) as u32,
+        ];
+        if r[0] >= r[2] || r[1] >= r[3] {
+            return;
+        }
+        self.bake_dirty = Some(match self.bake_dirty {
+            Some(d) => [
+                d[0].min(r[0]),
+                d[1].min(r[1]),
+                d[2].max(r[2]),
+                d[3].max(r[3]),
+            ],
+            None => r,
+        });
+    }
+
+    /// The relief to re-bake now (#587), as world px rectangles (x, y, w, h), clearing it.
+    pub(crate) fn take_relief(&mut self) -> Vec<[u32; 4]> {
+        let (cw, ch) = self.chunks;
+        match self.relief_dirty.replace(Vec::new()) {
+            None => vec![[0, 0, cw * CHUNK, ch * CHUNK]],
+            Some(cs) => cs
+                .into_iter()
+                .map(|c| [c as u32 % cw * CHUNK, c as u32 / cw * CHUNK, CHUNK, CHUNK])
+                .collect(),
+        }
+    }
+
+    /// The bake texels to render now, clearing them (#587).
+    pub(crate) fn take_bake(&mut self) -> Option<[u32; 4]> {
+        self.bake_dirty.take()
+    }
+
     /// Upload chunks whose revision changed since the last sync, and recompute the SDF for
     /// them and their neighbours (edge distances cross chunk seams).
     pub fn sync(&mut self, gpu: &Gpu, terrain: &Terrain) -> SyncStats {
@@ -539,7 +671,16 @@ impl TerrainRenderer {
                 self.write_tile(gpu, &self.mat_tex, c, terrain.chunk_pixels(c));
             }
             stats.chunks += 1;
+            if let Some(d) = &mut self.relief_dirty {
+                d.push(c);
+            }
             let (cx, cy) = ((c as u32 % cw) as i32, (c as u32 / cw) as i32);
+            self.dirty_bake(
+                cx * k - BAKE_REACH.0,
+                cy * k - BAKE_REACH.1,
+                (cx + 1) * k + BAKE_REACH.0,
+                (cy + 1) * k + BAKE_REACH.1,
+            );
             for dy in -reach..=reach {
                 for dx in -reach..=reach {
                     let (nx, ny) = (cx + dx, cy + dy);
