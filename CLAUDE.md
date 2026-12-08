@@ -1606,7 +1606,7 @@ The menu experience (`tt-app`):
 | Net status | waiting/dropping peers (amber), desync (red), online `PING · DELAY · BEHIND` | `Game::net_status`/`net_stats`; `settings.ron` `net_stats` |
 | Turn banner, marker | "TEAM 2 - Boris (AI)" for 1.5 s, an arrow over the worm while it can act, "NEXT: TEAM" in the Interlude | `HudState::announce_turn` |
 | Floating text | damage numbers (one per mole for what it took while the shot played out, popping as the tally starts, #567; else merged within 0.3 s; rising eased), pickups, heals, status changes | `HudState::on_events` |
-| Kill feed | last 3 deaths with glyphs, 4 s | under the chat |
+| Kill feed | last 3 deaths with glyphs, 4 s | bottom left, stacked above the aim panel as it slides (#705) |
 | End screen | winner banner in its colour with glyph, a stats card (damage, kills, turns, best shot; winner's row lit), key caps; confetti, fanfare, hopping winners | Enter next seed · R rematch · Esc menu (a joined player waits for the host's choice) |
 | Pause | a card of key caps: Esc resume, Q Q quit, R R restart, S S surrender, O tips off | local matches stop; online plays on |
 

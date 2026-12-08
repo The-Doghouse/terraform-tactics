@@ -1772,6 +1772,9 @@ impl HudState {
             );
         }
 
+        // Where the aim panel's top is, eased with its slide: the kill feed stacks above it
+        // (#705).
+        let mut aim_top: Option<f32> = None;
         // --- Weapon / aim panel ---
         // Nothing picked yet: say how to pick, so Fire never silently does nothing (#251).
         if cur.turn.weapon.is_none() && cur.active.is_some_and(|a| a.can_act) && !self.others_turn {
@@ -1857,6 +1860,7 @@ impl HudState {
             let x = 12.0 * u - (1.0 - slide) * (size.x + 24.0 * u);
             let y = vp.y - 14.0 * u - size.y - 8.0 * u * flash * flash;
             let at = Vec2::new(x, y);
+            aim_top = Some(vp.y - (14.0 * u + size.y) * slide);
             if flash > 0.0 {
                 // A warm glow round it, fading.
                 let g = (2.0 + 6.0 * flash) * u;
@@ -2120,7 +2124,7 @@ impl HudState {
             .iter()
             .filter(|(_, _, t)| time - *t < KILL_FEED_SECONDS)
             .collect();
-        let mut ky = vp.y - 34.0 * u;
+        let mut ky = aim_top.map_or(vp.y - 34.0 * u, |t| (t - 14.0 * u).min(vp.y - 34.0 * u));
         for (line, palette, t) in live.iter().rev().take(3) {
             let a = ((KILL_FEED_SECONDS - (time - t)) / 0.5).clamp(0.0, 1.0);
             ky -= small * 1.5;
@@ -3265,6 +3269,62 @@ mod tests {
             !names.iter().any(|t| t == NAMES[0]),
             "the other is hidden: {names:?}"
         );
+    }
+
+    #[test]
+    fn the_kill_feed_stacks_above_the_aim_panel() {
+        // #705: the feed's lines never cover the weapon panel's hint.
+        use tt_proto::{DamageSource, SimEvent};
+        for vp in [Vec2::new(1280.0, 720.0), Vec2::new(1920.0, 1080.0)] {
+            let cam = Camera::new(Vec2::ZERO, 1.0, vp);
+            let s = snap();
+            let mut h = HudState::default();
+            let died = |i| SimEvent::Died {
+                worm: tt_proto::WormId(tt_proto::EntityId {
+                    index: i,
+                    generation: 0,
+                }),
+                source: DamageSource::Drown,
+            };
+            h.on_events(&[died(0), died(1), died(2)], &s, 0.0, &|w| {
+                format!("W{}", w.0)
+            });
+            // Let the panel slide all the way in.
+            let mut b = HudBatch::default();
+            for i in 0..40 {
+                b = frame(&mut h, &s, &cam, Some(10.0), 0.02 * i as f32);
+            }
+            let panel_top = b
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    HudItem::Panel { min, size, .. }
+                        if min.x < vp.x / 3.0 && min.y + size.y > vp.y - 20.0 =>
+                    {
+                        Some(min.y)
+                    }
+                    _ => None,
+                })
+                .fold(f32::MAX, f32::min);
+            assert!(panel_top < vp.y, "the aim panel is up");
+            let feed: Vec<f32> = b
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    HudItem::Text {
+                        text, pos, size, ..
+                    } if text.contains("drowned") => Some(pos.y + size),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(feed.len(), 3, "{vp}");
+            for bottom in feed {
+                assert!(
+                    bottom <= panel_top,
+                    "{vp}: a feed line ends at {bottom}, the panel starts at {panel_top}"
+                );
+            }
+        }
     }
 
     #[test]
