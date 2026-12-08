@@ -1073,8 +1073,15 @@ closed form, #409):
   While the turn's mole stands aiming an angle-aimed weapon, the camera leads along the aim
   by `AIM_LEAD` (22%) of the view's width (`Game::aim_lead`), except while the mouse aims
   (the view would slide under a still pointer and drag the aim after it).
-- A pan or wheel zoom sets `manual`, which stops the follow until Z, a new turn or a shot
-  (#154).
+- A pan or wheel zoom sets `manual`, which stops the follow until Z, a new turn, a shot
+  (#154), or the local player moving or aiming the mole (#585).
+- **Follow feel** (#585): the turn's mole sits in a soft zone (`dead_zone`,
+  `MOLE_DEAD_ZONE` 22% × 28% of the half-view) so its steps don't make the world swim; a
+  wide one (70%) while the mouse aims it, so the view never slides under a still pointer.
+  Projectiles and outcomes are followed exactly. A long way to go eases at down to 0.45× the
+  follow rate (a cinematic hand-over, not a whip pan). Once caught up, the target is held
+  within `keep_in_view` (80%) of the half-view however fast it goes. The bounds stretch only
+  on an axis the target has left the map by, and the camera eases back inside afterwards.
 
 ### 10.5 Graphics styles (#121–#125)
 

@@ -721,6 +721,9 @@ pub const PLAY_ZOOM_HEIGHT: f32 = 400.0;
 /// While the turn's mole aims an angle-aimed weapon, the camera leads along the aim by this
 /// fraction of the view's width, so the tighter play zoom (#510) still shows where it points.
 const AIM_LEAD: f32 = 0.22;
+/// The soft zone round the turn's mole, as a fraction of the half-view (#585): its steps
+/// inside it leave the camera still.
+const MOLE_DEAD_ZONE: Vec2 = Vec2::new(0.22, 0.28);
 const ESTABLISH_S: f64 = 1.0;
 
 /// A camera showing the whole of `world`'s map, kept within it.
@@ -2293,6 +2296,17 @@ impl Game {
             self.camera.release();
             self.focus = None;
         }
+        // Panned away, then moved or aimed the mole: the camera comes back to it (#585).
+        use tt_proto::Buttons as B;
+        let moving = B::LEFT | B::RIGHT | B::UP | B::DOWN | B::JUMP | B::BACK_JUMP;
+        if self.camera.manual
+            && self.local_active_team().is_some()
+            && self.input.held_buttons().intersects(moving)
+        {
+            self.camera.release();
+        }
+        // Exact following unless it's the turn's mole (below).
+        self.camera.dead_zone = Vec2::ZERO;
         let f = tt_render::scene::to_f32;
         let v2 = |v: tt_proto::Vec2Fx| Vec2::new(f(v.x), f(v.y));
         // Remember what the shot did: the last blast, and every worm it hurt (#254).
@@ -2373,12 +2387,30 @@ impl Game {
             }
             let id = self.world.turn.worm?;
             let w = self.world.worms.get(id)?;
-            Some((v2(w.pos) + self.aim_lead(w), v2(w.vel)))
+            let lead = self.aim_lead(w);
+            // A soft zone round the mole (#585), unless the camera leads along its aim.
+            // While the mouse aims it, a wide one: the view mustn't slide under a still
+            // pointer and drag the aim after it (#522).
+            if lead == Vec2::ZERO {
+                self.camera.dead_zone = if self.mouse_aiming(w) {
+                    Vec2::splat(0.7)
+                } else {
+                    MOLE_DEAD_ZONE
+                };
+            }
+            Some((v2(w.pos) + lead, v2(w.vel)))
         });
         if let Some((p, v)) = target {
             self.camera.target = Some(p);
             self.camera.target_velocity = v * TICKS_PER_SECOND as f32;
         }
+    }
+
+    /// The mouse is aiming the turn's mole as it stands (#522).
+    fn mouse_aiming(&self, w: &tt_sim::entities::Worm) -> bool {
+        self.point.by == Pointer::Mouse
+            && matches!(self.world.turn.phase, TurnPhase::Aim | TurnPhase::Charge)
+            && w.motion.mode == tt_sim::worm::MovementMode::Walk
     }
 
     /// How far ahead of the turn's mole the camera looks (#510): along its aim while it aims
@@ -4525,6 +4557,11 @@ pub(crate) mod tests {
             }
         }
         assert_eq!(g.world.turn.phase, TurnPhase::Aim);
+        // Let the camera's hand-over flight finish (#585), so the pointer's screen spot
+        // stays over the same world point.
+        for _ in 0..90 {
+            g.update(STEP_S);
+        }
         let id = g.world.turn.worm.unwrap();
         let mole = |g: &Game| g.world.worms.get(id).unwrap().clone();
         let f = tt_render::scene::to_f32;
@@ -5754,6 +5791,10 @@ pub(crate) mod tests {
         // Z hands the camera back.
         key(&mut g, "KeyZ", 1);
         assert!(!g.camera.manual);
+        // So does walking the mole (#585).
+        g.camera.pan_screen(Vec2::new(inward, 0.0));
+        key(&mut g, "KeyD", 2);
+        assert!(!g.camera.manual, "moving the mole brings the camera back");
         // So does a new turn.
         g.camera.pan_screen(Vec2::new(-150.0, 0.0));
         g.input.push_command(Command::SkipTurn);

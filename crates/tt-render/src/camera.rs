@@ -107,6 +107,22 @@ pub struct CameraController {
     /// [`CameraController::release`]. The game releases it on centre-camera, a new turn, or a
     /// shot (§10.4).
     pub manual: bool,
+    /// A soft zone round the centre, as a fraction of the half-view on each axis (#585):
+    /// a target moving inside it doesn't move the camera, so a mole's small steps don't
+    /// make the world swim. Zero follows exactly (projectiles).
+    pub dead_zone: Vec2,
+    /// The target is never let further from the centre than this fraction of the half-view
+    /// (#585): however fast it goes, it stays on screen.
+    pub keep_in_view: f32,
+    /// Where the target was last frame: a jump (a new thing to follow) eases over instead of
+    /// being held on screen at once.
+    last_target: Option<Vec2>,
+    /// The camera has caught up with this target (it was within `keep_in_view`): from then
+    /// on it's held on screen.
+    locked: bool,
+    /// The bounds were stretched to follow something off the map and the camera is easing
+    /// back inside them (#585).
+    easing_back: bool,
     shake_offset: Vec2,
     /// The follow spring's velocity (world px/s).
     velocity: Vec2,
@@ -138,6 +154,11 @@ impl CameraController {
             punch_rate: 5.0,
             bounds: None,
             manual: false,
+            dead_zone: Vec2::ZERO,
+            keep_in_view: 0.8,
+            last_target: None,
+            locked: false,
+            easing_back: false,
             shake_offset: Vec2::ZERO,
             velocity: Vec2::ZERO,
             zoom_velocity: 0.0,
@@ -195,18 +216,43 @@ impl CameraController {
     pub fn update(&mut self, dt: f32) {
         self.time += dt;
         if let (Some(t), false) = (self.target, self.manual) {
-            let goal = t + self.target_velocity * self.lookahead_s;
-            let (x, v) = spring(
-                self.camera.center - goal,
-                self.velocity,
-                self.follow_rate,
-                dt,
-            );
+            let half = self.camera.viewport / (2.0 * self.camera.zoom.max(1e-3));
+            let mut goal = t + self.target_velocity * self.lookahead_s;
+            // Inside the soft zone the camera holds; past it, it follows the excess (#585).
+            let zone = half * self.dead_zone.clamp(Vec2::ZERO, Vec2::splat(0.9));
+            let rel = goal - self.camera.center;
+            let excess = rel - rel.clamp(-zone, zone);
+            goal = self.camera.center + excess;
+            // A long way to go (a turn's hand-over, a far blast): a slower, eased flight
+            // instead of a whip pan, easing back to the normal rate as it arrives (#585).
+            let dist = excess.length();
+            let rate = self.follow_rate * (half.x * 1.2 / dist.max(1e-3)).clamp(0.45, 1.0);
+            let (x, v) = spring(self.camera.center - goal, self.velocity, rate, dt);
             self.camera.center = goal + x;
             self.velocity = v;
+            // However fast it goes, the target stays on screen.
+            let limit = half * self.keep_in_view.clamp(0.1, 1.0);
+            let rel = t - self.camera.center;
+            let over = rel - rel.clamp(-limit, limit);
+            // Only once caught up, and for the same thing moving on: a jump to a new target
+            // eases over instead.
+            let moving_on = self
+                .last_target
+                .is_some_and(|l| (t - l).length() < half.x * 0.2);
+            if !moving_on {
+                self.locked = false;
+            }
+            if over == Vec2::ZERO {
+                self.locked = true;
+            } else if self.locked {
+                self.camera.center += over;
+            }
+            self.last_target = Some(t);
         } else {
             // A pan holds the camera still; following starts again from rest.
             self.velocity = Vec2::ZERO;
+            self.last_target = None;
+            self.locked = false;
         }
         let tz = self
             .target_zoom
@@ -225,12 +271,31 @@ impl CameraController {
             let mut lo = min + half;
             let mut hi = (max - half).max(lo);
             // What it follows may leave the map (a mole thrown past the edge, #584): the
-            // bounds stretch to keep it in view.
+            // bounds stretch to keep it in view, on the axes it has left by.
+            let mut stretched = false;
             if let (Some(t), false) = (self.target, self.manual) {
-                lo = lo.min(t);
-                hi = hi.max(t);
+                if t.x < min.x || t.x > max.x {
+                    lo.x = lo.x.min(t.x);
+                    hi.x = hi.x.max(t.x);
+                    stretched = true;
+                }
+                if t.y < min.y || t.y > max.y {
+                    lo.y = lo.y.min(t.y);
+                    hi.y = hi.y.max(t.y);
+                    stretched = true;
+                }
             }
-            self.camera.center = self.camera.center.clamp(lo, hi);
+            self.easing_back |= stretched;
+            let clamped = self.camera.center.clamp(lo, hi);
+            // Coming back inside the bounds after following something off the map eases
+            // instead of snapping (#585); otherwise the bounds are hard.
+            let off = clamped - self.camera.center;
+            if self.easing_back && off.length() > 4.0 && !self.manual {
+                self.camera.center += off * (1.0 - (-10.0 * dt).exp());
+            } else {
+                self.camera.center = clamped;
+                self.easing_back = stretched;
+            }
         }
         self.punch.0 *= (-self.punch_rate * dt).exp();
         if self.punch.0 < 1e-4 {
@@ -361,6 +426,84 @@ mod tests {
             k.camera.center
         };
         assert!((run(60) - run(144)).length() < 0.5);
+    }
+
+    #[test]
+    fn coming_back_from_off_the_map_eases_instead_of_snapping() {
+        let mut c = CameraController::new(Camera::new(
+            Vec2::new(500.0, 300.0),
+            1.0,
+            Vec2::new(400.0, 300.0),
+        ));
+        c.bounds = Some((Vec2::ZERO, Vec2::new(1000.0, 600.0)));
+        c.target = Some(Vec2::new(1500.0, 300.0));
+        for _ in 0..300 {
+            c.update(1.0 / 60.0);
+        }
+        // The next thing to follow is back on the map.
+        c.target = Some(Vec2::new(500.0, 300.0));
+        let mut last = c.camera.center;
+        for _ in 0..300 {
+            c.update(1.0 / 60.0);
+            assert!((c.camera.center - last).length() < 120.0, "a snap");
+            last = c.camera.center;
+        }
+        assert!(
+            c.camera.center.x <= 800.0 + 1e-3,
+            "back inside: {:?}",
+            c.camera.center
+        );
+    }
+
+    #[test]
+    fn a_mole_stepping_inside_the_soft_zone_does_not_move_the_camera() {
+        // #585: small steps don't make the world swim; past the zone it follows.
+        let mut k = CameraController::new(cam());
+        k.dead_zone = Vec2::new(0.3, 0.3);
+        let c = k.camera.center;
+        let half = k.camera.viewport / (2.0 * k.camera.zoom);
+        k.target = Some(c + Vec2::new(half.x * 0.2, 0.0));
+        for _ in 0..120 {
+            k.update(1.0 / 60.0);
+        }
+        assert!((k.camera.center - c).length() < 1e-3, "held");
+        k.target = Some(c + Vec2::new(half.x * 0.6, 0.0));
+        for _ in 0..240 {
+            k.update(1.0 / 60.0);
+        }
+        let rel = k.target.unwrap() - k.camera.center;
+        assert!(
+            (rel.x - half.x * 0.3).abs() < 1.0,
+            "follows to the zone's edge: {rel:?}"
+        );
+    }
+
+    #[test]
+    fn a_fast_target_never_leaves_the_screen() {
+        let mut k = CameraController::new(cam());
+        let half = k.camera.viewport / (2.0 * k.camera.zoom);
+        let mut t = k.camera.center;
+        for _ in 0..120 {
+            t.x += half.x * 0.15; // very fast: 15% of the half-view a frame
+            k.target = Some(t);
+            k.update(1.0 / 60.0);
+            let rel = t - k.camera.center;
+            assert!(rel.x.abs() <= half.x * k.keep_in_view + 1e-2, "{rel:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_hand_over_flies_slower_than_a_short_one() {
+        let first_step = |d: f32| {
+            let mut k = CameraController::new(cam());
+            let c = k.camera.center;
+            k.target = Some(c + Vec2::new(d, 0.0));
+            for _ in 0..10 {
+                k.update(1.0 / 60.0);
+            }
+            (k.camera.center.x - c.x) / d
+        };
+        assert!(first_step(4000.0) < first_step(200.0) * 0.8);
     }
 
     #[test]
