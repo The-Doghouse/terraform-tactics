@@ -11,7 +11,8 @@ Weapon(
     aim: None,
     launch: Utility,
     effects: [
-        Drill(DrillSpec(length_px: 100, radius_px: 8, down: true)),
+        // Hammers straight down over about 2.5 s (#669); FIRE or Space stops it.
+        Drill(DrillSpec(length_px: 100, radius_px: 8, down: true, speed_px: Some(0.66), damage: Some(0.4))),
     ],
     sounds: (fire: "place/drill"),
     tags: [Standard, Terrain],

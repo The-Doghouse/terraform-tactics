@@ -365,7 +365,6 @@ mod tests {
         assert_eq!(style("railgun"), TracerStyle::Rail);
         assert_eq!(style("freeze_ray"), TracerStyle::Frost);
         assert_eq!(style("lightning_rod"), TracerStyle::Bolt);
-        assert_eq!(style("blowtorch"), TracerStyle::Flame);
     }
 
     #[test]

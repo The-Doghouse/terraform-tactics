@@ -739,6 +739,13 @@ pub struct DrillSpec<N> {
     /// Always dig straight down (pneumatic drill) instead of along the shot.
     #[serde(default)]
     pub down: bool,
+    /// Dig over time at this many px a tick, the mole moving with the face (#669); `None`
+    /// carves the whole tunnel at once.
+    #[serde(default, alias = "speed_px")]
+    pub speed_px: Option<N>,
+    /// HP a tick to a mole in the face while digging over time.
+    #[serde(default)]
+    pub damage: Option<N>,
 }
 
 /// A continuous ray (stub).
@@ -999,6 +1006,8 @@ impl<N: Copy> EffectSpec<N> {
                 length_px: f(&at(p, "lengthPx"), d.length_px),
                 radius_px: f(&at(p, "radiusPx"), d.radius_px),
                 down: d.down,
+                speed_px: d.speed_px.map(|v| f(&at(p, "speedPx"), v)),
+                damage: d.damage.map(|v| f(&at(p, "damage"), v)),
             }),
             EffectSpec::Beam(b) => EffectSpec::Beam(BeamSpec {
                 range_px: f(&at(p, "rangePx"), b.range_px),

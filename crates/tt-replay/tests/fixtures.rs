@@ -153,6 +153,7 @@ fn weapon_fixtures_fire_their_weapon() {
             "girder",
             "bridge_kit",
             "pneumatic_drill",
+            "blowtorch",
             "teleport",
             "grapple_rope",
             "bungee",

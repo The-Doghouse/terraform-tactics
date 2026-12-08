@@ -722,6 +722,9 @@ impl HudState {
         if let Some(can_fly) = turn.walker {
             return Some((fire, if can_fly { "take off" } else { "detonate" }));
         }
+        if turn.digging {
+            return Some((fire, "stop digging"));
+        }
         if let Some(t) = turn.tool_on {
             return Some(match t {
                 ToolHint::Jetpack => (k.up.clone(), "thrust"),
@@ -809,6 +812,12 @@ impl HudState {
             } else {
                 format!("{} blows it up", k.fire)
             });
+            return lines;
+        }
+        // Digging (#669): it goes on by itself; say how to stop.
+        if turn.digging {
+            lines.push("DIGGING".into());
+            lines.push(format!("{} or {} stops", k.fire, k.jump));
             return lines;
         }
         // A tool in use (#341): say so, and give its controls rather than the weapon's.
