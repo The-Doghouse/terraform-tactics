@@ -1013,6 +1013,18 @@ through `gpu::color_pass`.
   - Gravestones are presentation: they fall onto the ground found under the dead worm
     (`grave_floor`, `step_grave`), fall again when it's carved away, and sink in the sea.
   - Winners hop at the end (`hop_height`, #423).
+  - **Gadgets** (#600): mines, barrels and charges are drawn at their physical size (a
+    mine about a third of a mole wide, `obj/mine` 12 × 7 px; a barrel about a mole tall;
+    dynamite a taped bundle half a mole tall). At rest they lie along the ground: the
+    snapshot gives each resting one the slope under it (`ground_tilt`, `ObjSnap::tilt`,
+    `ProjSnap::tilt`; level when balanced on an edge; a projectile under ½ px/tick counts as
+    resting) and `SceneState::spin` eases onto it; flying, they tumble with their speed. A
+    mine's light (`obj/mine/led`, `mine_light`) blips red every 1.2 s when armed, blinks
+    hard with a glow while its fuse burns, and is dark on a dud. Dynamite's fuse
+    (`SceneState::fuse`) is drawn live, burning down its curl with a flickering spark and
+    a spray of sparks. A dud fizzles (sparks and a grey puff) and shows a small plated
+    "dud" tag (`HudState::tag_text`). `cargo run -p tt-render --example gadget_gallery`
+    writes a sheet.
   - **Flames** (#551): each `tt_sim::fires` flame draws a looping flipbook (`fx/flame`,
     `fx/flame1`, `fx/flame2`, picked and staggered by its slot; `scene::flame_look`), HDR
     just past 1 at its root, flickering in size and brightness, leaning with the wind, and

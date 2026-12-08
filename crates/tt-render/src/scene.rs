@@ -246,6 +246,9 @@ pub struct ProjSnap {
     /// A walking bomb (#490): its direction (−1 or 1) and whether it is in steered flight.
     /// It faces its way and waddles instead of spinning.
     pub walker: Option<(f32, bool)>,
+    /// At rest on the ground: the slope it lies along, radians (+ clockwise), so it's drawn
+    /// lying on the terrain rather than floating level (#600).
+    pub tilt: Option<f32>,
 }
 
 /// A mine or barrel as the renderer sees it.
@@ -261,6 +264,10 @@ pub struct ObjSnap {
     pub triggered: bool,
     /// Dud mine (drawn dim).
     pub dud: bool,
+    /// Velocity, world px per tick: it tumbles while flying (#600).
+    pub vel: Vec2,
+    /// At rest: the slope of the ground under it, radians (+ clockwise) (#600).
+    pub tilt: Option<f32>,
 }
 
 /// A crate as the renderer sees it.
@@ -599,6 +606,13 @@ impl SceneSnapshot {
                         .fuse_ticks
                         .map(|t| t as f32 / tt_sim::TICKS_PER_SECOND as f32),
                     walker: p.walker.map(|w| (w.dir as f32, w.flight.is_some())),
+                    // Below the sim's bounce speed (½ px/tick) it's lying on something, even
+                    // with a little leftover velocity pressing it into the ground.
+                    tilt: if p.resting || p.placed || p.vel.length() < tt_proto::Fx::HALF {
+                        Some(ground_tilt(&world.terrain, v2(p.pos), 2.0, 4.0))
+                    } else {
+                        None
+                    },
                 }
             })
             .collect();
@@ -804,6 +818,17 @@ impl SceneSnapshot {
                     pos: v2(o.pos),
                     triggered: o.fuse.is_some(),
                     dud: o.dud,
+                    vel: v2(o.vel),
+                    tilt: if o.resting {
+                        Some(ground_tilt(
+                            &world.terrain,
+                            v2(o.pos),
+                            to_f32(tt_sim::objects::RADIUS),
+                            to_f32(tt_sim::objects::RADIUS),
+                        ))
+                    } else {
+                        None
+                    },
                 })
                 .collect(),
             object_radius: to_f32(tt_sim::objects::RADIUS),
@@ -1051,6 +1076,33 @@ pub const MAX_PARTICLES: u32 = 16_384;
 
 /// The ground a gravestone at `(x, feet_y)` rests on (#344): the top of the first solid pixel
 /// in its column at or below its feet, scanning down to the sea (`sea_y`) or the map bottom.
+/// Identifies a projectile or object across frames for its presentation state (#600):
+/// `(kind, index, generation)`, kind 0 for projectiles and 1 for objects.
+type GadgetKey = (u8, u32, u32);
+
+fn gadget_key(kind: u8, e: tt_proto::EntityId) -> GadgetKey {
+    (kind, e.index, e.generation)
+}
+
+/// The slope of the ground under something resting at `pos` with its bottom `below` px
+/// under it, measured `half` px either side, radians (+ clockwise, as sprites turn) (#600).
+/// Balanced on an edge (ground on one side only) it stands level. Read-only and
+/// presentation only.
+pub fn ground_tilt(t: &tt_terrain::Terrain, pos: Vec2, below: f32, half: f32) -> f32 {
+    let surface = |x: f32| {
+        let x = x.round() as i32;
+        let y0 = (pos.y + below).round() as i32;
+        // The first solid pixel from a little above the bottom down to a little below.
+        (y0 - 12..=y0 + 12)
+            .find(|&y| t.is_solid(x, y))
+            .map(|y| y as f32)
+    };
+    match (surface(pos.x - half), surface(pos.x + half)) {
+        (Some(l), Some(r)) => ((r - l) / (2.0 * half)).atan().clamp(-0.9, 0.9),
+        _ => 0.0,
+    }
+}
+
 /// Feet buried in terrain look up (up to 24 px) for the surface instead. Read-only, so it
 /// changes nothing in the sim.
 pub fn grave_floor(t: &tt_terrain::Terrain, x: f32, feet_y: f32, sea_y: f32) -> Option<f32> {
@@ -1240,8 +1292,11 @@ pub struct SceneState {
     instances: [Vec<SpriteInstance>; LAYERS],
     trail_accum: f32,
     time: f32,
-    /// Spin angle of each thrown projectile, integrated from its velocity.
-    spins: BTreeMap<ProjectileId, f32>,
+    /// Turn of each projectile and object (#600), by [`gadget_key`]: integrated from its
+    /// velocity while it flies, eased onto the ground's slope at rest.
+    spins: BTreeMap<GadgetKey, f32>,
+    /// The longest fuse each lit charge has shown, s (#600): how far down its fuse burns.
+    fuses: BTreeMap<GadgetKey, f32>,
     /// Blasts playing out (#72, #512).
     blasts: Vec<crate::blasts::Blast>,
     /// Each weapon's blast style, by `WeaponId` (#512);
@@ -1360,6 +1415,7 @@ impl Default for SceneState {
             trail_accum: 0.0,
             time: 0.0,
             spins: BTreeMap::new(),
+            fuses: BTreeMap::new(),
             blasts: Vec::new(),
             blast_styles: Vec::new(),
             blast_count: 0,
@@ -1603,13 +1659,128 @@ impl SceneState {
         }
     }
 
-    /// Advance a thrown projectile's spin by `dt` seconds at a rate set by its horizontal
-    /// speed (2 rad/s per px/tick), so it turns smoothly, reverses on a bounce and stops at
-    /// rest. Integrated rather than `time × speed`, which jumped whenever the speed changed.
-    fn spin(&mut self, id: ProjectileId, vel: Vec2, dt: f32) -> f32 {
-        let a = self.spins.entry(id).or_insert(0.0);
-        *a = (*a + vel.x * 2.0 * dt) % core::f32::consts::TAU;
+    /// Advance a thrown thing's turn by `dt` seconds (#600): flying, at `rate` rad/s per
+    /// px/tick of horizontal speed, so it tumbles smoothly, reverses on a bounce and stops at
+    /// rest (integrated rather than `time × speed`, which jumped whenever the speed changed);
+    /// at rest on the ground (`tilt`), eased onto the slope so it lies on the terrain.
+    fn spin(&mut self, key: GadgetKey, vel: Vec2, tilt: Option<f32>, rate: f32, dt: f32) -> f32 {
+        use core::f32::consts::{PI, TAU};
+        let a = self.spins.entry(key).or_insert(tilt.unwrap_or(0.0));
+        match tilt {
+            Some(t) => {
+                let d = (t - *a + PI).rem_euclid(TAU) - PI;
+                *a += d * (1.0 - (-14.0 * dt).exp());
+            }
+            _ => *a += vel.x * rate * dt,
+        }
+        *a = (*a + PI).rem_euclid(TAU) - PI;
         *a
+    }
+
+    /// A mine's light (#600) at `at`: armed, a short red blip every 1.2 s (staggered by
+    /// the mine); its fuse burning, a fast hard blink with a glow; a dud, dark.
+    fn mine_light(&mut self, atlas: &GpuAtlas, o: &ObjSnap, at: Vec2, time: f32) {
+        if !atlas.has("obj/mine/led") {
+            return;
+        }
+        let phase = time + o.id.0.index as f32 * 0.37;
+        let (on, glow) = if o.dud {
+            (false, 0.0)
+        } else if o.triggered {
+            let on = (phase * 9.0).fract() < 0.55;
+            (on, if on { 1.0 } else { 0.0 })
+        } else {
+            let on = phase.rem_euclid(1.2) < 0.14;
+            (on, if on { 0.45 } else { 0.0 })
+        };
+        let tint = match (o.dud, on) {
+            (true, _) => [0.18, 0.06, 0.05, 1.0],
+            (false, true) => [4.0, 0.55, 0.35, 1.0],
+            (false, false) => [0.55, 0.08, 0.06, 1.0],
+        };
+        self.instances[Layer::Main as usize].push(SpriteInstance::new(
+            atlas.region("obj/mine/led"),
+            at,
+            0.0,
+            1.0,
+            tint,
+        ));
+        if glow > 0.0 && atlas.has("fx/glow") {
+            let size = 7.0 + 5.0 * glow;
+            self.instances[Layer::Overlay as usize].push(
+                SpriteInstance::new(
+                    atlas.region("fx/glow"),
+                    at,
+                    0.0,
+                    1.0,
+                    [2.5, 0.35, 0.2, 0.55 * glow],
+                )
+                .sized(Vec2::splat(size)),
+            );
+        }
+    }
+
+    /// A burning fuse (#600) on something drawn at `pos` turned `rot`: from `top` (its
+    /// root, relative to the sprite's pivot) it curls up and out, `left` of its full
+    /// length still to burn, with a flickering spark and a spray of sparks at the end.
+    fn fuse(&mut self, atlas: &GpuAtlas, pos: Vec2, rot: f32, top: Vec2, left: f32, time: f32) {
+        if !atlas.has("hud/white") {
+            return;
+        }
+        let (s, c) = rot.sin_cos();
+        let turn = |v: Vec2| Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c);
+        let root = pos + turn(top);
+        // A short curl: two segments, the second bending over.
+        let full = [Vec2::new(0.6, -3.0), Vec2::new(2.4, -1.6)];
+        let total: f32 = full.iter().map(|v| v.length()).sum();
+        let mut remaining = total * left;
+        let mut at = root;
+        for seg in full {
+            if remaining <= 0.0 {
+                break;
+            }
+            let len = seg.length().min(remaining);
+            remaining -= len;
+            let d = turn(seg.normalize_or_zero());
+            let end = at + d * len;
+            self.instances[Layer::Main as usize].push(
+                SpriteInstance::new(
+                    atlas.region("hud/white"),
+                    (at + end) / 2.0,
+                    d.y.atan2(d.x),
+                    1.0,
+                    [0.16, 0.13, 0.1, 1.0],
+                )
+                .sized(Vec2::new(len + 0.4, 0.85)),
+            );
+            at = end;
+        }
+        // The spark, flickering.
+        let flick = 0.75 + 0.25 * (time * 37.0).sin() * (time * 23.0).cos();
+        if atlas.has("fx/glow") {
+            self.instances[Layer::Overlay as usize].push(
+                SpriteInstance::new(
+                    atlas.region("fx/glow"),
+                    at,
+                    0.0,
+                    1.0,
+                    [3.2, 1.7, 0.5, 0.8 * flick],
+                )
+                .sized(Vec2::splat(5.0 + 3.0 * flick)),
+            );
+        }
+        if self.rng.unit() < 0.6 {
+            self.burst(
+                ParticleKind::Spark,
+                at,
+                1,
+                (12.0, 45.0),
+                (0.12, 0.3),
+                (0.8, 1.6),
+                [3.0, 1.6, 0.4, 1.0],
+                Vec2::new(0.0, -20.0),
+            );
+        }
     }
 
     /// A soft contact shadow (#438) centred on `at`, `width` world px wide, under whatever is
@@ -2086,6 +2257,30 @@ impl SceneState {
                         (5.0, 8.0),
                         dust,
                         Vec2::ZERO,
+                    );
+                }
+                // A dud (#600): the mine fizzles, a few weak sparks and a grey puff.
+                SimEvent::MineDud { pos, .. } => {
+                    let at = v2(*pos) - Vec2::new(0.0, 3.0);
+                    self.burst(
+                        Spark,
+                        at,
+                        6,
+                        (10.0, 40.0),
+                        (0.15, 0.4),
+                        (1.0, 2.0),
+                        [2.0, 1.2, 0.5, 1.0],
+                        Vec2::new(0.0, -30.0),
+                    );
+                    self.burst(
+                        Smoke,
+                        at,
+                        3,
+                        (4.0, 12.0),
+                        (0.8, 1.4),
+                        (5.0, 8.0),
+                        [0.55, 0.55, 0.55, 0.6],
+                        Vec2::new(0.0, -14.0),
                     );
                 }
                 SimEvent::Splash { pos, strength } => {
@@ -3024,27 +3219,38 @@ impl SceneState {
                 .push(SpriteInstance::new(region, base, 0.0, v.facing, tint).sized(size));
         }
 
-        // Mines and barrels (sprites pivot at their base).
+        // Mines and barrels (#600): at their physical size, pivoting at their base, lying
+        // along the ground at rest and tumbling when thrown.
         for o in &cur.objects {
             let before = prev.objects.iter().find(|q| q.id == o.id).map(|q| q.pos);
-            let base = lerp(before, o.pos) + Vec2::new(0.0, cur.object_radius);
+            let centre = lerp(before, o.pos);
+            let r = cur.object_radius;
+            // Mines turn slowly as they roll (a squat dome); barrels roll faster.
+            let rate = if o.mine { 3.0 } else { 6.0 };
+            let rot = self.spin(gadget_key(1, o.id.0), o.vel, o.tilt, rate, dt);
+            let (s, c) = rot.sin_cos();
+            let turn = |v: Vec2| Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c);
+            let base = centre + turn(Vec2::new(0.0, r));
             let tint = if o.dud {
-                [0.55, 0.55, 0.55, 1.0]
-            } else if o.triggered && (time * 8.0) as i32 % 2 == 0 {
-                [2.2, 0.5, 0.4, 1.0]
+                [0.6, 0.6, 0.6, 1.0]
             } else {
                 [1.0; 4]
             };
             let region = if o.mine { "obj/mine" } else { "obj/barrel" };
-            let width = if o.mine { 16.0 } else { 18.0 };
-            self.contact_shadow(atlas, base + Vec2::new(0.0, 0.5), width, 0.5);
+            let width = 11.0;
+            if o.tilt.is_some() {
+                self.contact_shadow(atlas, base + Vec2::new(0.0, 0.5), width, 0.5);
+            }
             self.instances[Layer::Main as usize].push(SpriteInstance::new(
                 atlas.region(region),
                 base,
-                0.0,
+                rot,
                 1.0,
                 tint,
             ));
+            if o.mine {
+                self.mine_light(atlas, o, base + turn(Vec2::new(0.0, -4.8)), time);
+            }
         }
 
         // Flames (#551): a looping flipbook per flame (one of three, staggered by its slot),
@@ -3258,8 +3464,12 @@ impl SceneState {
         if emit_trail {
             self.trail_accum = 0.0;
         }
-        self.spins
-            .retain(|id, _| cur.projectiles.iter().any(|p| p.id == *id));
+        let live = |k: &GadgetKey| match k.0 {
+            0 => cur.projectiles.iter().any(|p| gadget_key(0, p.id.0) == *k),
+            _ => cur.objects.iter().any(|o| gadget_key(1, o.id.0) == *k),
+        };
+        self.spins.retain(|k, _| live(k));
+        self.fuses.retain(|k, _| live(k));
         for p in &cur.projectiles {
             let before = prev
                 .projectiles
@@ -3274,8 +3484,8 @@ impl SceneState {
                 // Walking: upright with a waddle; thrown before it lands, upright too.
                 Some(_) => (time * 14.0 + p.id.0.index as f32).sin() * 0.18,
                 None if p.sprite.contains("mole_bomb") || p.sprite.contains("super_mole") => 0.0,
-                None if faces_velocity(&p.sprite) => p.vel.y.atan2(p.vel.x),
-                None => self.spin(p.id, p.vel, dt),
+                None if faces_velocity(&p.sprite) && p.tilt.is_none() => p.vel.y.atan2(p.vel.x),
+                None => self.spin(gadget_key(0, p.id.0), p.vel, p.tilt, 2.0, dt),
             };
             // Mirrored going left: the art faces +x.
             let left = match p.walker {
@@ -3284,6 +3494,13 @@ impl SceneState {
                 None => p.vel.x < 0.0 && p.sprite.contains("mole"),
             };
             let flip = if left { -1.0 } else { 1.0 };
+            // Charges drawn standing on their base (#600) stand on the point the body
+            // touches, turned with the ground.
+            let pos = if p.tilt.is_some() && p.sprite == "proj/dynamite" {
+                pos + Vec2::new(-rot.sin(), rot.cos()) * 2.0
+            } else {
+                pos
+            };
             self.instances[Layer::Main as usize].push(SpriteInstance::new(
                 atlas.region(&p.sprite),
                 pos,
@@ -3291,6 +3508,14 @@ impl SceneState {
                 flip,
                 [1.0; 4],
             ));
+            // A lit stick of dynamite (#600): its fuse burns down, sparking.
+            if let Some(fuse) = p.fuse_left.filter(|_| p.sprite == "proj/dynamite") {
+                let key = gadget_key(0, p.id.0);
+                let full = self.fuses.entry(key).or_insert(fuse);
+                *full = full.max(fuse);
+                let left_frac = (fuse / full.max(0.01)).clamp(0.0, 1.0);
+                self.fuse(atlas, pos, rot, Vec2::new(0.0, -12.1), left_frac, time);
+            }
             // A walking bomb in flight trails smoke (#490).
             let trail = p.trail || p.walker.is_some_and(|w| w.1);
             if trail && emit_trail && p.fiery {
@@ -3807,26 +4032,39 @@ mod tests {
     #[test]
     fn projectile_spin_is_smooth_and_follows_velocity() {
         let mut s = SceneState::default();
-        let id = ProjectileId(tt_proto::EntityId {
-            index: 0,
-            generation: 0,
-        });
+        let id = gadget_key(
+            0,
+            tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            },
+        );
         let dt = 1.0 / 60.0;
         // Long into a match, a slowly changing speed must not make the angle jump (#158).
-        let mut last = s.spin(id, Vec2::new(3.0, 0.0), dt);
+        let mut last = s.spin(id, Vec2::new(3.0, 0.0), None, 2.0, dt);
         for i in 0..7200 {
             let vx = 3.0 - i as f32 * 0.0001;
-            let a = s.spin(id, Vec2::new(vx, 0.0), dt);
+            let a = s.spin(id, Vec2::new(vx, 0.0), None, 2.0, dt);
             let step = (a - last).rem_euclid(core::f32::consts::TAU);
             assert!((step - vx * 2.0 * dt).abs() < 1e-3, "tick {i}: {step}");
             last = a;
         }
         // A bounce reverses the spin instead of teleporting the angle.
-        let a = s.spin(id, Vec2::new(-3.0, 0.0), dt);
+        let a = s.spin(id, Vec2::new(-3.0, 0.0), None, 2.0, dt);
         let back = (last - a).rem_euclid(core::f32::consts::TAU);
         assert!((back - 0.1).abs() < 1e-3, "{back}");
-        // At rest it stays put.
-        assert_eq!(s.spin(id, Vec2::ZERO, dt), a);
+        // Still in the air (no ground under it) it stays put.
+        assert_eq!(s.spin(id, Vec2::ZERO, None, 2.0, dt), a);
+        // On the ground it settles onto the slope (#600), the short way round, smoothly.
+        let mut prev = a;
+        for _ in 0..60 {
+            let b = s.spin(id, Vec2::ZERO, Some(0.3), 2.0, dt);
+            let d = (b - prev + core::f32::consts::PI).rem_euclid(core::f32::consts::TAU)
+                - core::f32::consts::PI;
+            assert!(d.abs() < 0.6, "no snap: {d}");
+            prev = b;
+        }
+        assert!((prev - 0.3).abs() < 0.01, "lying on the slope: {prev}");
     }
 
     #[test]
