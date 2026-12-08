@@ -375,7 +375,7 @@ impl World {
             max: IVec2::new(w, h),
             changed: 1,
         };
-        crate::liquid::wake_region(&mut world, region);
+        crate::liquid::wake_liquid(&mut world, region);
         world
     }
 
@@ -623,6 +623,9 @@ impl World {
 
         // Liquid terrain (1/6 rate, budgeted).
         crate::liquid::step(self);
+
+        // Sand and snow pour (#521, every tick, budgeted).
+        crate::liquid::pour_grains(self);
 
         crate::reckoning::step(self, content);
         if let Some(before) = &donors {
@@ -928,5 +931,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xb1dd_8f61_892d_6c34_3418_e6da_9c8d_5879;
+    const GOLDEN: u128 = 0xab3c_29f1_b2bc_2774_a382_1d1e_5803_606a;
 }

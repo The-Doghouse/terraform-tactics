@@ -221,8 +221,20 @@ fn pattern_color(look: MaterialLook, w: vec2<f32>, t: f32) -> vec3<f32> {
             let mortar = step(0.94, fract(b.x)) + step(0.9, fract(b.y));
             return mix(base * (0.9 + 0.15 * hash2(floor(b))), dark, clamp(mortar, 0.0, 1.0) * 0.7);
         }
+        case 10: { // sand (#521): wind ripples over fine grain, darker in the troughs
+            let rip = sand_ripples(w);
+            var c = mix(dark, base, 0.62 + 0.25 * rip + 0.13 * fbm(w * 0.025));
+            c = c * (0.96 + 0.08 * hash2(floor(w)));
+            return c;
+        }
         default: { return base; }
     }
+}
+
+// Sand's ripples (#521): long wavy crests, shared by the colour and the relief.
+fn sand_ripples(w: vec2<f32>) -> f32 {
+    let warp = fbm(w * 0.015) * 9.0;
+    return 0.5 + 0.5 * sin(w.x * 0.22 + w.y * 0.5 + warp);
 }
 
 // ---------------------------------------------------------------- relief (#437)
@@ -267,6 +279,9 @@ fn relief(kind: i32, w: vec2<f32>) -> f32 {
         case 5: { // snow: soft drifts
             return macro_h + fbm(w * 0.08) * 1.5;
         }
+        case 10: { // sand: soft dunes and ripples
+            return macro_h * 0.7 + sand_ripples(w) * 1.2 + fbm(w * 0.1) * 0.6;
+        }
         case 8: { // girder: raised flanges and rivet heads
             let fy = fract(w.y / 12.0);
             let flange = 1.0 - smoothstep(0.1, 0.18, min(fy, 1.0 - fy));
@@ -291,6 +306,7 @@ fn shine(kind: i32) -> vec2<f32> {
         case 3: { return vec2<f32>(0.18, 20.0); }
         case 4: { return vec2<f32>(0.85, 70.0); }
         case 5: { return vec2<f32>(0.20, 10.0); }
+        case 10: { return vec2<f32>(0.06, 10.0); }
         case 8: { return vec2<f32>(0.55, 40.0); }
         case 9: { return vec2<f32>(0.08, 12.0); }
         default: { return vec2<f32>(0.0, 1.0); }

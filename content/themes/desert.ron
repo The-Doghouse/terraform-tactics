@@ -13,6 +13,7 @@ Theme(
     ],
     materials: {
         "soil": (base: "#d9a96a", dark: "#8d5a33", accent: "#f0d29a", crust: 5.0, grass: 0.0),
+        "sand": (base: "#ecc98c", dark: "#b0864c", accent: "#f6e2b4", crust: 3.0, grass: 0.0),
         "rock": (base: "#b06c43", dark: "#6a3a22", accent: "#d8a070", crust: 4.0, grass: 0.0),
         "bedrock": (base: "#4a4e5c", dark: "#23252d", accent: "#2e313b", crust: 2.0, grass: 0.0),
         "ice": (base: "#bfe6f5", dark: "#6fb0d0", accent: "#ffffff", crust: 3.0, grass: 0.0),

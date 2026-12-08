@@ -97,6 +97,17 @@ pub fn wake_region(world: &mut World, region: AffectedRegion) {
     if region.is_empty() {
         return;
     }
+    // Sand and snow round the edit may pour (#521).
+    world.terrain.wake_grains(region);
+    wake_liquid(world, region);
+}
+
+/// Wake only the liquid in `region` and a 1-px border: a new world's map, whose grains map
+/// generation already settled (props such as a snowman stand until disturbed).
+pub fn wake_liquid(world: &mut World, region: AffectedRegion) {
+    if region.is_empty() {
+        return;
+    }
     let t = &world.terrain;
     for y in (region.min.y - 1).max(0)..(region.max.y + 1).min(t.height() as i32) {
         for x in (region.min.x - 1).max(0)..(region.max.x + 1).min(t.width() as i32) {
@@ -167,6 +178,48 @@ pub(crate) fn step(world: &mut World) {
     }
     world.liquid.active.extend(woken);
     burn(world);
+}
+
+/// Grains awake at most per tick (#521).
+pub const GRAIN_BUDGET: usize = 3072;
+
+/// One tick of granular ground (#521, `tt_terrain::grains`): pour the awake sand and snow,
+/// wake liquid a sinking grain pushed up, and report where it poured.
+pub(crate) fn pour_grains(world: &mut World) {
+    if world.terrain.grains_awake() == 0 {
+        return;
+    }
+    let parity = world.tick & 1 == 1;
+    let step = world.terrain.step_grains(GRAIN_BUDGET, parity);
+    for (x, y) in step.displaced {
+        world.liquid.wake(&world.terrain, x, y);
+    }
+    if step.moved == 0 {
+        return;
+    }
+    // Group the sample by material, a few points each.
+    let mut by: Vec<(MaterialId, Vec<tt_proto::IVec2>)> = Vec::new();
+    for (x, y) in step.streams {
+        let m = world.terrain.material_at(x, y);
+        let i = match by.iter().position(|(k, _)| *k == m) {
+            Some(i) => i,
+            None => {
+                by.push((m, Vec::new()));
+                by.len() - 1
+            }
+        };
+        if by[i].1.len() < tt_proto::MAX_POUR_POINTS {
+            by[i].1.push(tt_proto::IVec2::new(x, y));
+        }
+    }
+    let n = by.len().max(1) as u32;
+    for (material, points) in by {
+        world.events.push(tt_proto::SimEvent::GrainsPoured {
+            points,
+            material,
+            moved: step.moved / n,
+        });
+    }
 }
 
 /// Direction (−1/+1) of the nearest drop along row `y` within [`SPREAD`]: walking over air
@@ -267,6 +320,55 @@ mod tests {
         for _ in 0..ticks {
             w.step(&TickInput::empty(w.tick, 0), &Content::default());
         }
+    }
+
+    #[test]
+    fn a_crater_in_a_dune_pours_and_comes_to_rest_deterministically() {
+        // #521: a dune with a mole on it; a crater undercuts it and the sand pours.
+        let mut t = Terrain::new(512, 256, &MaterialTable::standard());
+        for x in 0..512 {
+            for y in 200..256 {
+                t.set(x, y, m::ROCK);
+            }
+            for y in 140..200 {
+                t.set(x, y, m::SAND);
+            }
+        }
+        t.finish_tick();
+        let mut w = World::with_terrain(1, &Content::default(), t);
+        assert_eq!(
+            w.terrain.grains_awake(),
+            0,
+            "a new world's map is left at rest"
+        );
+        w.spawn_worm(TeamId(0), IVec2::new(150, 139), Fx::from_int(100));
+        run(&mut w, 30);
+        let region = w.terrain.carve_circle(IVec2::new(180, 160), 28);
+        wake_region(&mut w, region);
+        let mut twin = w.clone();
+        let mut poured = 0;
+        for _ in 0..600 {
+            w.step(&TickInput::empty(w.tick, 0), &Content::default());
+            for e in w.events.drain() {
+                if let tt_proto::SimEvent::GrainsPoured {
+                    points, material, ..
+                } = e
+                {
+                    assert_eq!(material, m::SAND);
+                    assert!(!points.is_empty() && points.len() <= tt_proto::MAX_POUR_POINTS);
+                    poured += 1;
+                }
+            }
+        }
+        assert!(poured > 10, "it poured for {poured} ticks");
+        assert_eq!(w.terrain.grains_awake(), 0, "and came to rest");
+        // The mole slid in with it, and is still in the world, unburied.
+        let (_, mole) = w.worms.iter().next().expect("mole");
+        assert!(mole.is_alive());
+        let (x, y) = (mole.pos.x.floor_int() as i32, mole.pos.y.floor_int() as i32);
+        assert!(!w.terrain.is_solid(x, y), "not buried");
+        run(&mut twin, 600);
+        assert_eq!(w.checksum(), twin.checksum());
     }
 
     #[test]

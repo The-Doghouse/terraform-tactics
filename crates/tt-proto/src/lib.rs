@@ -21,7 +21,9 @@ mod ids;
 mod input;
 mod map;
 
-pub use event::{Boon, CrateContents, DamageSource, RayEnd, SimEvent, SpeechCue, EXTRA_TIME_S};
+pub use event::{
+    Boon, CrateContents, DamageSource, RayEnd, SimEvent, SpeechCue, EXTRA_TIME_S, MAX_POUR_POINTS,
+};
 pub use ids::{
     CrateId, DropId, EntityId, FireId, MaterialId, MineId, ObjectId, PlayerId, ProjectileId,
     RecipeId, SalvageId, SchemeId, TeamId, VehicleId, VehicleKindId, WeaponId, WormId,
@@ -36,7 +38,7 @@ pub use tt_fixed::{Fx, Vec2Fx};
 /// **Bump this in any PR that changes `tt-sim`, `tt-terrain`, `tt-mapgen`, `tt-content` or
 /// `tt-fixed` behaviour** (CLAUDE.md §19), and re-bless golden replays. Replays and lockstep
 /// peers with a different `SIM_VERSION` are rejected up front instead of desyncing.
-pub const SIM_VERSION: u32 = 90;
+pub const SIM_VERSION: u32 = 91;
 
 /// Version of the network/replay wire format of the types in this crate. Bump when a
 /// serialized type changes shape (field added/removed/reordered, enum variant inserted).

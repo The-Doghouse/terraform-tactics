@@ -21,6 +21,7 @@
     "fx/sqrt": 300000,
     "fx/vec_length": 240000,
     "liquid CA step (20k active, budget 4096)": 5000000,
+    "sand avalanche tick (budget 3072)": 1500000,
     "ray_4000px_through_air": 24000,
     "rng/below_6": 4000,
     "rng/fx_in": 3900,

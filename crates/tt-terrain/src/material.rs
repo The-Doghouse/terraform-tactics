@@ -20,6 +20,10 @@ bitflags::bitflags! {
         const ICE          = 1 << 3;
         /// Damages on contact.
         const HAZARD       = 1 << 4;
+        /// Pours and slumps (#521): sand, snow.
+        const GRANULAR     = 1 << 5;
+        /// A granular material with a low angle of repose (about 27°: sand).
+        const LOOSE        = 1 << 6;
     }
 }
 
@@ -46,6 +50,10 @@ pub struct Material {
     pub damage_on_contact: Fx,
     /// Theme tint slot for rendering.
     pub tint_index: u8,
+    /// Granular (#521): 0 holds any slope; 1 pours down slopes steeper than 45° (snow);
+    /// 2 down slopes steeper than about 27° (sand).
+    #[serde(default)]
+    pub granular: u8,
 }
 
 impl Material {
@@ -61,6 +69,7 @@ impl Material {
             is_ice: false,
             damage_on_contact: Fx::ZERO,
             tint_index: 0,
+            granular: 0,
         }
     }
 
@@ -72,6 +81,9 @@ impl Material {
         f.set(MaterialFlags::LIQUID, self.liquid);
         f.set(MaterialFlags::ICE, self.is_ice);
         f.set(MaterialFlags::HAZARD, self.damage_on_contact > Fx::ZERO);
+        let grain = self.solid && !self.liquid && self.granular > 0;
+        f.set(MaterialFlags::GRANULAR, grain);
+        f.set(MaterialFlags::LOOSE, grain && self.granular >= 2);
         f
     }
 }
@@ -105,6 +117,8 @@ pub mod materials {
     pub const GIRDER: MaterialId = MaterialId(8);
     /// Concrete (bridges, scenery).
     pub const CONCRETE: MaterialId = MaterialId(9);
+    /// Sand (#521): pours and slumps to a low angle of repose.
+    pub const SAND: MaterialId = MaterialId(10);
 }
 
 impl MaterialTable {
@@ -145,6 +159,7 @@ impl MaterialTable {
             friction: Fx::from_ratio(4, 10),
             density: Fx::HALF,
             tint_index: 5,
+            granular: 1,
             ..Material::new("snow")
         };
         let lava = Material {
@@ -171,9 +186,16 @@ impl MaterialTable {
             tint_index: 9,
             ..Material::new("concrete")
         };
+        let sand = Material {
+            friction: Fx::from_ratio(6, 10),
+            restitution: Fx::from_ratio(1, 10),
+            tint_index: 10,
+            granular: 2,
+            ..Material::new("sand")
+        };
         MaterialTable {
             materials: alloc::vec![
-                air, soil, rock, bedrock, ice, snow, lava, water, girder, concrete
+                air, soil, rock, bedrock, ice, snow, lava, water, girder, concrete, sand
             ],
         }
     }

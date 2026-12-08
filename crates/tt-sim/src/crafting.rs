@@ -394,7 +394,8 @@ pub(crate) fn crater(world: &mut World, at: Vec2Fx, radius: u32) {
     for (dx, dy) in offsets {
         let mat = world.terrain.material_at(cx + dx, cy + dy);
         let class = match mat {
-            x if x == m::SOIL => 0,
+            // Sand gives stone like soil (#521).
+            x if x == m::SOIL || x == m::SAND => 0,
             x if x == m::ROCK => 1,
             x if x == m::GIRDER || x == m::CONCRETE => 2,
             x if x == m::ICE => 3,
