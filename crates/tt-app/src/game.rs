@@ -7169,7 +7169,10 @@ pub(crate) mod tests {
         let mut still = 0;
         for (x, y) in a.iter().zip(&b) {
             let d = pos(y) - pos(x);
-            let ok = d.length() < 0.01 || (d - world).length() < 0.01;
+            // Each axis stays still or follows the world: a plate pinned inside the
+            // screen's edge (#636) follows the world on one axis only.
+            let axis = |d: f32, w: f32| d.abs() < 0.01 || (d - w).abs() < 0.01;
+            let ok = axis(d.x, world.x) && axis(d.y, world.y);
             assert!(
                 ok,
                 "an item moved by {d}, neither 0 nor the world's {world}"
