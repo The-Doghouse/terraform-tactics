@@ -127,6 +127,21 @@ impl Style {
         }
     }
 
+    /// The flat style's blast (#550): an outer and an inner disc, `(colour, scale)`, in the
+    /// style's light colours at full saturation (flat has no bloom to carry soft HDR).
+    pub fn flat_discs(self) -> [([f32; 3], f32); 2] {
+        let (core, rim) = self.light();
+        // Saturated, then lifted so they come out of the tonemap strong rather than pastel.
+        let norm = |c: [f32; 3], k: f32| {
+            let m = c[0].max(c[1]).max(c[2]).max(1e-3);
+            let lo = c[0].min(c[1]).min(c[2]) / m;
+            // Spread away from the palest channel so the colour reads as a colour.
+            let f = |x: f32| ((x / m - lo) / (1.0 - lo).max(1e-3)).powf(1.4) * k;
+            [f(c[0]), f(c[1]), f(c[2])]
+        };
+        [(norm(rim, 1.6), 1.0), (norm(core, 2.4), 0.6)]
+    }
+
     /// How hard the air shimmers over it afterwards (#550): 0 for puffs and cold blasts.
     pub fn heat(self) -> f32 {
         match self {
@@ -322,6 +337,27 @@ pub fn arcs(b: &Blast) -> Vec<Vec<Vec2>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_blasts_are_two_bold_discs_in_their_colours() {
+        // #550: solid, saturated tones (not pastel), the core smaller and brighter.
+        for style in [
+            Style::Frag,
+            Style::Fire,
+            Style::Ice,
+            Style::Acid,
+            Style::Holy,
+        ] {
+            let [(rim, outer), (core, inner)] = style.flat_discs();
+            assert!(inner < outer);
+            let spread = |c: [f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+            assert!(spread(rim) > 0.8, "{style:?} rim is a colour: {rim:?}");
+            assert!(core.iter().sum::<f32>() > rim.iter().sum::<f32>() * 0.9);
+        }
+        let [(fire, _), _] = Style::Fire.flat_discs();
+        let [(ice, _), _] = Style::Ice.flat_discs();
+        assert!(fire[0] > fire[2] && ice[2] > ice[0], "fire warm, ice cold");
+    }
 
     #[test]
     fn fire_varies_and_the_elements_tint_one_burst() {

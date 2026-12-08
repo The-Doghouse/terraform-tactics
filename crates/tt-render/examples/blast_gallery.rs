@@ -65,7 +65,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    let path = root.join("target/screenshots/blast_gallery.png");
+    let suffix = std::env::args()
+        .nth(1)
+        .map(|s| format!("_{s}"))
+        .unwrap_or_default();
+    let path = root.join(format!("target/screenshots/blast_gallery{suffix}.png"));
     std::fs::create_dir_all(path.parent().ok_or("dir")?)?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(&path)?), w, h);
     enc.set_color(png::ColorType::Rgba);
@@ -112,7 +116,23 @@ fn renderer(
     let mut r = Renderer::new(gpu, CAPTURE_FORMAT, CELL);
     r.set_background(&BackgroundTheme::grassland());
     r.set_terrain(gpu, &world.terrain, &TerrainPalette::grassland());
-    r.load_sprites(gpu, &root.join("assets/generated"))?;
+    // `-- <style>` draws the sheet in that graphics style (#550).
+    let style = std::env::args()
+        .nth(1)
+        .and_then(|s| tt_render::style::GraphicsStyle::from_id(&s, tt_render::style::SEPIA))
+        .unwrap_or_default();
+    r.set_style(style);
+    // Each file from the style's own directory if it has one, else the classic atlas's.
+    let dirs = match std::env::var("ATLAS_STYLE") {
+        Ok(a) => tt_render::style::GraphicsStyle::from_id(&a, tt_render::style::SEPIA)
+            .unwrap_or_default()
+            .atlas_dirs(&root.join("assets/generated")),
+        Err(_) => style.atlas_dirs(&root.join("assets/generated")),
+    };
+    r.load_sprites_with(gpu, &mut |name: &str| {
+        let found = dirs.iter().map(|d| d.join(name)).find(|p| p.exists());
+        std::fs::read(found.unwrap_or_else(|| dirs[dirs.len() - 1].join(name)))
+    })?;
     r.set_weapons(content);
     Ok(r)
 }
