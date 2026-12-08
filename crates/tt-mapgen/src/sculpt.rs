@@ -91,6 +91,219 @@ impl Canvas {
         };
     }
 
+    /// Round every edge of the ground (#648): the solid mask is filtered with a triangle
+    /// kernel `2r + 1` px wide (two box passes, in integers) and re-thresholded at half, so
+    /// stair steps, stamped discs and one-pixel noise become smooth curves while shapes
+    /// wider than the kernel keep their size. A pixel that turns solid takes the material
+    /// of the nearest solid pixel above or beside it; one that turns to air is carved.
+    /// Liquids, bedrock and built materials (girder, concrete) are never changed, and the
+    /// map's edges extend outward, so the borders don't erode.
+    pub fn smooth(&mut self, r: i32) {
+        let r = r.max(1);
+        let (w, h) = (self.w as usize, self.h as usize);
+        if w == 0 || h == 0 {
+            return;
+        }
+        let fixed = |c: MaterialId| {
+            c == m::WATER || c == m::LAVA || c == m::BEDROCK || c == m::GIRDER || c == m::CONCRETE
+        };
+        // A box sum of radius `r` along rows, then along columns, with clamped edges.
+        let box_rows = |src: &[u16], dst: &mut [u16]| {
+            let r = r as usize;
+            for (row, out) in src.chunks_exact(w).zip(dst.chunks_exact_mut(w)) {
+                let at = |x: isize| row[x.clamp(0, w as isize - 1) as usize] as u32;
+                let mut acc: u32 = (-(r as isize)..=r as isize).map(at).sum();
+                for (x, o) in out.iter_mut().enumerate() {
+                    *o = acc as u16;
+                    // Interior columns index directly; only the ends clamp.
+                    let (add, sub) = (x + r + 1, x as isize - r as isize);
+                    let p = if add < w {
+                        row[add] as u32
+                    } else {
+                        row[w - 1] as u32
+                    };
+                    let q = if sub >= 0 {
+                        row[sub as usize] as u32
+                    } else {
+                        row[0] as u32
+                    };
+                    acc = acc + p - q;
+                }
+            }
+        };
+        // Down the columns, a row at a time (a running sum per column), so memory is
+        // read in order.
+        let box_cols = |src: &[u16], dst: &mut [u16]| {
+            let row = |y: i64| {
+                let y = y.clamp(0, h as i64 - 1) as usize;
+                &src[y * w..(y + 1) * w]
+            };
+            let mut acc = vec![0u32; w];
+            for d in -(r as i64)..=r as i64 {
+                for (a, &v) in acc.iter_mut().zip(row(d)) {
+                    *a += v as u32;
+                }
+            }
+            for y in 0..h {
+                for (o, &a) in dst[y * w..(y + 1) * w].iter_mut().zip(&acc) {
+                    *o = a as u16;
+                }
+                let (add, sub) = (row(y as i64 + r as i64 + 1), row(y as i64 - r as i64));
+                for ((a, &p), &q) in acc.iter_mut().zip(add).zip(sub) {
+                    *a = *a + p as u32 - q as u32;
+                }
+            }
+        };
+        let mask: Vec<u16> = self
+            .cells
+            .iter()
+            .map(|&c| u16::from(c != m::AIR && c != m::WATER && c != m::LAVA))
+            .collect();
+        let mut a = vec![0u16; w * h];
+        let mut b = vec![0u16; w * h];
+        box_rows(&mask, &mut a);
+        box_cols(&a, &mut b); // ≤ (2r+1)² = 49 for r = 3
+        box_rows(&b, &mut a);
+        box_cols(&a, &mut b); // ≤ (2r+1)⁴: fits u16 for r ≤ 3
+        let k = (2 * r as u32 + 1).pow(4);
+        let old = self.cells.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                let c = old[i];
+                if fixed(c) {
+                    continue;
+                }
+                let solid = 2 * b[i] as u32 > k;
+                if solid && c == m::AIR {
+                    // The nearest ground above, beside or below, by ring.
+                    let pick = (1..=r + 2).find_map(|d| {
+                        [(0, -d), (-d, 0), (d, 0), (0, d), (-d, -d), (d, -d)]
+                            .into_iter()
+                            .map(|(dx, dy)| self.get(x as i32 + dx, y as i32 + dy))
+                            .find(|&n| n != m::AIR && n != m::WATER && n != m::LAVA)
+                    });
+                    self.cells[i] = pick.unwrap_or(m::ROCK);
+                } else if !solid && c != m::AIR {
+                    self.cells[i] = m::AIR;
+                }
+            }
+        }
+    }
+
+    /// Fill sealed air pockets smaller than `min_area` px (#648): a cave nobody can reach
+    /// or see into reads as a hole in cheese. Air connected (4-way) to the map's top or
+    /// sides, or to any liquid, stays open. A filled pixel takes the material of the first
+    /// ground above it.
+    pub fn fill_pockets(&mut self, min_area: usize) {
+        let (w, h) = (self.w as usize, self.h as usize);
+        let mut seen = vec![false; w * h];
+        let mut stack: Vec<usize> = Vec::new();
+        let mut comp: Vec<usize> = Vec::new();
+        for start in 0..w * h {
+            if seen[start] || self.cells[start] != m::AIR {
+                continue;
+            }
+            seen[start] = true;
+            stack.push(start);
+            comp.clear();
+            let mut open = false;
+            while let Some(i) = stack.pop() {
+                // Only a component that may still be filled needs its pixels listed.
+                if !open && comp.len() < min_area {
+                    comp.push(i);
+                }
+                let (x, y) = (i % w, i / w);
+                if y == 0 || x == 0 || x + 1 == w {
+                    open = true;
+                }
+                let mut visit = |j: usize, seen: &mut Vec<bool>, stack: &mut Vec<usize>| {
+                    let c = self.cells[j];
+                    if c == m::WATER || c == m::LAVA {
+                        open = true;
+                    } else if c == m::AIR && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                };
+                if x > 0 {
+                    visit(i - 1, &mut seen, &mut stack);
+                }
+                if x + 1 < w {
+                    visit(i + 1, &mut seen, &mut stack);
+                }
+                if y > 0 {
+                    visit(i - w, &mut seen, &mut stack);
+                }
+                if y + 1 < h {
+                    visit(i + w, &mut seen, &mut stack);
+                }
+            }
+            if !open && comp.len() < min_area {
+                comp.sort_unstable();
+                for &i in &comp {
+                    // Row-major order: the pixel above is already ground (or filled).
+                    let above = if i >= w { self.cells[i - w] } else { m::ROCK };
+                    self.cells[i] = if above == m::AIR { m::ROCK } else { above };
+                }
+            }
+        }
+    }
+
+    /// Remove ground floating free in pieces smaller than `min_area` px (#648): crumbs left
+    /// where carves cut thin things loose. Ground touching the bottom row, holding bedrock
+    /// (an anchored island) or as large as `min_area` stays. 4-connected.
+    pub fn drop_crumbs(&mut self, min_area: usize) {
+        let (w, h) = (self.w as usize, self.h as usize);
+        let ground = |c: MaterialId| c != m::AIR && c != m::WATER && c != m::LAVA;
+        let mut seen = vec![false; w * h];
+        let mut stack: Vec<usize> = Vec::new();
+        let mut comp: Vec<usize> = Vec::new();
+        for start in 0..w * h {
+            if seen[start] || !ground(self.cells[start]) {
+                continue;
+            }
+            seen[start] = true;
+            stack.push(start);
+            comp.clear();
+            let mut keep = false;
+            while let Some(i) = stack.pop() {
+                if !keep && comp.len() < min_area {
+                    comp.push(i);
+                }
+                let (x, y) = (i % w, i / w);
+                if y + 1 == h || self.cells[i] == m::BEDROCK {
+                    keep = true;
+                }
+                let mut near = [usize::MAX; 4];
+                if x > 0 {
+                    near[0] = i - 1;
+                }
+                if x + 1 < w {
+                    near[1] = i + 1;
+                }
+                if y > 0 {
+                    near[2] = i - w;
+                }
+                if y + 1 < h {
+                    near[3] = i + w;
+                }
+                for j in near {
+                    if j != usize::MAX && !seen[j] && ground(self.cells[j]) {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+            if !keep && comp.len() < min_area {
+                // (The list stops growing at `min_area`, so a full list means kept.)
+                for &i in &comp {
+                    self.cells[i] = m::AIR;
+                }
+            }
+        }
+    }
+
     /// The first solid row of column `x` from the top, or `h` if the column is empty.
     pub fn top(&self, x: i32) -> i32 {
         (0..self.h).find(|&y| self.solid(x, y)).unwrap_or(self.h)
@@ -415,30 +628,50 @@ pub fn caverns(
         count: 3,
         gain: Fx::HALF,
     };
+    // The noise on a coarse grid (#648), interpolated per pixel: thresholding a smooth
+    // field draws smooth outlines, where stamping a disc per cell drew scallops.
     let cell = cell.max(2);
-    let mut x = x_range.0;
-    while x < x_range.1 {
-        let top = y_lo(x);
-        let mut y = top;
-        while y < y_hi {
-            let n = crate::noise::fbm_2d(
+    let g = 4i32;
+    let (x0, x1) = (x_range.0.max(0), x_range.1.min(c.w));
+    if x1 <= x0 || y_hi <= 0 {
+        return;
+    }
+    let gw = ((x1 - x0) / g + 2) as usize;
+    let gh = (y_hi / g + 2) as usize;
+    let field: Vec<i64> = (0..gh)
+        .flat_map(|j| (0..gw).map(move |i| (i, j)))
+        .map(|(i, j)| {
+            let (x, y) = (x0 + i as i32 * g, j as i32 * g);
+            crate::noise::fbm_2d(
                 seed,
                 Fx::from_ratio(x as i64, wl_x),
                 Fx::from_ratio(y as i64, wl_y),
                 oct,
-            );
+            )
+            .raw()
+        })
+        .collect();
+    let at = |i: usize, j: usize| field[j.min(gh - 1) * gw + i.min(gw - 1)];
+    for x in x0..x1 {
+        let top = y_lo(x).max(0);
+        let th = threshold(x);
+        let (gi, fx) = (((x - x0) / g) as usize, ((x - x0) % g) as i64);
+        for y in top..y_hi.min(c.h) {
+            let (gj, fy) = ((y / g) as usize, (y % g) as i64);
+            let gg = g as i64;
+            let top_row = at(gi, gj) * (gg - fx) + at(gi + 1, gj) * fx;
+            let bot_row = at(gi, gj + 1) * (gg - fx) + at(gi + 1, gj + 1) * fx;
+            let n = Fx::from_raw((top_row * (gg - fy) + bot_row * fy) / (gg * gg));
             // Fade the threshold up near the band's edges.
             let edge = (y - top).min(y_hi - y);
             let fade = Fx::from_ratio(
                 (cell * 6 - edge).clamp(0, cell * 6) as i64,
                 (cell * 12) as i64,
             );
-            if n > threshold(x) + fade {
-                c.disc(x, y, cell, Op::Carve);
+            if n > th + fade {
+                c.apply(x, y, Op::Carve);
             }
-            y += cell;
         }
-        x += cell;
     }
 }
 

@@ -562,17 +562,26 @@ between high ends spanned by an arch, or a coast whose plateau ends in a sea cli
 land is cut into regions (about one per 650 px), each a landform: hills, a mesa (cliff on one
 side, ramp on the other), pinnacles, terraces of jumpable steps, dunes with slip faces, a
 basin, a crater field, a canyon down to the sea, or a valley under a landmark arch. They
-blend at the seams and taper into the sea. Then, scaled by `features` (default 0.7):
+blend at the seams and taper into the sea; a coast's plateau ends in a rounded sea cliff a
+little inside the map. Then, scaled by `features` (default 0.7):
 underground halls (2D fBm below a 70 px crust, denser in places) with stalactites and
 stalagmites, shafts winding down to them, winding tunnels with chambers, undercut
 overhangs below every big cliff, arch windows through narrow ridges, a stone or girder
-bridge over every canyon, lakes in basins sealed against draining (with stepping stones, alternately high and low,
+bridge over every canyon, lakes in basins (at most ~34 px deep) sealed against draining (with stepping stones, alternately high and low,
 across any too wide to jump), floating islands with
 bedrock cores, hoodoos, boulders, sea stacks and ruins. It reads the theme
 (`MapGenerator::reads_theme`): snow crusts, ice lakes, icicles and ice spires in the arctic,
 lava lakes and thin soil in volcanic lands, a crust of pouring sand (§5.2) and mesas in the desert, a ruined
 city with girder bridges in the urban theme, crystal spires and more islands on alien
 worlds.
+- **Clean shapes** (#648). Halls come from a noise field sampled every 4 px and
+  interpolated, so their outlines are smooth curves, not stamped discs.
+- Before the thin features (spikes, bridges, ruins), `Canvas::smooth(3)` rounds every edge:
+  a triangle filter re-thresholded at half, built materials and liquids untouched. It
+  removes stair steps and pixel noise.
+- `Canvas::fill_pockets` fills sealed air pockets under about 70 × 70 px.
+- Last, `Canvas::drop_crumbs` removes loose ground under about 40 × 40 px that has no
+  bedrock.
 
 **Imported maps** (#129): `content/maps/<id>.ron` (`MapDef`) plus `<id>.png`. The std loader
 maps each `#rrggbb` to a material (unknown colours are errors; transparent is air) into a
