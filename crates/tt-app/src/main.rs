@@ -19,6 +19,7 @@ mod confetti;
 mod files;
 mod game;
 mod gamepad;
+mod perf;
 mod playback;
 mod quality;
 mod splash;
@@ -1352,6 +1353,25 @@ impl ApplicationHandler for App {
                 st.ui.menu.set_fullscreen(on);
                 return;
             }
+            // F12: the performance overlay (#578), in a match.
+            WindowEvent::KeyboardInput {
+                event:
+                    winit::event::KeyEvent {
+                        physical_key: PhysicalKey::Code(KeyCode::F12),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                ..
+            } => {
+                if let Mode::Playing(game) = &mut st.mode {
+                    game.perf = match game.perf.take() {
+                        Some(_) => None,
+                        None => Some(Box::default()),
+                    };
+                }
+                return;
+            }
             WindowEvent::CloseRequested => {
                 if let Mode::Playing(game) = &mut st.mode {
                     quit(game);
@@ -1660,6 +1680,10 @@ impl ApplicationHandler for App {
                     wgpu::CurrentSurfaceTexture::Timeout
                     | wgpu::CurrentSurfaceTexture::Occluded => {}
                     _ => st.surface.configure(&st.gpu.device, &st.config),
+                }
+                if let Some(p) = &mut game.perf {
+                    p.push(dt as f32 * 1e3, st.renderer.timings());
+                    p.quality = Some(st.renderer.quality());
                 }
                 st.stat_frames += 1;
                 st.stat_time += dt;
@@ -2316,6 +2340,9 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     tutorial_overlay(game, &mut batch, vp);
     help_overlay(game, &mut batch, vp);
     toast_overlay(game, &mut batch, vp);
+    if let Some(p) = &game.perf {
+        p.draw(&mut batch, ui_unit(game, vp));
+    }
     celebrate(game, &mut batch, vp);
     end_screen(game, &mut batch, vp);
     // The fade to and from black over everything (#424).
@@ -2557,6 +2584,35 @@ mod tests {
             render_png(&gpu, &mut renderer, &game.frame_params(), &dir.join(name)).expect("png");
         }
         renderer.set_quality(&gpu, tt_render::Quality::High);
+        // The performance overlay (F12, #578), with a few slow frames in its graph.
+        let mut p = Box::<perf::PerfGraph>::default();
+        for i in 0..perf::HISTORY {
+            render_png(
+                &gpu,
+                &mut renderer,
+                &game.frame_params(),
+                &dir.join("perf.png"),
+            )
+            .ok();
+            p.push(if i % 37 == 0 { 28.0 } else { 16.7 }, renderer.timings());
+            if i > 4 {
+                break;
+            }
+        }
+        for i in 0..perf::HISTORY {
+            p.push(if i % 37 == 0 { 28.0 } else { 16.7 }, renderer.timings());
+        }
+        p.quality = Some(renderer.quality());
+        game.perf = Some(p);
+        frame(&mut game, &mut renderer, 1);
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("perf.png"),
+        )
+        .expect("png");
+        game.perf = None;
         game.pause();
         game.overlay_key("KeyS");
         frame(&mut game, &mut renderer, 2);

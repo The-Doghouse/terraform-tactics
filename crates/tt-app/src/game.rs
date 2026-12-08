@@ -957,6 +957,8 @@ pub struct Game {
     pub toast: Option<(String, f64)>,
     /// The toast is a refusal (#575): it shows over the mole.
     pub refused: bool,
+    /// The performance overlay (F12, #578), while it shows.
+    pub perf: Option<Box<crate::perf::PerfGraph>>,
     /// The end-of-match confetti (#423), fired once when the result is in.
     pub confetti: crate::confetti::Confetti,
     pub celebrated: bool,
@@ -1430,6 +1432,7 @@ impl Game {
             prev_weapon: Vec::new(),
             toast: None,
             refused: false,
+            perf: None,
             confetti: Default::default(),
             celebrated: false,
             veil: 0.0,
@@ -2528,14 +2531,14 @@ impl Game {
             settling: false, ..
         } = self.world.turn.phase
         {
-            if let Some((_, w)) = self
+            if let Some((id, w)) = self
                 .world
                 .worms
                 .iter()
                 .find(|(_, w)| w.is_present() && w.doom.is_some())
             {
                 self.focus = None;
-                self.camera.target = Some(v2(w.pos));
+                self.camera.target = Some(self.drawn_worm(id).unwrap_or(v2(w.pos)));
                 self.camera.target_velocity = Vec2::ZERO;
                 return;
             }
@@ -2546,7 +2549,7 @@ impl Game {
             .projectiles
             .iter()
             .filter(|(_, p)| !(p.placed || p.resting || p.stuck))
-            .map(|(_, p)| (v2(p.pos), v2(p.vel)))
+            .map(|(id, p)| (self.drawn_projectile(id).unwrap_or(v2(p.pos)), v2(p.vel)))
             .collect();
         self.fit_projectiles(&flying);
         let target = if !flying.is_empty() {
@@ -2581,12 +2584,38 @@ impl Game {
                     MOLE_DEAD_ZONE
                 };
             }
-            Some((v2(w.pos) + lead, v2(w.vel)))
+            Some((self.drawn_worm(id).unwrap_or(v2(w.pos)) + lead, v2(w.vel)))
         });
         if let Some((p, v)) = target {
             self.camera.target = Some(p);
             self.camera.target_velocity = v * TICKS_PER_SECOND as f32;
         }
+    }
+
+    /// Where worm `id` is drawn this frame: between the last two ticks by the interpolation
+    /// factor, as the scene draws it (#578). The camera follows that, not the tick's position,
+    /// so above 60 Hz it glides with what it follows instead of stepping each tick.
+    fn drawn_worm(&self, id: tt_proto::WormId) -> Option<Vec2> {
+        let (prev, cur) = &self.snapshots;
+        let now = cur.worms.iter().find(|w| w.id == id)?.pos;
+        let before = prev
+            .worms
+            .iter()
+            .find(|w| w.id == id)
+            .map_or(now, |w| w.pos);
+        Some(before.lerp(now, self.alpha()))
+    }
+
+    /// Where projectile `id` is drawn this frame (see [`Game::drawn_worm`]).
+    fn drawn_projectile(&self, id: tt_proto::ProjectileId) -> Option<Vec2> {
+        let (prev, cur) = &self.snapshots;
+        let now = cur.projectiles.iter().find(|p| p.id == id)?.pos;
+        let before = prev
+            .projectiles
+            .iter()
+            .find(|p| p.id == id)
+            .map_or(now, |p| p.pos);
+        Some(before.lerp(now, self.alpha()))
     }
 
     /// The mouse is aiming the turn's mole as it stands (#522).
@@ -4888,6 +4917,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_shell_glides_at_144_hz() {
+        // #578: rendering at 144 Hz with uneven frame times, the shell moves by the same
+        // amount every frame (no stall, no double step at tick boundaries), and the camera
+        // following it doesn't make it shudder on screen.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none()
+            || g.world.turn.phase != TurnPhase::Aim
+            || g.world.turn.weapon.is_none()
+            || g.time < ESTABLISH_S + 1.0
+        {
+            g.update(STEP_S);
+        }
+        key(&mut g, "F1", 2);
+        key(&mut g, "KeyW", 55);
+        key(&mut g, "Enter", 40);
+        let mut track: Vec<(Vec2, Vec2, f32)> = Vec::new(); // drawn, on screen, dt
+        for i in 0..144 * 4 {
+            // 1/144 s, jittered by up to 15% the way a real compositor delivers frames.
+            let dt = (1.0 / 144.0) * (1.0 + 0.15 * ((i * 7919 % 13) as f64 / 6.0 - 1.0));
+            g.update(dt);
+            let flying: Vec<_> = g.world.projectiles.iter().map(|(id, _)| id).collect();
+            if flying.len() != 1 {
+                if !track.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            let Some(at) = g.drawn_projectile(flying[0]) else {
+                continue;
+            };
+            let screen = g.camera.render_camera().world_to_screen(at);
+            track.push((at, screen, dt as f32));
+        }
+        assert!(track.len() > 60, "the shot flew {} frames", track.len());
+        // Drop the launch and the last frames (impact).
+        let flight = &track[6..track.len() - 6];
+        for w in flight.windows(3) {
+            let (a, b, c) = (w[0], w[1], w[2]);
+            let (d1, d2) = ((b.0 - a.0).length() / b.2, (c.0 - b.0).length() / c.2);
+            let ratio = d2 / d1.max(1e-3);
+            assert!(
+                (0.6..1.67).contains(&ratio),
+                "the shell's speed jumped {d1:.0} -> {d2:.0} px/s"
+            );
+            // On screen: its velocity changes gently (a stalled or doubled frame would
+            // change it by its whole speed, hundreds of px/s).
+            let jerk = ((c.1 - b.1) / c.2 - (b.1 - a.1) / b.2).length();
+            assert!(jerk < 120.0, "on screen it lurched {jerk:.0} px/s");
+        }
+    }
+
+    #[test]
     fn cursor_weapons_start_at_the_mouse_and_a_right_click_cancels() {
         // #575.
         let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
@@ -6543,8 +6624,9 @@ pub(crate) mod tests {
             .and_then(|a| g.world.worms.get(a.worm))
             .map(|w| Vec2::new(f(w.pos.x), f(w.pos.y)))
             .unwrap();
+        // (Where it's drawn, between the last two ticks, #578: within a step of it.)
         let target = g.camera.target.expect("following");
-        assert!((target - worm).length() < 1.0, "{target} vs {worm}");
+        assert!((target - worm).length() < 3.0, "{target} vs {worm}");
         // The resting charge doesn't hide nameplates, and nobody is aiming any more.
         let snap = SceneSnapshot::capture(&g.world, &g.content);
         assert!(snap.projectiles.iter().all(|p| p.waiting));

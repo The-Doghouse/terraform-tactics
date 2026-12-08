@@ -157,6 +157,7 @@ as `Pad…` names:
 | Pause: then Esc resumes, Q twice quits to the menu (the replay is saved), R twice restarts, S twice surrenders on your turn, O turns the first-turn tips off | `Escape` |
 | Replay bookmark (ticks saved beside the replay as `.bookmarks`) | `F5` |
 | Fullscreen on or off (anywhere, menus too; not rebindable) | `F11`, or `Alt` + `Enter` |
+| Performance overlay: frame rate, frame and GPU time, quality, a frame-time graph (in a match; not rebindable) | `F12` |
 | Chat (type, Enter sends, Esc cancels) | `KeyT` |
 | Emote: each press plays the next of wave, laugh, point and dance on your mole (everyone sees it) | `KeyG` |
 | Craft: opens the weapon pane on its Craft tab (schemes with crafting; with the pane open, Q / E switch tabs) | `KeyK` |

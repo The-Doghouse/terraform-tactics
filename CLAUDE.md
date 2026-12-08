@@ -1206,7 +1206,12 @@ closed form, #409):
   the view back. The zoom runs from 0.9× the whole map to 2.5× play zoom (`max_zoom`, by
   the window's height). Drag pans and the wheel zooms round the pointer. There is no edge
   panning: with pointer aim, aiming toward an edge would scroll the view.
-  `a_shot_stays_on_screen_and_the_view_never_jumps` scripts a shot through the keys. The bounds stretch only
+  `a_shot_stays_on_screen_and_the_view_never_jumps` scripts a shot through the keys. The
+  camera follows where things are drawn (#578, `Game::drawn_worm`, `drawn_projectile`: the
+  last two ticks by the interpolation factor), never a tick's raw position, so above 60 Hz
+  it glides; `a_shell_glides_at_144_hz` plays a shot at jittered 144 Hz frames and checks
+  the shell's drawn speed never stalls or doubles. F12 shows `perf::PerfGraph`: fps, frame
+  and GPU time, the quality, the costliest passes and a frame-time graph. The bounds stretch only
   on an axis the target has left the map by, and the camera eases back inside afterwards.
 
 ### 10.5 Graphics styles (#121–#125)
@@ -1409,6 +1414,7 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
                 H             controls card;  T  chat;  G  emote;  F5  replay bookmark
                 Esc           pause
                 F11, Alt+Enter  fullscreen (window level, not rebindable, #425)
+                F12           performance overlay (window level, #578)
 ```
 
 - `tt_ui::input` maps winit `KeyCode` names (and `Pad*` names from `tt-app`'s gilrs
