@@ -505,6 +505,7 @@ impl Renderer {
         self.bg_theme = theme.clone();
         self.bg_dirty = true;
         self.scene.state.motes.set_theme(&theme.id);
+        self.scene.state.decor.set_theme(&theme.id);
     }
 
     /// The current background theme.
@@ -533,6 +534,7 @@ impl Renderer {
             terrain.height() as f32 * 0.5,
         ));
         self.scene.state.material_colors = crate::debris::MatColors::table(palette);
+        self.scene.state.decor.dirty = true;
         let mut tr = TerrainRenderer::new(gpu, &self.terrain_layout, terrain, palette);
         let stats = tr.sync(gpu, terrain);
         self.lights.set_terrain_sdf(&gpu.device, tr.sdf_view());

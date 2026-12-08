@@ -1414,6 +1414,11 @@ pub struct SceneState {
     pub blood: bool,
     /// Weather motes (#440), drifting with the snapshot's wind.
     pub motes: crate::motes::Motes,
+    /// Surface decoration (#577), rebuilt when the terrain or theme changes.
+    pub decor: crate::decor::Decor,
+    /// The world rectangle in view (with a margin), for culling decoration; `None` draws
+    /// it all.
+    pub view: Option<(Vec2, Vec2)>,
     /// Tracers on screen (#511).
     tracers: Vec<crate::tracers::Tracer>,
     /// Each ray weapon's tracer look (#511); [`SceneState::set_weapons`] fills it.
@@ -1522,6 +1527,8 @@ impl Default for SceneState {
             blood: false,
             style: GraphicsStyle::Classic,
             motes: Default::default(),
+            decor: Default::default(),
+            view: None,
             tracers: Vec::new(),
             tracer_styles: BTreeMap::new(),
             hits: Vec::new(),
@@ -2497,6 +2504,22 @@ impl SceneState {
     pub fn read_terrain(&mut self, events: &[SimEvent], terrain: &tt_terrain::Terrain) {
         self.pending_ground.clear();
         self.casing_ground.clear();
+        // Decoration (#577): dress a new terrain, drop what craters undercut, scorch what
+        // blasts reach.
+        self.decor.refresh(terrain);
+        for e in events {
+            match e {
+                SimEvent::TerrainCarved { center, radius } => self.decor.carve(
+                    terrain,
+                    Vec2::new(center.x as f32, center.y as f32),
+                    f32::from(*radius),
+                ),
+                SimEvent::Explosion { pos, radius, .. } => {
+                    self.decor.scorch(v2(*pos), to_f32(*radius))
+                }
+                _ => {}
+            }
+        }
         for e in events {
             // Bullets eject a casing onto the ground by the shooter (#590).
             if let SimEvent::Ray { weapon, from, .. } = e {
@@ -2749,6 +2772,44 @@ impl SceneState {
         }
     }
 
+    /// Surface decoration (#577) on the Back layer: over the ground, behind everything
+    /// else. Plants sway with the wind (hanging ones swing), scorched pieces go dark.
+    fn draw_decor(&mut self, atlas: &GpuAtlas, wind: f32, time: f32) {
+        let (lo, hi) = self
+            .view
+            .unwrap_or((Vec2::splat(f32::MIN), Vec2::splat(f32::MAX)));
+        for p in &self.decor.pieces {
+            if p.root.x < lo.x || p.root.x > hi.x || p.root.y < lo.y || p.root.y > hi.y {
+                continue;
+            }
+            if !atlas.has(p.sprite) {
+                continue;
+            }
+            let region = atlas.region(p.sprite);
+            let sway = if p.sways && !p.burnt {
+                let gust = (time * 0.9 + p.root.x * 0.013).sin() * 0.5 + 0.5;
+                let lean = wind * (0.18 + 0.12 * gust);
+                let flutter = (time * 2.1 + p.phase).sin() * (0.05 + 0.05 * wind.abs());
+                if p.hangs {
+                    -(lean + flutter) * 0.6
+                } else {
+                    lean + flutter
+                }
+            } else {
+                0.0
+            };
+            let tint = if p.burnt {
+                [0.22, 0.18, 0.15, 1.0]
+            } else {
+                [1.0; 4]
+            };
+            let flip = if p.flip { -1.0 } else { 1.0 };
+            let inst = SpriteInstance::new(region, p.root, p.tilt + sway, flip, tint);
+            let size = Vec2::from(inst.size) * if p.burnt { p.scale * 0.85 } else { p.scale };
+            self.instances[Layer::Back as usize].push(inst.sized(size));
+        }
+    }
+
     /// Build this frame's sprite instances and trail particles.
     pub fn build(
         &mut self,
@@ -2766,6 +2827,7 @@ impl SceneState {
             l.clear();
         }
         let lerp = |a: Option<Vec2>, b: Vec2| a.map_or(b, |a| a.lerp(b, alpha));
+        self.draw_decor(atlas, cur.wind, time);
 
         // Reactions (#516): a mole's team cheers when it hurts an enemy and facepalms when it
         // hurts itself; a kill gets a fist pump. Emotes play on the sending team's moles.

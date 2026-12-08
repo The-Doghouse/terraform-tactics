@@ -1632,6 +1632,7 @@ pub fn sprites_at(scale: u32, how: Mole) -> (Vec<Item>, BTreeMap<String, Animati
         more_projectiles(&mut items);
         held_weapons(&mut items);
         objects(&mut items);
+        decor_items(&mut items);
     });
     // Solid things get volume (#438); glyphs, effects and the HUD's art stay flat.
     for it in &mut items {
@@ -2232,6 +2233,423 @@ fn salvage_items(items: &mut Vec<Item>) {
     c.fill(circle(C, C, 1.5), |_, _| hex(0x103a34));
     c.fill(capsule(2.6, 3.8, 4.4, 2.6, 0.35), |_, _| hex(0xe4fff4));
     items.push(item_f("salvage/alien_alloy", c, [C, C]));
+}
+
+/// Surface decoration (#577): plants, stones and bits that live on the terrain, per theme.
+/// Standing pieces pivot at the middle of their base; hanging ones (`decor/hang/*`) at the
+/// middle of their top.
+fn decor_items(items: &mut Vec<Item>) {
+    let leaf =
+        |c: &mut Canvas, x: f32, y: f32, len: f32, ang: f32, w: f32, light: Rgba, dark: Rgba| {
+            let (s, co) = ang.sin_cos();
+            let (ex, ey) = (x + co * len, y + s * len);
+            c.shape(
+                capsule(x, y, ex, ey, w),
+                INK,
+                0.35,
+                lit(light, dark, y.min(ey) - w, y.max(ey) + w),
+            );
+        };
+    // Bush: overlapping leafy balls with a few berries or blossoms.
+    for (name, light, dark, dot) in [
+        ("bush", hex(0x7cc04a), hex(0x2e6a24), Some(hex(0xd8423a))),
+        ("bush2", hex(0x93c858), hex(0x3c7428), None),
+        ("bush_dry", hex(0xb89a58), hex(0x6a5426), None),
+        ("bush_frost", hex(0xc8e0e4), hex(0x6a8a94), None),
+        (
+            "bush_alien",
+            hex(0xd07ae0),
+            hex(0x5a2a7a),
+            Some(hex(0x9af0ff)),
+        ),
+    ] {
+        let mut c = canvas(12, 8);
+        let blobs = [
+            (3.4, 5.6, 2.6),
+            (6.0, 4.4, 3.4),
+            (8.8, 5.6, 2.6),
+            (5.0, 6.4, 2.2),
+            (7.4, 6.4, 2.2),
+        ];
+        c.shape(
+            move |x, y| {
+                blobs
+                    .iter()
+                    .map(|&(bx, by, r)| circle(bx, by, r)(x, y))
+                    .fold(f32::MAX, f32::min)
+                    .max(y - 7.9)
+            },
+            INK,
+            0.5,
+            lit(light, dark, 1.0, 8.0),
+        );
+        for (x, y) in [(4.6, 3.6), (6.8, 2.8), (8.4, 4.4)] {
+            c.fill(circle(x, y, 0.55), move |_, _| {
+                mix(light, hex(0xffffff), 0.35)
+            });
+        }
+        if let Some(d) = dot {
+            for (x, y) in [(3.4, 4.6), (7.4, 3.6), (9.2, 5.6), (5.6, 5.8)] {
+                c.fill(circle(x, y, 0.5), move |_, _| d);
+            }
+        }
+        items.push(item_f(&format!("decor/{name}"), c, [6.0, 7.9]));
+    }
+    // Flowers: a stem, two leaves and a bloom.
+    for (name, petal, heart) in [
+        ("flower_red", hex(0xe84a4a), hex(0xffd84a)),
+        ("flower_yellow", hex(0xffd23a), hex(0xb0601e)),
+        ("flower_white", hex(0xf4f4ee), hex(0xffc83a)),
+        ("flower_blue", hex(0x6a8cff), hex(0xfff0a0)),
+    ] {
+        let mut c = canvas(5, 8);
+        c.fill(capsule(2.5, 7.9, 2.5, 3.0, 0.3), |_, _| hex(0x3c7a2a));
+        leaf(
+            &mut c,
+            2.5,
+            6.2,
+            1.6,
+            -0.5,
+            0.5,
+            hex(0x6ab04a),
+            hex(0x2e6a24),
+        );
+        leaf(
+            &mut c,
+            2.5,
+            5.6,
+            1.6,
+            PI + 0.5,
+            0.5,
+            hex(0x6ab04a),
+            hex(0x2e6a24),
+        );
+        for k in 0..5 {
+            let t = k as f32 * TAU / 5.0;
+            c.shape(
+                circle(2.5 + t.cos() * 1.0, 2.4 + t.sin() * 1.0, 0.85),
+                INK,
+                0.3,
+                move |_, _| petal,
+            );
+        }
+        c.fill(circle(2.5, 2.4, 0.6), move |_, _| heart);
+        items.push(item_f(&format!("decor/{name}"), c, [2.5, 7.9]));
+    }
+    // Fern: arching fronds.
+    let mut c = canvas(10, 8);
+    for (ang, len) in [
+        (-2.3, 4.6),
+        (-1.9, 5.6),
+        (-1.57, 6.0),
+        (-1.25, 5.6),
+        (-0.85, 4.6),
+    ] {
+        leaf(
+            &mut c,
+            5.0,
+            7.8,
+            len,
+            ang,
+            0.55,
+            hex(0x5aa83a),
+            hex(0x245a1a),
+        );
+    }
+    items.push(item_f("decor/fern", c, [5.0, 7.9]));
+    // Big-leaf plant (jungle).
+    let mut c = canvas(12, 10);
+    for (ang, len) in [(-2.5, 5.5), (-1.95, 7.0), (-1.2, 7.0), (-0.65, 5.5)] {
+        leaf(
+            &mut c,
+            6.0,
+            9.8,
+            len,
+            ang,
+            1.3,
+            hex(0x4ab06a),
+            hex(0x1a5a34),
+        );
+    }
+    items.push(item_f("decor/bigleaf", c, [6.0, 9.9]));
+    // Reeds and dry grass: thin blades.
+    for (name, light, dark, tip) in [
+        ("reeds", hex(0x8ab84a), hex(0x3a6024), Some(hex(0x6a4428))),
+        ("dry_grass", hex(0xd8c078), hex(0x8a7038), None),
+        ("weeds", hex(0x7aa848), hex(0x3a5a24), None),
+    ] {
+        let mut c = canvas(7, 9);
+        for (k, (x, h, lean)) in [
+            (1.6, 6.0, -0.5),
+            (2.8, 8.0, -0.15),
+            (3.6, 7.2, 0.1),
+            (4.6, 8.4, 0.3),
+            (5.6, 5.6, 0.6),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            c.fill(
+                capsule(x, 8.9, x + lean * 1.6, 8.9 - h, 0.32),
+                move |_, y| mix(dark, light, 1.0 - y / 9.0),
+            );
+            if let (Some(t), true) = (tip, k % 2 == 1) {
+                c.fill(
+                    capsule(x + lean * 1.5, 9.4 - h, x + lean * 1.6, 8.0 - h + 2.6, 0.55),
+                    move |_, _| t,
+                );
+            }
+        }
+        items.push(item_f(&format!("decor/{name}"), c, [3.5, 8.95]));
+    }
+    // Pebbles: a few stones half sunk.
+    for (name, light, dark) in [
+        ("pebbles", hex(0xb4ada0), hex(0x625a4e)),
+        ("pebbles_dark", hex(0x6a625c), hex(0x2a2624)),
+        ("pebbles_sand", hex(0xe0c890), hex(0x9a7a44)),
+    ] {
+        let mut c = canvas(9, 4);
+        for (x, y, rx, ry) in [
+            (2.2, 3.0, 1.6, 1.1),
+            (4.8, 2.6, 2.0, 1.5),
+            (7.2, 3.2, 1.2, 0.8),
+        ] {
+            c.shape(
+                ellipse(x, y, rx, ry),
+                INK,
+                0.4,
+                lit(light, dark, y - ry, y + ry),
+            );
+        }
+        items.push(item_f(&format!("decor/{name}"), c, [4.5, 3.95]));
+    }
+    // A rock: a weathered boulder with moss on top (or not).
+    for (name, moss) in [("rock_moss", true), ("rock", false)] {
+        let mut c = canvas(9, 6);
+        c.shape(
+            poly(&[
+                (0.6, 5.9),
+                (1.4, 2.6),
+                (3.6, 0.9),
+                (6.6, 1.2),
+                (8.4, 3.4),
+                (8.6, 5.9),
+            ]),
+            INK,
+            0.6,
+            lit(hex(0xa8a296), hex(0x524c44), 0.5, 6.0),
+        );
+        if moss {
+            c.fill(
+                |x, y| (y - (1.6 + 0.4 * (x * 1.7).sin())).max(circle(4.4, 1.2, 3.6)(x, y)),
+                |_, _| hex(0x6aa040),
+            );
+        }
+        items.push(item_f(&format!("decor/{name}"), c, [4.6, 5.95]));
+    }
+    // Mushrooms: a cluster of caps.
+    for (name, cap, spots, glow) in [
+        ("mushroom", hex(0xd8463a), Some(hex(0xfff4e8)), false),
+        ("mushroom_brown", hex(0xa8743a), None, false),
+        ("mushroom_glow", hex(0x6af0d8), None, true),
+    ] {
+        let mut c = canvas(7, 6);
+        for (x, h, r) in [(2.2, 3.4, 1.6), (4.8, 4.6, 2.0)] {
+            c.fill(capsule(x, 5.9, x, 5.9 - h + r * 0.5, 0.45), |_, _| {
+                hex(0xefe4d0)
+            });
+            let top = 5.9 - h;
+            c.shape(
+                move |px, py| circle(x, top + r * 0.6, r)(px, py).max(py - (top + r * 0.6)),
+                INK,
+                0.4,
+                lit(
+                    if glow {
+                        mix(cap, hex(0xffffff), 0.5)
+                    } else {
+                        mix(cap, hex(0xffffff), 0.15)
+                    },
+                    mix(cap, hex(0x000000), 0.35),
+                    top - r * 0.4,
+                    top + r * 0.6,
+                ),
+            );
+            if let Some(sp) = spots {
+                c.fill(circle(x - r * 0.35, top + 0.2, 0.35), move |_, _| sp);
+                c.fill(circle(x + r * 0.3, top - 0.1, 0.3), move |_, _| sp);
+            }
+        }
+        items.push(item_f(&format!("decor/{name}"), c, [3.5, 5.95]));
+    }
+    // Small cactus (desert).
+    let mut c = canvas(6, 9);
+    let green = lit(hex(0x7ab05a), hex(0x2e5a2a), 0.5, 5.5);
+    c.shape(
+        |x, y| {
+            capsule(3.0, 8.9, 3.0, 1.6, 1.2)(x, y)
+                .min(
+                    capsule(3.0, 6.0, 1.0, 4.4, 0.65)(x, y)
+                        .min(capsule(1.0, 4.6, 1.0, 3.0, 0.65)(x, y)),
+                )
+                .min(
+                    capsule(3.0, 5.0, 5.0, 3.8, 0.6)(x, y)
+                        .min(capsule(5.0, 4.0, 5.0, 2.2, 0.6)(x, y)),
+                )
+        },
+        INK,
+        0.5,
+        green,
+    );
+    c.fill(circle(3.0, 1.2, 0.6), |_, _| hex(0xff8ab0));
+    items.push(item_f("decor/cactus", c, [3.0, 8.95]));
+    // Bones: a skull and a long bone.
+    let mut c = canvas(9, 4);
+    c.shape(capsule(1.2, 3.2, 5.4, 2.6, 0.45), INK, 0.35, |_, _| {
+        hex(0xeee6d4)
+    });
+    for (x, y) in [(1.0, 2.8), (1.0, 3.6), (5.6, 2.2), (5.6, 3.0)] {
+        c.shape(circle(x, y, 0.55), INK, 0.3, |_, _| hex(0xeee6d4));
+    }
+    c.shape(
+        |x, y| circle(7.2, 2.2, 1.6)(x, y).min(rbox(7.2, 3.3, 1.0, 0.6, 0.3)(x, y)),
+        INK,
+        0.4,
+        lit(hex(0xf4ecdc), hex(0xa89c84), 0.5, 4.0),
+    );
+    c.fill(circle(6.6, 2.2, 0.4), |_, _| hex(0x2a2420));
+    c.fill(circle(7.8, 2.2, 0.4), |_, _| hex(0x2a2420));
+    items.push(item_f("decor/bones", c, [4.5, 3.95]));
+    // Snow drift: a soft heap.
+    let mut c = canvas(12, 4);
+    c.shape(
+        |x, y| ellipse(6.0, 4.4, 5.8, 3.2)(x, y).max(y - 3.95),
+        INK,
+        0.3,
+        lit(hex(0xffffff), hex(0xb8d0e0), 1.0, 4.0),
+    );
+    items.push(item_f("decor/drift", c, [6.0, 3.95]));
+    // Twig: a dead branch.
+    let mut c = canvas(8, 6);
+    c.fill(capsule(1.0, 5.6, 6.6, 1.6, 0.4), |_, _| hex(0x5a4430));
+    c.fill(capsule(4.0, 3.6, 3.6, 0.8, 0.3), |_, _| hex(0x5a4430));
+    c.fill(capsule(5.2, 2.6, 7.4, 2.4, 0.25), |_, _| hex(0x5a4430));
+    items.push(item_f("decor/twig", c, [3.0, 5.95]));
+    // Ember rock: cooling lava rock with a glowing seam.
+    let mut c = canvas(7, 5);
+    c.shape(
+        poly(&[(0.5, 4.9), (1.2, 2.0), (3.6, 0.8), (6.2, 2.0), (6.6, 4.9)]),
+        INK,
+        0.5,
+        lit(hex(0x4a3c38), hex(0x1e1816), 0.5, 5.0),
+    );
+    c.fill(capsule(1.8, 3.2, 3.6, 2.2, 0.3), |_, _| hex(0xffa040));
+    c.fill(capsule(3.6, 2.2, 5.2, 3.6, 0.25), |_, _| hex(0xff6a20));
+    items.push(item_f("decor/ember_rock", c, [3.5, 4.95]));
+    // Crystal shards (alien).
+    let mut c = canvas(7, 8);
+    for (x, h, lean, col) in [
+        (2.0, 5.0, -0.6, hex(0x9af0ff)),
+        (3.6, 7.6, 0.0, hex(0xd8a8ff)),
+        (5.2, 4.4, 0.7, hex(0x9af0ff)),
+    ] {
+        let top = (x + lean * 1.5, 7.9 - h);
+        let pts: &'static [(f32, f32)] =
+            Box::leak(vec![(x - 0.9, 7.9), top, (x + 0.9, 7.9)].into_boxed_slice());
+        c.shape(
+            poly(pts),
+            INK,
+            0.4,
+            lit(
+                mix(col, hex(0xffffff), 0.4),
+                mix(col, hex(0x000000), 0.4),
+                top.1,
+                8.0,
+            ),
+        );
+    }
+    items.push(item_f("decor/crystals", c, [3.5, 7.95]));
+    // Coral and seaweed (underwater).
+    let mut c = canvas(8, 8);
+    for (a, b) in [
+        ((4.0, 7.9), (4.0, 2.0)),
+        ((4.0, 5.6), (1.6, 3.0)),
+        ((4.0, 4.6), (6.6, 1.8)),
+        ((1.6, 3.0), (1.2, 1.0)),
+        ((6.6, 1.8), (7.2, 0.8)),
+    ] {
+        c.fill(capsule(a.0, a.1, b.0, b.1, 0.7), |_, y| {
+            mix(hex(0xff7a6a), hex(0xb03a4a), y / 8.0)
+        });
+    }
+    items.push(item_f("decor/coral", c, [4.0, 7.95]));
+    let mut c = canvas(5, 10);
+    c.fill(
+        |x, y| (x - (2.5 + (y * 0.9).sin() * 1.1)).abs() - 0.7,
+        |_, y| mix(hex(0x6ac06a), hex(0x1e5a3a), y / 10.0),
+    );
+    items.push(item_f("decor/seaweed", c, [2.5, 9.95]));
+    // Junk (urban): a dented can and a brick.
+    let mut c = canvas(8, 4);
+    c.shape(
+        rbox(2.6, 2.6, 2.2, 1.3, 0.3),
+        INK,
+        0.4,
+        lit(hex(0xb84a3a), hex(0x6a2a20), 1.0, 4.0),
+    );
+    c.shape(
+        rotate(rbox(6.0, 2.6, 1.0, 1.4, 0.4), 6.0, 2.6, 0.3),
+        INK,
+        0.4,
+        lit(hex(0xd0d4d8), hex(0x7a7e84), 1.0, 4.0),
+    );
+    items.push(item_f("decor/junk", c, [4.0, 3.95]));
+    // Hanging: roots, vines, a cable and icicles (pivot at the top).
+    let mut c = canvas(6, 10);
+    for (x0, x1, len) in [(2.0, 1.2, 7.0), (3.2, 3.8, 9.6), (4.2, 5.0, 5.4)] {
+        c.fill(capsule(x0, 0.0, x1, len, 0.35), |_, y| {
+            mix(hex(0x7a5a3a), hex(0x4a3220), y / 10.0)
+        });
+    }
+    items.push(item_f("decor/hang/roots", c, [3.0, 0.05]));
+    let mut c = canvas(6, 14);
+    c.fill(
+        |x, y| (x - (3.0 + (y * 0.6).sin() * 0.9)).abs() - 0.35,
+        |_, _| hex(0x3a7a2a),
+    );
+    for k in 0..6 {
+        let y = 1.5 + k as f32 * 2.1;
+        let x = 3.0 + (y * 0.6).sin() * 0.9;
+        let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+        leaf(
+            &mut c,
+            x,
+            y,
+            1.6,
+            if side > 0.0 { 0.5 } else { PI - 0.5 },
+            0.6,
+            hex(0x6ac04a),
+            hex(0x2a6a24),
+        );
+    }
+    items.push(item_f("decor/hang/vine", c, [3.0, 0.05]));
+    let mut c = canvas(12, 6);
+    c.fill(
+        |x, y| (y - (0.4 + 5.0 * (1.0 - ((x - 6.0) / 6.0).powi(2)))).abs() - 0.45,
+        |_, _| hex(0x24262a),
+    );
+    items.push(item_f("decor/hang/cable", c, [6.0, 0.05]));
+    let mut c = canvas(6, 8);
+    for (x, len) in [(1.4, 4.0), (3.0, 7.6), (4.6, 5.0)] {
+        let pts: &'static [(f32, f32)] =
+            Box::leak(vec![(x - 0.8, 0.0), (x + 0.8, 0.0), (x, len)].into_boxed_slice());
+        c.shape(
+            poly(pts),
+            INK,
+            0.3,
+            lit(hex(0xffffff), hex(0x9ac8e8), 0.0, 8.0),
+        );
+    }
+    items.push(item_f("decor/hang/icicles", c, [3.0, 0.05]));
 }
 
 fn vehicle_parts(items: &mut Vec<Item>) {

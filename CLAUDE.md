@@ -441,6 +441,19 @@ Classic, pixel8 and mono only; flat and vector keep clean silhouettes. A replay 
 rebuilds them cold from the playback's scar log (`Playback::scars_until`, §15).
 `cargo run -p tt-render --example terrain_showcase` writes `terrain_fight*.png`.
 
+**Decoration** (#577, `tt_render::decor`): the renderer dresses the terrain once when it's
+attached (or the theme changes) by scanning for floors open above and cave ceilings open
+below. Each spot's piece is picked from the theme's set by the surface material, using a
+hash of the spot (never an RNG), so a map is always dressed the same way:
+- bushes, flowers, ferns, reeds and pebbles on meadows; cacti, dry grass and bones in the
+  desert; drifts on snow; crystals on alien worlds; coral and seaweed underwater;
+- mushrooms on cave floors; roots, vines, cables and icicles hanging from cave ceilings.
+
+Pieces lie along the slope, and plants sway with the wind. A crater removes what lost its
+footing (`Decor::carve`, on `TerrainCarved`), and a blast blackens what it reaches
+(`scorch`). Decoration is drawn on the Back layer, behind every mole, and only what's in
+view (`SceneState::view`). The art is `decor/*` in `art.rs`.
+
 **Small juice** (#590): bullets (`Bullet`/`Burst` tracers) eject a brass casing that
 bounces on the real ground and rests like a clod (`SceneState::casing_ground`, sampled in
 `read_terrain`); a mole landing faster than 2 px/tick throws a low ring of dust out
