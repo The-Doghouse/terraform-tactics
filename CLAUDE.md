@@ -977,6 +977,8 @@ A distinct entity (`tt_sim::vehicles`, #55). Kinds are content (`content/vehicle
 - **Riding:** the rider (`MovementMode::Riding`) is shielded, fires only the vehicle's
   weapons from the hull, and `R` cycles them. Riders get out at turn end unless
   `persistBetweenTurns`.
+- **Map sides are walls** (#672): a vehicle driven, flown or knocked into a side stops
+  against it; only the sea or falling out of the bottom loses one.
 - **Damage:** only explosions (× `damageScale`, half the push) and hard landings. Projectiles
   stop on vehicles except the shooter's own. At 0 health the rider is thrown out and `wreck`
   goes off; in the sea or off the map it just sinks.

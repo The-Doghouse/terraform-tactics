@@ -628,6 +628,16 @@ fn step_one(
         Fx::from_int(t.width() as i32),
         Fx::from_int(t.height() as i32),
     );
+    // The map's sides are walls to a vehicle (#672): driven, flown or knocked into one, it
+    // stops against it rather than leaving the map and being lost.
+    let (lo, hi) = (r, w - r);
+    if v.pos.x < lo {
+        v.pos.x = lo;
+        v.vel.x = v.vel.x.max(Fx::ZERO);
+    } else if v.pos.x > hi {
+        v.pos.x = hi;
+        v.vel.x = v.vel.x.min(Fx::ZERO);
+    }
     let swims = matches!(k.movement, Movement::Submarine { .. });
     let t_sea = t.water_level;
     let sunk =
@@ -818,6 +828,20 @@ mod tests {
         let me = w.active.expect("active").worm;
         let (id, _) = w.vehicle_of(me).expect("boarded");
         (me, id)
+    }
+
+    #[test]
+    fn driving_into_the_side_of_the_map_stops_against_it() {
+        let c = content();
+        let mut w = game(&c);
+        let (me, id) = call(&mut w, &c, "tank");
+        w.vehicles.get_mut(id).expect("tank").pos.x = Fx::from_int(990);
+        press(&mut w, &c, buttons(Buttons::RIGHT), 240);
+        let v = w.vehicles.get(id).expect("the tank survives the wall");
+        assert!(v.health > Fx::ZERO);
+        assert!(v.pos.x <= Fx::from_int(1024) - v.radius, "{:?}", v.pos.x);
+        assert!(v.pos.x > Fx::from_int(1000), "it drove up to the wall");
+        assert!(w.worms.get(me).expect("rider").is_alive());
     }
 
     #[test]
