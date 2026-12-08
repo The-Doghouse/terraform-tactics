@@ -141,9 +141,15 @@ struct Globals {
     /// Screen effects (#590): x = roll (radians), y = zoom-blur strength, zw = its centre
     /// (scene UV).
     fx: [f32; 4],
+    /// Heat shimmer (#550): up to [`HEAT_DISCS`] discs, `(centre u, centre v, radius in v,
+    /// strength)`; strength 0 is unused.
+    heat: [[f32; 4]; HEAT_DISCS],
     /// The 8-bit style's palette, sRGB (#122); zeros in other styles.
     pixel8: [[f32; 4]; crate::pixel8::PALETTE_SIZE],
 }
+
+/// Heat-shimmer discs a frame (#550).
+const HEAT_DISCS: usize = 8;
 
 /// Aberration split at full pulse, in screen pixels at 1080p (scaled with the viewport).
 const ABERRATION_PX: f32 = 6.0;
@@ -903,6 +909,18 @@ impl Renderer {
                     c.x,
                     c.y,
                 ]
+            },
+            heat: {
+                let mut out = [[0.0; 4]; HEAT_DISCS];
+                let cam = frame.camera;
+                for (o, (at, r, k)) in out
+                    .iter_mut()
+                    .zip(self.lighting.heat(frame.time, HEAT_DISCS))
+                {
+                    let c = cam.world_to_screen(at) / cam.viewport;
+                    *o = [c.x, c.y, r * cam.zoom / cam.viewport.y, k];
+                }
+                out
             },
             pixel8: if pixel8 {
                 crate::pixel8::palette(&self.bg_theme, &self.palette)

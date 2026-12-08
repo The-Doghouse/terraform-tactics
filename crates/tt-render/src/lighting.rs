@@ -163,6 +163,8 @@ pub struct LightState {
     pulse: (f32, f32),
     /// `(where, born, strength)` of the last nuclear blast's zoom blur (#590).
     blur: Option<(glam::Vec2, f32, f32)>,
+    /// Hot air over fresh blasts (#550): `(where, radius, born, strength)`.
+    heat: Vec<(glam::Vec2, f32, f32, f32)>,
     /// Each weapon's blast style, by `WeaponId` (#512): its light's colours.
     pub blast_styles: Vec<crate::blasts::Style>,
 }
@@ -171,6 +173,8 @@ pub struct LightState {
 const PULSE_S: f32 = 0.35;
 /// Seconds a nuclear blast's zoom blur takes to fade (#590).
 pub const BLUR_S: f32 = 0.7;
+/// Seconds the air over a blast shimmers (#550).
+pub const HEAT_S: f32 = 2.2;
 
 fn v2(v: tt_proto::Vec2Fx) -> Vec2 {
     let f = crate::scene::to_f32;
@@ -217,6 +221,12 @@ impl LightState {
                         life: 0.6 * long,
                     });
                     self.add_pulse(now, 0.35 + 0.65 * s);
+                    // The air over it shimmers for a while (#550).
+                    let h = style.heat();
+                    if h > 0.0 {
+                        self.heat
+                            .push((v2(*pos) - Vec2::new(0.0, r * 0.4), r * 1.6, now, h));
+                    }
                     // A nuclear blast smears the picture outward from it for a moment.
                     if style == crate::blasts::Style::Nuclear {
                         self.blur = Some((v2(*pos), now, 1.0));
@@ -280,6 +290,34 @@ impl LightState {
         }
         let t = 1.0 - age / BLUR_S;
         Some((at, k * t * t))
+    }
+
+    /// The hot spots to shimmer now (#550), strongest first, at most `n`: fresh blasts
+    /// (fading over [`HEAT_S`]) and the steady lights of lava and fire, as
+    /// `(where, radius, strength)` in world px.
+    pub fn heat(&mut self, now: f32, n: usize) -> Vec<(Vec2, f32, f32)> {
+        self.heat.retain(|h| now - h.2 < HEAT_S);
+        let mut out: Vec<(Vec2, f32, f32)> = self
+            .heat
+            .iter()
+            .map(|&(at, r, born, k)| {
+                let t = (now - born) / HEAT_S;
+                // Builds over the first tenth, then dies away.
+                let env = (t * 10.0).min(1.0) * (1.0 - t) * (1.0 - t);
+                (at, r, k * env)
+            })
+            .chain(
+                self.steady
+                    .iter()
+                    // Warm steady lights only (lava, fire): red over blue.
+                    .filter(|l| l.color[0] > l.color[2] * 1.5)
+                    .map(|l| (l.pos - Vec2::new(0.0, l.radius * 0.3), l.radius * 0.9, 0.35)),
+            )
+            .filter(|h| h.2 > 0.02)
+            .collect();
+        out.sort_by(|a, b| b.2.total_cmp(&a.2));
+        out.truncate(n);
+        out
     }
 
     /// Lights currently alive (including ones that will be culled by [`MAX_LIGHTS`]).
@@ -550,6 +588,34 @@ impl LightGpuPass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hot_blasts_and_lava_shimmer_cold_ones_do_not() {
+        // #550.
+        let mut l = LightState {
+            blast_styles: vec![crate::blasts::Style::Fire, crate::blasts::Style::Ice],
+            ..Default::default()
+        };
+        let blast = |w: u16, x: i32| SimEvent::Explosion {
+            pos: tt_proto::Vec2Fx::from_ints(x, 100),
+            radius: tt_proto::Fx::from_int(30),
+            shake: tt_proto::Fx::from_int(0),
+            weapon: Some(tt_proto::WeaponId(w)),
+        };
+        l.on_events(&[blast(0, 100), blast(1, 300)], 0.0);
+        let h = l.heat(0.3, 8);
+        assert_eq!(h.len(), 1, "the fire shimmers, the ice doesn't: {h:?}");
+        assert!(h[0].0.x == 100.0 && h[0].2 > 0.3);
+        assert!(l.heat(HEAT_S + 0.1, 8).is_empty(), "and it dies away");
+        l.set_steady(vec![PointLight {
+            pos: Vec2::new(50.0, 50.0),
+            radius: 40.0,
+            color: [3.0, 1.0, 0.2],
+            born: 0.0,
+            life: f32::INFINITY,
+        }]);
+        assert_eq!(l.heat(5.0, 8).len(), 1, "lava keeps the air moving");
+    }
     use tt_proto::{Fx, Vec2Fx};
 
     fn boom() -> SimEvent {
