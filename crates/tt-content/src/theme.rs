@@ -148,6 +148,22 @@ pub enum LayerShape {
     Canopy,
     /// A soft drifting cloud band.
     Clouds,
+    /// Rolling hills topped by a tree line of conifers. (#576)
+    Forest,
+    /// Flat-topped buttes with steep sides. (#576)
+    Mesas,
+    /// Sand dunes: long windward slopes, steep slip faces. (#576)
+    Dunes,
+    /// Angular icebergs standing out of a flat sea. (#576)
+    Icebergs,
+    /// Thin alien needles over low ground. (#576)
+    Spires,
+    /// Ridged ranges with a smoking volcano cone. (#576)
+    Volcano,
+    /// A broken skyline: ruined towers and rubble. (#576)
+    Ruins,
+    /// Kelp strands swaying over a low sea bed. (#576)
+    Kelp,
 }
 
 /// One parallax layer.

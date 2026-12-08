@@ -23,6 +23,14 @@ const SHAPE_MOUNTAINS: u32 = 1u;
 const SHAPE_SKYLINE: u32 = 2u;
 const SHAPE_CANOPY: u32 = 3u;
 const SHAPE_CLOUDS: u32 = 4u;
+const SHAPE_FOREST: u32 = 5u;
+const SHAPE_MESAS: u32 = 6u;
+const SHAPE_DUNES: u32 = 7u;
+const SHAPE_ICEBERGS: u32 = 8u;
+const SHAPE_SPIRES: u32 = 9u;
+const SHAPE_VOLCANO: u32 = 10u;
+const SHAPE_RUINS: u32 = 11u;
+const SHAPE_KELP: u32 = 12u;
 
 // --- Sky ---
 
@@ -59,6 +67,35 @@ fn fs_sky(in: FullscreenOut) -> @location(0) vec4<f32> {
             let shafts = smoothstep(0.5, 1.0, rays) * exp(-d * 0.35) * smoothstep(1.0, 3.0, d) * 0.035;
             c = c + bg.sun_color.rgb * (halo + shafts);
         }
+    }
+    // Distant birds (#576): two small flocks crossing slowly, wings beating, darker than
+    // the sky behind them. `sun.w` is how much of the flock shows.
+    if (bg.sun.w > 0.0) {
+        let unit = g.viewport.y / 1080.0;
+        var ink = 0.0;
+        for (var k = 0u; k < 9u; k = k + 1u) {
+            let flock = k / 5u; // 0 or 1
+            if (hash1(i32(k), 301u) > bg.sun.w) { continue; }
+            let dir = select(-1.0, 1.0, flock == 0u);
+            let speed = 0.006 + 0.003 * f32(flock);
+            let lead = fract(g.time * speed + f32(flock) * 0.53) * 1.5 - 0.25;
+            let rank = f32(k % 5u);
+            let side = select(-1.0, 1.0, (k % 2u) == 0u);
+            let fx = select(lead, 1.0 - lead, dir < 0.0) - dir * rank * 0.011;
+            let fy = 0.16 + 0.12 * f32(flock) + side * rank * 0.006
+                + sin(g.time * 0.25 + f32(k)) * 0.004;
+            let at = vec2<f32>(fx, fy) * g.viewport;
+            let size = (4.0 + 2.0 * hash1(i32(k), 302u)) * unit;
+            let flap = sin(g.time * (5.0 + hash1(i32(k), 303u) * 2.0) + f32(k) * 1.3);
+            let tip = vec2<f32>(size, -flap * size * 0.6);
+            let p = in.pos.xy;
+            let d = min(
+                seg_dist(p, at, at + vec2<f32>(-tip.x, tip.y)),
+                seg_dist(p, at, at + tip),
+            );
+            ink = max(ink, 1.0 - smoothstep(0.5 * unit, 1.3 * unit, d));
+        }
+        c = mix(c, mix(c, bg.sky_top.rgb * 0.25, 0.75), ink * 0.8);
     }
     // Dither against banding in the long gradient.
     c = c + (ign(in.pos.xy) - 0.5) / 255.0;
@@ -109,6 +146,54 @@ fn cloud_density(q: vec2<f32>, v: f32, seed: u32) -> f32 {
     return n * 1.1 - shape * 0.55 + 0.05;
 }
 
+// Distance from p to the segment a-b.
+fn seg_dist(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let ab = b - a;
+    let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    return length(p - a - ab * t);
+}
+
+// Mountain ranges in [0, 1] (#576): peaks at random heights joined by straight flanks,
+// so crests are sharp and passes V-shaped (smooth noise leaves rounded, hanging valleys),
+// with ridged detail breaking up the flanks.
+fn ridged1(x: f32, seed: u32) -> f32 {
+    let px = x * 1.7;
+    let i = i32(floor(px));
+    let f = fract(px);
+    let a = 0.15 + 0.85 * hash1(i, seed);
+    let b = 0.15 + 0.85 * hash1(i + 1, seed);
+    // Concave flanks: steep near the peak, easing into the pass.
+    let t = select(1.0 - (1.0 - f) * (1.0 - f), f * f, a > b);
+    var h = mix(a, b, select(f, t, true)) * 0.8;
+    var amp = 0.22;
+    var fx = x * 4.1;
+    for (var o = 1u; o < 4u; o = o + 1u) {
+        let n = 1.0 - abs(noise1(fx, seed + o) * 2.0 - 1.0);
+        h = h + (n - 0.5) * amp;
+        fx = fx * 2.03;
+        amp = amp * 0.5;
+    }
+    return clamp(h + 0.1, 0.0, 1.0);
+}
+
+// Smooth 1D fBm in [0, 1]: rolling hills.
+fn rolling(x: f32, seed: u32) -> f32 {
+    var h = 0.0;
+    var amp = 0.6;
+    var fx = x;
+    for (var o = 0u; o < 3u; o = o + 1u) {
+        h = h + noise1(fx, seed + o) * amp;
+        fx = fx * 2.1;
+        amp = amp * 0.4;
+    }
+    return clamp((h - 0.1) / 0.75, 0.0, 1.0);
+}
+
+// Where the volcano cone of the cell holding x (in wavelengths) peaks, in wavelengths.
+fn volcano_peak(x: f32) -> f32 {
+    return (floor(x * 0.3) + 0.5) / 0.3;
+}
+
 // Ridged 2D noise in [0, 1]: sharp crests, for gullies on mountain faces.
 fn ridged2(p: vec2<f32>, seed: u32) -> f32 {
     let a = 1.0 - abs(noise2(p, seed) * 2.0 - 1.0);
@@ -120,16 +205,7 @@ fn ridged2(p: vec2<f32>, seed: u32) -> f32 {
 fn silhouette(shape: u32, x: f32, seed: u32) -> f32 {
     switch shape {
         case 1u: { // mountains: ridged fBm
-            var h = 0.0;
-            var amp = 0.6;
-            var fx = x;
-            for (var o = 0u; o < 4u; o = o + 1u) {
-                let n = 1.0 - abs(noise1(fx, seed + o) * 2.0 - 1.0);
-                h = h + n * n * amp;
-                fx = fx * 2.03;
-                amp = amp * 0.45;
-            }
-            return clamp(h, 0.0, 1.0);
+            return ridged1(x, seed);
         }
         case 2u: { // skyline: one building per wavelength, with occasional gaps and spires
             let cell = i32(floor(x));
@@ -148,16 +224,94 @@ fn silhouette(shape: u32, x: f32, seed: u32) -> f32 {
             let crown = sqrt(max(1.0 - fx * fx, 0.0)) * (0.12 + 0.14 * hash1(cell, seed + 3u));
             return clamp(base + crown, 0.0, 1.0);
         }
-        default: { // hills: smooth fBm
-            var h = 0.0;
-            var amp = 0.6;
-            var fx = x;
-            for (var o = 0u; o < 3u; o = o + 1u) {
-                h = h + noise1(fx, seed + o) * amp;
-                fx = fx * 2.1;
-                amp = amp * 0.4;
+        case 5u: { // forest: hills under a tree line of conifers, with clearings
+            let ground = rolling(x * 0.6, seed) * 0.55;
+            let tx = x * 14.0;
+            let cell = i32(floor(tx));
+            let fx = fract(tx) * 2.0 - 1.0;
+            var tree = 0.0;
+            if (noise1(x * 0.8, seed + 6u) > 0.32) {
+                let th = 0.2 + 0.22 * hash1(cell, seed + 5u);
+                // A pine: a narrow triangle with two tiers of boughs.
+                let tier = 1.0 - 0.18 * step(0.5, fract((1.0 - abs(fx)) * 1.6));
+                tree = th * max(1.0 - abs(fx) * 1.1, 0.0) * tier;
             }
-            return clamp((h - 0.1) / 0.75, 0.0, 1.0);
+            return clamp(ground + tree, 0.0, 1.0);
+        }
+        case 6u: { // mesas: flat tops, steep walls, a lower ledge, scree at the foot
+            let n = noise1(x * 0.7, seed);
+            let top = smoothstep(0.5, 0.55, n) * (0.74 + 0.04 * noise1(x * 3.0, seed + 1u));
+            let ledge = smoothstep(0.38, 0.42, n) * 0.32;
+            let scree = noise1(x * 2.0, seed + 3u) * 0.06 + noise1(x * 11.0, seed + 2u) * 0.03;
+            return clamp(0.1 + max(top, ledge) + scree, 0.0, 1.0);
+        }
+        case 7u: { // dunes: long windward slopes up to a crest, then a steep slip face
+            let w = x + noise1(x * 0.4, seed) * 0.6;
+            let f = fract(w);
+            let r = hash1(i32(floor(w)), seed + 1u);
+            let rise = pow(f / 0.78, 1.4);
+            let fall = (1.0 - f) / 0.22;
+            let prof = select(fall * fall * (3.0 - 2.0 * fall), rise, f < 0.78);
+            return clamp(0.1 + prof * (0.3 + 0.5 * r), 0.0, 1.0);
+        }
+        case 8u: { // icebergs: angular, faceted bergs out of a flat sea
+            let tx = x * 1.2;
+            let cell = i32(floor(tx));
+            let fx = fract(tx);
+            var h = 0.04;
+            if (hash1(cell, seed) < 0.65) {
+                let c = 0.3 + 0.4 * hash1(cell, seed + 1u);
+                let w = 0.14 + 0.14 * hash1(cell, seed + 2u);
+                let hb = 0.3 + 0.65 * hash1(cell, seed + 3u);
+                let d = (fx - c) / w;
+                // Facets: a slope that changes every quarter, tilted per berg.
+                let tilt = (hash1(cell, seed + 4u) - 0.5) * 0.5;
+                let k = floor(abs(d) * 4.0) / 4.0;
+                let facet = 1.0 - k * 0.3 - abs(d) * 0.18 + d * tilt;
+                let wall = 1.0 - smoothstep(0.86, 1.0, abs(d));
+                h = max(h, hb * facet * wall);
+            }
+            return clamp(h, 0.0, 1.0);
+        }
+        case 9u: { // spires: thin needles of varied height over low ground
+            let ground = 0.08 + noise1(x * 1.5, seed) * 0.12;
+            let tx = x * 3.5;
+            let cell = i32(floor(tx));
+            let fx = fract(tx);
+            var sp = 0.0;
+            if (hash1(cell, seed + 1u) > 0.35) {
+                let c = 0.5 + (hash1(cell, seed + 2u) - 0.5) * 0.3;
+                let hh = 0.35 + 0.65 * hash1(cell, seed + 3u);
+                let w = 0.16 + 0.14 * hash1(cell, seed + 4u);
+                let d = abs(fx - c) / w;
+                // Flared at the foot, needle at the tip.
+                sp = hh * pow(max(1.0 - d, 0.0), 0.55) * (1.0 - 0.25 * d);
+            }
+            return clamp(max(ground, sp), 0.0, 1.0);
+        }
+        case 10u: { // volcano: a ridged range and a lone cone with a crater
+            let m = ridged1(x, seed) * 0.5;
+            let d = abs(x - volcano_peak(x)) * 0.3 * 2.0; // 0 at the peak, 1 at the cell edge
+            var cone = max(1.0 - d * 1.8, 0.0) * 0.95;
+            cone = cone - max(0.05 - d, 0.0) * 2.4; // the crater's notch
+            return clamp(max(m, cone), 0.0, 1.0);
+        }
+        case 11u: { // ruins: broken towers, gaps of rubble
+            let cell = i32(floor(x));
+            let r = hash1(cell, seed);
+            let fx = fract(x);
+            var h = 0.12 + 0.6 * r * r;
+            let broken = floor(noise1(x * 9.0, seed + 4u) * 4.0) / 4.0;
+            h = h * (1.0 - 0.35 * broken);
+            if (fx > 0.78) { h = h * 0.55; }
+            if (hash1(cell, seed + 7u) < 0.3) { h = 0.05 + 0.06 * noise1(x * 6.0, seed + 5u); }
+            return clamp(h, 0.0, 1.0);
+        }
+        case 12u: { // kelp: the sea bed (the strands are drawn in fs_layer)
+            return rolling(x * 0.8, seed) * 0.25;
+        }
+        default: { // hills: smooth fBm
+            return rolling(x, seed);
         }
     }
 }
@@ -191,8 +345,12 @@ fn vs_layer(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> L
     // Vertical band in layer space -> screen px.
     let top_l = base - amp;
     var bot_l = base + amp * 64.0; // solid silhouettes extend to the screen bottom
-    if (u32(l.shape.x) == SHAPE_CLOUDS) { bot_l = base + amp; }
-    let top = clamp((top_l - o.y) * s + g.viewport.y * 0.5 - 2.0, 0.0, g.viewport.y);
+    var top_l2 = top_l;
+    let kind = u32(l.shape.x);
+    if (kind == SHAPE_CLOUDS) { bot_l = base + amp; }
+    if (kind == SHAPE_VOLCANO) { top_l2 = base - amp * 4.0; } // the plume
+    if (kind == SHAPE_KELP) { top_l2 = base - amp * 1.6; } // strands overtop the band
+    let top = clamp((top_l2 - o.y) * s + g.viewport.y * 0.5 - 2.0, 0.0, g.viewport.y);
     let bot = clamp((bot_l - o.y) * s + g.viewport.y * 0.5, 0.0, g.viewport.y);
     // Two triangles: (0,1,2) (2,1,3) over corners x∈{0,1}, y∈{top,bot}.
     let corner = array<vec2<f32>, 6>(
@@ -248,7 +406,26 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
         }
     } else {
         let surface = base - amp * silhouette(shape, lx / wl, seed);
-        let depth = lp.y - surface; // layer px below the silhouette edge
+        var depth = lp.y - surface; // layer px below the silhouette edge
+        if (shape == SHAPE_KELP) {
+            // Kelp (#576): strands rooted in the sea bed, swaying, thinner at the tips.
+            let cell0 = i32(floor(lx / wl * 3.0));
+            for (var k = -1; k <= 1; k = k + 1) {
+                let cell = cell0 + k;
+                if (hash1(cell, seed + 7u) < 0.3) { continue; }
+                let root = (f32(cell) + 0.2 + 0.6 * hash1(cell, seed + 8u)) / 3.0 * wl;
+                let tall = amp * (0.6 + 0.9 * hash1(cell, seed + 9u));
+                let up = base - lp.y;
+                if (up < 0.0 || up > tall) { continue; }
+                let t = up / tall;
+                let sway = (sin(g.time * 0.7 + f32(cell) * 1.7 - up * 0.015) * 0.06
+                    + sin(g.time * 1.3 + f32(cell)) * 0.015) * wl * t;
+                // Blades along the stalk: wider every so often, tapering to the tip.
+                let blade = 0.5 + 0.5 * sin(up * 0.09 + f32(cell));
+                let width = wl * (0.012 + 0.03 * blade * blade) * (1.0 - t * 0.55);
+                depth = max(depth, width - abs(lx - root - sway));
+            }
+        }
         // One-screen-pixel antialiased edge.
         a = clamp(depth * s + 0.5, 0.0, 1.0);
         // Faint lit rim, then gentle darkening with depth.
@@ -269,8 +446,8 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
                 let gq = vec2<f32>(lx / wl * 6.0, depth / max(amp, 1.0) * 1.6);
                 let gl = ridged2(gq, seed + 40u);
                 let gr = ridged2(gq + vec2<f32>(0.05, 0.0), seed + 40u);
-                facing = clamp(facing * 0.6 + (gr - gl) * sun_side * 9.0, -1.0, 1.0)
-                    * (1.0 - smoothstep(amp * 0.6, amp * 2.0, depth));
+                facing = clamp(facing * 0.7 + (gr - gl) * sun_side * 3.5, -1.0, 1.0)
+                    * (1.0 - smoothstep(amp * 0.3, amp * 1.1, depth));
                 // Snow on the peaks, holding to the lit faces and gullies.
                 let snow = l.noise.w;
                 if (snow > 0.0) {
@@ -306,6 +483,29 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
             let aspect = g.viewport.x / g.viewport.y;
             let ds = length((uv - bg.sun.xy) * vec2<f32>(aspect, 1.0));
             c = c + bg.sun_color.rgb * exp(-ds * 2.2) * 0.18 * far;
+        }
+    }
+    if (shape == SHAPE_VOLCANO) {
+        // A plume (#576) rising from the crater, billowing, widening and drifting over.
+        let peak_x = volcano_peak(lx / wl) * wl;
+        let peak_y = base - amp * 0.95;
+        let up = peak_y - lp.y;
+        if (up > -amp * 0.05 && a < 1.0) {
+            let t = clamp(up / (amp * 3.0), 0.0, 1.0);
+            let off = lx - peak_x - up * up / (amp * 6.0) - sin(up * 0.01 - g.time * 0.2) * amp * 0.06;
+            let w = amp * (0.12 + 0.9 * t);
+            let q = vec2<f32>(off / max(w, 1.0), (up - g.time * 12.0) / (amp * 0.3));
+            let n = noise2(q * vec2<f32>(1.2, 1.0), seed + 60u) * 0.6
+                + noise2(q * 2.7, seed + 61u) * 0.4;
+            let body = 1.0 - smoothstep(0.3, 1.0, abs(off) / max(w, 1.0));
+            var smoke = smoothstep(0.2, 0.5, n * body) * (1.0 - t * t) * smoothstep(-amp * 0.05, amp * 0.1, up);
+            if (is_flat()) { smoke = step(0.3, smoke) * 0.8; }
+            let glow = exp(-max(up, 0.0) / (amp * 0.2)) * 0.7; // lit from the crater
+            // Ash: grey-brown, shaded in its folds, glowing at its foot.
+            let ash = mix(vec3<f32>(0.09, 0.07, 0.07), l.color.rgb * 0.9, 0.5) * (0.7 + 0.6 * n);
+            let col = mix(ash, vec3<f32>(1.0, 0.35, 0.08) * 0.8, glow);
+            c = mix(col, c, a);
+            a = max(a, smoke * 0.85);
         }
     }
     a = a * l.color.a;

@@ -4,10 +4,13 @@ Theme(
     name: "Jungle",
     sky: (top: "#3f7f86", bottom: "#dbe7b6", sun: Some((x: 0.25, y: 0.2, radius: 0.045, color: "#fbf3c4"))),
     layers: [
-        (shape: Clouds, color: "#f6fbe8", haze: 0.35, opacity: 0.75, parallax: 0.05, base_y: -420.0, amplitude: 80.0, wavelength: 360.0, seed: 11, drift: 6.0),
-        (shape: Mountains, color: "#92b39c", haze: 0.3, parallax: 0.12, base_y: -40.0, amplitude: 260.0, wavelength: 520.0, seed: 23),
-        (shape: Hills, color: "#4f7f5e", haze: 0.15, parallax: 0.25, base_y: 80.0, amplitude: 180.0, wavelength: 380.0, seed: 37),
-        (shape: Canopy, color: "#2f5a3a", haze: 0.04, parallax: 0.42, base_y: 150.0, amplitude: 150.0, wavelength: 160.0, seed: 41),
+        (shape: Clouds, color: "#f6fbe8", haze: 0.3, opacity: 0.7, parallax: 0.04, base_y: -440.0, amplitude: 80.0, wavelength: 380.0, seed: 11, drift: 4.0),
+        (shape: Clouds, color: "#f6fbe8", haze: 0.4, opacity: 0.45, parallax: 0.08, base_y: -160.0, amplitude: 40.0, wavelength: 300.0, seed: 13, drift: 6.0),
+        (shape: Mountains, color: "#92b39c", haze: 0.3, parallax: 0.1, base_y: -40.0, amplitude: 280.0, wavelength: 520.0, seed: 23),
+        (shape: Canopy, color: "#6f9a7c", haze: 0.2, parallax: 0.18, base_y: 90.0, amplitude: 120.0, wavelength: 220.0, seed: 31),
+        (shape: Hills, color: "#4f7f5e", haze: 0.15, parallax: 0.26, base_y: 100.0, amplitude: 170.0, wavelength: 340.0, seed: 37),
+        (shape: Canopy, color: "#3f6e4a", haze: 0.08, parallax: 0.34, base_y: 140.0, amplitude: 150.0, wavelength: 180.0, seed: 39),
+        (shape: Canopy, color: "#2f5a3a", haze: 0.04, parallax: 0.44, base_y: 180.0, amplitude: 130.0, wavelength: 160.0, seed: 41),
     ],
     materials: {
         "soil": (base: "#6e4a2e", dark: "#3a2416", accent: "#5ea83f", crust: 7.0, grass: 1.0),

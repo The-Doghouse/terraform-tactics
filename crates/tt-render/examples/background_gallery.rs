@@ -1,6 +1,7 @@
 //! Render every built-in background theme over a small terrain into one contact sheet:
 //! `cargo run -p tt-render --example background_gallery --release`
-//! Writes `target/screenshots/background_gallery.png` (4 × 2 tiles).
+//! Writes `target/screenshots/background_gallery.png` (4 × 2 tiles). With a theme id
+//! (`-- volcanic`), writes that one at 1920 × 1080 to `background_<id>.png`.
 
 use glam::Vec2;
 use tt_render::background::BUILTIN_THEMES;
@@ -27,19 +28,29 @@ fn ground() -> Terrain {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gpu = Gpu::new_headless()?;
-    let tile = (640u32, 360u32);
-    let (cols, rows) = (4u32, 2u32);
+    let only = std::env::args().nth(1);
+    let tile = if only.is_some() {
+        (1920u32, 1080u32)
+    } else {
+        (960u32, 540u32)
+    };
+    let (cols, rows) = if only.is_some() { (1, 1) } else { (4u32, 2u32) };
+    let themes: Vec<&str> = match &only {
+        Some(id) => vec![id.as_str()],
+        None => BUILTIN_THEMES.to_vec(),
+    };
     let mut r = Renderer::new(&gpu, CAPTURE_FORMAT, tile);
     r.set_terrain(&gpu, &ground(), &TerrainPalette::grassland());
     let vp = Vec2::new(tile.0 as f32, tile.1 as f32);
     let frame = FrameParams {
-        camera: Camera::new(Vec2::new(768.0, 420.0), 0.45, vp),
+        // High enough that the land fills the bottom third and the layers show.
+        camera: Camera::new(Vec2::new(768.0, 380.0), vp.y / 800.0, vp),
         time: 2.0,
         ..Default::default()
     };
     let (sw, sh) = (tile.0 * cols, tile.1 * rows);
     let mut sheet = vec![0u8; (sw * sh * 4) as usize];
-    for (i, id) in BUILTIN_THEMES.iter().enumerate() {
+    for (i, id) in themes.iter().enumerate() {
         let theme = BackgroundTheme::builtin(id).ok_or("missing builtin")?;
         theme.validate()?;
         r.set_background(&theme);
@@ -52,8 +63,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .copy_from_slice(&rgba[src..src + tile.0 as usize * 4]);
         }
     }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/screenshots/background_gallery.png");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(match &only {
+        Some(id) => format!("../../target/screenshots/background_{id}.png"),
+        None => "../../target/screenshots/background_gallery.png".into(),
+    });
     std::fs::create_dir_all(path.parent().ok_or("no parent")?)?;
     let mut enc = png::Encoder::new(
         std::io::BufWriter::new(std::fs::File::create(&path)?),

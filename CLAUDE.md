@@ -1102,6 +1102,18 @@ through `gpu::color_pass`.
     mushroom. Lights take the style's colours. A frozen mole stands in a translucent ice
     block (`fx/iceblock`); a poisoned one bubbles. `cargo run -p tt-render --example
     blast_gallery` writes a sheet of every style over time.
+- **Parallax** (#576): each theme is a stack of 5–7 layers (`content/themes/*.ron`, mirrored
+  by `background::builtin_layers`), hazed by distance.
+  - Besides hills, mountains, skyline, canopy and clouds, the shapes are `Forest` (a pine
+    line with clearings), `Mesas`, `Dunes` (slip faces), `Icebergs` (faceted), `Spires`,
+    `Volcano` (a cone with an animated ash plume lit from the crater), `Ruins` and `Kelp`
+    (strands swaying with time).
+  - Mountains are peaks joined by straight flanks, with ridged detail, so passes are
+    V-shaped, never hanging curtains.
+  - Two cloud bands drift at different speeds, and distant flocks of birds cross the sky
+    in grassland, jungle, urban, desert and arctic (`sun.w` in the uniform).
+  - `cargo run -p tt-render --example background_gallery [-- <theme>]` writes the sheet,
+    or one theme at 1080p.
 - **Atmosphere** (#439; classic, pixel8 and mono): parallax layers fade into the sky's
   colour by distance (1 − parallax), most of all low down, and glow on the sun's side; the
   sun has a wide halo and faint, slowly turning shafts. The band above the horizon glows in

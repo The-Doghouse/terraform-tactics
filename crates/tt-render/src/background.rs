@@ -33,6 +33,22 @@ pub enum LayerShape {
     Canopy,
     /// Soft drifting cloud band (alpha-blended, not a solid silhouette).
     Clouds,
+    /// Rolling hills topped by a tree line of conifers. (#576)
+    Forest,
+    /// Flat-topped buttes with steep sides. (#576)
+    Mesas,
+    /// Sand dunes: long windward slopes, steep slip faces. (#576)
+    Dunes,
+    /// Angular icebergs standing out of a flat sea. (#576)
+    Icebergs,
+    /// Thin alien needles over low ground. (#576)
+    Spires,
+    /// Ridged ranges with a smoking volcano cone. (#576)
+    Volcano,
+    /// A broken skyline: ruined towers and rubble. (#576)
+    Ruins,
+    /// Kelp strands swaying over a low sea bed. (#576)
+    Kelp,
 }
 
 impl LayerShape {
@@ -43,6 +59,14 @@ impl LayerShape {
             LayerShape::Skyline => 2.0,
             LayerShape::Canopy => 3.0,
             LayerShape::Clouds => 4.0,
+            LayerShape::Forest => 5.0,
+            LayerShape::Mesas => 6.0,
+            LayerShape::Dunes => 7.0,
+            LayerShape::Icebergs => 8.0,
+            LayerShape::Spires => 9.0,
+            LayerShape::Volcano => 10.0,
+            LayerShape::Ruins => 11.0,
+            LayerShape::Kelp => 12.0,
         }
     }
 }
@@ -141,185 +165,221 @@ fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     ]
 }
 
-/// Compact layer constructor for the presets.
-#[allow(clippy::too_many_arguments)]
-fn layer(
-    shape: LayerShape,
-    color: [f32; 3],
-    opacity: f32,
-    parallax: f32,
-    base_y: f32,
-    amplitude: f32,
-    wavelength: f32,
-    seed: u32,
-) -> ParallaxLayer {
-    ParallaxLayer {
-        shape,
-        color,
-        opacity,
-        parallax,
-        base_y,
-        amplitude,
-        wavelength,
-        seed,
-        drift: if shape == LayerShape::Clouds {
-            6.0
-        } else {
-            0.0
-        },
+/// The built-in layer stacks, far to near, mirrored by `content/themes/*.ron` (#576):
+/// shape, colour, haze, opacity, parallax, base, amplitude, wavelength, seed, drift.
+type LayerRow = (LayerShape, u32, f32, f32, f32, f32, f32, f32, u32, f32);
+
+fn builtin_layers(id: &str) -> &'static [LayerRow] {
+    use LayerShape::*;
+    match id {
+        "grassland" => &[
+            (
+                Clouds, 0xfff8ee, 0.35, 0.75, 0.03, -460.0, 80.0, 380.0, 11, 4.0,
+            ),
+            (
+                Clouds, 0xfff8ee, 0.3, 0.45, 0.07, -250.0, 50.0, 260.0, 13, 9.0,
+            ),
+            (
+                Mountains, 0x9fb4cc, 0.45, 1.0, 0.09, -80.0, 300.0, 600.0, 21, 0.0,
+            ),
+            (
+                Mountains, 0x94abc6, 0.3, 1.0, 0.14, -10.0, 220.0, 460.0, 23, 0.0,
+            ),
+            (Hills, 0x7a9e88, 0.2, 1.0, 0.22, 70.0, 170.0, 380.0, 37, 0.0),
+            (
+                Forest, 0x5a8458, 0.12, 1.0, 0.31, 120.0, 150.0, 420.0, 39, 0.0,
+            ),
+            (
+                Hills, 0x4f7d4a, 0.05, 1.0, 0.42, 170.0, 130.0, 300.0, 41, 0.0,
+            ),
+        ],
+        "desert" => &[
+            (
+                Clouds, 0xfff3e2, 0.35, 0.55, 0.04, -440.0, 70.0, 400.0, 11, 4.0,
+            ),
+            (
+                Mountains, 0xdcc0a2, 0.45, 1.0, 0.09, -60.0, 260.0, 620.0, 21, 0.0,
+            ),
+            (Mesas, 0xd4ab84, 0.3, 1.0, 0.15, 20.0, 200.0, 520.0, 25, 0.0),
+            (Dunes, 0xd6aa78, 0.2, 1.0, 0.22, 90.0, 120.0, 340.0, 29, 0.0),
+            (
+                Mesas, 0xb98656, 0.12, 1.0, 0.3, 120.0, 170.0, 460.0, 33, 0.0,
+            ),
+            (
+                Dunes, 0xa86f42, 0.05, 1.0, 0.42, 180.0, 110.0, 300.0, 41, 0.0,
+            ),
+        ],
+        "arctic" => &[
+            (
+                Clouds, 0xffeee6, 0.3, 0.7, 0.04, -440.0, 80.0, 380.0, 11, 4.0,
+            ),
+            (
+                Mountains, 0xa9bdd8, 0.4, 1.0, 0.09, -80.0, 300.0, 600.0, 21, 0.0,
+            ),
+            (
+                Mountains, 0x8fa8c8, 0.25, 1.0, 0.15, 0.0, 230.0, 440.0, 23, 0.0,
+            ),
+            (
+                Icebergs, 0x9fc0dc, 0.15, 1.0, 0.24, 110.0, 120.0, 360.0, 31, 0.0,
+            ),
+            (
+                Hills, 0xc4d4e8, 0.1, 1.0, 0.33, 150.0, 120.0, 340.0, 35, 0.0,
+            ),
+            (
+                Icebergs, 0xe6eef8, 0.05, 1.0, 0.44, 190.0, 110.0, 300.0, 41, 0.0,
+            ),
+        ],
+        "volcanic" => &[
+            (
+                Clouds, 0xc88a6a, 0.35, 0.55, 0.04, -420.0, 90.0, 420.0, 11, 3.0,
+            ),
+            (
+                Clouds, 0xa0705a, 0.3, 0.4, 0.07, -260.0, 50.0, 280.0, 13, 7.0,
+            ),
+            (
+                Mountains, 0x7a4440, 0.35, 1.0, 0.09, -60.0, 280.0, 600.0, 21, 0.0,
+            ),
+            (
+                Volcano, 0x5a302e, 0.25, 1.0, 0.16, 0.0, 260.0, 520.0, 25, 0.0,
+            ),
+            (
+                Mountains, 0x45282a, 0.15, 1.0, 0.26, 90.0, 190.0, 400.0, 37, 0.0,
+            ),
+            (
+                Hills, 0x241818, 0.03, 1.0, 0.42, 160.0, 140.0, 300.0, 41, 0.0,
+            ),
+        ],
+        "urban" => &[
+            (
+                Clouds, 0xffe6d6, 0.3, 0.7, 0.04, -440.0, 80.0, 380.0, 11, 4.0,
+            ),
+            (
+                Mountains, 0x9a8a9c, 0.4, 1.0, 0.08, -40.0, 220.0, 620.0, 21, 0.0,
+            ),
+            (
+                Skyline, 0x8d7c90, 0.35, 1.0, 0.14, 40.0, 260.0, 60.0, 23, 0.0,
+            ),
+            (
+                Skyline, 0x6e6480, 0.2, 1.0, 0.22, 90.0, 200.0, 48.0, 27, 0.0,
+            ),
+            (Ruins, 0x5f576f, 0.1, 1.0, 0.31, 130.0, 150.0, 70.0, 33, 0.0),
+            (
+                Skyline, 0x3e3a4a, 0.05, 1.0, 0.42, 170.0, 140.0, 46.0, 41, 0.0,
+            ),
+        ],
+        "jungle" => &[
+            (
+                Clouds, 0xf6fbe8, 0.3, 0.7, 0.04, -440.0, 80.0, 380.0, 11, 4.0,
+            ),
+            (
+                Clouds, 0xf6fbe8, 0.4, 0.45, 0.08, -160.0, 40.0, 300.0, 13, 6.0,
+            ),
+            (
+                Mountains, 0x92b39c, 0.3, 1.0, 0.1, -40.0, 280.0, 520.0, 23, 0.0,
+            ),
+            (
+                Canopy, 0x6f9a7c, 0.2, 1.0, 0.18, 90.0, 120.0, 220.0, 31, 0.0,
+            ),
+            (
+                Hills, 0x4f7f5e, 0.15, 1.0, 0.26, 100.0, 170.0, 340.0, 37, 0.0,
+            ),
+            (
+                Canopy, 0x3f6e4a, 0.08, 1.0, 0.34, 140.0, 150.0, 180.0, 39, 0.0,
+            ),
+            (
+                Canopy, 0x2f5a3a, 0.04, 1.0, 0.44, 180.0, 130.0, 160.0, 41, 0.0,
+            ),
+        ],
+        "alien" => &[
+            (
+                Clouds, 0x6a5a9a, 0.3, 0.4, 0.04, -440.0, 80.0, 380.0, 11, 4.0,
+            ),
+            (
+                Mountains, 0x3c4080, 0.3, 1.0, 0.1, -40.0, 280.0, 540.0, 23, 0.0,
+            ),
+            (
+                Spires, 0x34387a, 0.2, 1.0, 0.18, 40.0, 260.0, 300.0, 27, 0.0,
+            ),
+            (
+                Mountains, 0x2a2c5c, 0.15, 1.0, 0.26, 100.0, 190.0, 400.0, 37, 0.0,
+            ),
+            (
+                Spires, 0x1a1a3a, 0.04, 1.0, 0.42, 160.0, 200.0, 260.0, 41, 0.0,
+            ),
+        ],
+        "underwater" => &[
+            (
+                Mountains, 0x2f7689, 0.3, 1.0, 0.1, -20.0, 240.0, 520.0, 23, 0.0,
+            ),
+            (Kelp, 0x2a6a7c, 0.25, 1.0, 0.17, 60.0, 260.0, 200.0, 27, 0.0),
+            (
+                Hills, 0x245a6c, 0.15, 1.0, 0.25, 110.0, 160.0, 360.0, 37, 0.0,
+            ),
+            (
+                Canopy, 0x1f4e5e, 0.08, 1.0, 0.33, 150.0, 130.0, 160.0, 39, 0.0,
+            ),
+            (
+                Kelp, 0x1a4050, 0.04, 1.0, 0.43, 190.0, 280.0, 180.0, 41, 0.0,
+            ),
+        ],
+        _ => &[],
     }
 }
 
 impl BackgroundTheme {
     /// The built-in placeholder for `id`, or `None` if there is none.
     pub fn builtin(id: &str) -> Option<BackgroundTheme> {
-        use LayerShape::*;
-        // The Painted Diorama palettes (#462), mirrored by `content/themes/*.ron`:
-        // sky top, horizon, sun colour, sun position, cloud, far / mid / near colours and
-        // their haze, and the near plane's shape.
-        type Row = (u32, u32, u32, [f32; 2], u32, [u32; 3], [f32; 3], LayerShape);
-        let (top, bottom, sun, sun_pos, cloud_c, [far, mid, near], [hf, hm, hn], near_shape): Row =
-            match id {
-                "grassland" => (
-                    0x3b6db3,
-                    0xf1d9a8,
-                    0xfff1c9,
-                    [0.78, 0.22],
-                    0xfff8ee,
-                    [0x94abc6, 0x7a9e88, 0x4f7d4a],
-                    [0.35, 0.2, 0.05],
-                    Hills,
-                ),
-                "desert" => (
-                    0x3d6fb3,
-                    0xf7d7a0,
-                    0xfff0c2,
-                    [0.22, 0.26],
-                    0xfff3e2,
-                    [0xd9b896, 0xc99a6c, 0xa86f42],
-                    [0.35, 0.2, 0.05],
-                    Mountains,
-                ),
-                "arctic" => (
-                    0x203a68,
-                    0xf0c8b8,
-                    0xffe0c8,
-                    [0.7, 0.42],
-                    0xffeee6,
-                    [0x9fb5d3, 0x7f9bbf, 0xe6eef8],
-                    [0.3, 0.18, 0.05],
-                    Mountains,
-                ),
-                "volcanic" => (
-                    0x1d1220,
-                    0xd9612c,
-                    0xffb760,
-                    [0.3, 0.42],
-                    0xc88a6a,
-                    [0x6b3a36, 0x45282a, 0x241818],
-                    [0.3, 0.15, 0.03],
-                    Mountains,
-                ),
-                "urban" => (
-                    0x3a3f63,
-                    0xe8a37c,
-                    0xffd2a8,
-                    [0.75, 0.3],
-                    0xffe6d6,
-                    [0x8d7c90, 0x5f576f, 0x3e3a4a],
-                    [0.3, 0.18, 0.05],
-                    Skyline,
-                ),
-                "jungle" => (
-                    0x3f7f86,
-                    0xdbe7b6,
-                    0xfbf3c4,
-                    [0.25, 0.2],
-                    0xf6fbe8,
-                    [0x92b39c, 0x4f7f5e, 0x2f5a3a],
-                    [0.3, 0.15, 0.04],
-                    Canopy,
-                ),
-                "alien" => (
-                    0x120f2e,
-                    0x47307a,
-                    0xb9fff0,
-                    [0.75, 0.22],
-                    0x6a5a9a,
-                    [0x3c4080, 0x2a2c5c, 0x1a1a3a],
-                    [0.3, 0.15, 0.04],
-                    Mountains,
-                ),
-                "underwater" => (
-                    0x0d3b5c,
-                    0x43a3b2,
-                    0xd8fff6,
-                    [0.5, 0.06],
-                    0xffffff,
-                    [0x2f7689, 0x245a6c, 0x1a4050],
-                    [0.3, 0.15, 0.04],
-                    Canopy,
-                ),
-                _ => return None,
-            };
+        // The Painted Diorama skies (#462), mirrored by `content/themes/*.ron`: sky top,
+        // horizon, sun colour and sun position. The layers are `builtin_layers`.
+        type Row = (u32, u32, u32, [f32; 2]);
+        let (top, bottom, sun, sun_pos): Row = match id {
+            "grassland" => (0x3b6db3, 0xf1d9a8, 0xfff1c9, [0.78, 0.22]),
+            "desert" => (0x3d6fb3, 0xf7d7a0, 0xfff0c2, [0.22, 0.26]),
+            "arctic" => (0x203a68, 0xf0c8b8, 0xffe0c8, [0.7, 0.42]),
+            "volcanic" => (0x1d1220, 0xd9612c, 0xffb760, [0.3, 0.42]),
+            "urban" => (0x3a3f63, 0xe8a37c, 0xffd2a8, [0.75, 0.3]),
+            "jungle" => (0x3f7f86, 0xdbe7b6, 0xfbf3c4, [0.25, 0.2]),
+            "alien" => (0x120f2e, 0x47307a, 0xb9fff0, [0.75, 0.22]),
+            "underwater" => (0x0d3b5c, 0x43a3b2, 0xd8fff6, [0.5, 0.06]),
+            _ => return None,
+        };
         let (sky_top, sky_bottom) = (lin(top), lin(bottom));
-        // Aerial perspective: far layers fade towards the horizon colour.
-        let haze = |c: u32, t: f32| mix3(lin(c), sky_bottom, t);
-        let cloud = haze(cloud_c, 0.35);
-        let (cloud_opacity, sun_radius) = match id {
-            "volcanic" => (0.55, 0.05),
-            "underwater" => (0.0, 0.09),
-            "alien" => (0.4, 0.07),
-            _ => (0.75, 0.045),
+        let sun_radius = match id {
+            "volcanic" => 0.05,
+            "underwater" => 0.09,
+            "alien" => 0.07,
+            _ => 0.045,
         };
-        let mut layers = Vec::with_capacity(5);
-        if cloud_opacity > 0.0 {
-            layers.push(layer(
-                Clouds,
-                cloud,
-                cloud_opacity,
-                0.05,
-                -420.0,
-                80.0,
-                360.0,
-                11,
-            ));
-        }
-        layers.push(layer(
-            Mountains,
-            haze(far, hf),
-            1.0,
-            0.12,
-            -40.0,
-            260.0,
-            520.0,
-            23,
-        ));
-        layers.push(layer(
-            Hills,
-            haze(mid, hm),
-            1.0,
-            0.25,
-            80.0,
-            180.0,
-            380.0,
-            37,
-        ));
-        let near_wl = match near_shape {
-            Skyline => 46.0,
-            Canopy => 160.0,
-            _ => 300.0,
-        };
-        layers.push(layer(
-            near_shape,
-            haze(near, hn),
-            1.0,
-            0.42,
-            150.0,
-            150.0,
-            near_wl,
-            41,
-        ));
+        // Aerial perspective: layers fade towards the horizon colour by their haze.
+        let layers = builtin_layers(id)
+            .iter()
+            .map(
+                |&(
+                    shape,
+                    c,
+                    haze,
+                    opacity,
+                    parallax,
+                    base_y,
+                    amplitude,
+                    wavelength,
+                    seed,
+                    drift,
+                )| {
+                    ParallaxLayer {
+                        shape,
+                        color: mix3(lin(c), sky_bottom, haze),
+                        opacity,
+                        parallax,
+                        base_y,
+                        amplitude,
+                        wavelength,
+                        seed,
+                        drift,
+                    }
+                },
+            )
+            .collect();
         Some(BackgroundTheme {
             id: BUILTIN_THEMES.iter().copied().find(|t| *t == id)?.into(),
             sky_top,
@@ -348,6 +408,14 @@ impl BackgroundTheme {
                     S::Skyline => LayerShape::Skyline,
                     S::Canopy => LayerShape::Canopy,
                     S::Clouds => LayerShape::Clouds,
+                    S::Forest => LayerShape::Forest,
+                    S::Mesas => LayerShape::Mesas,
+                    S::Dunes => LayerShape::Dunes,
+                    S::Icebergs => LayerShape::Icebergs,
+                    S::Spires => LayerShape::Spires,
+                    S::Volcano => LayerShape::Volcano,
+                    S::Ruins => LayerShape::Ruins,
+                    S::Kelp => LayerShape::Kelp,
                 },
                 // Aerial perspective, mixed in linear space like the built-ins.
                 color: mix3(c(&l.color), sky_bottom, l.haze as f32),
@@ -434,8 +502,15 @@ impl BackgroundTheme {
         let n = self.layers.len().min(MAX_LAYERS);
         // Snow on the peaks of mountain layers in the cold and temperate themes (#460).
         let snow = match self.id.as_str() {
-            "arctic" => 1.0,
+            "arctic" => 0.75,
             "grassland" => 0.4,
+            _ => 0.0,
+        };
+        // Distant birds crossing the sky (#576): how many of the flock show.
+        let birds = match self.id.as_str() {
+            "grassland" | "jungle" => 1.0,
+            "urban" => 0.6,
+            "desert" | "arctic" => 0.5,
             _ => 0.0,
         };
         for (dst, l) in layers.iter_mut().zip(&self.layers) {
@@ -459,7 +534,7 @@ impl BackgroundTheme {
                 self.sky_bottom[2],
                 1.0,
             ],
-            sun: [self.sun_pos[0], self.sun_pos[1], self.sun_radius, 0.0],
+            sun: [self.sun_pos[0], self.sun_pos[1], self.sun_radius, birds],
             sun_color: [self.sun_color[0], self.sun_color[1], self.sun_color[2], 1.0],
             layers,
         }
