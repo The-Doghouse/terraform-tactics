@@ -3,4 +3,5 @@ TeamDef(
     id: "robot",
     name: "Robots",
     mole_names: ["Bolt", "Cog", "Diode", "Gizmo", "Servo", "Sprocket", "Widget", "Zap"],
+    hat: Some("antenna"),
 )

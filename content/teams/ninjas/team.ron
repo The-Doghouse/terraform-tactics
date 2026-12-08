@@ -3,4 +3,5 @@ TeamDef(
     id: "ninjas",
     name: "Ninjas",
     mole_names: ["Kage", "Kumo", "Akira", "Ren", "Sora", "Taka", "Yuki", "Kaze"],
+    hat: Some("headband"),
 )

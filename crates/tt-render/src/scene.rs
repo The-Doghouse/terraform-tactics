@@ -419,6 +419,71 @@ pub struct TeamSnap {
     pub alive: bool,
     /// Display name (from team content, #259); empty = "Team N".
     pub name: String,
+    /// What its moles wear (#518): a `hat/<id>` region ([`hat_region`]), or none.
+    pub hat: Option<&'static str>,
+}
+
+/// Put `hat` on a posed mole (#518): on the head (where the eyes pivot), turned with it,
+/// over the eyes, bandage and mouth and under the near foot and paw.
+fn head_wear(parts: &mut Vec<crate::rig::Part>, hat: &'static str) {
+    let on_head = |n: &str| {
+        n.starts_with("mole/eyes") || matches!(n, "mole/pupils" | "mole/bandage" | "mole/mouth")
+    };
+    let Some(eyes) = parts.iter().find(|p| p.name.starts_with("mole/eyes")) else {
+        return;
+    };
+    let wear = crate::rig::Part {
+        name: hat,
+        shade: 1.0,
+        ..*eyes
+    };
+    let after = parts
+        .iter()
+        .rposition(|p| on_head(p.name))
+        .map_or(0, |i| i + 1);
+    parts.insert(after, wear);
+}
+
+/// How far a hat rises above the head, world px (#518): the team marker and the nameplate
+/// sit that much higher so they never cover it.
+pub fn hat_lift(region: &str) -> f32 {
+    match region {
+        "hat/toque" | "hat/antenna" => 9.0,
+        "hat/top_hat" | "hat/horns" => 8.0,
+        "hat/crown" => 6.0,
+        "hat/tricorn" | "hat/beanie" | "hat/cowboy" => 4.0,
+        "hat/helmet" | "hat/space_helmet" => 3.0,
+        _ => 0.0,
+    }
+}
+
+impl SceneSnapshot {
+    /// How far the hat of the team with `palette` rises above its moles' heads ([`hat_lift`]).
+    pub fn hat_lift_of(&self, palette: u8) -> f32 {
+        self.teams
+            .iter()
+            .find(|t| t.palette == palette)
+            .and_then(|t| t.hat)
+            .map_or(0.0, hat_lift)
+    }
+}
+
+/// The atlas region for team content's hat id (#518), if it's one the atlas draws.
+pub fn hat_region(id: &str) -> Option<&'static str> {
+    const HATS: [(&str, &str); 11] = [
+        ("antenna", "hat/antenna"),
+        ("beanie", "hat/beanie"),
+        ("cowboy", "hat/cowboy"),
+        ("crown", "hat/crown"),
+        ("headband", "hat/headband"),
+        ("helmet", "hat/helmet"),
+        ("horns", "hat/horns"),
+        ("space_helmet", "hat/space_helmet"),
+        ("toque", "hat/toque"),
+        ("top_hat", "hat/top_hat"),
+        ("tricorn", "hat/tricorn"),
+    ];
+    HATS.iter().find(|(k, _)| *k == id).map(|(_, r)| *r)
 }
 
 /// How the selected weapon is used: picks the weapon panel's control hint (#255).
@@ -697,6 +762,7 @@ impl SceneSnapshot {
                     health: living.iter().map(|w| to_f32(w.health)).sum(),
                     alive: !t.surrendered && !living.is_empty(),
                     name: String::new(),
+                    hat: None,
                 }
             })
             .collect();
@@ -3834,9 +3900,16 @@ impl SceneState {
             if w.doomed && !rigged && atlas.has("worm/die/0") {
                 region = atlas.region("worm/die/0");
             }
-            // The rig (#442): posed every frame, springs and all.
+            // The rig (#442): posed every frame, springs and all, and the team's hat (#518)
+            // on its head, turning with it.
+            let hat = cur
+                .teams
+                .iter()
+                .find(|t| t.palette == w.palette)
+                .and_then(|t| t.hat)
+                .filter(|h| atlas.has(h) && w.mode != MovementMode::Dead);
             let rig_parts = rigged.then(|| {
-                crate::rig::pose(
+                let mut parts = crate::rig::pose(
                     &mut anim.rig,
                     crate::rig::Frame {
                         kind,
@@ -3848,7 +3921,11 @@ impl SceneState {
                         hp: w.health,
                         doomed: w.doomed,
                     },
-                )
+                );
+                if let Some(hat) = hat {
+                    head_wear(&mut parts, hat);
+                }
+                parts
             });
             let grip = if rigged { anim.rig.grip } else { None };
             let held = anim.held.clone();
@@ -4069,8 +4146,17 @@ impl SceneState {
                             self.instances[Layer::Main as usize].push(inst);
                         }
                     }
-                    None => self.instances[Layer::Main as usize]
-                        .push(SpriteInstance::new(region, feet, rot, facing, tint)),
+                    None => {
+                        self.instances[Layer::Main as usize]
+                            .push(SpriteInstance::new(region, feet, rot, facing, tint));
+                        // Whole frames (pixel8) wear the hat where the rig's head rests.
+                        if let Some(hat) = hat {
+                            let r = atlas.region(hat);
+                            let at = feet + Vec2::from_angle(rot).rotate(Vec2::new(0.0, -17.0));
+                            self.instances[Layer::Main as usize]
+                                .push(SpriteInstance::new(r, at, rot, facing, tint));
+                        }
+                    }
                 }
                 // A frozen mole stands in a block of ice (#512).
                 if w.frozen && atlas.has("fx/iceblock") {
@@ -4153,7 +4239,12 @@ impl SceneState {
                 }
                 if w.mode != MovementMode::Dead {
                     let c = team_color_linear(w.palette, self.style);
-                    let head = pos - Vec2::new(0.0, cur.worm_radius * 3.8 + MARKER_PX * 0.8);
+                    let lift = if hat.is_some() {
+                        cur.hat_lift_of(w.palette)
+                    } else {
+                        0.0
+                    };
+                    let head = pos - Vec2::new(0.0, cur.worm_radius * 3.8 + MARKER_PX * 0.8 + lift);
                     self.instances[Layer::Overlay as usize].push(
                         SpriteInstance::new(
                             atlas.region(&format!("glyph/{}", w.palette % 8)),
@@ -5844,6 +5935,37 @@ mod tests {
             .map(|p| format!("glyph/{}", p % 8))
             .collect();
         assert_eq!(glyphs.len(), TEAM_COLORS.len());
+    }
+
+    #[test]
+    fn a_hat_goes_on_the_head_over_the_face_and_under_the_paw() {
+        // #518.
+        let mut st = crate::rig::RigState::default();
+        let mut parts = crate::rig::pose(
+            &mut st,
+            crate::rig::Frame {
+                kind: crate::rig::PoseKind::Idle,
+                walked: 0.0,
+                dt: 1.0 / 60.0,
+                time: 0.0,
+                index: 0,
+                look: None,
+                hp: 20.0,
+                doomed: false,
+            },
+        );
+        head_wear(&mut parts, "hat/helmet");
+        let at = |n: &str| parts.iter().position(|p| p.name == n).expect(n);
+        let hat = at("hat/helmet");
+        assert!(hat > at("mole/body") && hat > at("mole/bandage") && hat < at("mole/paw"));
+        let eyes = parts
+            .iter()
+            .find(|p| p.name.starts_with("mole/eyes"))
+            .expect("eyes");
+        assert_eq!((parts[hat].at, parts[hat].rot), (eyes.at, eyes.rot));
+        assert_eq!(hat_region("horns"), Some("hat/horns"));
+        assert_eq!(hat_region("fez"), None);
+        assert!(hat_lift("hat/toque") > hat_lift("hat/headband"));
     }
 
     #[test]

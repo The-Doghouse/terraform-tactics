@@ -6,6 +6,7 @@
 //!     id: "pirate",
 //!     name: "Pirates",
 //!     mole_names: ["Bones", "Gully", "Patch", "Salty", "Hook", "Bilge", "Rum", "Squawk"],
+//!     hat: Some("tricorn"),
 //! )
 //! ```
 //!
@@ -36,7 +37,25 @@ pub struct TeamDef {
     /// Mole names, in the order moles are named (`wormNames` before #403).
     #[serde(alias = "mole_names", alias = "worm_names", alias = "wormNames")]
     pub mole_names: Vec<String>,
+    /// What its moles wear on their heads (#518): one of [`HATS`], or none.
+    #[serde(default)]
+    pub hat: Option<String>,
 }
+
+/// Hats a team can wear (#518), drawn as `hat/<id>` by `cargo xtask assets`.
+pub const HATS: [&str; 11] = [
+    "antenna",
+    "beanie",
+    "cowboy",
+    "crown",
+    "headband",
+    "helmet",
+    "horns",
+    "space_helmet",
+    "toque",
+    "top_hat",
+    "tricorn",
+];
 
 /// Validate one team.
 pub fn validate_team(t: &TeamDef) -> Report {
@@ -67,6 +86,14 @@ pub fn validate_team(t: &TeamDef) -> Report {
             ),
         );
     }
+    if let Some(h) = &t.hat {
+        if !HATS.contains(&h.as_str()) {
+            err(
+                "hat",
+                format!("{h:?} isn't a hat (one of {})", HATS.join(", ")),
+            );
+        }
+    }
     for (i, n) in t.mole_names.iter().enumerate() {
         if n.trim().is_empty() || n.chars().count() > MAX_NAME {
             err(
@@ -94,6 +121,7 @@ mod tests {
                 .iter()
                 .map(|s| (*s).into())
                 .collect(),
+            hat: Some("tricorn".into()),
         }
     }
 
@@ -104,7 +132,8 @@ mod tests {
         t.mole_names[3] = "A".into();
         t.mole_names.pop();
         t.id = "Bad Id".into();
+        t.hat = Some("fez".into());
         let r = validate_team(&t);
-        assert_eq!(r.errors.len(), 3, "{r:?}");
+        assert_eq!(r.errors.len(), 4, "{r:?}");
     }
 }

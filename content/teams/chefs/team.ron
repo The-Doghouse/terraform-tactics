@@ -3,4 +3,5 @@ TeamDef(
     id: "chefs",
     name: "Chefs",
     mole_names: ["Basil", "Saffron", "Pepper", "Ginger", "Nutmeg", "Clove", "Fennel", "Sage"],
+    hat: Some("toque"),
 )
