@@ -1170,7 +1170,14 @@ closed form, #409):
   wide one (70%) while the mouse aims it, so the view never slides under a still pointer.
   Projectiles and outcomes are followed exactly. A long way to go eases at down to 0.45× the
   follow rate (a cinematic hand-over, not a whip pan). Once caught up, the target is held
-  within `keep_in_view` (80%) of the half-view however fast it goes. The bounds stretch only
+  within `keep_in_view` (80%) of the half-view however fast it goes. A flight of more than
+  1.5 half-views (a turn's hand-over) swoops (`swoop`): it pulls back to as little as 55% of
+  the zoom as it goes and settles in as it arrives. A shot in flight is framed with where
+  it will be `SHOT_LOOK_S` (0.9 s) later (`Game::fit_projectiles`), so a fast shell pulls
+  the view back. The zoom runs from 0.9× the whole map to 2.5× play zoom (`max_zoom`, by
+  the window's height). Drag pans and the wheel zooms round the pointer. There is no edge
+  panning: with pointer aim, aiming toward an edge would scroll the view.
+  `a_shot_stays_on_screen_and_the_view_never_jumps` scripts a shot through the keys. The bounds stretch only
   on an axis the target has left the map by, and the camera eases back inside afterwards.
 
 ### 10.5 Graphics styles (#121–#125)

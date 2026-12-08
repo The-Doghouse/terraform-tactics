@@ -838,10 +838,19 @@ fn map_camera(world: &World, viewport: Vec2) -> CameraController {
     let zoom = map_zoom(viewport, size);
     let mut camera = CameraController::new(Camera::new(size * 0.5, zoom, viewport));
     camera.bounds = Some((Vec2::new(-64.0, -400.0), size + Vec2::splat(64.0)));
-    camera.zoom_limits = (zoom * 0.9, 6.0);
+    camera.zoom_limits = (zoom * 0.9, max_zoom(viewport));
     camera.target_zoom = zoom;
     camera
 }
+
+/// The closest the camera zooms in (#585): moles 2.5 times their play size, whatever the
+/// window's size.
+fn max_zoom(viewport: Vec2) -> f32 {
+    viewport.y / PLAY_ZOOM_HEIGHT * 2.5
+}
+
+/// How far ahead along a shot's path the camera keeps in view while it flies (#585), s.
+const SHOT_LOOK_S: f32 = 0.9;
 
 /// The zoom that fits a `map` (world px) in `viewport` (screen px), with a small margin.
 fn map_zoom(viewport: Vec2, map: Vec2) -> f32 {
@@ -2343,7 +2352,7 @@ impl Game {
         }
         self.camera.camera.viewport = viewport;
         let whole = self.whole_map_zoom();
-        self.camera.zoom_limits.0 = whole * 0.9;
+        self.camera.zoom_limits = (whole * 0.9, max_zoom(viewport).max(whole));
         if self.time < ESTABLISH_S {
             self.camera.camera.zoom = whole;
             self.camera.target_zoom = whole;
@@ -2640,16 +2649,19 @@ impl Game {
         if self.camera.manual {
             return;
         }
-        if flying.len() < 2 {
+        if flying.is_empty() {
             if let Some(z) = self.fit_zoom_from.take() {
                 self.camera.target_zoom = z;
             }
             return;
         }
+        // Every shot, and where each will be a moment from now (#585): a fast shot pulls
+        // the view back so what it flies at is on screen before it gets there.
         let (mut lo, mut hi) = (flying[0].0, flying[0].0);
-        for (p, _) in flying {
-            lo = lo.min(*p);
-            hi = hi.max(*p);
+        for (p, v) in flying {
+            let ahead = *p + *v * TICKS_PER_SECOND as f32 * SHOT_LOOK_S;
+            lo = lo.min(*p).min(ahead);
+            hi = hi.max(*p).max(ahead);
         }
         let span = (hi - lo) + Vec2::splat(240.0);
         let vp = self.camera.camera.viewport;
@@ -4710,6 +4722,42 @@ pub(crate) mod tests {
             (t - back).length() < 2.0,
             "back on the shooter: {t} vs {back}"
         );
+    }
+
+    #[test]
+    fn a_shot_stays_on_screen_and_the_view_never_jumps() {
+        // #585: a full-power bazooka shot, scripted through the keys; every frame the shell
+        // is on screen, the view moves smoothly, and the camera ends back on a mole.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none()
+            || g.world.turn.phase != TurnPhase::Aim
+            || g.world.turn.weapon.is_none()
+            || g.time < ESTABLISH_S + 1.0
+        {
+            g.update(STEP_S);
+        }
+        key(&mut g, "F1", 2); // the bazooka
+        key(&mut g, "KeyW", 55); // aim up high, clear of any wall
+        key(&mut g, "Enter", 40); // most of a charge, released
+        let vp = g.camera.camera.viewport;
+        let mut seen = 0;
+        let mut last = g.camera.render_camera();
+        let f = tt_render::scene::to_f32;
+        for _ in 0..60 * 8 {
+            g.update(STEP_S);
+            let cam = g.camera.render_camera();
+            let moved = cam.world_to_screen(last.center) - vp * 0.5;
+            assert!(moved.length() < vp.x * 0.15, "the view jumped {moved}");
+            last = cam;
+            for (_, p) in g.world.projectiles.iter() {
+                let at = cam.world_to_screen(Vec2::new(f(p.pos.x), f(p.pos.y)));
+                let inside = at.cmpge(Vec2::ZERO).all() && at.cmple(vp).all();
+                let on_map = f(p.pos.x) >= 0.0 && f(p.pos.x) <= g.world.terrain.width() as f32;
+                assert!(inside || !on_map, "the shell at {at} is off screen");
+                seen += 1;
+            }
+        }
+        assert!(seen > 10, "the shot flew for {seen} frames");
     }
 
     #[test]
