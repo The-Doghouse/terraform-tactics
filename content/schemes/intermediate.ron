@@ -1,10 +1,20 @@
 // The reference feel: every section at its default, plus vehicles (#339): one tank per
-// team from round 4, and the odd vehicle crate.
+// team from round 4, a helicopter from round 7, and vehicle crates (#687).
 Scheme(
     id: "intermediate",
     name: "Intermediate",
-    description: "Standard rules: 45 s turns, full wind, 100 HP moles. One tank call-in from round 4; crates sometimes bring vehicles.",
-    crates: (vehicle_crate_chance: 0.15, utility_chance: 0.1, fuel_chance: 0.05),
+    description: "Standard rules: 45 s turns, full wind, 100 HP moles. Weather and hazards strike now and then. A tank call-in from round 4, a helicopter from round 7; crates often bring vehicles.",
+    crates: (vehicle_crate_chance: 0.25, utility_chance: 0.1, fuel_chance: 0.05),
+    // A living battlefield (#687): weather and hazards, telegraphed, shaped by the theme.
+    environment: (
+        enabled: true,
+        theme_bias: true,
+        events_per_match: (2, 4),
+        earliest_turn: 3,
+        weights: { "rain": 1.0, "fog": 0.6, "snow": 0.5, "thaw": 0.3, "sandstorm": 0.4, "tide": 0.6, "low_gravity": 0.5, "earthquake": 0.6, "eruption": 0.3, "meteor_shower": 0.3, "acid_rain": 0.4 },
+    ),
+    // More mines and barrels on the field (#687; gadgets are drawn at their size since #600).
+    map: (object_density: 0.25),
     vehicles: (enabled: true),
     // Salvage drops from craters, barrels, mines and wrecks; craft it into weapons (ADR 0005).
     crafting: (enabled: true),
@@ -13,7 +23,7 @@ Scheme(
     weapons: {
         "call_tank": (delay_turns: 3),
         // The others come only from vehicle crates.
-        "call_helicopter": (ammo: Limited(0)),
+        "call_helicopter": (ammo: Limited(1), delay_turns: 6),
         "call_hovercraft": (ammo: Limited(0)),
         "call_mech": (ammo: Limited(0)),
         "call_submarine": (ammo: Limited(0)),

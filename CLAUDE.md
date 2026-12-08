@@ -931,7 +931,9 @@ environment: (
 ),
 ```
 
-The match's event count is rolled once on the `ENVIRONMENT` stream. Each `EnvironmentalTick`
+`intermediate`, `pro` and `crazy_crates` turn events on (#687: 2–4, 1–3 and 3–5 a match,
+from turn 3, every non-lethal event weighted and biased by the theme; theme bias only scales
+events the scheme lists), and `intermediate` sets `object_density` 0.25. The match's event count is rolled once on the `ENVIRONMENT` stream. Each `EnvironmentalTick`
 has a 1-in-3 chance to pick a weighted event (not before `earliestTurn`), telegraphed
 `announceTurnsAhead` turns early (`EnvAnnounced`, the HUD banner), then `EnvStarted` and
 `EnvEnded`. **Always telegraph**: surprise global damage is bad game feel and worse netcode UX.
@@ -1001,7 +1003,7 @@ A distinct entity (`tt_sim::vehicles`, #55). Kinds are content (`content/vehicle
 - **Scheme:** `vehicles.enabled`, `allowedKinds`, `fuelScale` and `overrides` (`health`,
   `damageScale`, `fuelTicks`, `speed`, `jump`; resolved by
   `tt_content::vehicle::apply_overrides`, #148). `intermediate` enables a tank call-in from
-  round 4 and crate-only others (#339). Refused call-ins name their reason; the weapon grid
+  round 4, a helicopter from round 7 and crate-only others (#339, #687). Refused call-ins name their reason; the weapon grid
   hides call-ins the match can't use.
 - **Presentation:** sprites draw `VEHICLE_ART` (1.7) times the hull's diameter tall
   (`scene::vehicle_draw_size`, #537), standing on the hull's bottom, so a tank (`radiusPx`
