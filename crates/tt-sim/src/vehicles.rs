@@ -629,6 +629,7 @@ fn step_one(
         Fx::from_int(t.height() as i32),
     );
     let swims = matches!(k.movement, Movement::Submarine { .. });
+    let t_sea = t.water_level;
     let sunk =
         (!swims && v.pos.y >= t.water_level) || v.pos.y >= h || v.pos.x < Fx::ZERO || v.pos.x >= w;
     if landed_hard > Fx::ZERO {
@@ -655,6 +656,13 @@ fn step_one(
     if sunk || destroyed {
         world.unboard(id);
         world.vehicles.remove(id);
+        // Into the sea: the biggest splash there is (#515).
+        if sunk && !swims && pos.y >= t_sea {
+            world.events.push(SimEvent::Splash {
+                pos: Vec2Fx::new(pos.x, t_sea),
+                strength: Fx::ONE,
+            });
+        }
         if destroyed && !sunk {
             crate::crafting::wreck(world, pos);
             if let Some(blast) = content.weapons.id_of(&k.wreck) {
