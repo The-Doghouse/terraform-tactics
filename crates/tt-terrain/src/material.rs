@@ -125,6 +125,10 @@ pub mod materials {
     /// Ore (#648): a pocket of glinting ore or crystal in the rock (gold, gems, amber, by
     /// theme). A crater in it yields crystal (§14.1).
     pub const ORE: MaterialId = MaterialId(12);
+    /// Wood (#649): timber for structures: planks, beams, mine props. Light and soft.
+    pub const WOOD: MaterialId = MaterialId(13);
+    /// Brick (#649): coursed masonry for structures.
+    pub const BRICK: MaterialId = MaterialId(14);
 }
 
 impl MaterialTable {
@@ -211,10 +215,22 @@ impl MaterialTable {
             tint_index: 12,
             ..Material::new("ore")
         };
+        let wood = Material {
+            density: Fx::from_ratio(6, 10),
+            friction: Fx::from_ratio(7, 10),
+            tint_index: 13,
+            ..Material::new("wood")
+        };
+        let brick = Material {
+            density: Fx::TWO,
+            friction: Fx::from_ratio(8, 10),
+            tint_index: 14,
+            ..Material::new("brick")
+        };
         MaterialTable {
             materials: alloc::vec![
                 air, soil, rock, bedrock, ice, snow, lava, water, girder, concrete, sand, strata,
-                ore
+                ore, wood, brick
             ],
         }
     }

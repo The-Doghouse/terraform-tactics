@@ -1680,6 +1680,8 @@ pub struct SceneState {
     hits: Vec<(WormId, WormId, bool)>,
     /// Emotes to play (#516): the sending team's palette index, and which.
     emotes: Vec<(u8, Reaction)>,
+    /// The rooms of the map's structures and how much of each facade shows (#649).
+    pub veils: crate::rooms::Veils,
 }
 
 /// How a utility crate's boon reads on the HUD (#365).
@@ -1795,11 +1797,29 @@ impl Default for SceneState {
             tracer_styles: BTreeMap::new(),
             hits: Vec::new(),
             emotes: Vec::new(),
+            veils: Default::default(),
         }
     }
 }
 
 impl SceneState {
+    /// Take the map's structures (#649): every room starts hidden behind its facade.
+    pub fn set_structures(&mut self, structures: &[tt_proto::Structure]) {
+        self.veils.set(structures);
+    }
+
+    /// Open the rooms living moles are in and close the empty ones (#649); craters among
+    /// `events` breach the rooms they reach. Call once a frame with the newest snapshot.
+    pub fn update_rooms(&mut self, events: &[SimEvent], cur: &SceneSnapshot, now: f32) {
+        let moles: Vec<Vec2> = cur
+            .worms
+            .iter()
+            .filter(|w| w.mode != tt_sim::worm::MovementMode::Dead)
+            .map(|w| w.pos)
+            .collect();
+        self.veils.update(events, &moles, now);
+    }
+
     /// Play an emote (#516) for the team with palette index `palette`: the mole whose turn
     /// it is if the team is playing, else every one of its living moles.
     pub fn emote(&mut self, palette: u8, what: Reaction) {
@@ -3412,6 +3432,11 @@ impl SceneState {
             if p.root.x < lo.x || p.root.x > hi.x || p.root.y < lo.y || p.root.y > hi.y {
                 continue;
             }
+            // No mushrooms or roots indoors (#649).
+            let at = tt_proto::IVec2::new(p.root.x as i32, p.root.y as i32);
+            if self.veils.rooms.iter().any(|r| r.room.contains(at, 3)) {
+                continue;
+            }
             if !atlas.has(p.sprite) {
                 continue;
             }
@@ -4645,6 +4670,10 @@ impl SceneState {
         // Mines and barrels (#600): at their physical size, pivoting at their base, lying
         // along the ground at rest and tumbling when thrown.
         for o in &cur.objects {
+            // Behind a closed facade (#649), what's in a room stays a surprise.
+            if self.veils.hides(o.pos) {
+                continue;
+            }
             let before = prev.objects.iter().find(|q| q.id == o.id).map(|q| q.pos);
             let centre = lerp(before, o.pos);
             let r = cur.object_radius;
@@ -4698,6 +4727,9 @@ impl SceneState {
         // Crates (pivot at the base). Under its parachute a crate sways, and the canopy (#72)
         // hangs from its top, swaying about the same point.
         for c in &cur.crates {
+            if self.veils.hides(c.pos) {
+                continue;
+            }
             let before = prev.crates.iter().find(|q| q.id == c.id).map(|q| q.pos);
             let base = lerp(before, c.pos) + Vec2::new(0.0, cur.crate_radius);
             // Touchdown (#590): its parachute folds and it lands in a puff of dust.
@@ -4753,7 +4785,7 @@ impl SceneState {
         // Salvage drops (ADR 0005): tumbling through the air, then lying on the ground with
         // a gentle bob and a glint now and then, so they read as something to pick up.
         for d in &cur.drops {
-            if !atlas.has(&d.sprite) {
+            if !atlas.has(&d.sprite) || self.veils.hides(d.pos) {
                 continue;
             }
             let before = prev.drops.iter().find(|q| q.id == d.id).map(|q| q.pos);

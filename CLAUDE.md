@@ -386,7 +386,9 @@ fixtures must verify unchanged, with no `SIM_VERSION` bump.
 `Terrain` is a material grid (1 byte per px, 0 = air, up to 8192 × 2400) in 128 × 128 chunks
 carrying `dirty`, `empty` and `solid_count`, plus `water_level`. `MaterialId` indexes a
 material table (destructible, density, friction, restitution, ice, liquid, contact damage,
-tint, granular). Most queries early-out on empty or full chunks.
+tint, granular). Most queries early-out on empty or full chunks. Ids 0–14 are air, soil,
+rock, bedrock, ice, snow, lava, water, girder, concrete, sand, strata, ore, wood and brick
+(the palette has 16 slots; `terrain.wgsl`'s pattern kinds match the ids).
 
 ### 5.2 Destruction
 
@@ -602,8 +604,8 @@ back, and has no reachability floor. `Content::resolve_map` turns `--map <asset 
 
 ```
 seed → base field → type-specific carve → erosion → material assignment (theme)
-     → water/lava fill → grains settle (§5.2) → validation → spawn solve → objects (§9.3)
-     → scenery (§9.3)
+     → water/lava fill → grains settle (§5.2) → validation → spawn solve → structures (§6.5)
+     → objects (§9.3) → scenery (§9.3)
 ```
 
 ### 6.3 Validation
@@ -644,6 +646,37 @@ agree. Only `weather` is in the content hash; the rest is presentation.
   (§16). A tt-app test requires every theme to name its own bed.
 - `tt-app --map <type> --theme <id>` overrides the scheme's map section. The app's `dress`
   applies background, tint, ambience and music at match start, restart and replay.
+
+### 6.5 Structures (#649)
+
+`tt_mapgen::structures::place_structures`, after the spawn solve, for every generated map
+with `object_density` > 0 (none on imported maps): about one per 1400 px of width (1–4),
+on the `STRUCTURE_DOMAIN` fork of the seed, ≥ 160 px apart. A site is level ground (≤ 28 px
+of relief, no stilts, a body of ground under most of it, never a thin bridge) with clear sky
+over it; a mine shaft needs solid ground for its whole shaft and gallery. Each theme has its
+kinds (`kinds_for`): grassland houses and keeps, desert pyramids and adobes, arctic igloos,
+volcanic bunkers, urban houses and mine shafts, jungle temples, alien pods, underwater
+wrecks on the sea bed. They're ordinary destructible material (wood, brick, rock, ice,
+concrete, girder) stamped by `Plot`, with rooms of air at least `ROOM_H` (30) tall, doorways
+`DOOR_H` (24) tall, and stairs or hatches between floors. Spawn points inside a structure
+are removed and one standable spawn is added per room.
+
+`GeneratedMap::structures` reaches `World::structures`: **presentation only, not
+checksummed**; the sim never reads it.
+
+**Hidden interiors** (`tt_render::rooms`, `Veils`): every room sits behind its facade until
+a living mole is inside. The facade then fades out (`OPEN_S`, 0.3 s) and closes behind the
+last mole out (`CLOSE_S`, 0.6 s). A crater that reaches into a room opens it for good.
+`terrain.wgsl`'s `room_color` draws air inside a room (up to `MAX_ROOMS`, 24, in
+`TerrainInfo`, written only when changed) as a dim back wall in the wall's pattern, lit by a
+lamp under the ceiling. Over it, by `hide`, it draws the facade, styled per kind
+(`facade_style`):
+- walls with shuttered windows and plank doors (houses, keeps, adobes, bunkers);
+- seamless rock or ice (igloos, pyramids, temples, mine galleries);
+- portholes (pods, wrecks).
+
+Crates, objects and drops inside a hidden room aren't drawn, and decoration skips rooms.
+`cargo run -p tt-render --example structure_gallery` writes each closed and open.
 
 ---
 

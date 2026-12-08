@@ -61,6 +61,7 @@ pub mod scenery;
 pub mod sculpt;
 pub mod sky_arena;
 mod spawn;
+pub mod structures;
 pub mod tunnels;
 pub mod volcano;
 pub mod wildlands;
@@ -289,6 +290,9 @@ pub struct GeneratedMap {
     /// Bases of the scenery props already stamped into `terrain` (#367); see
     /// [`place_scenery`]. Imported maps get none.
     pub scenery: Vec<IVec2>,
+    /// Theme structures stamped into `terrain` (#649) and their rooms; see
+    /// [`structures::place_structures`]. Imported maps get none.
+    pub structures: Vec<tt_proto::Structure>,
     /// Measurements.
     pub stats: MapStats,
 }
@@ -416,6 +420,20 @@ pub fn generate_map_with(
                 id: &str,
                 made,
                 fell_back| {
+        // Structures first (#649), so objects and props keep clear of them.
+        let structures = if id == imported::ID || params.object_density <= Fx::ZERO {
+            Vec::new()
+        } else {
+            let want = (terrain.width() as usize / 1400).clamp(1, 4);
+            structures::place_structures(
+                &mut terrain,
+                &params.theme.0,
+                want,
+                params.seed,
+                &mut spawn_points,
+                min_spawns,
+            )
+        };
         let object_points = object_points(
             &terrain,
             &mut spawn_points,
@@ -440,6 +458,7 @@ pub fn generate_map_with(
         GeneratedMap {
             object_points,
             scenery,
+            structures,
             terrain,
             spawn_points,
             stats: MapStats {

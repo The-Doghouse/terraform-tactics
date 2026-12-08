@@ -259,6 +259,10 @@ fn headless(args: &Args) -> Result<()> {
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
     renderer.set_weapons(&game.content);
+    renderer
+        .scene()
+        .state
+        .set_structures(&game.world.structures);
     renderer.set_palette(&gpu, &game.palette());
     files::load_sprites(&mut renderer, &gpu);
     println!("adapter: {}", gpu.describe());
@@ -467,6 +471,10 @@ fn prepare_backdrop(st: &mut State) -> bool {
         st.renderer.set_background(&game.background());
         st.renderer.set_particle_tint(game.particle_tint());
         st.renderer.set_weapons(&game.content);
+        st.renderer
+            .scene()
+            .state
+            .set_structures(&game.world.structures);
         st.audio.set_ambience(game.ambience());
         *shown = true;
     }
@@ -720,6 +728,10 @@ fn dress(renderer: &mut Renderer, audio: &mut AudioEngine, game: &Game) {
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
     renderer.set_weapons(&game.content);
+    renderer
+        .scene()
+        .state
+        .set_structures(&game.world.structures);
     audio.set_ambience(game.ambience());
     audio.set_music(game.music());
 }
@@ -2348,6 +2360,9 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
         .state
         .read_terrain(&game.frame_events, &game.world.terrain);
     scene.state.on_events(&game.frame_events);
+    scene
+        .state
+        .update_rooms(&game.frame_events, &game.snapshots.1, game.time());
     for (team, what) in game.emotes.drain(..) {
         scene.state.emote(team, what);
     }
@@ -2586,6 +2601,10 @@ mod tests {
         renderer.set_background(&game.background());
         renderer.set_terrain(&gpu, &game.world.terrain, &game.palette());
         renderer.set_weapons(&game.content);
+        renderer
+            .scene()
+            .state
+            .set_structures(&game.world.structures);
         files::load_sprites(&mut renderer, &gpu);
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("profile target"),

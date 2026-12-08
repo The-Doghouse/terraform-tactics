@@ -38,6 +38,8 @@ pub mod pattern {
     pub const SAND: f32 = 10.0;
     pub const STRATA: f32 = 11.0;
     pub const ORE: f32 = 12.0;
+    pub const WOOD: f32 = 13.0;
+    pub const BRICK: f32 = 14.0;
 }
 
 pub(crate) fn srgb(c: u32) -> [f32; 4] {
@@ -155,6 +157,11 @@ impl TerrainPalette {
         looks[m::STRATA.0 as usize] =
             look(0x8a8478, 0x55504a, 0xa39882, pattern::STRATA, 0.0, 4.0, 1.0);
         looks[m::ORE.0 as usize] = look(0x6e665c, 0x3c3731, 0xffd35a, pattern::ORE, 0.0, 4.0, 0.0);
+        // Building materials (#649): weathered timber; red brick with pale mortar.
+        looks[m::WOOD.0 as usize] =
+            look(0x9a6a3e, 0x5a3a1e, 0xc0905a, pattern::WOOD, 0.0, 2.0, 0.0);
+        looks[m::BRICK.0 as usize] =
+            look(0xa4543a, 0x6a3020, 0xd8c8b0, pattern::BRICK, 0.0, 2.0, 0.0);
         TerrainPalette {
             looks,
             light: [-0.45, -0.89, 0.38, 1.0],
@@ -170,7 +177,12 @@ impl TerrainPalette {
 struct TerrainInfo {
     size: [f32; 2],
     sdf_range: f32,
-    _pad: f32,
+    /// How many rooms (#649) follow.
+    rooms: f32,
+    /// Hidden interiors (#649): each room's rect (min xy, max xy), world px.
+    room_rect: [[f32; 4]; crate::rooms::MAX_ROOMS],
+    /// Each room's look: x how much the facade shows, y its wall material.
+    room_look: [[f32; 4]; crate::rooms::MAX_ROOMS],
 }
 
 /// The scar layer's uniform (#513): what the scar texture covers, and the craters still
@@ -197,6 +209,9 @@ pub struct SyncStats {
 
 /// GPU-side terrain: textures kept in sync with a [`Terrain`] by chunk revision.
 pub struct TerrainRenderer {
+    /// The terrain's info uniform (size, and the rooms of #649) and what was last written.
+    info: wgpu::Buffer,
+    info_now: TerrainInfo,
     chunks: (u32, u32),
     mat_tex: wgpu::Texture,
     sdf_tex: wgpu::Texture,
@@ -380,7 +395,9 @@ impl TerrainRenderer {
         let ti = TerrainInfo {
             size: [terrain.width() as f32, terrain.height() as f32],
             sdf_range: crate::terrain_sdf::RANGE_PX,
-            _pad: 0.0,
+            rooms: 0.0,
+            room_rect: [[0.0; 4]; crate::rooms::MAX_ROOMS],
+            room_look: [[0.0; 4]; crate::rooms::MAX_ROOMS],
         };
         gpu.queue.write_buffer(&info, 0, bytemuck::bytes_of(&ti));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -496,6 +513,8 @@ impl TerrainRenderer {
             ],
         });
         TerrainRenderer {
+            info,
+            info_now: ti,
             relief_view,
             relief_dirty: None,
             albedo_view,
@@ -515,6 +534,22 @@ impl TerrainRenderer {
             scar_tex,
             scar_buf,
         }
+    }
+
+    /// Write the rooms' facades (#649) for the terrain shader, when they changed.
+    pub fn set_rooms(&mut self, gpu: &Gpu, veils: &crate::rooms::Veils) {
+        let (rect, look, n) = veils.uniform();
+        if n as f32 == self.info_now.rooms
+            && rect == self.info_now.room_rect
+            && look == self.info_now.room_look
+        {
+            return;
+        }
+        self.info_now.rooms = n as f32;
+        self.info_now.room_rect = rect;
+        self.info_now.room_look = look;
+        gpu.queue
+            .write_buffer(&self.info, 0, bytemuck::bytes_of(&self.info_now));
     }
 
     /// Mark the scars from events (#513). `now` (the renderer's clock) starts fresh craters

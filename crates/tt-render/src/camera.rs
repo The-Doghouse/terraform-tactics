@@ -297,6 +297,28 @@ impl CameraController {
                 swoop = (half.x * 1.5 / dist).clamp(0.55, 1.0);
             }
             let rate = self.follow_rate * (half.x * 1.2 / dist.max(1e-3)).clamp(0.45, 1.0);
+            // Aim the spring inside the map's bounds, so the view slows into an edge
+            // instead of running into the hard clamp below and stopping dead (a lurch on
+            // screen). The bounds give way for a target that has left the map.
+            if let Some((min, max)) = self.bounds {
+                // At the zoom it's heading for when that's wider, so a zoom out doesn't
+                // pull the bounds in under it.
+                let tz = (self.target_zoom * swoop)
+                    .clamp(self.zoom_limits.0, self.zoom_limits.1)
+                    .min(self.camera.zoom);
+                let wide = self.camera.viewport / (2.0 * tz.max(1e-3));
+                let lo = min + wide;
+                let hi = (max - wide).max(lo);
+                let inside = |v: f32, a: f32, b: f32, at: f32, ta: f32, tb: f32| {
+                    if at < ta || at > tb {
+                        v
+                    } else {
+                        v.clamp(a, b)
+                    }
+                };
+                goal.x = inside(goal.x, lo.x, hi.x, t.x, min.x, max.x);
+                goal.y = inside(goal.y, lo.y, hi.y, t.y, min.y, max.y);
+            }
             let (x, v) = spring(self.camera.center - goal, self.velocity, rate, dt);
             self.camera.center = goal + x;
             self.velocity = v;

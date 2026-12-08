@@ -90,3 +90,63 @@ pub struct MapParams {
     /// Generator-specific parameters, ordered by key (deterministic).
     pub custom: BTreeMap<String, ParamValue>,
 }
+
+/// What a generated structure is (#649), for its look. Presentation reads it; the sim
+/// never does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StructureKind {
+    /// A stone keep with battlements (grassland).
+    Keep,
+    /// A timber-and-brick farmhouse with a gable roof (grassland, jungle).
+    House,
+    /// A snow-block dome (arctic).
+    Igloo,
+    /// A tomb chamber under a stepped pyramid (desert).
+    Pyramid,
+    /// A flat-roofed mud-brick house (desert).
+    Adobe,
+    /// A concrete bunker (urban, volcanic).
+    Bunker,
+    /// A stepped stone temple (jungle).
+    Temple,
+    /// A round pod on legs (alien).
+    Pod,
+    /// A wrecked hull lying on the sea bed (underwater).
+    Wreck,
+    /// A timbered shaft down from the surface to galleries (any theme).
+    MineShaft,
+}
+
+/// A room of a structure: an axis-aligned box of air in world px, `min` inclusive, `max`
+/// exclusive. Its facade hides it until a mole is inside or a blast opens it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Room {
+    /// Top-left corner.
+    pub min: crate::IVec2,
+    /// Bottom-right corner (exclusive).
+    pub max: crate::IVec2,
+}
+
+impl Room {
+    /// Whether `p` lies inside the room, grown by `pad` px on every side.
+    pub fn contains(&self, p: crate::IVec2, pad: i32) -> bool {
+        p.x >= self.min.x - pad
+            && p.y >= self.min.y - pad
+            && p.x < self.max.x + pad
+            && p.y < self.max.y + pad
+    }
+}
+
+/// A generated structure (#649): what it is, its whole footprint and its rooms.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Structure {
+    /// Its kind, for its look.
+    pub kind: StructureKind,
+    /// Its footprint (walls included).
+    pub bounds: Room,
+    /// Its rooms, each hidden behind the facade until entered.
+    pub rooms: alloc::vec::Vec<Room>,
+    /// The material its walls are made of, for the facade's look.
+    pub wall: crate::MaterialId,
+}
