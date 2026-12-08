@@ -349,6 +349,8 @@ pub(crate) fn step(world: &mut World, content: &Content) {
                     surface_pass(world, |t, x, top| {
                         if top > 0 {
                             t.set(x, top - 1, mat::SNOW);
+                            // Snow settling on a steep slope slides off it (#521).
+                            t.wake_grains_at(x, top - 1);
                         }
                     });
                 }
@@ -358,6 +360,7 @@ pub(crate) fn step(world: &mut World, content: &Content) {
                     surface_pass(world, |t, x, top| {
                         if t.material_at(x, top) == mat::ICE {
                             t.set(x, top, mat::AIR);
+                            t.wake_grains_at(x, top);
                         }
                     });
                 }
@@ -455,8 +458,9 @@ fn acid(world: &mut World, damage: Fx) {
     surface_pass(world, |t, x, top| {
         for y in top..top + 2 {
             let m = t.material_at(x, y);
-            if m == mat::SOIL || m == mat::SNOW {
+            if m == mat::SOIL || m == mat::SNOW || m == mat::SAND {
                 t.set(x, y, mat::AIR);
+                t.wake_grains_at(x, y);
             }
         }
     });

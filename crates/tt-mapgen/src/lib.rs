@@ -323,6 +323,9 @@ fn check_common(p: &MapParams) -> Result<(), MapGenError> {
     unit("objectDensity", p.object_density)
 }
 
+/// Most grain steps a map gets to settle in (#521): far more than any shipped map needs.
+pub const SETTLE_STEPS: u32 = 6000;
+
 /// Run one generator for up to [`MapGenerator::max_attempts`] attempts.
 fn attempts(
     gen: &dyn MapGenerator,
@@ -336,7 +339,9 @@ fn attempts(
     for _ in 0..gen.max_attempts().max(1) {
         *made += 1;
         let mut rng = base.fork(ATTEMPT_DOMAIN);
-        let terrain = gen.generate(ctx, &mut rng);
+        let mut terrain = gen.generate(ctx, &mut rng);
+        // Sand and snow pour to rest before anything is judged (#521), so maps start still.
+        terrain.settle_grains(SETTLE_STEPS);
         debug_assert_eq!((terrain.width(), terrain.height()), params.size.dims());
         let frac = solid_fraction(&terrain);
         let floor = gen

@@ -425,6 +425,22 @@ impl Game {
                     self.camera
                         .on_explosion(Vec2::new(f(pos.x), f(pos.y)), shake);
                 }
+                // Sand and snow pour (#521): the hiss follows the stream while it runs.
+                tt_proto::SimEvent::GrainsPoured {
+                    ref points, moved, ..
+                } if !points.is_empty() => {
+                    let n = points.len() as f32;
+                    let (sx, sy) = points
+                        .iter()
+                        .fold((0.0, 0.0), |(x, y), p| (x + p.x as f32, y + p.y as f32));
+                    let level = (moved as f32 / 300.0).clamp(0.05, 1.0);
+                    // Louder as more pours; a new pour starts from quiet.
+                    let old = self
+                        .pour
+                        .filter(|p| p.1 > self.time)
+                        .map_or(0.0, |p| p.2 * 0.9);
+                    self.pour = Some(([sx / n, sy / n], self.time + 0.25, old.max(level)));
+                }
                 _ => {}
             }
             self.frame_events.push(e);
@@ -1106,6 +1122,8 @@ pub struct Game {
     recent: Vec<(tt_proto::TeamId, Vec<tt_proto::WeaponId>)>,
     /// Display names from team content (#259): `(team names, worm id → name)`.
     names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
+    /// Sand or snow pouring (#521): where, until when, and how much (0–1), for its hiss.
+    pour: Option<([f32; 2], f64, f32)>,
     /// Each team's hat region (#518), by team index, from its team content.
     hats: Vec<Option<&'static str>>,
     host: Host,
@@ -1516,6 +1534,7 @@ impl Game {
             over_at: None,
             request: None,
             names: (Vec::new(), Vec::new()),
+            pour: None,
             hats: Vec::new(),
             established: false,
             target_cycle: 0,
@@ -4269,6 +4288,18 @@ impl Game {
                 rate: 0.85 + 0.2 * speed,
                 gain_db: -7.0,
             });
+        }
+        if let Some((pos, until, level)) = self.pour {
+            if self.time < until {
+                out.push(tt_audio::LoopSource {
+                    key: key(4, 0),
+                    cue: "loop/pour",
+                    pos,
+                    vel: [0.0, 0.0],
+                    rate: 0.9 + 0.2 * level,
+                    gain_db: -16.0 + 12.0 * level,
+                });
+            }
         }
         out
     }

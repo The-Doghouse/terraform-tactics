@@ -1001,9 +1001,9 @@ pub fn wind_up(_seed: u32) -> Vec<f32> {
 // ------------------------------------------------------------------------------ loops
 
 /// The loops that follow a live entity (#514): the cue suffix after `loop/`.
-pub const LOOPS: [&str; 12] = [
+pub const LOOPS: [&str; 13] = [
     "rocket", "whistle", "fuse", "jetpack", "walker", "flight", "tank", "rotor", "hover", "sub",
-    "mech", "drill",
+    "mech", "drill", "pour",
 ];
 
 /// `v` made seamless: its last `xfade` seconds faded into its start, and that much cut off,
@@ -1158,6 +1158,31 @@ pub fn loop_sound(kind: &str, seed: u32) -> Option<Vec<f32>> {
         ),
         // A drill rig grinding.
         "drill" => drill(seed).into_iter().take(n(1.6)).collect(),
+        // Pouring sand or snow (#521): a soft, dry hiss of countless grains, swelling and
+        // easing, over a low rustle.
+        "pour" => {
+            let mut out = noise(
+                1.8,
+                seed,
+                Mode::Band,
+                0.9,
+                |_| 2600.0,
+                |t| 0.6 + 0.25 * (t * 1.7 * TAU).sin() + 0.15 * (t * 5.3 * TAU).sin(),
+            );
+            add(
+                &mut out,
+                &grains(1.8, 160.0, (1500.0, 6000.0), 0.002, seed + 3, 0.5, 1.0),
+                0.0,
+                0.7,
+            );
+            add(
+                &mut out,
+                &noise(1.8, seed + 7, Mode::Band, 0.8, |_| 420.0, flat),
+                0.0,
+                0.35,
+            );
+            out
+        }
         _ => return None,
     };
     Some(finish_loop(out, 0.55))

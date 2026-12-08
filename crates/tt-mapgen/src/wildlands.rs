@@ -491,7 +491,7 @@ impl MapGenerator for Wildlands {
         };
         let (soil_base, crust) = match look {
             Look::Volcanic => (sc(12), None),
-            Look::Desert => (sc(60), None),
+            Look::Desert => (sc(60), Some((m::SAND, sc(14)))),
             Look::Arctic => (sc(30), Some((m::SNOW, sc(9)))),
             Look::Alien => (sc(34), None),
             _ => (sc(40), None),

@@ -91,6 +91,10 @@ pub struct Terrain {
     pub(crate) debris: Vec<FallingDebris>,
     /// Serial for the next falling body.
     pub(crate) debris_serial: u32,
+    /// Grains that may move (#521), keyed `(u32::MAX − y, x)`: bottom-up, then left to
+    /// right. See the `grains` module.
+    #[serde(default)]
+    pub(crate) grains: alloc::collections::BTreeSet<(u32, u32)>,
 }
 
 impl Terrain {
@@ -113,6 +117,7 @@ impl Terrain {
             border: BorderFlags::empty(),
             debris: Vec::new(),
             debris_serial: 0,
+            grains: alloc::collections::BTreeSet::new(),
         };
         for c in 0..n {
             t.rehash_chunk(c);
@@ -391,6 +396,13 @@ impl Terrain {
                 for &b in d.pixels() {
                     h.byte(b);
                 }
+            }
+        }
+        // Awake grains (#521), only while any are, so still terrain hashes as before.
+        if !self.grains.is_empty() {
+            h.u64(self.grains.len() as u64);
+            for &(ry, x) in &self.grains {
+                h.u64((ry as u64) << 32 | x as u64);
             }
         }
         h.0

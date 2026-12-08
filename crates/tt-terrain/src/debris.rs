@@ -1089,7 +1089,10 @@ impl Terrain {
             return AffectedRegion::default();
         }
         self.refresh_coarse(min, max);
-        AffectedRegion { min, max, changed }
+        let region = AffectedRegion { min, max, changed };
+        // Sand or snow that landed on a slope pours on down it (#521).
+        self.wake_grains(region);
+        region
     }
 
     /// Advance every falling body by one tick; land or sink them (§5.2). `tt-sim` calls this

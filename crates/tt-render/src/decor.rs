@@ -60,7 +60,7 @@ type Set = &'static [(&'static str, u32, bool)];
 
 /// The pieces for a floor of material `mat` in theme `theme`.
 fn floor_set(theme: &str, mat: MaterialId, cave: bool) -> Set {
-    let soil = mat == m::SOIL;
+    let soil = mat == m::SOIL || mat == m::SAND;
     let rock = mat == m::ROCK || mat == m::CONCRETE;
     let snow = mat == m::SNOW || mat == m::ICE;
     match theme {

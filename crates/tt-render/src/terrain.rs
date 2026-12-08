@@ -35,6 +35,7 @@ pub mod pattern {
     pub const WATER: f32 = 7.0;
     pub const GIRDER: f32 = 8.0;
     pub const CONCRETE: f32 = 9.0;
+    pub const SAND: f32 = 10.0;
 }
 
 pub(crate) fn srgb(c: u32) -> [f32; 4] {
@@ -145,6 +146,9 @@ impl TerrainPalette {
             2.0,
             0.0,
         );
+        // Sand (#521): warm, pale, no grass; desert themes give their own.
+        looks[m::SAND.0 as usize] =
+            look(0xe2c084, 0xa87c46, 0xf4e0b0, pattern::SAND, 0.0, 3.0, 0.0);
         TerrainPalette {
             looks,
             light: [-0.45, -0.89, 0.38, 1.0],

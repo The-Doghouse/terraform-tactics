@@ -383,7 +383,7 @@ fixtures must verify unchanged, with no `SIM_VERSION` bump.
 `Terrain` is a material grid (1 byte per px, 0 = air, up to 8192 × 2400) in 128 × 128 chunks
 carrying `dirty`, `empty` and `solid_count`, plus `water_level`. `MaterialId` indexes a
 material table (destructible, density, friction, restitution, ice, liquid, contact damage,
-tint). Most queries early-out on empty or full chunks.
+tint, granular). Most queries early-out on empty or full chunks.
 
 ### 5.2 Destruction
 
@@ -418,6 +418,25 @@ tint). Most queries early-out on empty or full chunks.
   way, and splashes by its mass as its bottom crosses the sea's line. Shields cover it.
 - Generators for floating terrain (`floating_platforms`, `sky_arena`) must anchor it (an
   indestructible core), or carving near it drops it.
+- **Granular ground** (#521, `tt_terrain::grains`): sand (`materials::SAND`, the desert's
+  crust) and snow pour. Materials with `granular` > 0 get `MaterialFlags::GRANULAR`
+  (snow: rests at 45°) and, at 2, `LOOSE` (sand: rests at 1 in 2, about 27°).
+  - The automaton runs every tick (`liquid::pour_grains`), bottom-up then left to right over
+    the awake grains (`Terrain::grains`, a `BTreeSet` in the terrain's hash while non-empty),
+    at most `GRAIN_BUDGET` (3072) a tick.
+  - A grain makes up to `MOVES` (3) moves a tick: falling up to 2 px into air or liquid
+    (sinking, the liquid rising in its place and woken), else diagonally down a side steeper
+    than its repose (sand also two across and one down). Every move goes down, so every pour
+    ends. A grain that moved wakes those above and beside where it was.
+  - Edits wake grains: `liquid::wake_region` (craters, paints, drills), landing debris,
+    settling snow, thaw and acid. A new world wakes none (`wake_liquid`), so props such as a
+    snowman stand until disturbed.
+  - Mapgen settles every map before judging it (`Terrain::settle_grains`, each grain moved
+    on to rest, a few passes: ~80 ms on a Huge desert).
+  - `SimEvent::GrainsPoured` (a sample of points) pours streams of grains and dust
+    (`scene`), carves decoration off the sand, and plays `loop/pour` while it runs.
+  - `cargo bench -p tt-sim --bench liquid` ≈ 0.37 ms per full-budget avalanche tick;
+    `cargo run -p tt-render --example sand_gallery` films a dune taking a bazooka.
 
 ### 5.3 Collision queries
 
@@ -548,7 +567,7 @@ bridge over every canyon, lakes in basins sealed against draining (with stepping
 across any too wide to jump), floating islands with
 bedrock cores, hoodoos, boulders, sea stacks and ruins. It reads the theme
 (`MapGenerator::reads_theme`): snow crusts, ice lakes, icicles and ice spires in the arctic,
-lava lakes and thin soil in volcanic lands, deep sand and mesas in the desert, a ruined
+lava lakes and thin soil in volcanic lands, a crust of pouring sand (§5.2) and mesas in the desert, a ruined
 city with girder bridges in the urban theme, crystal spires and more islands on alien
 worlds.
 
@@ -563,7 +582,8 @@ back, and has no reachability floor. `Content::resolve_map` turns `--map <asset 
 
 ```
 seed → base field → type-specific carve → erosion → material assignment (theme)
-     → water/lava fill → validation → spawn solve → objects (§9.3) → scenery (§9.3)
+     → water/lava fill → grains settle (§5.2) → validation → spawn solve → objects (§9.3)
+     → scenery (§9.3)
 ```
 
 ### 6.3 Validation

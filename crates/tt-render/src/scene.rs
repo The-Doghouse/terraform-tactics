@@ -2957,6 +2957,13 @@ impl SceneState {
                 SimEvent::Explosion { pos, radius, .. } => {
                     self.decor.scorch(v2(*pos), to_f32(*radius))
                 }
+                // Pouring sand takes what grew on it down with it (#521).
+                SimEvent::GrainsPoured { points, .. } => {
+                    for p in points {
+                        self.decor
+                            .carve(terrain, Vec2::new(p.x as f32, p.y as f32), 4.0);
+                    }
+                }
                 _ => {}
             }
         }
@@ -3094,6 +3101,42 @@ impl SceneState {
                         [r, g, b, 1.0],
                         Vec2::new(0.0, -120.0),
                     );
+                }
+                // Sand and snow pour (#521): grains trickle and bounce down where they moved,
+                // with a faint dust (or powder) hanging over the stream.
+                SimEvent::GrainsPoured {
+                    points,
+                    material,
+                    moved,
+                } => {
+                    let c = self.material_colors[material.0 as usize % 16];
+                    let heavy = (*moved as f32 / 400.0).clamp(0.0, 1.0);
+                    for (i, p) in points.iter().enumerate() {
+                        let at = Vec2::new(p.x as f32 + 0.5, p.y as f32);
+                        let tone = if i % 2 == 0 { c.base } else { c.dark };
+                        self.burst(
+                            Debris,
+                            at,
+                            1 + u32::from(heavy > 0.5),
+                            (8.0, 30.0),
+                            (0.25, 0.55),
+                            (0.9, 1.7),
+                            [tone[0], tone[1], tone[2], 1.0],
+                            Vec2::new(0.0, 35.0),
+                        );
+                        if i % 3 == 0 {
+                            self.burst(
+                                Smoke,
+                                at - Vec2::new(0.0, 2.0),
+                                1,
+                                (4.0, 14.0),
+                                (0.6, 1.3),
+                                (4.0, 7.0 + 5.0 * heavy),
+                                [c.base[0], c.base[1], c.base[2], 0.25 + 0.25 * heavy],
+                                Vec2::new(0.0, -6.0),
+                            );
+                        }
+                    }
                 }
                 // Falling terrain lands (#520): a skirt of dust rolling out along the ground,
                 // as wide as the body, and on a shatter rubble thrown up in its colours.

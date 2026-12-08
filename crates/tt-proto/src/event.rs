@@ -8,7 +8,11 @@ use crate::ids::{
     WormId,
 };
 use crate::IVec2;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
+
+/// Most points one [`SimEvent::GrainsPoured`] carries.
+pub const MAX_POUR_POINTS: usize = 12;
 use tt_fixed::{Fx, Vec2Fx};
 
 /// What caused damage (for kill feed, speech banks and stats).
@@ -222,6 +226,16 @@ pub enum SimEvent {
         center: IVec2,
         /// Radius in pixels.
         radius: u16,
+    },
+    /// Sand or snow poured this tick (#521): where grains fell or slid, a sample, for
+    /// streams of grains and a hiss.
+    GrainsPoured {
+        /// Points grains moved to, world px (at most [`MAX_POUR_POINTS`]).
+        points: Vec<IVec2>,
+        /// What poured.
+        material: MaterialId,
+        /// Grains that moved in all.
+        moved: u32,
     },
     /// A falling body of terrain hit the ground hard (#520): dust, rubble, a thump.
     DebrisLanded {
