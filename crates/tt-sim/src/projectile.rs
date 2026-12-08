@@ -550,6 +550,13 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
                             return;
                         }
                         if p.vel.length() < REST_SPEED && n.y < Fx::ZERO {
+                            // A round that goes off on its bounces but has no fuse (the
+                            // carpet bomb's) goes off where it settles (#660): resting, it
+                            // would never bounce again and would hold the turn for good.
+                            if max_bounces > 0 && p.fuse_ticks.is_none() {
+                                detonate(world, content, id, &p, at);
+                                return;
+                            }
                             p.vel = Vec2Fx::ZERO;
                             p.resting = true;
                         }
@@ -873,6 +880,51 @@ mod tests {
         let mut w2 = world();
         let p = w2.spawn_projectile(&c, g, Vec2Fx::from_ints(50, 50), Vec2Fx::ZERO, None, None);
         assert_eq!(w2.projectiles.get(p).expect("p").fuse_ticks, Some(180));
+    }
+
+    #[test]
+    fn a_bouncing_round_without_a_fuse_always_goes_off() {
+        // #660: a carpet bomb's bombs go off on their third bounce; one that came to rest
+        // first (a soft landing, low bounce, a pit) lay there for good, holding the turn
+        // until the flight cap. Every fuse-less bouncing round must end promptly.
+        let c = content();
+        let bouncers: Vec<WeaponId> = c
+            .weapons
+            .iter()
+            .filter(|(_, wp)| {
+                let spec = match &wp.launch {
+                    tt_content::weapon::LaunchKind::Projectile(sp) => Some(sp),
+                    tt_content::weapon::LaunchKind::AirStrike(a) => Some(&a.projectile),
+                    _ => None,
+                };
+                spec.is_some_and(|sp| matches!(sp.impact, ImpactBehaviour::Bounce { .. }))
+                    && wp.fuse.is_none()
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert!(bouncers.contains(&id(&c, "carpet_bomb")));
+        for &wid in &bouncers {
+            for (drop, low) in [(2, false), (6, false), (30, true), (2, true)] {
+                let mut w = world();
+                let p = w.spawn_projectile(
+                    &c,
+                    wid,
+                    Vec2Fx::from_ints(500, 297 - drop),
+                    Vec2Fx::ZERO,
+                    None,
+                    None,
+                );
+                if let Some(p) = w.projectiles.get_mut(p) {
+                    p.low_bounce = low;
+                }
+                run(&mut w, &c, 600);
+                assert!(
+                    w.projectiles.is_empty(),
+                    "{} dropped {drop} px (low bounce {low}) is still there after 10 s",
+                    c.weapons.get(wid).map_or("?", |w| w.id.as_str())
+                );
+            }
+        }
     }
 
     #[test]
