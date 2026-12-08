@@ -784,6 +784,8 @@ mod tests {
                 length_px: 100.0,
                 radius_px: 8.0,
                 down: false,
+                speed_px: Some(1.0),
+                damage: Some(0.5),
             }),
             EffectSpec::Beam(BeamSpec {
                 range_px: 500.0,

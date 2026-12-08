@@ -1001,9 +1001,9 @@ pub fn wind_up(_seed: u32) -> Vec<f32> {
 // ------------------------------------------------------------------------------ loops
 
 /// The loops that follow a live entity (#514): the cue suffix after `loop/`.
-pub const LOOPS: [&str; 14] = [
+pub const LOOPS: [&str; 16] = [
     "rocket", "whistle", "fuse", "jetpack", "walker", "flight", "tank", "rotor", "hover", "sub",
-    "mech", "drill", "pour", "plane",
+    "mech", "drill", "pour", "plane", "hammer", "torch",
 ];
 
 /// `v` made seamless: its last `xfade` seconds faded into its start, and that much cut off,
@@ -1184,6 +1184,58 @@ pub fn loop_sound(kind: &str, seed: u32) -> Option<Vec<f32>> {
         ),
         // A drill rig grinding.
         "drill" => drill(seed).into_iter().take(n(1.6)).collect(),
+        // A pneumatic drill (#669): a hammer driven 24 times a second, each blow a knock of
+        // steel into stone, over the compressor's hiss.
+        "hammer" => {
+            let len = 1.5;
+            let rate = 24.0;
+            let mut r = Rng::new(seed);
+            let mut body = Biquad::new(Mode::Band, 1400.0, 1.6);
+            let mut low = Biquad::new(Mode::Low, 260.0, 0.9);
+            let mut out: Vec<f32> = (0..n(len))
+                .map(|i| {
+                    let t = sec(i);
+                    let ph = (t * rate) % 1.0;
+                    let hit = (-ph * 38.0).exp();
+                    let knock = body.run(r.next()) * hit;
+                    let thump = low.run(r.next()) * hit * 2.2;
+                    knock * 0.8 + thump
+                })
+                .collect();
+            add(
+                &mut out,
+                &noise(len, seed + 5, Mode::High, 0.7, |_| 3500.0, |_| 0.12),
+                0.0,
+                1.0,
+            );
+            out
+        }
+        // A blowtorch (#669): a roaring flame, a low turbulent rush that flutters, over a
+        // bright hiss where it bites.
+        "torch" => {
+            let len = 1.7;
+            let mut out = noise(
+                len,
+                seed,
+                Mode::Band,
+                0.6,
+                |t| 520.0 + 160.0 * (t * 3.1 * TAU).sin(),
+                |t| 0.75 + 0.2 * (t * 11.0 * TAU).sin() * (t * 2.3 * TAU).sin(),
+            );
+            add(
+                &mut out,
+                &noise(len, seed + 3, Mode::Low, 0.8, |_| 180.0, |_| 0.9),
+                0.0,
+                0.8,
+            );
+            add(
+                &mut out,
+                &noise(len, seed + 9, Mode::High, 0.7, |_| 4200.0, |_| 0.22),
+                0.0,
+                1.0,
+            );
+            out
+        }
         // Pouring sand or snow (#521): a soft, dry hiss of countless grains, swelling and
         // easing, over a low rustle.
         "pour" => {

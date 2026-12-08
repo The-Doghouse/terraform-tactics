@@ -824,6 +824,16 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
   its propeller a blur, exhaust trailing), the camera frames it on its way in, and its
   engines (`loop/plane`) follow it, Doppler and all. `cargo run -p tt-render --example
   strike_gallery [-- WEAPON]` films one.
+- **Digging over time** (#669, `DrillSpec::speed_px`, `TurnState::dig`, `firing::step_dig`):
+  the blowtorch burns level ahead (0.8 px/tick, 130 px) and the pneumatic drill hammers
+  straight down (0.66 px/tick, 100 px). Each tick the face (a disk of the tunnel's radius,
+  lifted on a level tunnel so its floor is the mole's feet) eats on and the mole moves with
+  it; it holds Flight. FIRE or Jump (after 8 ticks) stops it, as do ground it can't dig and
+  the mole leaving the game. Moles in the face take `damage` × 10 HP every 10 ticks and are
+  shoved along. Every 6 ticks it detaches islands and reports `TerrainCarved` and
+  `SimEvent::Dug` (sparks and flame or chips and dust, the mole held working;
+  `loop/torch`, `loop/hammer`); the weapon panel says DIGGING and how to stop. Without
+  `speedPx` a drill carves its whole tunnel at once.
 - Supers start content events at once via `SpawnWeather` (no telegraph, since they're player
   actions). Meteors are `Projectile::weather` and never hold Flight or Settle. The anvil's
   `Smash { count }` goes off at each contact and keeps falling.

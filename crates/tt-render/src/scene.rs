@@ -567,6 +567,8 @@ pub struct TurnSnap {
     /// The turn's worm has a walking bomb out (#490): `Some(true)` while it can still be
     /// launched into flight, `Some(false)` once Fire only sets it off.
     pub walker: Option<bool>,
+    /// The turn's worm is digging with a blowtorch or drill (#669): Fire or Jump stops it.
+    pub digging: bool,
     /// How far the match is from sudden death (#647); `None` when it never comes.
     pub round: Option<RoundClock>,
 }
@@ -887,6 +889,10 @@ impl SceneSnapshot {
                 _ => None,
             }),
             round: RoundClock::of(world),
+            digging: world
+                .turn
+                .dig
+                .is_some_and(|d| Some(d.worm) == world.turn.worm),
             walker: world
                 .projectiles
                 .iter()
@@ -3437,6 +3443,75 @@ impl SceneState {
                         (6.0, 10.0),
                         [0.8, 0.8, 0.8, 0.5],
                         d * 40.0,
+                    );
+                }
+                SimEvent::Dug {
+                    worm,
+                    at,
+                    dir,
+                    done,
+                    ..
+                } => {
+                    // Digging (#669): the mole keeps working the tool, and the face throws
+                    // spoil back past it; a torch (level) roars with flame and molten
+                    // sparks, a drill (down) hammers out chips and dust.
+                    if !*done {
+                        self.anims.entry(*worm).or_default().fired_at = self.time;
+                    }
+                    let (at, d) = (v2(*at), v2(*dir).normalize_or_zero());
+                    let ground = self.particle_tint;
+                    if d.y > 0.9 {
+                        self.burst(
+                            ParticleKind::Debris,
+                            at - Vec2::new(0.0, 6.0),
+                            6,
+                            (40.0, 110.0),
+                            (0.3, 0.6),
+                            (1.5, 3.0),
+                            [ground[0], ground[1], ground[2], 1.0],
+                            Vec2::new(0.0, -120.0),
+                        );
+                        self.burst(
+                            ParticleKind::Spark,
+                            at,
+                            4,
+                            (30.0, 90.0),
+                            (0.06, 0.15),
+                            (1.0, 2.0),
+                            [2.4, 2.0, 1.4, 1.0],
+                            Vec2::new(0.0, -60.0),
+                        );
+                    } else {
+                        self.burst(
+                            ParticleKind::Spark,
+                            at,
+                            10,
+                            (40.0, 140.0),
+                            (0.12, 0.3),
+                            (1.5, 3.0),
+                            [3.2, 1.6, 0.5, 1.0],
+                            -d * 90.0 + Vec2::new(0.0, -30.0),
+                        );
+                        self.burst(
+                            ParticleKind::Debris,
+                            at,
+                            3,
+                            (30.0, 80.0),
+                            (0.3, 0.5),
+                            (1.5, 2.5),
+                            [ground[0] * 0.4, ground[1] * 0.35, ground[2] * 0.3, 1.0],
+                            -d * 70.0 + Vec2::new(0.0, -50.0),
+                        );
+                    }
+                    self.burst(
+                        ParticleKind::Smoke,
+                        at - Vec2::new(0.0, 4.0),
+                        2,
+                        (5.0, 20.0),
+                        (0.5, 1.0),
+                        (5.0, 9.0),
+                        [0.55, 0.5, 0.45, 0.35],
+                        Vec2::new(0.0, -26.0),
                     );
                 }
                 SimEvent::Ray {

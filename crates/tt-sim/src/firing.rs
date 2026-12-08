@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 use tt_content::weapon::{AimMode, Ammo, LaunchKind, ResolvedWeapon};
 use tt_content::Content;
 use tt_fixed::{Fx, Vec2Fx};
-use tt_proto::{Buttons, Command, RayEnd, SimEvent, TickInput, WeaponId, WormId};
+use tt_proto::{Buttons, Command, IVec2, RayEnd, SimEvent, TickInput, WeaponId, WormId};
 
 /// How far outside the map a `Command::Target` may point, px (#169).
 pub const TARGET_MARGIN: i32 = 256;
@@ -377,9 +377,125 @@ fn step_strike(world: &mut World, content: &Content) {
     world.turn.strike = (s.next < s.count).then_some(s);
 }
 
+/// Ticks between a dig's detach passes and its carve reports (#669).
+const DIG_REPORT_TICKS: u32 = 6;
+/// Ticks between a dig's hits on a mole in its face.
+const DIG_HIT_TICKS: u32 = 10;
+/// Ticks into a dig before FIRE or Jump stops it (so the press that began it doesn't).
+const DIG_STOP_AFTER: u32 = 8;
+
+/// A blowtorch or drill digs on (#669): its face eats `speed` px further each tick and the
+/// mole moves with it. FIRE or Jump stops it early; so does ground it can't dig, or the mole
+/// leaving the game. Islands come loose and the carve is reported every few ticks.
+fn step_dig(world: &mut World, input: &TickInput) {
+    let Some(mut d) = world.turn.dig else {
+        return;
+    };
+    let r = world.rules.movement.radius;
+    let Some(pos) = world
+        .worms
+        .get(d.worm)
+        .filter(|w| w.is_alive() && w.motion.mode != crate::worm::MovementMode::Riding)
+        .map(|w| w.pos)
+    else {
+        world.turn.dig = None;
+        return;
+    };
+    // The digger's player (there's no active worm in Flight) may stop it.
+    let player = world
+        .worms
+        .get(d.worm)
+        .and_then(|w| world.teams.get(w.team.0 as usize))
+        .map(|t| t.player);
+    let stop = player.is_some_and(|p| {
+        let now = input.get(p).buttons;
+        let before = world.prev_input.get(p).buttons;
+        (now & !before).intersects(Buttons::FIRE | Buttons::JUMP)
+    }) && d.ticks >= DIG_STOP_AFTER;
+    let step = d.speed.min(d.left);
+    let next = pos + d.dir * step;
+    // The face: ahead of the mole and, on a level tunnel, lifted so its floor is the mole's
+    // feet and the mole walks on it.
+    let lift = (d.radius - r).max(Fx::ZERO) * d.dir.x.abs();
+    let face = next + d.dir * (d.radius / 2) - Vec2Fx::new(Fx::ZERO, lift);
+    let fp = IVec2::new(face.x.floor_int() as i32, face.y.floor_int() as i32);
+    let rr = d.radius.round_int().clamp(1, 64) as u32;
+    world.terrain.carve_circle(fp, rr);
+    let blocked = world.terrain.circle_overlaps(next, r - Fx::ONE);
+    if !blocked {
+        if let Some(w) = world.worms.get_mut(d.worm) {
+            w.pos = next;
+            w.vel = Vec2Fx::ZERO;
+            if d.dir.x != Fx::ZERO {
+                w.motion.facing = if d.dir.x < Fx::ZERO {
+                    crate::worm::Facing::Left
+                } else {
+                    crate::worm::Facing::Right
+                };
+            }
+        }
+    }
+    d.ticks += 1;
+    d.left -= step;
+    // Moles in the face get hurt and shoved along.
+    if d.damage > Fx::ZERO && d.ticks % DIG_HIT_TICKS == 0 {
+        let reach = d.radius + r;
+        let ids: Vec<WormId> = world
+            .worms
+            .iter()
+            .filter(|(id, w)| *id != d.worm && w.is_present() && (w.pos - face).length() <= reach)
+            .map(|(id, _)| id)
+            .collect();
+        let source = tt_proto::DamageSource::Weapon {
+            weapon: d.weapon,
+            by: Some(d.worm),
+        };
+        for id in ids {
+            if world.friendly_spared(id, source) {
+                continue;
+            }
+            if let Some(w) = world.worms.get_mut(id) {
+                let hp = d.damage * DIG_HIT_TICKS as i32;
+                crate::worm::damage(w, id, hp, source, &mut world.events);
+                let kick = d.dir * Fx::from_int(2) - Vec2Fx::new(Fx::ZERO, Fx::from_ratio(3, 2));
+                crate::worm::knock(w, kick);
+            }
+        }
+    }
+    let done = stop || blocked || d.left <= Fx::ZERO;
+    if done || d.ticks % DIG_REPORT_TICKS == 0 {
+        // The stretch dug since the last pass (the face's path), for loose islands.
+        let back = d.speed * DIG_REPORT_TICKS as i32 + d.radius + Fx::ONE;
+        let (x0, x1) = (face.x - back, face.x + back);
+        let (y0, y1) = (face.y - back, face.y + back);
+        let region = tt_terrain::AffectedRegion {
+            min: IVec2::new(x0.floor_int() as i32, y0.floor_int() as i32),
+            max: IVec2::new(x1.ceil_int() as i32, y1.ceil_int() as i32),
+            changed: 1,
+        };
+        world
+            .terrain
+            .detach_islands(region, &tt_terrain::DebrisConfig::default());
+        crate::liquid::wake_region(world, region);
+        world.events.push(SimEvent::TerrainCarved {
+            center: fp,
+            radius: rr as u16,
+        });
+        world.events.push(SimEvent::Dug {
+            worm: d.worm,
+            weapon: d.weapon,
+            at: face,
+            dir: d.dir,
+            done,
+        });
+    }
+    world.turn.dig = (!done).then_some(d);
+}
+
 pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     step_burst(world, content);
     step_strike(world, content);
+    step_dig(world, input);
     let (Some(active), Some(team)) = (world.active, world.turn.team) else {
         return;
     };

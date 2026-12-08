@@ -27,7 +27,7 @@
 use crate::world::{ActiveWorm, World};
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
-use tt_fixed::Fx;
+use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{Command, IVec2, PlayerId, SimEvent, TeamId, TickInput, WormId};
 
 /// Turn timing rules (scheme `match.turn_time_s` etc.; #34 sets them from schemes).
@@ -183,6 +183,8 @@ pub struct TurnState {
     pub burst: Option<Burst>,
     /// A plane still delivering an air strike (#662); it holds Flight until its last drop.
     pub strike: Option<Strike>,
+    /// A blowtorch or drill still digging (#669); it holds Flight until it's done.
+    pub dig: Option<Dig>,
     /// Recipes crafted this turn (ADR 0005).
     pub crafts: u8,
 }
@@ -227,6 +229,29 @@ pub struct Strike {
     pub next: u32,
     /// Bodies in all.
     pub count: u32,
+}
+
+/// A mole digging with a tool (#669): every tick its face eats `speed` px further along
+/// `dir` with a disk of `radius`, carrying the mole along, until `left` px are dug, the mole
+/// is stopped (FIRE or Jump), blocked by something it can't dig, or can't act any more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Dig {
+    /// Who digs.
+    pub worm: WormId,
+    /// With what.
+    pub weapon: tt_proto::WeaponId,
+    /// Which way, a unit vector.
+    pub dir: Vec2Fx,
+    /// Px still to dig.
+    pub left: Fx,
+    /// Px a tick.
+    pub speed: Fx,
+    /// Tunnel radius, px.
+    pub radius: Fx,
+    /// HP a tick to a mole in the face.
+    pub damage: Fx,
+    /// Ticks dug so far.
+    pub ticks: u32,
 }
 
 /// Longest a Flight may last, ticks: 60 s, the lifetime of any projectile (§4.5). Only
@@ -479,10 +504,12 @@ pub(crate) fn post_step(world: &mut World) {
             world.turn.flight_ticks += 1;
             let quiet = world.projectiles_waiting_only()
                 && world.turn.burst.is_none()
-                && world.turn.strike.is_none();
+                && world.turn.strike.is_none()
+                && world.turn.dig.is_none();
             if quiet || world.turn.flight_ticks >= FLIGHT_CAP_TICKS {
                 world.turn.burst = None;
                 world.turn.strike = None;
+                world.turn.dig = None;
                 let then = world.turn.after_flight;
                 world.settle(then);
             }
@@ -722,6 +749,7 @@ impl World {
         self.turn.crafts = 0;
         self.turn.burst = None;
         self.turn.strike = None;
+        self.turn.dig = None;
         self.turn.target = None;
         self.turn.low_gravity = None;
         self.turn.crate_spy = false;

@@ -83,7 +83,28 @@ pub fn apply(
             } else {
                 ctx.dir
             };
-            carve_tunnel(world, at, at + dir * d.length_px, d.radius_px);
+            // A mole using it digs over time (#669), moving with the face.
+            let digger = ctx.owner.filter(|o| {
+                world
+                    .worms
+                    .get(*o)
+                    .is_some_and(|w| (w.pos - at).length() <= world.rules.movement.radius)
+            });
+            match (d.speed_px, digger) {
+                (Some(speed), Some(worm)) if speed > Fx::ZERO => {
+                    world.turn.dig = Some(crate::turn::Dig {
+                        worm,
+                        weapon: ctx.weapon,
+                        dir,
+                        left: d.length_px,
+                        speed,
+                        radius: d.radius_px,
+                        damage: d.damage.unwrap_or(Fx::ZERO),
+                        ticks: 0,
+                    });
+                }
+                _ => carve_tunnel(world, at, at + dir * d.length_px, d.radius_px),
+            }
         }
         // Acts during flight (see `projectile`).
         EffectSpec::Homing(_) => {}
@@ -1185,6 +1206,8 @@ mod tests {
                 length_px: Fx::from_int(80),
                 radius_px: Fx::from_int(6),
                 down: false,
+                speed_px: None,
+                damage: None,
             }),
         );
         assert!(!w.terrain.is_solid(170, 320) && w.terrain.is_solid(190, 320));
@@ -1459,6 +1482,20 @@ mod tests {
         d.select("blowtorch");
         d.tick(Buttons::FIRE, None);
         d.idle(3);
+        let ahead_now = if toward == Buttons::RIGHT {
+            x + 40
+        } else {
+            x - 40
+        };
+        assert!(
+            d.w.terrain.is_solid(ahead_now, y),
+            "it digs over time (#669), not all at once"
+        );
+        assert!(d.w.turn.dig.is_some(), "still digging");
+        d.idle(200);
+        assert!(d.w.turn.dig.is_none(), "done");
+        let moved = (d.w.worms.get(me).expect("m").pos.x.floor_int() as i32 - x).abs();
+        assert!(moved > 90, "the mole went with the face: {moved} px");
         let ahead = if toward == Buttons::RIGHT {
             x + 80
         } else {
@@ -1471,6 +1508,33 @@ mod tests {
         };
         assert!(!d.w.terrain.is_solid(ahead, y), "tunnel ahead");
         assert!(d.w.terrain.is_solid(behind, y), "nothing behind");
+    }
+
+    #[test]
+    fn the_pneumatic_drill_hammers_down_over_time_and_stops_on_jump() {
+        let mut d = Duel::new(content(&[]));
+        let me = d.me();
+        let y0 = d.w.worms.get(me).expect("m").pos.y;
+        d.select("pneumatic_drill");
+        d.tick(Buttons::FIRE, None);
+        d.idle(60);
+        let y1 = d.w.worms.get(me).expect("m").pos.y;
+        assert!(d.w.turn.dig.is_some(), "still hammering after a second");
+        assert!(
+            y1 - y0 > Fx::from_int(25),
+            "it went down with the hole: {:?}",
+            y1 - y0
+        );
+        // Everyone presses Jump (in Flight there's no active worm to route it by).
+        let mut i = TickInput::empty(d.w.tick, 2);
+        for p in &mut i.players {
+            p.buttons = Buttons::JUMP;
+        }
+        d.w.step(&i, &d.c);
+        assert!(d.w.turn.dig.is_none(), "Jump stops it");
+        d.idle(60);
+        let y2 = d.w.worms.get(me).expect("m").pos.y;
+        assert!(y2 - y0 < Fx::from_int(75), "it stopped short of 100 px");
     }
 
     #[test]
@@ -1819,6 +1883,10 @@ mod tests {
             d.tick(Buttons::FIRE, None);
             d.tick(Buttons::empty(), None);
             let fired = d.events.iter().any(|e| matches!(e, SimEvent::Fired { .. }));
+            // The blowtorch burns its way to the target over time (#669).
+            for _ in 0..120 {
+                d.tick(Buttons::empty(), None);
+            }
             assert!(fired, "{id} fired");
             assert_eq!(hp(&d, me), mine, "{id}: the user is unhurt");
             assert!(hp(&d, other) < theirs, "{id}: the target is hit");

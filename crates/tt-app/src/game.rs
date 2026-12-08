@@ -4437,6 +4437,20 @@ impl Game {
                 });
             }
         }
+        // A tool digging (#669): the pneumatic drill hammers, the blowtorch roars.
+        if let Some(d) = self.world.turn.dig {
+            if let Some(w) = self.world.worms.get(d.worm) {
+                let down = d.dir.y > tt_fixed::Fx::from_ratio(9, 10);
+                out.push(tt_audio::LoopSource {
+                    key: key(6, d.worm.0.index),
+                    cue: if down { "loop/hammer" } else { "loop/torch" },
+                    pos: at(w.pos),
+                    vel: [0.0, 0.0],
+                    rate: 1.0,
+                    gain_db: -3.0,
+                });
+            }
+        }
         // Strike planes' engines (#662), where they're drawn, Doppler and all.
         for (i, (from, vel, born)) in self.planes.iter().enumerate() {
             let age = (self.time - born) as f32;

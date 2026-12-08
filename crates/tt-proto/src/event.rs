@@ -241,6 +241,21 @@ pub enum SimEvent {
         /// Radius in pixels.
         radius: u16,
     },
+    /// A mole digging with a tool (#669) ate further in: reported every few ticks while it
+    /// digs, and once more when it stops (`done`). For sparks, spoil, flame and the tool's
+    /// sound.
+    Dug {
+        /// Who digs.
+        worm: WormId,
+        /// With what.
+        weapon: WeaponId,
+        /// The face, px.
+        at: Vec2Fx,
+        /// Which way it digs, a unit vector.
+        dir: Vec2Fx,
+        /// It stopped.
+        done: bool,
+    },
     /// Sand or snow poured this tick (#521): where grains fell or slid, a sample, for
     /// streams of grains and a hiss.
     GrainsPoured {
