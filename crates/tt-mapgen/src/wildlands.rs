@@ -119,7 +119,8 @@ impl Layout {
     /// The layout `param` names, or a weighted random one for 0.
     fn pick(param: i64, rng: &mut Pcg64) -> Layout {
         let k = if param == 0 {
-            let w = [3, 3, 2, 2, 2].map(Fx::from_i64);
+            // Islands come up as often as one landmass (#674).
+            let w = [2, 3, 2, 2, 2].map(Fx::from_i64);
             rng.weighted_index(&w).unwrap_or(0) as i64 + 1
         } else {
             param
@@ -157,8 +158,9 @@ impl Layout {
     /// How far a region's level strays from the mean.
     fn jitter(self) -> Fx {
         match self {
-            Layout::Continent => fx(15, 100),
-            _ => fx(11, 100),
+            // Regions stand at clearly different heights (#674): plateaus over lowlands.
+            Layout::Continent => fx(24, 100),
+            _ => fx(18, 100),
         }
     }
 }
@@ -244,7 +246,8 @@ fn landform(reg: &Region, x: i32, crater_r: i32) -> Option<Fx> {
     let base = reg.level + fbm_1d(s, px(300), oct(3)) / 10;
     Some(match reg.kind {
         Kind::Hills => {
-            base + fbm_1d(s ^ 1, px(220), oct(4)) / 6 + fbm_1d(s ^ 2, px(55), oct(2)) / 30
+            // Real hills (#674): a broad swell and knolls on it.
+            base + fbm_1d(s ^ 1, px(260), oct(4)) / 4 + fbm_1d(s ^ 2, px(70), oct(2)) / 24
         }
         Kind::Mesa => {
             // A table: cliff on one side, a long ramp on the other.
@@ -271,7 +274,7 @@ fn landform(reg: &Region, x: i32, crater_r: i32) -> Option<Fx> {
             // One octave: a second sawtoothed the ridgeline (#663).
             let r = ridged_1d(s ^ 5, px(420), oct(1)); // -1..1, sharp crests
             let crest = ((r + Fx::ONE) / 2).min(fx(85, 100));
-            base - fx(4, 100) + crest * fx(30, 100) + fbm_1d(s ^ 15, px(60), oct(2)) / 60
+            base - fx(6, 100) + crest * fx(46, 100) + fbm_1d(s ^ 15, px(60), oct(2)) / 60
         }
         Kind::Terraces => {
             // Hills, cut into steps a worm can jump up (≤ 20 px each; the caller snaps).
@@ -365,12 +368,17 @@ impl MapGenerator for Wildlands {
         // ---- 1. Regions
         let mut n = ctx.custom.int("regions") as i32;
         if n == 0 {
-            // Broad landforms (#663): a few that read from across the map, not a patchwork.
-            n = (w / 1100).clamp(2, 6);
+            // Broad landforms (#663) that read from across the map, but at least three
+            // (#674): with two, small and medium maps never had an inner region, so never
+            // a strait, a canyon or a valley's arch, and every seed was one plain lump.
+            n = (w / 680).clamp(3, 8);
         }
         let n = n.clamp(1, (w / 220).max(1));
-        // The land's ends slope into the sea over a tenth of the map each (#663).
+        // The land's ends slope into the sea (#663), each over its own length (#674), so
+        // no two maps end alike.
         let shore = (w / 10).max(32);
+        let shore_a = rng.int_in((w / 16).max(32) as i64, (w / 6).max(33) as i64) as i32;
+        let shore_b = rng.int_in((w / 16).max(32) as i64, (w / 6).max(33) as i64) as i32;
         let land = w - 2 * shore;
         let mut cuts: Vec<i32> = (0..=n).map(|i| shore + land * i / n).collect();
         for c in cuts.iter_mut().take(n as usize).skip(1) {
@@ -437,9 +445,9 @@ impl MapGenerator for Wildlands {
         // be knocked into.
         let cliff = -sc(240).max(120);
         let (shore_l, shore_r) = match layout {
-            Layout::Coast(true) => (shore, cliff),
-            Layout::Coast(false) => (cliff, shore),
-            _ => (shore, shore),
+            Layout::Coast(true) => (shore_a, cliff),
+            Layout::Coast(false) => (cliff, shore_b),
+            _ => (shore_a, shore_b),
         };
         let blend = sc(160);
         let crater_r = sc(60);

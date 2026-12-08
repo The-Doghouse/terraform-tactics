@@ -18,6 +18,7 @@ pub mod hud;
 pub mod i18n;
 pub mod input;
 pub mod map_editor;
+pub mod map_preview;
 pub mod menu;
 pub mod scheme_editor;
 pub mod storage;

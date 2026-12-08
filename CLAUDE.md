@@ -565,7 +565,9 @@ pipeline owns the RNG (one fork per attempt), spawn solving, validation, retries
 `layout` (#475; 0 = random) sets the silhouette: a continent, an archipelago of islands
 joined by sea arches over the straits, highlands rising to a central massif, a valley
 between high ends spanned by an arch, or a coast whose plateau ends in a sea cliff. The
-land is cut into a few broad regions (about one per 1100 px, blended over 160 px, #663),
+land is cut into broad regions (about one per 680 px and at least three, #674, so small
+maps get straits, canyons and arches too; blended over 160 px, #663), standing at clearly
+different heights,
 each a landform: hills, a mesa (cliff on one
 side, ramp on the other), pinnacles, terraces of jumpable steps, dunes with slip faces, a
 basin, a crater field, a canyon down to the sea, or a valley under a landmark arch. They
@@ -590,6 +592,8 @@ worlds.
 - `Canvas::fill_pockets` fills sealed air pockets under about 70 × 70 px.
 - Last, `Canvas::drop_crumbs` removes loose ground under about 40 × 40 px that has no
   bedrock.
+- **Every seed its own map** (#674): each end's shore runs its own length, islands are
+  the likeliest layout, hills and pinnacles stand taller.
 - **The land is earth** (#663): a deep body of soil over a rock plinth by the sea (rock
   rises under the soil only where the land is low), a quarter of the map's height kept as
   sky, and open sea at both ends (a coast's cliff stands back from the edge).
@@ -1497,7 +1501,9 @@ The menu experience (`tt-app`):
   Display, Graphics, Controls, fixed above the scrolling body; volumes as percentages in
   one column; the style picker; bindings grouped by `Group` with translated names
   (`Action::label_key`) and keys as chips with a × on hover), the scheme and map editors, and
-  Lobby. Esc and Back go to `Screen::parent`: Host and Join to Multiplayer, the editors to
+  Lobby. Custom match and Host show the map they'll play (`tt_ui::map_preview`, the game's
+  own pipeline on the setup's type, theme, size and seed, #674) and a **New map** button
+  that rolls a new seed; Back and Start stay in a footer. Esc and Back go to `Screen::parent`: Host and Join to Multiplayer, the editors to
   Workshop, the rest to the hub.
 - **Hub (#534):** large tiles (`menu::tile`, icons drawn as shapes) that lift and light
   under the pointer or the focus; arrows, Tab and the pad move between them. **Quick Match**
