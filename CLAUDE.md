@@ -1502,6 +1502,14 @@ The menu experience (`tt-app`):
   code from `on_code`) → Playing. Command-line match flags skip the menu (`Args::direct`)
   but still go through Starting, so `--host` shows its code (#265). Esc pauses; Q Q saves the
   replay and returns to the menu.
+- **Rematch** (#668): on the end screen the host's R (same seed) or Enter (next seed), or
+  R R on its pause card, saves the replay and calls `Game::rematch`, which starts the next
+  match on the same session's connections (§12.5) and returns a `game::Pending`: finished in
+  the frame for a local match, on the Lobby screen ("Starting the rematch") while remote
+  players rebuild. A joined player's end screen says "Waiting for the host to start a
+  rematch" (its R and Enter only say so); when the host's rematch arrives,
+  `Game::host_rematched` raises `Request::Follow` and it follows the same way. A replay's R
+  starts a fresh match.
 - **Strings** (#69): Fluent tables in `crates/tt-ui/i18n/<lang>.ftl` (`i18n::Strings`; en-US
   complete, fr partial; `settings.ron` `language`). Lookups fall back to en-US, then the key.
   Tests check every table parses, has only en-US keys, and every key the code uses exists.
@@ -1530,8 +1538,8 @@ The menu experience (`tt-app`):
   (#399, `tt_net::wtweb::WtWebClient`, `?join=wt:…`, secure contexts only) and play each other
   over WebRTC (#401, ADR 0004, §12.3): the host's invite link (`?join=tt1-…`) and the joiner's
   reply carry the signalling through the page's `#tt-net` panel, since egui can't paste.
-  `Game::prepare` returns a `game::Pending` polled once a frame. An online rematch returns to
-  the menu.
+  `Game::prepare` returns a `game::Pending` polled once a frame; a rematch (§12.5) is polled
+  the same way.
 - **Packaging** (#374): `cargo xtask web [--serve [ADDR]] [--smoke] [--skip-build]` builds every
   style's atlases and `tt-app` (the `web` profile), runs `wasm-bindgen` at the `Cargo.lock`
   version and `wasm-opt -Oz` if installed, and fails over `web/budget.ron` (gzipped). `--smoke`
@@ -1561,7 +1569,7 @@ The menu experience (`tt-app`):
 | Turn banner, marker | "TEAM 2 - Boris (AI)" for 1.5 s, an arrow over the worm while it can act, "NEXT: TEAM" in the Interlude | `HudState::announce_turn` |
 | Floating text | damage numbers (one per mole for what it took while the shot played out, popping as the tally starts, #567; else merged within 0.3 s; rising eased), pickups, heals, status changes | `HudState::on_events` |
 | Kill feed | last 3 deaths with glyphs, 4 s | under the chat |
-| End screen | winner banner in its colour with glyph, a stats card (damage, kills, turns, best shot; winner's row lit), key caps; confetti, fanfare, hopping winners | Enter next seed · R rematch · Esc menu |
+| End screen | winner banner in its colour with glyph, a stats card (damage, kills, turns, best shot; winner's row lit), key caps; confetti, fanfare, hopping winners | Enter next seed · R rematch · Esc menu (a joined player waits for the host's choice) |
 | Pause | a card of key caps: Esc resume, Q Q quit, R R restart, S S surrender, O tips off | local matches stop; online plays on |
 
 Implementation:
@@ -1826,7 +1834,15 @@ InMatch: on peer timeout → Pause(grace 30s) → {resume | drop player → AI t
 - **Spectators** (#236): a `Hello` after the start from a non-player becomes a spectator. It
   gets `Setup` with no slots and frames from tick 0, so it fast-forwards; its checksums don't
   count.
-- **Wire:** `PROTOCOL_VERSION` 5 (chat added).
+- **Rematch** (#668, `Session::rematch`): after a match (or during one), the host hands the
+  transport to a new `Session` for the next setup and sends every player `HostMsg::Rematch`.
+  A `LockstepClient` stops reading at it (`rematch()`) and `into_session` turns it back into
+  a `SessionClient` that says `Hello` again, so the whole handshake runs once more on the
+  same connections: same lobby code, same peer ids, nobody reconnects or becomes a spectator.
+  Leftover lockstep traffic from the old match is ignored before the start. Refused
+  (`can_rematch`) once a player was dropped; spectators aren't brought along. Local matches
+  restart this way too, over their in-memory link.
+- **Wire:** `PROTOCOL_VERSION` 7 (6 crafting, 7 rematch).
 
 ### 12.6 Anti-cheat posture
 

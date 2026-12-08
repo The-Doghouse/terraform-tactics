@@ -318,6 +318,8 @@ pub enum Request {
     Restart,
     /// A new match with the next seed.
     NewMatch,
+    /// The host started a rematch (#668): follow it into the next match ([`Game::rematch`]).
+    Follow,
 }
 
 impl Game {
@@ -679,6 +681,8 @@ impl Game {
             match key {
                 "Escape" => self.paused = false,
                 "KeyQ" if again("KeyQ", c, now) => self.request = Some(Request::Quit),
+                // A joined match restarts when its host says (#668).
+                "KeyR" if !self.hosts() => self.refuse("Only the host can restart the match"),
                 "KeyR" if again("KeyR", c, now) => self.request = Some(Request::Restart),
                 "KeyS" if self.local_active_team().is_none() => {
                     self.refuse("You can surrender on your own turn");
@@ -697,6 +701,10 @@ impl Game {
         }
         if self.is_over() {
             match key {
+                // The host decides what's next; its rematch brings this player along (#668).
+                "Enter" | "NumpadEnter" | "KeyR" if !self.hosts() => {
+                    self.say_status(WAIT_FOR_HOST);
+                }
                 "Enter" | "NumpadEnter" if self.can_restart() => {
                     self.request = Some(Request::NewMatch);
                 }
@@ -707,6 +715,12 @@ impl Game {
             return true;
         }
         false
+    }
+
+    /// A toast that isn't a refusal (no shake, no deny sound).
+    fn say_status(&mut self, text: &str) {
+        self.toast = Some((text.into(), self.time));
+        self.refused = false;
     }
 
     /// The pause overlay's pending confirmation, while one waits for its second key.
@@ -1204,16 +1218,83 @@ impl Game {
         viewport: Vec2,
         on_code: impl FnOnce(HostCodes),
     ) -> anyhow::Result<Game> {
-        let mut pending = Game::prepare(cfg, viewport, on_code)?;
-        loop {
-            if let Some(g) = pending.poll()? {
-                return Ok(g);
+        Game::prepare(cfg, viewport, on_code)?.finish()
+    }
+
+    /// Whether this machine runs the match's host (a local match, or hosting remote
+    /// players), so it decides restarts and rematches; a joined match follows its host's.
+    pub fn hosts(&self) -> bool {
+        !matches!(self.host, Host::Remote)
+    }
+
+    /// The host started a rematch on this joined match's connection (#668): the window
+    /// loop follows it with [`Game::rematch`].
+    pub fn host_rematched(&self) -> bool {
+        !self.hosts() && self.client.rematch()
+    }
+
+    /// The next match on the same connections (§12.5 rematch, #668), set up like
+    /// [`Game::prepare`]: [`Pending::poll`] (or [`Pending::finish`]) runs its handshake.
+    ///
+    /// - **Hosting** (local or with remote players): this match's session hands its
+    ///   transport to a new one for `cfg` (the same match with the seed the player chose),
+    ///   which tells every peer to come back ([`tt_net::wire::HostMsg::Rematch`]). The lobby
+    ///   code and every connection carry over. Refused when a remote player dropped out.
+    /// - **Joined:** once the host's rematch has arrived ([`Game::host_rematched`]), this
+    ///   client says hello again on its connection and builds the host's new match.
+    ///
+    /// Save the replay first; this ends the match.
+    pub fn rematch(self: Box<Self>, cfg: &MatchConfig) -> anyhow::Result<Pending> {
+        let viewport = self.camera.camera.viewport;
+        let base = load_content()?;
+        let manifest = Manifest::of(&base);
+        let Game { host, client, .. } = *self;
+        let session = match host {
+            Host::Remote => {
+                if !client.rematch() {
+                    anyhow::bail!("only the host can start a rematch");
+                }
+                let joining = client.into_session("remote", manifest);
+                return Ok(Pending::new(
+                    cfg,
+                    viewport,
+                    base,
+                    None,
+                    Some(joining),
+                    JOIN_WAIT,
+                    None,
+                ));
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if pending.waits() {
-                std::thread::sleep(std::time::Duration::from_millis(4));
-            }
+            Host::Background(h) => h
+                .stop()
+                .ok_or_else(|| anyhow::anyhow!("the host thread stopped"))?,
+            Host::Inline(s) => *s,
+        };
+        if !session.can_rematch() {
+            anyhow::bail!("a player left during the match: host a new one for a rematch");
         }
+        let (header, peers, remote) = host_setup(cfg, &base)?;
+        let teams = header.players.len() as u8;
+        let session = session
+            .rematch(host_session_config(&header, peers, manifest.clone()))
+            .ok_or_else(|| anyhow::anyhow!("the host's connection is gone"))?;
+        // The local client goes back to the session the same way a remote one does.
+        let joining = client.into_session("local", manifest);
+        let wait = if remote > 0 {
+            JOIN_WAIT
+        } else {
+            std::time::Duration::ZERO
+        };
+        Ok(Pending::new(
+            cfg,
+            viewport,
+            base,
+            Some(session),
+            Some(joining),
+            wait,
+            Some(teams),
+        ))
     }
 
     /// Everything that doesn't wait on other players: the content, the map, the host and
@@ -1229,19 +1310,8 @@ impl Game {
         if let NetMode::Join(code) = &cfg.net {
             match *code {}
         }
-        let pending = |session, client, wait, teams, base| Pending {
-            cfg: cfg.clone(),
-            viewport,
-            base,
-            session,
-            client,
-            built: None,
-            t0: web_time::Instant::now(),
-            wait,
-            rounds: 0,
-            teams,
-            #[cfg(target_arch = "wasm32")]
-            browser: None,
+        let pending = |session, client, wait, teams, base| {
+            Pending::new(cfg, viewport, base, session, client, wait, teams)
         };
         // The host decides the match: connect, take its setup, and play our slots.
         #[cfg(not(target_arch = "wasm32"))]
@@ -1296,68 +1366,8 @@ impl Game {
             });
             return Ok(p);
         }
-        let content = base
-            .for_preset(&cfg.scheme)
-            .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", cfg.scheme))?;
-        let (seed, size) = (cfg.seed, cfg.size);
-        // Map type and theme: the command line, else the scheme's map section.
-        let scheme_map = content.scheme.as_ref().map(|s| &s.def.map);
-        let pick = |arg: &Option<String>, from_scheme: Option<&String>, default: &str| {
-            arg.clone()
-                .or_else(|| from_scheme.filter(|s| !s.is_empty()).cloned())
-                .unwrap_or_else(|| default.into())
-        };
-        let map = MapParams {
-            map_type: MapTypeId(pick(
-                &cfg.map_type,
-                scheme_map.map(|m| &m.map_type),
-                "wildlands",
-            )),
-            theme: ThemeId(pick(&cfg.theme, scheme_map.map(|m| &m.theme), "grassland")),
-            size,
-            seed,
-            water_level: tt_proto::Fx::from_ratio(1, 10),
-            cavern: false,
-            // Mines and barrels from the scheme (§9.3).
-            object_density: content
-                .scheme
-                .as_ref()
-                .and_then(|s| tt_content::fixed::decimal_to_fx(s.def.map.object_density).ok())
-                .unwrap_or(tt_proto::Fx::ZERO),
-            bridges: 0,
-            custom: Default::default(),
-        };
-        // `--map <id>` may name an imported map (content/maps/).
-        let map = content.resolve_map(map);
-        let teams = cfg.teams.clamp(2, 8);
-        let mut header = ReplayHeader::new(
-            &content,
-            seed,
-            (0..teams)
-                .map(|t| PlayerInfo {
-                    name: format!("Player {}", t + 1),
-                    team: TeamId(t),
-                })
-                .collect(),
-        );
-        header.map_params = Some(map.clone());
-        header.debug_input = cfg.debug_carve;
-        // Host-and-play goes through the full session (§12.5): a host and one local client
-        // owning every slot. The handshake runs inline (it is instant locally); then the
-        // host runs in the background or stays inline.
-        let players = teams as usize;
-        // Remote players (if hosting) take the last teams, one peer each, after the local
-        // client's PeerId(1).
-        let remote = match cfg.net {
-            NetMode::Host { remote, .. } => remote.min(teams - 1),
-            _ => 0,
-        };
-        let local_teams = teams - remote;
-        let mut peers: std::collections::BTreeMap<PeerId, Vec<PlayerId>> =
-            [(PeerId(1), (0..local_teams).map(PlayerId).collect())].into();
-        for (i, t) in (local_teams..teams).enumerate() {
-            peers.insert(PeerId(2 + i as u16), vec![PlayerId(t)]);
-        }
+        let (header, peers, remote) = host_setup(cfg, &base)?;
+        let teams = header.players.len() as u8;
         let mut eps = tt_net::memory_network(2).into_iter();
         let (Some(host_ep), Some(client_ep)) = (eps.next(), eps.next()) else {
             anyhow::bail!("in-memory transport");
@@ -1441,14 +1451,7 @@ impl Game {
         let manifest = Manifest::of(&base);
         let session = Session::new(
             host_link,
-            SessionConfig {
-                authority: AuthorityConfig::new(players, peers),
-                manifest: manifest.clone(),
-                setup: encode_setup(&header),
-                checksum_interval: CHECKSUM_INTERVAL,
-                expected_checksum: None,
-                countdown_ms: 0,
-            },
+            host_session_config(&header, peers, manifest.clone()),
         );
         let joining = Some(SessionClient::new(
             Box::new(client_ep) as Link,
@@ -1633,6 +1636,10 @@ impl Game {
         }
         if let Err(e) = self.client.poll(now) {
             eprintln!("net: {e}");
+        }
+        // The host started the next match (#668): follow it (the window loop does).
+        if self.host_rematched() && self.request.is_none() {
+            self.request = Some(Request::Follow);
         }
         // A dropped peer's players handed to us (§12.5): our AI plays them from now on.
         for p in self.client.take_adopted() {
@@ -4644,6 +4651,95 @@ impl Game {
     }
 }
 
+/// Which peer plays which players: the local client is `PeerId(1)`, remote peers follow.
+type PeerSlots = std::collections::BTreeMap<PeerId, Vec<PlayerId>>;
+
+/// The match a host sets up from `cfg` (§12.5): the header every peer builds its world
+/// from, which peer plays which players (the local client `PeerId(1)` the first teams,
+/// each remote peer one of the last), and how many teams are remote. Shared by a first
+/// match and a rematch (#668), so a rematch's peers are the ones already connected.
+fn host_setup(cfg: &MatchConfig, base: &Content) -> anyhow::Result<(ReplayHeader, PeerSlots, u8)> {
+    let content = base
+        .for_preset(&cfg.scheme)
+        .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", cfg.scheme))?;
+    let (seed, size) = (cfg.seed, cfg.size);
+    // Map type and theme: the command line, else the scheme's map section.
+    let scheme_map = content.scheme.as_ref().map(|s| &s.def.map);
+    let pick = |arg: &Option<String>, from_scheme: Option<&String>, default: &str| {
+        arg.clone()
+            .or_else(|| from_scheme.filter(|s| !s.is_empty()).cloned())
+            .unwrap_or_else(|| default.into())
+    };
+    let map = MapParams {
+        map_type: MapTypeId(pick(
+            &cfg.map_type,
+            scheme_map.map(|m| &m.map_type),
+            "wildlands",
+        )),
+        theme: ThemeId(pick(&cfg.theme, scheme_map.map(|m| &m.theme), "grassland")),
+        size,
+        seed,
+        water_level: tt_proto::Fx::from_ratio(1, 10),
+        cavern: false,
+        // Mines and barrels from the scheme (§9.3).
+        object_density: content
+            .scheme
+            .as_ref()
+            .and_then(|s| tt_content::fixed::decimal_to_fx(s.def.map.object_density).ok())
+            .unwrap_or(tt_proto::Fx::ZERO),
+        bridges: 0,
+        custom: Default::default(),
+    };
+    // `--map <id>` may name an imported map (content/maps/).
+    let map = content.resolve_map(map);
+    let teams = cfg.teams.clamp(2, 8);
+    let mut header = ReplayHeader::new(
+        &content,
+        seed,
+        (0..teams)
+            .map(|t| PlayerInfo {
+                name: format!("Player {}", t + 1),
+                team: TeamId(t),
+            })
+            .collect(),
+    );
+    header.map_params = Some(map.clone());
+    header.debug_input = cfg.debug_carve;
+    // Remote players (if hosting) take the last teams, one peer each, after the local
+    // client's PeerId(1).
+    let remote = match cfg.net {
+        NetMode::Host { remote, .. } => remote.min(teams - 1),
+        _ => 0,
+    };
+    let local_teams = teams - remote;
+    let mut peers: std::collections::BTreeMap<PeerId, Vec<PlayerId>> =
+        [(PeerId(1), (0..local_teams).map(PlayerId).collect())].into();
+    for (i, t) in (local_teams..teams).enumerate() {
+        peers.insert(PeerId(2 + i as u16), vec![PlayerId(t)]);
+    }
+    Ok((header, peers, remote))
+}
+
+/// The host's session for a match set up by [`host_setup`]. Host-and-play goes through
+/// the full session (§12.5): a host and one local client owning every local slot.
+fn host_session_config(
+    header: &ReplayHeader,
+    peers: PeerSlots,
+    manifest: Manifest,
+) -> SessionConfig {
+    SessionConfig {
+        authority: AuthorityConfig::new(header.players.len(), peers),
+        manifest,
+        setup: encode_setup(header),
+        checksum_interval: CHECKSUM_INTERVAL,
+        expected_checksum: None,
+        countdown_ms: 0,
+    }
+}
+
+/// What a joined player's end screen says instead of offering a rematch (#668).
+pub const WAIT_FOR_HOST: &str = "Waiting for the host to start a rematch";
+
 /// How long hosting waits for its players, and joining for the host to start.
 const JOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -4672,6 +4768,45 @@ pub struct Pending {
 }
 
 impl Pending {
+    fn new(
+        cfg: &MatchConfig,
+        viewport: Vec2,
+        base: Content,
+        session: Option<Session<Link>>,
+        client: Option<SessionClient<Link>>,
+        wait: std::time::Duration,
+        teams: Option<u8>,
+    ) -> Pending {
+        Pending {
+            cfg: cfg.clone(),
+            viewport,
+            base,
+            session,
+            client,
+            built: None,
+            t0: web_time::Instant::now(),
+            wait,
+            rounds: 0,
+            teams,
+            #[cfg(target_arch = "wasm32")]
+            browser: None,
+        }
+    }
+
+    /// Poll until the match starts (natively: sleeping a little between polls while it
+    /// waits on other players). The browser can't block; it polls once a frame instead.
+    pub fn finish(mut self) -> anyhow::Result<Game> {
+        loop {
+            if let Some(g) = self.poll()? {
+                return Ok(g);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.waits() {
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+        }
+    }
+
     /// Whether it waits on other players (else it is done in a few polls).
     pub fn waits(&self) -> bool {
         !self.wait.is_zero()
@@ -7189,6 +7324,115 @@ pub(crate) mod tests {
             host.world.turn.turn_number >= 2,
             "turns pass between host and guest"
         );
+    }
+
+    #[test]
+    fn an_online_rematch_brings_the_remote_player_along() {
+        // #668: after a match against a remote player, the host's rematch used to build a
+        // new endpoint nobody knew (its button did nothing) while the joiner reconnected as
+        // a spectator and fast-forwarded through the old match. Now the next match starts
+        // on the same connection and both sides play it from tick 0.
+        let mut host_cfg = cfg(false);
+        host_cfg.host = HostMode::Background;
+        host_cfg.net = NetMode::Host {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            remote: 1,
+            via_relay: false,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let first = host_cfg.clone();
+        let host = std::thread::spawn(move || {
+            Game::new_with(&first, Vec2::new(1280.0, 720.0), |code| {
+                tx.send(code).unwrap();
+            })
+        });
+        let codes = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("lobby code");
+        let mut join_cfg = cfg(false);
+        join_cfg.net = NetMode::Join(codes.native);
+        let mut guest = Game::new(&join_cfg, Vec2::new(1280.0, 720.0)).expect("join");
+        let mut host = host.join().unwrap().expect("host");
+        assert!(host.hosts() && !guest.hosts());
+        // Both teams are human: whoever's turn it is surrenders, so the match ends.
+        let t0 = web_time::Instant::now();
+        while !(host.is_over() && guest.is_over())
+            && t0.elapsed() < std::time::Duration::from_secs(60)
+        {
+            for g in [&mut host, &mut guest] {
+                if g.local_active_team().is_some() && g.world.tick % 20 == 0 {
+                    g.input.push_command(Command::Surrender);
+                }
+                g.update(STEP_S);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(host.is_over() && guest.is_over(), "the match ended");
+        let ended = host.world.checksum();
+
+        // The joiner can't start one itself: it waits for the host.
+        guest.over_at = Some(-10.0);
+        for k in ["KeyR", "Enter"] {
+            assert!(guest.overlay_key(k));
+            assert_eq!(guest.request, None);
+            assert_eq!(guest.toast(), Some(WAIT_FOR_HOST));
+        }
+
+        // The host's rematch (R): the same match again, on the same connection.
+        let host_p = Box::new(host).rematch(&host_cfg).expect("host rematch");
+        assert!(host_p.waits(), "it waits for the remote player");
+        let host = std::thread::spawn(move || host_p.finish());
+        // The joiner sees it and follows.
+        let t0 = web_time::Instant::now();
+        while guest.request != Some(Request::Follow)
+            && t0.elapsed() < std::time::Duration::from_secs(10)
+        {
+            guest.update(STEP_S);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(guest.request, Some(Request::Follow));
+        let mut guest = Box::new(guest)
+            .rematch(&join_cfg)
+            .expect("follow")
+            .finish()
+            .expect("guest's new match");
+        let mut host = host.join().unwrap().expect("host's new match");
+        assert_eq!((host.world.tick, guest.world.tick), (0, 0));
+        assert!(!host.is_over() && !guest.is_over());
+        assert_eq!(host.world.checksum(), guest.world.checksum(), "same match");
+        assert_ne!(host.world.checksum(), ended);
+        assert_eq!(host.header.seed, host_cfg.seed, "a rematch keeps the seed");
+        assert_eq!(host.client.slots(), [PlayerId(0)]);
+        assert_eq!(guest.client.slots(), [PlayerId(1)]);
+        assert!(guest.request.is_none());
+
+        // And they play it together, in step.
+        let mut sums: [std::collections::BTreeMap<u64, u128>; 2] = Default::default();
+        let t0 = web_time::Instant::now();
+        while (host.world.tick < 120 || guest.world.tick < 120)
+            && t0.elapsed() < std::time::Duration::from_secs(30)
+        {
+            for (k, g) in [&mut host, &mut guest].into_iter().enumerate() {
+                g.update(STEP_S);
+                sums[k].insert(g.world.tick, g.world.checksum());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(host.world.tick >= 120 && guest.world.tick >= 120);
+        let common: Vec<u64> = sums[0]
+            .keys()
+            .filter(|t| sums[1].contains_key(t))
+            .copied()
+            .collect();
+        assert!(common.len() > 60);
+        assert!(common.iter().all(|t| sums[0][t] == sums[1][t]), "desync");
+
+        // A local match restarts the same way, without waiting on anyone.
+        let local = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let p = Box::new(local).rematch(&cfg(false)).expect("local rematch");
+        assert!(!p.waits());
+        let g = p.finish().expect("local restart");
+        assert_eq!(g.world.tick, 0);
     }
 
     #[test]

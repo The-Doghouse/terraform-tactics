@@ -26,6 +26,11 @@
 //! client builds its world from the setup and reports [`ClientMsg::MapReady`] with the tick-0
 //! checksum; when every peer agrees the host sends [`HostMsg::Countdown`], then
 //! [`HostMsg::Start`]. When a client's match ends it sends [`ClientMsg::Over`].
+//!
+//! # Rematch (reliable)
+//! The host may start the next match on the same connections (#668): it sends
+//! [`HostMsg::Rematch`], and each client leaves lockstep and says [`ClientMsg::Hello`] again,
+//! so the whole handshake above runs once more with the new setup.
 
 use crate::manifest::Manifest;
 use crate::session::Reject;
@@ -34,8 +39,8 @@ use serde::{Deserialize, Serialize};
 use tt_proto::{PlayerId, PlayerInput, TickInput};
 
 /// Bumped on any change to these types. 2: multi-slot clients. 3: session handshake, desync
-/// values. 5: chat.
-pub const PROTOCOL_VERSION: u8 = 6;
+/// values. 5: chat. 6: crafting commands. 7: rematch.
+pub const PROTOCOL_VERSION: u8 = 7;
 
 /// Longest chat line, characters (longer ones are cut).
 pub const MAX_CHAT: usize = 200;
@@ -168,6 +173,10 @@ pub enum HostMsg {
         /// The text.
         text: String,
     },
+    /// Reliable. This match is finished with: the host has opened a new session on the same
+    /// connection (a rematch, #668). Leave lockstep and say [`ClientMsg::Hello`] again; the
+    /// new match's [`HostMsg::Setup`] follows.
+    Rematch,
 }
 
 /// A message that could not be decoded.

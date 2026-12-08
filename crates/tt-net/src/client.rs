@@ -191,6 +191,8 @@ pub struct LockstepClient<T> {
     chat: Vec<(PeerId, Vec<PlayerId>, String)>,
     /// Players taken over from a dropped peer, not yet collected by [`Self::take_adopted`].
     adopted: Vec<PlayerId>,
+    /// The host started a rematch (#668): this match is over for good.
+    rematch: bool,
 }
 
 impl<T: Transport> LockstepClient<T> {
@@ -221,6 +223,7 @@ impl<T: Transport> LockstepClient<T> {
             paused: None,
             chat: Vec::new(),
             adopted: Vec::new(),
+            rematch: false,
         }
     }
 
@@ -320,9 +323,30 @@ impl<T: Transport> LockstepClient<T> {
         &mut self.transport
     }
 
+    /// The host has started a rematch on this connection (#668): stop stepping and hand the
+    /// transport to [`Self::into_session`]. Nothing after the host's
+    /// [`HostMsg::Rematch`] is read, so the new session sees it all.
+    pub fn rematch(&self) -> bool {
+        self.rematch
+    }
+
+    /// Back to the session (#668): a [`SessionClient`](crate::SessionClient) on the same
+    /// transport and host, in `Lobby`, that says hello as `name` with `manifest` on its first
+    /// poll.
+    pub fn into_session(
+        self,
+        name: impl Into<String>,
+        manifest: crate::Manifest,
+    ) -> crate::SessionClient<T> {
+        crate::SessionClient::new(self.transport, self.cfg.host, name, manifest)
+    }
+
     /// Receive and process everything waiting; send pings and resends that are due.
     pub fn poll(&mut self, now_ms: u64) -> Result<(), NetError> {
         self.now_ms = now_ms;
+        if self.rematch {
+            return Ok(());
+        }
         if !self.started {
             self.started = true;
             self.assign_inputs();
@@ -400,6 +424,11 @@ impl<T: Transport> LockstepClient<T> {
                         self.adopt(&players);
                     }
                 }
+                // The rest belongs to the next match's session: leave it queued.
+                HostMsg::Rematch => {
+                    self.rematch = true;
+                    return Ok(());
+                }
                 // Session messages ([`crate::session`]); a late duplicate is harmless.
                 HostMsg::Setup { .. }
                 | HostMsg::Reject(_)
@@ -438,6 +467,9 @@ impl<T: Transport> LockstepClient<T> {
                 expected: self.next_step,
                 actual: sim.tick(),
             });
+        }
+        if self.rematch {
+            return Ok(None);
         }
         let Some(frame) = self.frames.remove(&self.next_step) else {
             return Ok(None);

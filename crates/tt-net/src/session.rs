@@ -16,6 +16,10 @@
 //! - **Countdown, InMatch:** the host counts down, then starts; [`SessionClient::into_lockstep`]
 //!   turns the session into a [`LockstepClient`] on the same transport.
 //! - **PostMatch:** the app reports the end with [`LockstepClient::report_over`].
+//! - **Rematch** (#668): the host may open the next match on the same connection. The
+//!   lockstep client sees [`HostMsg::Rematch`] ([`LockstepClient::rematch`]), and
+//!   [`LockstepClient::into_session`] turns it back into a session client in `Lobby`, which
+//!   says hello to the new match.
 //!
 //! The host side lives in `tt-server` (`tt_server::session`). Like the rest of `tt-net`,
 //! nothing here reads a clock.
@@ -223,7 +227,9 @@ impl<T: Transport> SessionClient<T> {
                 | HostMsg::Paused { .. }
                 | HostMsg::Resumed
                 | HostMsg::Takeover { .. }
-                | HostMsg::Chat { .. } => {}
+                | HostMsg::Chat { .. }
+                // This client is already saying hello to the new match.
+                | HostMsg::Rematch => {}
             }
         }
         Ok(None)

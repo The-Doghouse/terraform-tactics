@@ -290,6 +290,16 @@ impl<T: Transport> Authority<T> {
         self.broadcast(Channel::Reliable, |_| Some(msg.clone()));
     }
 
+    /// Peers dropped after going silent (their players were taken over).
+    pub fn dropped(&self) -> &BTreeSet<PeerId> {
+        &self.dropped
+    }
+
+    /// The transport back, for the next match's session (a rematch, #668).
+    pub fn into_transport(self) -> T {
+        self.transport
+    }
+
     /// The input assembler (its `log()` is the match's input log).
     pub fn host(&self) -> &LockstepHost {
         &self.host
