@@ -202,3 +202,17 @@ December 2026, the owner's playtest report:
 - The style should lean warlike, not toylike (#673): grittier, weathered, military.
 - Terrain is still too boring, and maps must be rerollable with a new seed (#674).
 - Air and napalm strikes were too fast (#675).
+
+8 December 2026, the owner's third note: **depth**. "Overall the game is lacking depth.
+Needs more variety, chaos, replayability. Give players a reason to pursue multiple
+strategies." The assessment (`docs/depth-roadmap.md`) found about 60 weapons, 12 map types,
+8 themes, 6 vehicles and 14 events adding up to roughly one strategy: free blasts at least
+as good as limited ones, free mobility, events off by default, identical teams, crafting
+that only mints ammo, and nothing that persists. The pillars:
+- **Every weapon is a verb**, with a job the bazooka can't do and an answer (#688, #524).
+- **Ground worth fighting for**: mobility costs, places pay (#694, #696, #526, #530).
+- **A battlefield that reacts**: elements and materials combine by visible rules (#689).
+- **An economy of tradeoffs**: scarce, contested salvage and power turns (#693, #692).
+- **No two matches alike**: doctrines, modifiers, escalation, a deal of battles, a run
+  mode and a record (#687, #691, #532, #695, #690, #697, #533, #535).
+Measure first (#525); every new system keeps a visible tell (pillar 6) and never stalls a turn.
