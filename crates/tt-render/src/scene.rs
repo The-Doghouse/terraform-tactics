@@ -421,6 +421,8 @@ pub struct TeamSnap {
     pub name: String,
     /// What its moles wear (#518): a `hat/<id>` region ([`hat_region`]), or none.
     pub hat: Option<&'static str>,
+    /// Crafting materials in its pouch (#693), shown on the team bar; 0 without crafting.
+    pub salvage: u32,
 }
 
 /// Put `hat` on a posed mole (#518): on the head (where the eyes pivot), turned with it,
@@ -563,6 +565,9 @@ pub struct TurnSnap {
     pub hold: Option<Hold>,
     /// The selected weapon places a girder: the team's angle step (22.5° each, #498).
     pub girder: Option<u8>,
+    /// The weapon mod loaded for the team's next shot (#693), by name, and whether the
+    /// selected weapon takes it.
+    pub weapon_mod: Option<(String, bool)>,
     /// The selected weapon bounces: `Some(true)` on the team's low bounce setting (#491).
     pub bounce: Option<bool>,
     /// The turn's worm has a walking bomb out (#490): `Some(true)` while it can still be
@@ -828,6 +833,7 @@ impl SceneSnapshot {
                     alive: !t.surrendered && !living.is_empty(),
                     name: String::new(),
                     hat: None,
+                    salvage: t.salvage.iter().map(|&n| u32::from(n)).sum(),
                 }
             })
             .collect();
@@ -854,6 +860,14 @@ impl SceneSnapshot {
                 .map(|f| match world.turn.fuse_seconds {
                     s if s > 0 && f.adjustable => s,
                     _ => to_f32(f.seconds).round() as u8,
+                }),
+            weapon_mod: world
+                .turn
+                .team
+                .and_then(|t| Some((t, world.teams.get(t.0 as usize)?.weapon_mod?)))
+                .map(|(t, m)| {
+                    let takes = world.turn.weapon.is_some_and(|w| world.modded(t, w) != w);
+                    (m.name().to_string(), takes)
                 }),
             girder: world
                 .turn

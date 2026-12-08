@@ -702,17 +702,16 @@ fn to_team0_turn(w: &mut World, c: &Content) {
 
 #[test]
 fn the_ai_crafts_a_weapon_it_can_afford_then_plays_on() {
-    // #610: with materials for dynamite it crafts it at the start of its turn.
+    // #610, #693: with materials for a weapon mod it crafts one at the start of its turn.
     let c = content();
     let mut w = world(&c, 4);
     to_team0_turn(&mut w, &c);
     let k = w.rules.craft.kinds;
     let t = &mut w.teams[0];
+    t.salvage.clear();
     t.salvage.resize(c.craft.salvage.len(), 0);
-    t.salvage[k.powder.expect("powder").0 as usize] = 3;
-    t.salvage[k.wire.expect("wire").0 as usize] = 1;
-    let dynamite = c.weapons.id_of("dynamite").expect("dynamite");
-    let before = w.ammo(&c, TeamId(0), dynamite);
+    t.salvage[k.stone.expect("stone").0 as usize] = 2;
+    t.salvage[k.powder.expect("powder").0 as usize] = 1;
     let mut ai = AiPlayer::new(Profile::for_difficulty(4), 1);
     let mut crafted = false;
     for _ in 0..200 {
@@ -728,7 +727,8 @@ fn the_ai_crafts_a_weapon_it_can_afford_then_plays_on() {
         }
     }
     assert!(crafted, "it crafted");
-    assert_eq!(w.ammo(&c, TeamId(0), dynamite), before.map(|n| n + 1));
+    // Which mod is the team's taste (#693); one is loaded.
+    assert!(w.teams[0].weapon_mod.is_some());
     // And the turn goes on to a shot or a skip, not a stall.
     let turn = w.turn.turn_number;
     for _ in 0..3000 {

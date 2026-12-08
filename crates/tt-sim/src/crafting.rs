@@ -20,9 +20,9 @@ use crate::turn::TurnPhase;
 use crate::World;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
-use tt_content::craft::{Rarity, RecipeBoon, RecipeOutput};
+use tt_content::craft::{Rarity, RecipeBoon, RecipeOutput, WeaponMod};
 use tt_content::Content;
-use tt_proto::{DropId, Fx, RecipeId, SalvageId, SimEvent, TeamId, Vec2Fx, WormId};
+use tt_proto::{DropId, Fx, RecipeId, SalvageId, SimEvent, TeamId, Vec2Fx, WeaponId, WormId};
 use tt_rng::Pcg64;
 use tt_terrain::materials as m;
 
@@ -77,6 +77,8 @@ pub struct CraftRules {
     pub kinds: Kinds,
     /// Each kind's rarity, by `SalvageId` (crate contents are weighted by it).
     pub rarity: Vec<u8>,
+    /// Weapon mods (#693): each moddable weapon's copy under each mod.
+    pub mods: alloc::collections::BTreeMap<(WeaponId, WeaponMod), WeaponId>,
 }
 
 impl CraftRules {
@@ -126,6 +128,19 @@ impl CraftRules {
                     Rarity::Common => 6,
                     Rarity::Uncommon => 3,
                     Rarity::Rare => 1,
+                })
+                .collect(),
+            mods: content
+                .weapons
+                .iter()
+                .filter(|(_, w)| !w.id.starts_with('~'))
+                .flat_map(|(id, w)| {
+                    WeaponMod::ALL.into_iter().filter_map(move |m| {
+                        let copy = content
+                            .weapons
+                            .id_of(&tt_content::craft::mod_id(&w.id, m))?;
+                        Some(((id, m), copy))
+                    })
                 })
                 .collect(),
         }
@@ -188,6 +203,8 @@ pub enum RecipeStatus {
     Spent,
     /// The pouch lacks some input.
     Short,
+    /// A weapon mod is already loaded for the next shot (#693).
+    Loaded,
 }
 
 impl World {
@@ -212,6 +229,16 @@ impl World {
         if !r.allowed.get(recipe.0 as usize).copied().unwrap_or(false) {
             return RecipeStatus::Barred;
         }
+        // A call-in the match can't use would be wasted (#693).
+        if let RecipeOutput::Ammo { weapon, .. } = rc.output {
+            let call = matches!(
+                content.weapons.get(weapon).map(|w| &w.launch),
+                Some(tt_content::weapon::LaunchKind::VehicleEntry(_))
+            );
+            if call && !self.rules.crates.vehicle_calls.contains(&weapon) {
+                return RecipeStatus::Barred;
+            }
+        }
         let now = self.turn.team == Some(team)
             && self.active.is_some()
             && matches!(
@@ -223,6 +250,14 @@ impl World {
         }
         if self.turn.crafts >= r.per_turn {
             return RecipeStatus::Spent;
+        }
+        if matches!(rc.output, RecipeOutput::Mod { .. })
+            && self
+                .teams
+                .get(team.0 as usize)
+                .is_some_and(|t| t.weapon_mod.is_some())
+        {
+            return RecipeStatus::Loaded;
         }
         if rc
             .inputs
@@ -327,6 +362,24 @@ pub(crate) fn craft(world: &mut World, content: &Content, team: TeamId, recipe: 
                 RecipeBoon::ExtraTime => tt_proto::Boon::ExtraTime,
             },
         ),
+        RecipeOutput::Mod { kind } => {
+            if let Some(t) = world.teams.get_mut(team.0 as usize) {
+                t.weapon_mod = Some(*kind);
+            }
+        }
+        RecipeOutput::Salvage { kind, count } => give(world, team, *kind, *count),
+    }
+}
+
+impl World {
+    /// The weapon `team`'s next shot with `weapon` flies as (#693): its mod copy when the
+    /// team has a mod loaded and the weapon takes it, else the weapon itself.
+    pub fn modded(&self, team: TeamId, weapon: WeaponId) -> WeaponId {
+        self.teams
+            .get(team.0 as usize)
+            .and_then(|t| t.weapon_mod)
+            .and_then(|m| self.rules.craft.mods.get(&(weapon, m)).copied())
+            .unwrap_or(weapon)
     }
 }
 
@@ -360,18 +413,49 @@ fn spawn(world: &mut World, pos: Vec2Fx, kind: SalvageId, count: u8) {
 
 /// Roll `chance` (× the scheme's drop rate) and drop one `kind` at `pos` if it comes up.
 fn roll(world: &mut World, pos: Vec2Fx, kind: Option<SalvageId>, chance: Fx) {
+    roll_mined(world, pos, kind, chance, None);
+}
+
+/// [`roll`], but a drop goes straight to `miner`'s team half the time (#693): whoever
+/// blows the crater mines it, and the rest flies out for anyone to grab.
+fn roll_mined(
+    world: &mut World,
+    pos: Vec2Fx,
+    kind: Option<SalvageId>,
+    chance: Fx,
+    miner: Option<WormId>,
+) {
     let Some(kind) = kind else {
         return;
     };
-    let p = (chance * world.rules.craft.drop_rate).min(Fx::ONE);
-    if p > Fx::ZERO && world.craft.rng.unit() < p {
-        spawn(world, pos, kind, 1);
+    // The expected count: whole units always, then the fraction as a chance (#693).
+    let mut p = (chance * world.rules.craft.drop_rate).min(Fx::from_int(4));
+    while p > Fx::ZERO {
+        if p < Fx::ONE && world.craft.rng.unit() >= p {
+            break;
+        }
+        p -= Fx::ONE;
+        let mined = miner
+            .and_then(|m| Some((m, world.worms.get(m)?.team)))
+            .filter(|_| world.craft.rng.unit() < Fx::HALF);
+        match mined {
+            Some((worm, team)) => {
+                give(world, team, kind, 1);
+                world.events.push(SimEvent::SalvageCollected {
+                    worm,
+                    salvage: kind,
+                    count: 1,
+                    pos,
+                });
+            }
+            None => spawn(world, pos, kind, 1),
+        }
     }
 }
 
 /// An explosion at `at` is about to blow out a crater of `radius` px: sample what it will
 /// remove (nine points, before the carve) and roll a drop for each kind of ground found.
-pub(crate) fn crater(world: &mut World, at: Vec2Fx, radius: u32) {
+pub(crate) fn crater(world: &mut World, at: Vec2Fx, radius: u32, miner: Option<WormId>) {
     if !world.rules.craft.enabled || radius == 0 {
         return;
     }
@@ -411,27 +495,30 @@ pub(crate) fn crater(world: &mut World, at: Vec2Fx, radius: u32) {
     let size = Fx::from_ratio(i64::from(r.clamp(10, 60)), 40);
     let k = world.rules.craft.kinds;
     let share = |c: i64, base: (i64, i64)| Fx::from_ratio(base.0 * c, base.1 * 9) * size;
-    roll(
+    roll_mined(
         world,
         at,
-        k.stone,
-        share(n[0], (12, 100)) + share(n[1], (30, 100)),
+        k.stone, // #693: common enough that a team crafts every few turns.
+        share(n[0], (160, 100)) + share(n[1], (240, 100)),
+        miner,
     );
-    roll(
+    roll_mined(
         world,
         at,
         k.crystal,
-        share(n[1], (6, 100)) + share(n[6], (90, 100)),
+        share(n[1], (10, 100)) + share(n[6], (90, 100)),
+        miner,
     );
-    roll(world, at, k.scrap, share(n[2], (45, 100)));
-    roll(world, at, k.wire, share(n[2], (15, 100)));
-    roll(
+    roll_mined(world, at, k.scrap, share(n[2], (45, 100)), miner);
+    roll_mined(world, at, k.wire, share(n[2], (15, 100)), miner);
+    roll_mined(
         world,
         at,
         k.ice_shard,
         share(n[3], (35, 100)) + share(n[4], (10, 100)),
+        miner,
     );
-    roll(world, at, k.lava_rock, share(n[5], (60, 100)));
+    roll_mined(world, at, k.lava_rock, share(n[5], (60, 100)), miner);
 }
 
 /// A barrel (`barrel`) or mine went off at `pos`.
@@ -669,7 +756,7 @@ mod tests {
         let c = content("pro");
         let mut w = off;
         for x in [200, 400, 600] {
-            crater(&mut w, Vec2Fx::from_ints(x, 320), 50);
+            crater(&mut w, Vec2Fx::from_ints(x, 320), 50, None);
             object(&mut w, Vec2Fx::from_ints(x, 280), true);
             wreck(&mut w, Vec2Fx::from_ints(x, 280));
         }
@@ -684,7 +771,7 @@ mod tests {
         // Ten big craters: what each drops is the dice's, so enough of them that the
         // count doesn't hang on one roll.
         for x in [100, 180, 260, 340, 420, 500, 580, 660, 740, 850] {
-            crater(&mut w, Vec2Fx::from_ints(x, 330), 60);
+            crater(&mut w, Vec2Fx::from_ints(x, 330), 60, None);
         }
         let from_ground = w.craft.drops.len();
         assert!(
@@ -743,15 +830,15 @@ mod tests {
         let c = content("intermediate");
         let mut w = world(&c);
         let team = to_turn(&mut w, &c);
-        let dyn_recipe = c.craft.recipe_id("dynamite").expect("recipe");
-        let dynamite = c.weapons.id_of("dynamite").expect("weapon");
+        let dyn_recipe = c.craft.recipe_id("grapple_rope").expect("recipe");
+        let dynamite = c.weapons.id_of("grapple_rope").expect("weapon");
         let (powder, wire) = (
-            w.rules.craft.kinds.powder.expect("powder"),
+            w.rules.craft.kinds.scrap.expect("scrap"),
             w.rules.craft.kinds.wire.expect("wire"),
         );
         // Short: nothing happens, and the status says why.
         let (p0, wi0) = (w.salvage_of(team, powder), w.salvage_of(team, wire));
-        if p0 < 3 || wi0 < 1 {
+        if p0 < 1 || wi0 < 2 {
             assert_eq!(w.recipe_status(&c, team, dyn_recipe), RecipeStatus::Short);
             let ev = craft_cmd(&mut w, &c, dyn_recipe);
             assert!(!ev.iter().any(|e| matches!(e, SimEvent::Crafted { .. })));
@@ -765,9 +852,9 @@ mod tests {
         assert!(ev
             .iter()
             .any(|e| matches!(e, SimEvent::Crafted { recipe, .. } if *recipe == dyn_recipe)));
-        assert_eq!(w.salvage_of(team, powder), p0 - 3);
-        assert_eq!(w.salvage_of(team, wire), wi0 - 1);
-        assert_eq!(w.ammo(&c, team, dynamite), Some(ammo0 + 1));
+        assert_eq!(w.salvage_of(team, powder), p0 - 1);
+        assert_eq!(w.salvage_of(team, wire), wi0 - 2);
+        assert_eq!(w.ammo(&c, team, dynamite), Some(ammo0 + 2));
         assert!(
             matches!(w.turn.phase, TurnPhase::Aim | TurnPhase::Ready { .. }),
             "not a shot"
@@ -776,10 +863,66 @@ mod tests {
         assert_eq!(w.recipe_status(&c, team, dyn_recipe), RecipeStatus::Spent);
         let ev = craft_cmd(&mut w, &c, dyn_recipe);
         assert!(!ev.iter().any(|e| matches!(e, SimEvent::Crafted { .. })));
-        assert_eq!(w.salvage_of(team, powder), p0 - 3);
+        assert_eq!(w.salvage_of(team, powder), p0 - 1);
         // The other team can't craft on this turn.
         let other = TeamId(1 - team.0);
         assert_eq!(w.recipe_status(&c, other, dyn_recipe), RecipeStatus::NotNow);
+    }
+
+    #[test]
+    fn the_shooter_mines_part_of_what_its_crater_digs_up() {
+        // #693: about half of a crater's yield goes straight to the shooter's team.
+        let c = content("intermediate");
+        let mut w = world(&c);
+        let team = to_turn(&mut w, &c);
+        let miner = w.active.expect("active").worm;
+        let stone = w.rules.craft.kinds.stone.expect("stone");
+        let before = w.salvage_of(team, stone);
+        for i in 0..10 {
+            crater(
+                &mut w,
+                Vec2Fx::from_ints(100 + i * 70, 330),
+                60,
+                Some(miner),
+            );
+        }
+        let mined = w.salvage_of(team, stone) - before;
+        let flew = w.craft.drops.len() as u16;
+        assert!(mined >= 4 && flew >= 4, "mined {mined}, flew {flew}");
+    }
+
+    #[test]
+    fn mods_load_once_and_refining_turns_common_into_rare() {
+        // #693.
+        let c = content("intermediate");
+        let mut w = world(&c);
+        w.rules.craft.per_turn = 5;
+        let team = to_turn(&mut w, &c);
+        let heavy = c.craft.recipe_id("mod_heavy").expect("recipe");
+        let refine = c.craft.recipe_id("refine_crystal").expect("recipe");
+        let k = w.rules.craft.kinds;
+        let (stone, scrap, crystal) = (
+            k.stone.expect("stone"),
+            k.scrap.expect("scrap"),
+            k.crystal.expect("crystal"),
+        );
+        give(&mut w, team, stone, 20);
+        give(&mut w, team, scrap, 5);
+        assert_eq!(w.recipe_status(&c, team, heavy), RecipeStatus::Ready);
+        craft_cmd(&mut w, &c, heavy);
+        assert_eq!(w.teams[team.0 as usize].weapon_mod, Some(WeaponMod::Heavy));
+        // One loaded at a time.
+        assert_eq!(w.recipe_status(&c, team, heavy), RecipeStatus::Loaded);
+        let (s0, c0) = (w.salvage_of(team, stone), w.salvage_of(team, crystal));
+        assert_eq!(w.recipe_status(&c, team, refine), RecipeStatus::Ready);
+        craft_cmd(&mut w, &c, refine);
+        assert_eq!(w.salvage_of(team, stone), s0 - 3);
+        assert_eq!(w.salvage_of(team, crystal), c0 + 1);
+        // A call-in the match can't use is barred.
+        let tank = c.craft.recipe_id("call_tank").expect("recipe");
+        assert_ne!(w.recipe_status(&c, team, tank), RecipeStatus::Barred);
+        w.rules.crates.vehicle_calls.clear();
+        assert_eq!(w.recipe_status(&c, team, tank), RecipeStatus::Barred);
     }
 
     #[test]
@@ -814,6 +957,8 @@ mod tests {
             .map(|(i, m)| (i, m.team))
             .expect("mole");
         let scrap = w.rules.craft.kinds.scrap.expect("scrap");
+        // Only scrap in the pouch (not the scheme's starting materials).
+        w.teams[team.0 as usize].salvage.clear();
         give(&mut w, team, scrap, 5);
         let before = w.salvage_of(team, scrap);
         if let Some(m) = w.worms.get_mut(id) {

@@ -64,12 +64,127 @@ pub enum RecipeBoon {
     ExtraTime,
 }
 
-/// What a recipe makes. `W` is how it names a weapon: a string id when authored, a
-/// [`WeaponId`] when resolved.
+/// A weapon mod (#693): crafted, then applied to the team's next projectile shot, which
+/// flies as a private `~<weapon>/+<mod>` copy of its weapon ([`mod_copy`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum WeaponMod {
+    /// Scatters four bomblets where it goes off.
+    Cluster,
+    /// Sets the ground alight where it goes off.
+    Incendiary,
+    /// Ignores the wind and hits a fifth harder.
+    Heavy,
+    /// Bounces on a 3 s fuse instead of going off on contact.
+    Bouncy,
+}
+
+impl WeaponMod {
+    /// Every mod, in order.
+    pub const ALL: [WeaponMod; 4] = [
+        WeaponMod::Cluster,
+        WeaponMod::Incendiary,
+        WeaponMod::Heavy,
+        WeaponMod::Bouncy,
+    ];
+
+    /// The mod's key in copy ids (`~bazooka/+cluster`).
+    pub fn key(self) -> &'static str {
+        match self {
+            WeaponMod::Cluster => "cluster",
+            WeaponMod::Incendiary => "incendiary",
+            WeaponMod::Heavy => "heavy",
+            WeaponMod::Bouncy => "bouncy",
+        }
+    }
+
+    /// Its name for players.
+    pub fn name(self) -> &'static str {
+        match self {
+            WeaponMod::Cluster => "Cluster tip",
+            WeaponMod::Incendiary => "Incendiary",
+            WeaponMod::Heavy => "Heavy round",
+            WeaponMod::Bouncy => "Bouncing round",
+        }
+    }
+}
+
+/// The id of `weapon`'s copy under `m` (#693).
+pub fn mod_id(weapon: &str, m: WeaponMod) -> String {
+    format!("~{weapon}/+{}", m.key())
+}
+
+/// Whether a weapon takes mods: a thrown or launched body the player fires (not a
+/// fragment, a vehicle's gun, or a walking bomb).
+pub fn moddable(w: &WeaponDef) -> bool {
+    use crate::weapon::{ImpactBehaviour, LaunchKind};
+    matches!(&w.launch, LaunchKind::Projectile(p) if !matches!(p.impact, ImpactBehaviour::Walk { .. }))
+        && w.category == crate::weapon::Category::Projectile
+        && !w.tags.contains(&Tag::Fragment)
+        && !w.tags.contains(&Tag::VehicleOnly)
+        && !w.id.starts_with('~')
+}
+
+/// `w`'s copy under `m` (#693): a hidden fragment (no ammo, never in crates) whose
+/// flight or blast the mod changes. Its ammo is the original's; the sim swaps it in.
+pub fn mod_copy(w: &WeaponDef, m: WeaponMod) -> WeaponDef {
+    use crate::weapon::{ClusterSpec, EffectSpec, Fuse, ImpactBehaviour, LaunchKind, StatusSpec};
+    let mut c = w.clone();
+    c.id = mod_id(&w.id, m);
+    c.name = format!("{} ({})", w.name, m.name());
+    c.ammo = Ammo::Limited(0);
+    c.crate_probability = 0.0;
+    if !c.tags.contains(&Tag::Fragment) {
+        c.tags.push(Tag::Fragment);
+    }
+    let LaunchKind::Projectile(p) = &mut c.launch else {
+        return c;
+    };
+    match m {
+        WeaponMod::Cluster => c.effects.push(EffectSpec::Cluster(ClusterSpec {
+            spawn: String::from("cluster_fragment"),
+            count: 4,
+            speed: 3.5,
+            spread_deg: 50.0,
+        })),
+        WeaponMod::Incendiary => c.effects.push(EffectSpec::Burn(StatusSpec {
+            radius_px: 60.0,
+            amount: 8.0,
+            turns: 0,
+        })),
+        WeaponMod::Heavy => {
+            p.wind_factor = 0.0;
+            for e in &mut c.effects {
+                if let EffectSpec::Explosion(x) = e {
+                    // Rounded by hand: `f64::round` needs std (no_std chain, ADR 0001).
+                    x.damage = ((x.damage * 1.2) + 0.5) as i64 as f64;
+                }
+            }
+        }
+        WeaponMod::Bouncy => {
+            if !matches!(p.impact, ImpactBehaviour::Bounce { .. }) {
+                p.impact = ImpactBehaviour::Bounce {
+                    restitution: 0.55,
+                    max_bounces: 0,
+                };
+            }
+            if c.fuse.is_none() {
+                c.fuse = Some(Fuse {
+                    seconds: 3.0,
+                    adjustable: true,
+                });
+            }
+        }
+    }
+    c
+}
+
+/// What a recipe makes. `W` is how it names a weapon and `S` salvage: string ids when
+/// authored, indices when resolved.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all_fields = "camelCase")]
-pub enum RecipeOutput<W> {
+pub enum RecipeOutput<W, S = String> {
     /// Uses of a weapon, added to the team's ammo.
     #[cfg_attr(feature = "openapi", schema(rename_all = "camelCase"))]
     Ammo {
@@ -99,6 +214,20 @@ pub enum RecipeOutput<W> {
         /// Which.
         boon: RecipeBoon,
     },
+    /// A weapon mod for the team's next projectile shot (#693).
+    #[cfg_attr(feature = "openapi", schema(rename_all = "camelCase"))]
+    Mod {
+        /// Which.
+        kind: WeaponMod,
+    },
+    /// Salvage (#693): refine common materials into a rare one.
+    #[cfg_attr(feature = "openapi", schema(rename_all = "camelCase"))]
+    Salvage {
+        /// The kind.
+        kind: S,
+        /// How many.
+        count: u8,
+    },
 }
 
 /// A recipe. `S` names salvage and `W` weapons: strings when authored, indices when
@@ -114,7 +243,7 @@ pub struct Recipe<S: Ord, W> {
     /// Salvage it takes, by kind.
     pub inputs: BTreeMap<S, u8>,
     /// What it makes.
-    pub output: RecipeOutput<W>,
+    pub output: RecipeOutput<W, S>,
 }
 
 /// Authoring form.
@@ -225,7 +354,27 @@ pub fn validate_recipe(rc: &RecipeDef, salvage: &[Salvage], weapons: &[WeaponDef
                     .push(issue(format!("{id}.output.turns"), "turns must be 1..=10"));
             }
         }
-        RecipeOutput::Boon { .. } => {}
+        RecipeOutput::Boon { .. } | RecipeOutput::Mod { .. } => {}
+        RecipeOutput::Salvage { kind, count } => {
+            if !salvage.iter().any(|k| &k.id == kind) {
+                r.errors.push(issue(
+                    format!("{id}.output.kind"),
+                    format!("unknown salvage {kind:?}"),
+                ));
+            }
+            if rc.inputs.contains_key(kind) {
+                r.errors.push(issue(
+                    format!("{id}.output.kind"),
+                    "a recipe can't make what it takes",
+                ));
+            }
+            if !(1..=MAX_COUNT).contains(count) {
+                r.errors.push(issue(
+                    format!("{id}.output.count"),
+                    format!("count must be 1..={MAX_COUNT}"),
+                ));
+            }
+        }
     }
     r.ok = r.errors.is_empty();
     r
@@ -265,6 +414,11 @@ pub fn resolve(rc: &RecipeDef, salvage: &[Salvage], weapons: &[WeaponDef]) -> Re
                 turns: *turns,
             },
             RecipeOutput::Boon { boon } => RecipeOutput::Boon { boon: *boon },
+            RecipeOutput::Mod { kind } => RecipeOutput::Mod { kind: *kind },
+            RecipeOutput::Salvage { kind, count } => RecipeOutput::Salvage {
+                kind: sid(kind).unwrap_or_default(),
+                count: *count,
+            },
         },
     }
 }

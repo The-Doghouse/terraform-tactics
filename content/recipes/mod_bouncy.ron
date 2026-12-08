@@ -1,0 +1,7 @@
+// A weapon mod (#693): the next shot bounces on a 3 s fuse instead of going off on contact.
+Recipe(
+    id: "mod_bouncy",
+    name: "Bouncing round",
+    inputs: {"stone": 2, "wire": 1},
+    output: Mod(kind: Bouncy),
+)

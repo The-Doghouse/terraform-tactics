@@ -202,6 +202,19 @@ fire afterwards. The weapon panel shows each tool's controls with your own keys:
 | Bungee | Enter arms it; it catches you when you jump or walk off a ledge. |
 | Parachute | Enter opens it while you're falling. Left/Right drift, Space closes it. |
 
+**Crafting** (the `intermediate`, `shopper` and `crazy_crates` schemes). Craters, barrels,
+mines and wrecks drop materials; walk over them to collect them for your team, and the team bar
+shows how many each team carries. K opens the Craft tab. Recipes make what crates don't:
+
+- **Weapon mods** load your team's next shot with a projectile weapon (bazooka, grenade,
+  mortar and the like): a cluster tip scatters bomblets, incendiary sets fires, a heavy round
+  ignores the wind and hits harder, and a bouncing round bounces on a 3 s fuse. One mod at a
+  time; the weapon panel says when one is loaded.
+- **Refining** turns common materials into rare ones: stone into crystal, scrap and crystal
+  into alloy.
+- **Rare recipes**: a railgun, a thunder grenade or a tank call-in, plus first aid, a team
+  shield and boons.
+
 The mouse wheel zooms, and dragging with the middle or right button pans; Z re-centres. With
 `--debug-carve`, a left click blows a crater.
 

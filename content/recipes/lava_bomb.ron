@@ -1,6 +1,0 @@
-Recipe(
-    id: "lava_bomb",
-    name: "Lava bomb",
-    inputs: {"lava_rock": 2, "powder": 1},
-    output: Ammo(weapon: "lava_bomb", count: 1),
-)

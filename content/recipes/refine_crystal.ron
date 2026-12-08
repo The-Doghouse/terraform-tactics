@@ -1,0 +1,7 @@
+// Refining (#693): three common stones into one rare crystal.
+Recipe(
+    id: "refine_crystal",
+    name: "Refine crystal",
+    inputs: {"stone": 3},
+    output: Salvage(kind: "crystal", count: 1),
+)

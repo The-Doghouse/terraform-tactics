@@ -809,10 +809,18 @@ fn fire(
     match &weapon.launch {
         LaunchKind::Projectile(p) => {
             let speed = p.launch_speed.unwrap_or(STANDARD_LAUNCH_SPEED);
-            let fuse = chosen_fuse(weapon, world.turn.fuse_seconds);
+            // A loaded weapon mod (#693) swaps in the weapon's copy, once.
+            let flies = world.modded(team, wid);
+            if flies != wid {
+                if let Some(t) = world.teams.get_mut(team.0 as usize) {
+                    t.weapon_mod = None;
+                }
+            }
+            let flying = content.weapons.get(flies).unwrap_or(weapon);
+            let fuse = chosen_fuse(flying, world.turn.fuse_seconds);
             let id = world.spawn_projectile(
                 content,
-                wid,
+                flies,
                 muzzle,
                 dir * (speed * power),
                 Some(worm_id),
@@ -2288,6 +2296,50 @@ mod tests {
         assert_eq!(p.count(|e| matches!(e, SimEvent::Explosion { .. })), 1);
         // Retreat came and went; it is now the other team's turn.
         assert_ne!(p.w.active.map(|a| a.worm), Some(shooter));
+    }
+
+    #[test]
+    fn a_loaded_mod_flies_the_next_shot_as_its_copy_once() {
+        // #693: a crafted mod swaps the weapon's `~<weapon>/+<mod>` copy into the next
+        // projectile shot, then it's spent.
+        let c = content().for_preset("intermediate").expect("scheme");
+        let heavy = c.weapons.id_of("~bazooka/+heavy").expect("mod copy");
+        let copy = c.weapons.get(heavy).expect("copy");
+        let tt_content::weapon::LaunchKind::Projectile(spec) = &copy.launch else {
+            panic!("a projectile");
+        };
+        assert_eq!(spec.wind_factor, Fx::ZERO, "heavy rounds ignore the wind");
+        assert!(
+            copy.tags.contains(&tt_content::weapon::Tag::Fragment),
+            "hidden"
+        );
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        let team = p.w.turn.team.expect("team");
+        p.w.teams[team.0 as usize].weapon_mod = Some(tt_content::craft::WeaponMod::Heavy);
+        p.select("bazooka");
+        for _ in 0..61 {
+            p.tick(Buttons::FIRE, None);
+        }
+        let (_, proj) = p.w.projectiles.iter().next().expect("in flight");
+        assert_eq!(proj.weapon, heavy, "flies as the copy");
+        assert_eq!(p.w.teams[team.0 as usize].weapon_mod, None, "spent");
+        // Fired still names the weapon the player chose.
+        let bazooka = c.weapons.id_of("bazooka").expect("bazooka");
+        assert!(p
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Fired { weapon, .. } if *weapon == bazooka)));
+        // A weapon that takes no mod leaves it loaded.
+        p.w.teams[team.0 as usize].weapon_mod = Some(tt_content::craft::WeaponMod::Cluster);
+        let shotgun = c.weapons.id_of("shotgun").expect("shotgun");
+        assert_eq!(p.w.modded(team, shotgun), shotgun);
+        assert_ne!(p.w.modded(team, bazooka), bazooka);
     }
 
     #[test]

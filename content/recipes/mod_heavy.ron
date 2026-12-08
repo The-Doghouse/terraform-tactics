@@ -1,0 +1,7 @@
+// A weapon mod (#693): the next shot ignores the wind and hits a fifth harder.
+Recipe(
+    id: "mod_heavy",
+    name: "Heavy round",
+    inputs: {"stone": 4},
+    output: Mod(kind: Heavy),
+)

@@ -106,6 +106,10 @@ pub struct MatchStats {
     pub vehicles: u32,
     /// Crafts.
     pub crafts: u32,
+    /// Crafts by recipe id (#693).
+    pub recipes: BTreeMap<String, u32>,
+    /// Materials collected (#693).
+    pub collected: u32,
     /// Kills by cause.
     pub deaths: BTreeMap<Cause, u32>,
     /// Per weapon, by base id (a `~parent/child` copy counts for its parent).
@@ -271,7 +275,13 @@ pub fn observe(
                 SimEvent::EnvStarted { .. } => m.events += 1,
                 SimEvent::SuddenDeath => m.sudden_death = true,
                 SimEvent::VehicleToggled { .. } => m.vehicles += 1,
-                SimEvent::Crafted { .. } => m.crafts += 1,
+                SimEvent::SalvageCollected { count, .. } => m.collected += u32::from(count),
+                SimEvent::Crafted { recipe, .. } => {
+                    m.crafts += 1;
+                    if let Some(r) = content.craft.recipes.get(recipe.0 as usize) {
+                        *m.recipes.entry(r.id.clone()).or_default() += 1;
+                    }
+                }
                 SimEvent::MatchEnded { winner } => {
                     m.over = true;
                     m.winner = winner;
@@ -614,6 +624,40 @@ impl Report {
             "| Most turns past sudden death | {} | |\n",
             s.max_turns_after_sudden_death
         );
+        // Crafting (#693): how often, and what. No recipe should be most of them.
+        let mut recipes: BTreeMap<&str, u32> = BTreeMap::new();
+        for m in &self.matches {
+            for (r, n) in &m.recipes {
+                *recipes.entry(r.as_str()).or_default() += n;
+            }
+        }
+        let crafts: u32 = recipes.values().sum();
+        let collected: u32 = self.matches.iter().map(|m| m.collected).sum();
+        let turns: u32 = self.matches.iter().map(|m| m.turns).sum();
+        if collected > 0 {
+            let _ = writeln!(
+                o,
+                "Materials collected: {collected} ({:.2} a turn)\n",
+                f64::from(collected) / f64::from(turns.max(1))
+            );
+        }
+        if crafts > 0 {
+            let _ = writeln!(
+                o,
+                "Crafts: {crafts} ({:.2} a turn)\n\n| Recipe | Crafts | Share |\n| --- | --- | --- |",
+                f64::from(crafts) / f64::from(turns.max(1))
+            );
+            let mut by: Vec<_> = recipes.into_iter().collect();
+            by.sort_by_key(|&(r, n)| (core::cmp::Reverse(n), r));
+            for (r, n) in by {
+                let _ = writeln!(
+                    o,
+                    "| {r} | {n} | {:.0}% |",
+                    f64::from(n) * 100.0 / f64::from(crafts)
+                );
+            }
+            let _ = writeln!(o);
+        }
         let mut deaths: BTreeMap<Cause, u32> = BTreeMap::new();
         for m in &self.matches {
             for (c, n) in &m.deaths {

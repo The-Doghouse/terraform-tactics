@@ -225,6 +225,8 @@ mod tests {
         w.rules.sudden_death.trigger_turn = 2;
         w.rules.sudden_death.storm = Fx::from_int(64);
         w.rules.sudden_death.rise = Fx::ZERO;
+        // No weather to muddy the health checks.
+        w.rules.env.enabled = false;
         let hp = |w: &World| -> Vec<Fx> { w.worms.iter().map(|(_, x)| x.health).collect() };
         play(&mut w, &c, 1);
         assert_eq!(storm_px(&w), 0);

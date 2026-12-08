@@ -180,7 +180,7 @@ impl Content {
         }
         let empty = OverrideLayer::new();
         let scheme_label = alloc::format!("{}.weapons", scheme.id);
-        let (defs, mut r) = scheme::apply_layers(
+        let (mut defs, mut r) = scheme::apply_layers(
             &self.defs,
             &[
                 ("theme", &empty),
@@ -188,6 +188,25 @@ impl Content {
                 ("lobby", lobby.unwrap_or(&empty)),
             ],
         );
+        // Weapon mods (#693): a private copy of every moddable weapon per mod a recipe
+        // makes, when the match crafts. `~` sorts last, so shipped ids don't move.
+        if scheme.crafting.enabled {
+            let mods: alloc::collections::BTreeSet<craft::WeaponMod> = self
+                .craft
+                .recipes
+                .iter()
+                .filter_map(|rc| match rc.output {
+                    craft::RecipeOutput::Mod { kind } => Some(kind),
+                    _ => None,
+                })
+                .collect();
+            let copies: Vec<WeaponDef> = defs
+                .iter()
+                .filter(|w| craft::moddable(w))
+                .flat_map(|w| mods.iter().map(move |m| craft::mod_copy(w, *m)))
+                .collect();
+            defs.extend(copies);
+        }
         if r.ok {
             r.merge(validate::validate_weapons(&defs));
         }
