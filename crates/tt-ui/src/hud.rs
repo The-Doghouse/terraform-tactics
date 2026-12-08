@@ -27,6 +27,8 @@ pub struct HudStyle {
     pub scale: f32,
     /// The graphics style (§10.5): team colours follow it (mono: brightness steps, #125).
     pub graphics: tt_render::style::GraphicsStyle,
+    /// How moles' health shows on their plates (#572).
+    pub health: crate::input::HealthDisplay,
 }
 
 impl Default for HudStyle {
@@ -34,6 +36,7 @@ impl Default for HudStyle {
         HudStyle {
             scale: 1.0,
             graphics: tt_render::style::GraphicsStyle::Classic,
+            health: crate::input::HealthDisplay::default(),
         }
     }
 }
@@ -89,6 +92,8 @@ pub fn target_cursor(
 /// Animation state that survives between frames.
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
+    /// Each mole's health bar (#572), by id.
+    bars: Vec<(tt_proto::WormId, HealthBar)>,
     shown_health: Vec<f32>,
     max_health: Vec<f32>,
     /// The turn banner: `(palette, text, shown until)` (#250).
@@ -116,6 +121,111 @@ pub struct HudState {
     /// Where each team last let go of each charged weapon, `(team, weapon, charge)`: the
     /// power bar marks it, so a good shot can be repeated (#491).
     last_charge: Vec<(Option<u8>, String, f32)>,
+}
+
+/// A mole's health bar between frames (#572): the most it has had, and the lagging
+/// "ghost" that shows what a hit just took.
+#[derive(Clone, Copy, Debug)]
+struct HealthBar {
+    /// The bar's full width, HP: the most this mole has had.
+    max: f32,
+    /// Where the ghost segment ends, HP (≥ health): it waits, then drains to the health.
+    ghost: f32,
+    /// When it last lost health (the ghost waits [`GHOST_HOLD_S`] after it).
+    hurt_at: f32,
+    /// When it last gained health (a green flash).
+    healed_at: f32,
+    /// Health last frame.
+    last: f32,
+}
+
+/// How long a bar's ghost waits before draining, s (#572).
+const GHOST_HOLD_S: f32 = 0.5;
+/// How fast it drains, as a fraction of the full bar per second.
+const GHOST_DRAIN: f32 = 0.6;
+/// How long a heal's green flash lasts, s.
+const HEAL_FLASH_S: f32 = 0.7;
+
+impl HealthBar {
+    fn new(health: f32) -> Self {
+        HealthBar {
+            max: health.max(1.0),
+            ghost: health,
+            hurt_at: f32::NEG_INFINITY,
+            healed_at: f32::NEG_INFINITY,
+            last: health,
+        }
+    }
+
+    /// Follow this frame's health.
+    fn update(&mut self, health: f32, time: f32, dt: f32) {
+        if health < self.last {
+            self.hurt_at = time;
+        } else if health > self.last + 0.01 {
+            self.healed_at = time;
+        }
+        self.last = health;
+        self.max = self.max.max(health);
+        if health >= self.ghost {
+            self.ghost = health;
+        } else if time - self.hurt_at > GHOST_HOLD_S {
+            self.ghost = (self.ghost - self.max * GHOST_DRAIN * dt.max(0.0)).max(health);
+        }
+    }
+}
+
+/// Draw a mole's health bar (#572): a dark track, the ghost of a recent hit in white, the
+/// health in the team's colour with a light top edge, pulsing when low, flashing green on
+/// a heal.
+#[allow(clippy::too_many_arguments)]
+fn health_bar(
+    batch: &mut HudBatch,
+    min: Vec2,
+    size: Vec2,
+    health: f32,
+    bar: &HealthBar,
+    team: Rgba,
+    fade: f32,
+    time: f32,
+) {
+    let frac = |hp: f32| (hp / bar.max).clamp(0.0, 1.0);
+    batch.rect(
+        min - Vec2::splat(1.0),
+        size + Vec2::splat(2.0),
+        [0.0, 0.0, 0.0, 0.7 * fade],
+    );
+    batch.rect(min, size, [0.16, 0.13, 0.11, 0.9 * fade]);
+    let ghost = frac(bar.ghost);
+    if ghost > 0.0 {
+        batch.rect(
+            min,
+            Vec2::new(size.x * ghost, size.y),
+            [1.0, 0.96, 0.88, 0.85 * fade],
+        );
+    }
+    let f = frac(health);
+    if f <= 0.0 {
+        return;
+    }
+    let mut c = team;
+    if f < 0.3 {
+        // Low health pulses toward white, gently.
+        let k = 0.3 * (0.5 + 0.5 * (time * 6.0).sin());
+        for ch in c.iter_mut().take(3) {
+            *ch += (1.0 - *ch) * k;
+        }
+    }
+    let fill = Vec2::new((size.x * f).max(1.0), size.y);
+    batch.rect(min, fill, c);
+    batch.rect(
+        min,
+        Vec2::new(fill.x, (size.y * 0.35).max(1.0)),
+        [1.0, 1.0, 1.0, 0.28 * fade],
+    );
+    let heal = 1.0 - (time - bar.healed_at) / HEAL_FLASH_S;
+    if heal > 0.0 {
+        batch.rect(min, fill, [0.45, 1.0, 0.55, 0.7 * heal * fade]);
+    }
 }
 
 /// How long nameplates take to fade out when a shot flies, and back in, s (#409).
@@ -843,6 +953,20 @@ impl HudState {
                 .iter()
                 .any(|(w, t)| *w == id && time - *t < HURT_PLATE_SECONDS)
         };
+        // Health bars follow every living mole each frame, shown or not (#572).
+        self.bars
+            .retain(|(id, _)| cur.worms.iter().any(|w| w.id == *id));
+        for w in &cur.worms {
+            if w.mode == tt_sim::worm::MovementMode::Dead {
+                continue;
+            }
+            match self.bars.iter_mut().find(|(id, _)| *id == w.id) {
+                Some((_, b)) => b.update(w.health, time, dt),
+                None => self.bars.push((w.id, HealthBar::new(w.health))),
+            }
+        }
+        let show_bar = style.health != crate::input::HealthDisplay::Number;
+        let show_num = style.health != crate::input::HealthDisplay::Bar;
         if fade > 0.0 {
             // Placed plates (min, max), so clustered worms' plates stack instead of overdrawing.
             let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
@@ -873,8 +997,24 @@ impl HudState {
                 let hp = format!("{}", w.health.ceil() as i32);
                 let label = worm_label(cur, i);
                 let name = label.as_str();
-                // The plate's box: glyph + name on top, health below.
-                let half_w = (HudBatch::text_width(name, small) / 2.0 + small).max(small * 1.5);
+                // The plate's box: glyph + name on top, health below: a bar in the team's
+                // colour, the number beside it, or both (#572).
+                let nw = HudBatch::text_width(name, small);
+                let gap = small * 0.35;
+                let num_w = if show_num {
+                    HudBatch::text_width(&hp, small)
+                } else {
+                    0.0
+                };
+                let bar_w = if show_bar {
+                    (small * 4.0).max(nw + small - if show_num { gap + num_w } else { 0.0 })
+                } else {
+                    0.0
+                };
+                let row_w = bar_w + num_w + if show_bar && show_num { gap } else { 0.0 };
+                let half_w = (nw / 2.0 + small)
+                    .max(small * 1.5)
+                    .max(row_w / 2.0 + small * 0.4);
                 let plate = |h: Vec2| {
                     (
                         Vec2::new(h.x - half_w, h.y - small * 1.6),
@@ -905,8 +1045,36 @@ impl HudState {
                     [PLATE[0], PLATE[1], PLATE[2], PLATE[3] * fade],
                 );
                 let hc = plate_text(w.palette, fade, style.graphics);
-                batch.text_centered(&hp, head.x, head.y - small * 0.2, small, hc);
-                let nw = HudBatch::text_width(name, small);
+                if show_bar {
+                    let bar = self
+                        .bars
+                        .iter()
+                        .find(|(id, _)| *id == w.id)
+                        .map_or(HealthBar::new(w.health), |(_, b)| *b);
+                    let bh = (small * 0.62).max(7.0).round();
+                    let x0 = head.x - row_w / 2.0;
+                    let top = head.y + small * 0.05 - bh / 2.0;
+                    health_bar(
+                        batch,
+                        Vec2::new(x0, top),
+                        Vec2::new(bar_w, bh),
+                        w.health,
+                        &bar,
+                        c,
+                        fade,
+                        time,
+                    );
+                    if show_num {
+                        batch.text(
+                            &hp,
+                            Vec2::new(x0 + bar_w + gap, head.y - small * 0.45),
+                            small,
+                            hc,
+                        );
+                    }
+                } else {
+                    batch.text_centered(&hp, head.x, head.y - small * 0.2, small, hc);
+                }
                 batch.text(
                     name,
                     Vec2::new(head.x - nw / 2.0 + small * 0.5, head.y - small * 1.5),
@@ -1748,6 +1916,96 @@ mod tests {
             banner_top >= bars_bottom,
             "banner {banner_top} under the bars {bars_bottom}"
         );
+    }
+
+    #[test]
+    fn moles_wear_health_bars_with_a_ghost_after_a_hit() {
+        // #572: a bar in the team's colour under the name; a hit leaves a white ghost that
+        // waits, then drains to the new health.
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 3.0, Vec2::new(1920.0, 1080.0));
+        let worm = |hp: f32| tt_render::scene::WormSnap {
+            id: tt_proto::WormId(tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            }),
+            pos: Vec2::new(500.0, 520.0),
+            vel: Vec2::ZERO,
+            facing: 1.0,
+            mode: tt_sim::worm::MovementMode::Walk,
+            aim_deg: 0.0,
+            palette: 2,
+            health: hp,
+            frozen: false,
+            poisoned: false,
+            shielded: false,
+            rope: Vec::new(),
+            grave_floor: None,
+            crouch: 0.0,
+            flung: false,
+            name: "Ada".into(),
+        };
+        let at = |hp: f32| SceneSnapshot {
+            worms: vec![worm(hp)],
+            worm_radius: 5.0,
+            ..snap()
+        };
+        let ghost_w = |b: &HudBatch| {
+            b.items
+                .iter()
+                .filter_map(|i| match i {
+                    HudItem::Rect { size, color, .. }
+                        if color[0] > 0.99
+                            && color[1] > 0.95
+                            && color[2] > 0.85
+                            && color[2] < 0.9 =>
+                    {
+                        Some(size.x)
+                    }
+                    _ => None,
+                })
+                .fold(0.0, f32::max)
+        };
+        let mut st = HudState::default();
+        let full = frame(&mut st, &at(100.0), &cam, None, 0.0);
+        assert!(
+            texts(&full).iter().any(|t| t == "100"),
+            "the number shows too"
+        );
+        let w_full = ghost_w(&full);
+        assert!(w_full > 0.0, "a bar is drawn");
+        let hit = frame(&mut st, &at(40.0), &cam, None, 0.1);
+        assert!(
+            (ghost_w(&hit) - w_full).abs() < 0.5,
+            "the ghost holds the old health"
+        );
+        let mut later = hit;
+        for i in 0..120 {
+            later = frame(&mut st, &at(40.0), &cam, None, 0.2 + i as f32 * 0.016);
+        }
+        let drained = ghost_w(&later);
+        assert!(
+            (drained - w_full * 0.4).abs() < 1.0,
+            "drained to 40%: {drained} of {w_full}"
+        );
+        // Number only: the old plate, no bar.
+        let mut st = HudState::default();
+        let mut b = HudBatch::default();
+        let s = at(100.0);
+        st.build(
+            &mut b,
+            &s,
+            &s,
+            1.0,
+            &cam,
+            None,
+            0.0,
+            0.016,
+            HudStyle {
+                health: crate::input::HealthDisplay::Number,
+                ..HudStyle::default()
+            },
+        );
+        assert_eq!(ghost_w(&b), 0.0);
     }
 
     #[test]

@@ -976,6 +976,17 @@ impl Menu {
                         }
                     });
                 ui.end_row();
+                // Health over the moles (#572).
+                ui.label(t("settings-health"));
+                let shown = &mut self.settings.health_display;
+                egui::ComboBox::from_id_salt("health")
+                    .selected_text(t(shown.key()))
+                    .show_ui(ui, |ui| {
+                        for h in crate::input::HealthDisplay::ALL {
+                            ui.selectable_value(shown, h, t(h.key()));
+                        }
+                    });
+                ui.end_row();
             });
         let mut again = !self.settings.seen_controls;
         ui.checkbox(&mut again, t("settings-show-card"));

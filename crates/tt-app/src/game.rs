@@ -3725,6 +3725,7 @@ impl Game {
             tt_ui::hud::HudStyle {
                 scale: self.input.settings.hud_scale.clamp(1.0, 2.0),
                 graphics: self.graphics,
+                health: self.input.settings.health_display,
             },
         );
         // Cursor weapon preview (#262): paint footprint or strike drop lines.
@@ -3766,6 +3767,7 @@ impl Game {
                 tt_ui::hud::HudStyle {
                     scale: self.input.settings.hud_scale.clamp(1.0, 2.0),
                     graphics: self.graphics,
+                    health: self.input.settings.health_display,
                 },
             );
         }
