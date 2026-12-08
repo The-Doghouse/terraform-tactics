@@ -797,7 +797,7 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         // Grass tufts (#332): irregular clumps of blades standing up to ~7 px proud of
         // grassy surfaces that face up. Not in flat, which keeps a clean silhouette.
         if (d > -8.0 && !is_flat()) {
-            let te = 1.5;
+            let te = 4.0; // the broad slope, not the pixel staircase (#670)
             let tg = vec2<f32>(sd_at(w + vec2<f32>(te, 0.0)) - sd_at(w - vec2<f32>(te, 0.0)),
                                sd_at(w + vec2<f32>(0.0, te)) - sd_at(w - vec2<f32>(0.0, te)));
             let tl = length(tg);
@@ -807,7 +807,10 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
                 let below = material_near(w - tn * (1.5 - d));
                 let tlook = pal.looks[min(below, 15u)];
                 if (below != 0u && tlook.params.w > 0.0) {
-                    let along = dot(w, vec2<f32>(-tn.y, tn.x));
+                    // Blades stand in world columns (#670). Measured along the surface's
+                    // tangent, the per-pixel jitter of the normal reshuffled the cells from
+                    // one pixel to the next, so slopes shimmered as the view moved.
+                    let along = w.x;
                     let k = along * 0.55;
                     let cell = floor(k);
                     let f = fract(k) - 0.5 + (hash2(vec2<f32>(cell, 1.0)) - 0.5) * 0.3;
@@ -825,7 +828,9 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
                     let half = 0.5 * (1.0 - h / max(tall, 0.01));
                     let off = abs(f - lean * h / max(tall, 0.01) * 0.5);
                     let inside = (half - off) / max(px * 0.55, 0.01);
-                    let blade = clamp(inside, 0.0, 1.0) * step(h, tall) * step(0.01, tall);
+                    // A soft tip a screen pixel long, so tips don't crawl as the view moves.
+                    let tip = clamp((tall - h) / max(px, 0.01), 0.0, 1.0);
+                    let blade = clamp(inside, 0.0, 1.0) * tip * step(0.01, tall);
                     if (blade > 0.001) {
                         var gc = tlook.accent.rgb * mix(1.15, 0.85, h / max(tall, 0.01))
                             * (0.85 + 0.3 * hash2(vec2<f32>(cell, 11.0)));
@@ -866,7 +871,7 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     var n = vec2<f32>(0.0, -1.0);
     let edge_reach = max(16.0, pal.looks[min(m_near, 15u)].params.z + 3.0);
     if (d < edge_reach) {
-        let e = 1.5;
+        let e = 3.0; // wide enough to step over the pixel staircase (#670)
         let grad = vec2<f32>(sd_at(w + vec2<f32>(e, 0.0)) - sd_at(w - vec2<f32>(e, 0.0)),
                              sd_at(w + vec2<f32>(0.0, e)) - sd_at(w - vec2<f32>(0.0, e)));
         let gl = length(grad);
@@ -925,11 +930,22 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     let kind = i32(look.params.x + 0.5);
 
     // Crust: grass on upward-facing surfaces, dark rim on carved/vertical faces.
-    let up = clamp(-n.y, 0.0, 1.0);
     let crust_px = look.params.z;
+    // Whether a face holds grass goes by its broad slope (#670): the 1.5 px normal follows
+    // the pixel staircase, so on a slope near the threshold grass came and went in bars.
+    var up = clamp(-n.y, 0.0, 1.0);
+    if (crust_px > 0.0 && look.params.w > 0.0 && depth < crust_px + 3.0) {
+        let eb = 4.0;
+        let gb = vec2<f32>(sd_at(w + vec2<f32>(eb, 0.0)) - sd_at(w - vec2<f32>(eb, 0.0)),
+                           sd_at(w + vec2<f32>(0.0, eb)) - sd_at(w - vec2<f32>(0.0, eb)));
+        let gbl = length(gb);
+        up = select(up, clamp(gb.y / gbl, 0.0, 1.0), gbl > 1e-4);
+    }
     if (crust_px > 0.0 && depth < min(info.sdf_range - 1.0, crust_px + 3.0)) {
-        // Blade noise runs along the surface tangent, so slopes don't hatch into stripes.
-        let along = dot(w, vec2<f32>(-n.y, n.x));
+        // Blade noise runs along the surface: keyed by the x of the surface point above this
+        // pixel (#670). A dot with the per-pixel tangent jittered with the normal and
+        // hatched slopes into stripes that crawled as the view moved.
+        let along = (w + n * depth).x;
         let jag = (vnoise(vec2<f32>(along * 0.35, 0.0)) - 0.5) * 3.0 + (vnoise(vec2<f32>(along * 1.7, 5.0)) - 0.5) * 1.6;
         let grass_w = smoothstep(0.55, 0.85, up) * look.params.w;
         let grass_depth = crust_px + jag;

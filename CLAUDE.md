@@ -466,6 +466,8 @@ facing it catch a warm rim in the sun's colour (`rim`), those turned away a cool
 the sky's (`shade`). Soil is painted in broad strokes with a few large stones, no speckle.
 Near the edge the shader reads the field averaged over a 1.5 px ring (`sd_smooth`, #652),
 so the pixel grid's steps round into ramps and edges and rims read as clean curves.
+Grass (#670) is placed by world x and the surface point's x, and decided by the slope
+measured over ±4 px, never by the per-pixel tangent, so it can't shimmer as the view moves.
 Caves have back walls (#472): air with thick rock above it (counted over 320 px straight up,
 three columns averaged so an island's drips don't count) and rock on both sides and most of
 eight directions shows dim stratified rock instead of the sky. Not in flat or vector.
