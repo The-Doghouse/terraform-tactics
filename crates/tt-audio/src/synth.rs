@@ -313,6 +313,78 @@ pub const EQUIP_CUES: [&str; 9] = [
     "equip/brace",
 ];
 
+/// A footstep on `surface` (#586): `soft` (soil, grass, sand), `hard` (rock, concrete),
+/// `snow` (a crunch), `metal` (a girder's ring) or `ice` (a glassy tap); `take` varies it so
+/// a walk never machine-guns.
+pub fn step(surface: &str, take: u32) -> Vec<f32> {
+    let seed = 0x5e00 + take * 7919;
+    let pitch = 1.0 + (take % 3) as f32 * 0.07 - 0.07;
+    match surface {
+        "hard" => mix(
+            noise_burst(0.05, 90.0, 3800.0 * pitch, seed, 0.3),
+            sweep(0.04, 900.0 * pitch, 700.0 * pitch, 80.0, 0.08),
+        ),
+        "snow" => {
+            // Many tiny grains packed over ~70 ms.
+            let len = samples(0.09);
+            let mut n = Noise(seed | 1);
+            let mut lp = 0.0f32;
+            let a = (-TAU * 2600.0 * pitch / RATE as f32).exp();
+            (0..len)
+                .map(|i| {
+                    let t = i as f32 / len as f32;
+                    lp = lp * a + n.next() * (1.0 - a);
+                    let grain = if n.next() > 0.6 { 1.0 } else { 0.25 };
+                    lp * grain * (t * 12.0).min(1.0) * (1.0 - t).powi(2) * 0.6
+                })
+                .collect()
+        }
+        "metal" => mix(
+            noise_burst(0.03, 140.0, 6000.0, seed, 0.2),
+            mix(
+                sweep(0.18, 1240.0 * pitch, 1230.0 * pitch, 22.0, 0.07),
+                sweep(0.14, 2010.0 * pitch, 2000.0 * pitch, 30.0, 0.04),
+            ),
+        ),
+        "ice" => mix(
+            noise_burst(0.03, 160.0, 7000.0, seed, 0.18),
+            sweep(0.08, 2600.0 * pitch, 2500.0 * pitch, 45.0, 0.07),
+        ),
+        // Soil, grass and sand: a soft padded thud with a little grit.
+        _ => mix(
+            sweep(0.06, 140.0 * pitch, 90.0 * pitch, 45.0, 0.22),
+            noise_burst(0.05, 70.0, 1400.0 * pitch, seed, 0.16),
+        ),
+    }
+}
+
+/// Footstep surfaces, as `foley/step/<surface>` cues with [`STEP_TAKES`] takes each.
+pub const STEP_CUES: [&str; 5] = [
+    "foley/step/soft",
+    "foley/step/hard",
+    "foley/step/snow",
+    "foley/step/metal",
+    "foley/step/ice",
+];
+/// Takes per footstep surface.
+pub const STEP_TAKES: u32 = 4;
+
+/// Landing from a jump or a fall (#586): a body-weight thump with a scuff.
+pub fn land(take: u32) -> Vec<f32> {
+    let seed = 0x1a4d + take * 104_729;
+    mix(
+        sweep(0.16, 120.0, 60.0, 20.0, 0.5),
+        noise_burst(0.1, 35.0, 1600.0, seed, 0.28),
+    )
+}
+
+/// Pushing off for a jump (#586): a short scuff and a lift of air.
+pub fn hop(take: u32) -> Vec<f32> {
+    let seed = 0x40b0 + take * 15_485_863;
+    let scuff = noise_burst(0.05, 60.0, 2000.0, seed, 0.2);
+    mix_at(scuff, sweep(0.1, 300.0, 520.0, 18.0, 0.07), 0.01)
+}
+
 /// The weapon pane slides open (#588).
 pub fn pane_open() -> Vec<f32> {
     swish(true)
@@ -846,6 +918,17 @@ mod tests {
             let secs = s.len() as f32 / RATE as f32;
             assert!((0.05..0.95).contains(&peak), "{cue}: peak {peak}");
             assert!(secs < 0.5, "{cue}: {secs} s");
+        }
+        for cue in STEP_CUES {
+            for t in 0..STEP_TAKES {
+                let s = step(&cue["foley/step/".len()..], t);
+                let peak = s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                assert!((0.03..0.9).contains(&peak), "{cue} take {t}: {peak}");
+            }
+        }
+        for s in [land(0), hop(0)] {
+            let peak = s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((0.03..0.95).contains(&peak), "feet: {peak}");
         }
         for s in [pane_open(), pane_close()] {
             let peak = s.iter().fold(0.0f32, |m, x| m.max(x.abs()));

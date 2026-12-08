@@ -201,6 +201,18 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     add("ui/hover", vec![synth::hover()]);
     add("ui/click", vec![synth::click()]);
     add("ui/open", vec![synth::pane_open()]);
+    // Moles' feet (#586): steps by surface, landings and jumps, a few takes each.
+    for cue in synth::STEP_CUES {
+        let surface = &cue["foley/step/".len()..];
+        add(
+            cue,
+            (0..synth::STEP_TAKES)
+                .map(|t| synth::step(surface, t))
+                .collect(),
+        );
+    }
+    add("foley/land", (0..3).map(synth::land).collect());
+    add("foley/jump", (0..3).map(synth::hop).collect());
     // Picking a weapon up sounds like it (#586).
     for cue in synth::EQUIP_CUES {
         add(cue, vec![synth::equip(&cue["equip/".len()..])]);
@@ -292,6 +304,13 @@ const KEYS: &[&str] = &[
     "ui/click",
     "ui/open",
     "ui/close",
+    "foley/step/soft",
+    "foley/step/hard",
+    "foley/step/snow",
+    "foley/step/metal",
+    "foley/step/ice",
+    "foley/land",
+    "foley/jump",
     "equip/gun",
     "equip/shoulder",
     "equip/throw",
@@ -969,6 +988,27 @@ impl AudioEngine {
             };
         }
         reqs
+    }
+
+    /// Play a one-shot `cue` heard from world point `pos` (#586: footsteps, landings),
+    /// panned and attenuated like an event's sound, `gain_db` on top. Silent when far off.
+    pub fn play_at(&mut self, cue: &str, pos: [f32; 2], gain_db: f32, listener: &Listener) {
+        let Some((pan, gain, muffled)) = crate::plan::spatial(listener, pos) else {
+            return;
+        };
+        let key = resolve_cue(cue);
+        let n = self.bank.get(key).map_or(0, Vec::len);
+        let k = self.rand(n);
+        let sound = self.bank.get(key).and_then(|v| v.get(k)).cloned();
+        let (Some(sound), Some(l)) = (sound, &mut self.live) else {
+            return;
+        };
+        let s = sound.volume(Decibels(gain + gain_db)).panning(Panning(pan));
+        let _ = if muffled {
+            l.far.play(s)
+        } else {
+            l.buses[bus_index(Bus::Sfx)].play(s)
+        };
     }
 
     /// Start the charging whine (a no-op if it is already playing).

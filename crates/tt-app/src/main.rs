@@ -1580,6 +1580,10 @@ impl ApplicationHandler for App {
                 for cue in game.ui_sounds.drain(..) {
                     st.audio.play_ui(cue);
                 }
+                let ears = game.listener();
+                for (cue, pos, db) in game.foley.drain(..) {
+                    st.audio.play_at(cue, pos, db, &ears);
+                }
                 // A replay seek replaced the world (#362): upload its terrain afresh.
                 if std::mem::take(&mut game.terrain_reset) {
                     st.renderer
