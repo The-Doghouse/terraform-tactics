@@ -1417,6 +1417,8 @@ pub struct SceneState {
     /// Helicopters last frame (#589), and the ground found under each by
     /// [`SceneState::read_terrain`]: its rotor's downwash raises dust there.
     rotors: Vec<(tt_proto::VehicleId, Vec2)>,
+    /// The sea's surface (#515): splashes and wakes make waves the water pass draws.
+    pub waves: crate::waves::Waves,
     below: BTreeMap<tt_proto::VehicleId, f32>,
     /// The longest fuse each lit charge has shown, s (#600): how far down its fuse burns.
     fuses: BTreeMap<GadgetKey, f32>,
@@ -1549,6 +1551,7 @@ impl Default for SceneState {
             seats: BTreeMap::new(),
             hops: BTreeMap::new(),
             rotors: Vec::new(),
+            waves: Default::default(),
             below: BTreeMap::new(),
             fuses: BTreeMap::new(),
             blasts: Vec::new(),
@@ -2542,6 +2545,19 @@ impl SceneState {
     pub fn read_terrain(&mut self, events: &[SimEvent], terrain: &tt_terrain::Terrain) {
         self.pending_ground.clear();
         self.casing_ground.clear();
+        // The sea's waves (#515): sized to the map, the shore found again when the level
+        // moves or a crater opens near the waterline.
+        self.waves.resize(terrain.width() as f32);
+        let level = to_f32(terrain.water_level);
+        let near_line = events.iter().any(|e| {
+            matches!(e, SimEvent::TerrainCarved { center, radius }
+                if (center.y as f32 - level).abs() < f32::from(*radius) + 4.0)
+        });
+        if level < terrain.height() as f32
+            && (near_line || self.waves.level().is_none_or(|l| (l - level).abs() > 0.5))
+        {
+            self.waves.find_shore(terrain, level);
+        }
         // The ground under each helicopter, for its downwash (#589).
         self.below.clear();
         for (id, at) in &self.rotors {
@@ -2772,6 +2788,8 @@ impl SceneState {
                 SimEvent::Splash { pos, strength } => {
                     let k = to_f32(*strength).clamp(0.0, 1.0);
                     let at = v2(*pos);
+                    // It dents the surface, which rebounds into rings (#515).
+                    self.waves.splash(at.x, 2.0 + 9.0 * k, 4.0 + 10.0 * k);
                     self.burst(
                         Droplet,
                         at,
@@ -2935,6 +2953,7 @@ impl SceneState {
         let dt = (time - self.time).clamp(0.0, 0.25);
         self.time = time;
         self.motes.step(dt, cur.wind, cur.weather);
+        self.waves.step(dt);
         for l in &mut self.instances {
             l.clear();
         }
@@ -3978,6 +3997,26 @@ impl SceneState {
                 self.rider(atlas, w, place(seat), facing, rot, 0.7, false);
             }
             self.vehicle_fx(kind, v, &anim, &place, dt);
+            // Wakes (#515): a hovercraft on the sea or a submarine just under it trails
+            // waves behind it.
+            if let (Some(sea), true) = (
+                cur.sea_y,
+                matches!(
+                    kind,
+                    crate::vehicle_rig::Kind::Hovercraft | crate::vehicle_rig::Kind::Submarine
+                ),
+            ) {
+                let depth = base.y - sea;
+                let speed = v.vel.length();
+                if (-6.0..30.0).contains(&depth) && speed > 0.2 {
+                    let near = 1.0 - (depth.max(0.0) / 30.0);
+                    self.waves.push(
+                        base.x - v.facing * 14.0,
+                        speed * 40.0 * near * dt * 60.0,
+                        10.0,
+                    );
+                }
+            }
             if kind == crate::vehicle_rig::Kind::Helicopter {
                 self.rotors.push((v.id, base));
                 // Downwash (#589): dust blown out along the ground under a running rotor,

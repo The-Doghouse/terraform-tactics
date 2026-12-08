@@ -48,6 +48,7 @@ mod timing;
 pub mod tracers;
 mod uniforms;
 pub mod vehicle_rig;
+pub mod waves;
 
 pub use background::{BackgroundTheme, LayerShape, ParallaxLayer};
 pub use frame::{FrameParams, PassId, Quality, Renderer, HDR_FORMAT};
