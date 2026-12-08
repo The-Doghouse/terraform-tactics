@@ -125,6 +125,13 @@ hand-painted stage.**
   at its physical size, lies along the ground and tumbles when thrown; a mine has a
   flashing light, dynamite an animated fuse, the jetpack flames (#600). Notifications are
   small and placed, never a big floating word.
+- **Studio level, everywhere** (owner, Dec 2026): soundtracks (#650), sound effects (#651)
+  and image quality (#652) all at a studio level. Every match has a length that counts down
+  to sudden death, and the player sees it (#647). Maps are studio quality: no rough,
+  jagged generation (stair-steps, rectangular caves, sheer walls at the edges), but varied
+  land (hills, overhangs, good caves, spires, islands), theme-based and decorated (#648).
+  Structures on the land (castles, mine shafts, igloos, by theme) with interiors hidden
+  until a mole goes in, as in Worms W.M.D (#649).
 - **Moles read at a glance** (#510): play zoom puts a mole at about 6% of the screen's
   height, with a thin outline in its team's colour.
 - **Readability is never traded away** (pillar 6, §11.4). Team colour plus glyph, 14 px

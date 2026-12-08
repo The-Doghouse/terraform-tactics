@@ -275,7 +275,10 @@ EndTurn → [Reckoning] → SuddenDeathCheck → CrateDrop → EnvironmentalTick
   mole is x-eyed and shaking, fizzing sparks and smoke off its head (`rig::Frame::doomed`;
   pixel8 shows `worm/die/0`), and its plate ends on a skull once the tally (§11.2) reaches 0.
 - **Sudden death** (`tt_sim::sudden_death`) starts after `trigger_turn` turns or
-  `round_time_limit_min` minutes of match ticks, telegraphed three turns ahead. `HealthTo1`
+  `round_time_limit_min` minutes of match ticks (the round: 20 min in `beginner`, 15 by
+  default, 12 `artillery`, 10 `pro`, 8 `survivor`; the turn count is a backstop),
+  telegraphed three turns ahead. The HUD counts the round down (#647,
+  `scene::RoundClock`). `HealthTo1`
   drops every worm to 1 HP, `Doomsday` starts the `doomsday` event each turn, and in every
   mode the sea then rises `water_rise_px_per_turn` px per turn.
 
@@ -1463,6 +1466,7 @@ The menu experience (`tt-app`):
 | Nameplates | name, a health bar in the team's colour and the number on a plate (`hud::PLATE`), team glyph above each living worm; damage tallies (#567): number and fill hold while a shot plays out or the Reckoning runs (`TurnSnap::waiting`, `reckoning`), then count down with `ui/tally` ticks every 5 HP; the white ghost waits 0.5 s after the count, then drains; a heal shows and flashes green at once; low health pulses; a doomed mole (`WormSnap::doomed`) ends on a pulsing skull (`hud/skull`) (#572; `settings.ron` `health_display`: `BarAndNumber`, `Bar`, `Number`) | fade by on-screen worm size and during flight; stack when they overlap; slide inside the screen at its edges (#636) |
 | Wind (bottom centre) | eight segments each side lit by strength (blue, orange, red), the signed value | chevrons stream the way it blows, faster when strong; the gauge eases (#579) |
 | Turn timer (top right) | a dial: the seconds inside a ring of pips that empties as the clock runs; gold with RETREAT under it in retreat; a circling pip and "..." while a shot plays out | pulses red under 5 s (#579) |
+| Round clock (under the dial, #647) | a skull and the match time left to sudden death (M:SS; turns left when the scheme has no time limit; "Next turn" once it's up; "Sudden death") | amber under 2 min, pulsing red under 30 s; at 5 min, 1 min and time up a red banner and the `ui/warning` sting, and sudden death's start a big banner and `ui/sudden` (`HudState::take_round_cue`); the pause card shows the match time |
 | Held weapon | the selected round in the worm's hands along the aim | Overlay layer |
 | Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name, description and a how-to line quoting the player's keys (`weapon_grid::how_to`, #575; the pane widens to fit it); with crafting, a Craft tab (K, or Q / E in the pane): the team's materials and a card per recipe with its inputs as owned / needed, lit green when craftable (#609) | keyboard and mouse; slides in from the right like a pane (0.2 s, a small overshoot, rows a beat apart, the world dimming; out in 0.14 s) with `ui/open` / `ui/close` swishes (#588, `WeaponGrid::animate`); input works from the first frame |
 | Aim panel | the weapon's icon in a well, name and ammo, settings as chips (angle, 0.1° with fine aim; fuse; bounce; girder angle; shots left), a hint quoting the player's own keys, the power bar; a dotted aim line with a power wedge; the optional arc (C) | slides in like a pane as a weapon comes to hand, out when the turn moves on (#579); no hints on others' turns |
@@ -2057,7 +2061,8 @@ and Retreat. The AI crafts too (§9.4).
   `AudioEngine::set_voicing` re-synthesizes the bank (stings included) and cross-fades the
   re-rendered track; the app sets it at start and on a style change.
 - **Interface cues** (#261, `Game::ui_audio` → `play_ui`): `ui/turn`, the last 5 s
-  `ui/tick`s, `ui/select`, `ui/deny`, `ui/crate`, the end `ui/fanfare`, menu
+  `ui/tick`s, the round's `ui/warning` and sudden death's `ui/sudden` (stings in the
+  music's voicing, #647), `ui/select`, `ui/deny`, `ui/crate`, the end `ui/fanfare`, menu
   `ui/hover`/`ui/click`, a rising `fire/charge` whine while charging, and `ui/tally` ticks
   as health counts down (#567).
 - **Responsive** (#586): picking a weapon up sounds like it, by how the mole holds it

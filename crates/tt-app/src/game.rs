@@ -2260,6 +2260,10 @@ impl Game {
         if self.hud.0.take_tally_ticks() > 0 {
             self.ui_sounds.push("ui/tally");
         }
+        // The round nearing sudden death, and sudden death itself (#647).
+        if let Some(cue) = self.hud.0.take_round_cue() {
+            self.ui_sounds.push(cue);
+        }
         // The weapon pane slides open and shut with a swish and a latch (#588).
         if self.grid.open != self.grid_was_open {
             self.grid_was_open = self.grid.open;
@@ -7248,12 +7252,15 @@ pub(crate) mod tests {
         for (x, y) in a.iter().zip(&b) {
             let d = pos(y) - pos(x);
             // Each axis stays still or follows the world: a plate pinned inside the
-            // screen's edge (#636) follows the world on one axis only.
-            let axis = |d: f32, w: f32| d.abs() < 0.01 || (d - w).abs() < 0.01;
+            // screen's edge (#636) follows the world on one axis only, and one held by
+            // the edge in one frame and free in the other moves part of the way.
+            let axis = |d: f32, w: f32| {
+                d.abs() < 0.01 || (d - w).abs() < 0.01 || (d * w > 0.0 && d.abs() < w.abs())
+            };
             let ok = axis(d.x, world.x) && axis(d.y, world.y);
             assert!(
                 ok,
-                "an item moved by {d}, neither 0 nor the world's {world}"
+                "an item moved by {d}, neither 0 nor the world's {world}: {x:?} -> {y:?}"
             );
             still += usize::from(d.length() < 0.01);
         }

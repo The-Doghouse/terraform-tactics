@@ -567,6 +567,42 @@ pub struct TurnSnap {
     /// The turn's worm has a walking bomb out (#490): `Some(true)` while it can still be
     /// launched into flight, `Some(false)` once Fire only sets it off.
     pub walker: Option<bool>,
+    /// How far the match is from sudden death (#647); `None` when it never comes.
+    pub round: Option<RoundClock>,
+}
+
+/// The match's clock to sudden death (#647).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RoundClock {
+    /// Seconds of match time left.
+    Seconds(f32),
+    /// Turns left (a scheme with no time limit).
+    Turns(u32),
+    /// The time is up: it starts when this turn ends.
+    Next,
+    /// Sudden death is on.
+    On,
+}
+
+impl RoundClock {
+    /// The clock from the world's sudden-death rules: by time if the scheme has a limit,
+    /// else by turns.
+    pub fn of(world: &World) -> Option<RoundClock> {
+        let r = &world.rules.sudden_death;
+        r.mode?;
+        if world.turn.sudden_death {
+            return Some(RoundClock::On);
+        }
+        if r.round_ticks > 0 {
+            let left = r.round_ticks.saturating_sub(world.tick);
+            return Some(if left == 0 {
+                RoundClock::Next
+            } else {
+                RoundClock::Seconds(left as f32 / tt_sim::TICKS_PER_SECOND as f32)
+            });
+        }
+        tt_sim::sudden_death::turns_until(world).map(RoundClock::Turns)
+    }
 }
 
 /// What moles cower from (#516), with how near counts: a charge whose fuse is nearly out,
@@ -850,6 +886,7 @@ impl SceneSnapshot {
                 tt_sim::worm::Tool::Parachute { .. } => Some(ToolHint::Parachute),
                 _ => None,
             }),
+            round: RoundClock::of(world),
             walker: world
                 .projectiles
                 .iter()

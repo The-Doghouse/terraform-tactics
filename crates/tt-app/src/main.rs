@@ -2023,6 +2023,8 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     }
     let note = (!game.local_only).then_some("Online, the match carries on while you're here.");
     let prompt = game.confirm_prompt();
+    // The match's time, and how long until sudden death (#647).
+    let clock = match_clock(game);
     let cap_w = rows
         .iter()
         .map(|(k, _)| keycap_width(k, size, u))
@@ -2033,6 +2035,9 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
         .iter()
         .map(|(_, l)| cap_w + gap + tt_render::hud::HudBatch::text_width(l, size))
         .chain(note.map(|n| tt_render::hud::HudBatch::text_width(n, small)))
+        .chain(std::iter::once(tt_render::hud::HudBatch::text_width(
+            &clock, small,
+        )))
         .chain(prompt.map(|p| tt_render::hud::HudBatch::text_width(p, size)))
         .fold(
             tt_render::hud::HudBatch::text_width("PAUSED", big),
@@ -2042,7 +2047,7 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     let extra = note.map_or(0.0, |_| small * 1.8) + prompt.map_or(0.0, |_| size * 2.0);
     let card = Vec2::new(
         content_w + 2.0 * pad,
-        pad + big * 1.6 + rows.len() as f32 * row_h + extra + pad * 0.6,
+        pad + big * 1.6 + small * 1.8 + rows.len() as f32 * row_h + extra + pad * 0.6,
     );
     // A little below centre, clear of the turn banners.
     let min = Vec2::new(
@@ -2057,7 +2062,9 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     );
     let mut y = min.y + pad;
     batch.text_centered("PAUSED", viewport.x / 2.0, y, big, [1.0, 1.0, 1.0, 1.0]);
-    y += big * 1.6;
+    y += big * 1.4;
+    batch.text_centered(&clock, viewport.x / 2.0, y, small, [0.85, 0.78, 0.66, 1.0]);
+    y += small * 2.0;
     // Key caps right-aligned in their column, labels after them.
     let left = viewport.x / 2.0 - content_w / 2.0;
     for (key, label) in &rows {
@@ -2084,6 +2091,23 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
             size,
             [1.0, 0.8, 0.4, 1.0],
         );
+    }
+}
+
+/// "Match 3:24 - sudden death in 11:36" (#647).
+fn match_clock(game: &Game) -> String {
+    use tt_render::scene::RoundClock;
+    let mmss = |s: u64| format!("{}:{:02}", s / 60, s % 60);
+    let played = mmss(game.world.tick / tt_sim::TICKS_PER_SECOND as u64);
+    match RoundClock::of(&game.world) {
+        Some(RoundClock::Seconds(s)) => {
+            format!("Match {played} - sudden death in {}", mmss(s.ceil() as u64))
+        }
+        Some(RoundClock::Turns(1)) => format!("Match {played} - sudden death after this turn"),
+        Some(RoundClock::Turns(n)) => format!("Match {played} - sudden death in {n} turns"),
+        Some(RoundClock::Next) => format!("Match {played} - sudden death after this turn"),
+        Some(RoundClock::On) => format!("Match {played} - sudden death"),
+        None => format!("Match {played}"),
     }
 }
 

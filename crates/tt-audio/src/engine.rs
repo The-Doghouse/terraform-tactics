@@ -246,6 +246,15 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
         music::sting("fanfare", voicing).into_iter().collect(),
     );
     add("ui/crate", vec![synth::crate_drop()]);
+    // The round running out and sudden death (#647).
+    add(
+        "ui/warning",
+        music::sting("warning", voicing).into_iter().collect(),
+    );
+    add(
+        "ui/sudden",
+        music::sting("sudden", voicing).into_iter().collect(),
+    );
     add("fire/charge", vec![synth::charge()]);
     add("mine/fizzle", vec![synth::fizzle(10)]);
     add("teleport", vec![synth::zap()]);
@@ -350,6 +359,8 @@ const KEYS: &[&str] = &[
     "ui/intro",
     "ui/fanfare",
     "ui/crate",
+    "ui/warning",
+    "ui/sudden",
     "fire/charge",
     "mine/fizzle",
     "teleport",

@@ -2,7 +2,7 @@ Scheme(
     id: "artillery",
     name: "Artillery",
     description: "Moles cannot move: aim, fire, hope. No movement weapons, no fall damage.",
-    match: (turn_time_s: 30.0, retreat_time_s: 0.0),
+    match: (turn_time_s: 30.0, retreat_time_s: 0.0, round_time_limit_min: 12.0),
     physics: (fall_damage_scale: 0.0),
     crates: (rate: 0.2),
     misc: (artillery_mode: true, deferred_death: false),
