@@ -144,7 +144,8 @@ impl Layout {
             Layout::Valley => fx(22, 100) + c * c * fx(54, 100),
             Layout::Coast(right) => {
                 let k = if right { u } else { Fx::ONE - u };
-                fx(6, 100) + crate::noise::fade(k) * fx(72, 100)
+                // The low end is a shore just above the sea, not a drowned plain (#648).
+                fx(20, 100) + crate::noise::fade(k) * fx(60, 100)
             }
         }
     }
@@ -253,17 +254,19 @@ fn landform(reg: &Region, x: i32, crater_r: i32) -> Option<Fx> {
             } else if k < b {
                 top
             } else {
-                // the cliff: a short, steep drop over ~4% of the region
-                let t = ((k - b) * 25).clamp(Fx::ZERO, Fx::ONE);
+                // the cliff: a steep drop over ~9% of the region, rounded at the lip and
+                // the foot (#648); the overhang pass undercuts it
+                let t = ((k - b) * 11).clamp(Fx::ZERO, Fx::ONE);
                 top.lerp(low, crate::noise::fade(t)) + fbm_1d(s ^ 4, px(30), oct(2)) / 40
             }
         }
         Kind::Spires => {
             // Pinnacles: ridged crests, softened at the very top so they read as rock towers
             // rather than needles.
-            let r = ridged_1d(s ^ 5, px(170), oct(2)); // -1..1, sharp crests
-            let crest = ((r + Fx::ONE) / 2).min(fx(92, 100));
-            base - fx(10, 100) + crest * crest * fx(44, 100) + fbm_1d(s ^ 15, px(40), oct(2)) / 50
+            // Broad enough to stand on (#648): a needle is a spike, not a pinnacle.
+            let r = ridged_1d(s ^ 5, px(260), oct(2)); // -1..1, sharp crests
+            let crest = ((r + Fx::ONE) / 2).min(fx(90, 100));
+            base - fx(6, 100) + crest * fx(40, 100) + fbm_1d(s ^ 15, px(40), oct(2)) / 50
         }
         Kind::Terraces => {
             // Hills, cut into steps a worm can jump up (≤ 20 px each; the caller snaps).
@@ -423,8 +426,8 @@ impl MapGenerator for Wildlands {
             .collect();
         // A coast's cliff side meets the sea almost at once.
         let (shore_l, shore_r) = match layout {
-            Layout::Coast(true) => (shore, sc(16).max(10)),
-            Layout::Coast(false) => (sc(16).max(10), shore),
+            Layout::Coast(true) => (shore, -sc(70).max(40)),
+            Layout::Coast(false) => (-sc(70).max(40), shore),
             _ => (shore, shore),
         };
         let blend = sc(70);
@@ -464,8 +467,13 @@ impl MapGenerator for Wildlands {
                 let f = (f + lift).clamp(fx(-40, 100), Fx::ONE);
                 let mut y = low_y - (f * band).floor_int() as i32;
                 if reg.kind == Kind::Terraces {
+                    // Soft steps (#648): a flat tread for most of each step, then a short,
+                    // rounded rise to the next, no taller than a mole can jump.
                     let step = sc(18).min(20);
-                    y = y.div_euclid(step) * step;
+                    let k = y.div_euclid(step) * step;
+                    let into = (y - k) as i64;
+                    let t = fx((into - step as i64 * 3 / 5).max(0), step as i64 * 2 / 5);
+                    y = k + (crate::noise::fade(t) * step).floor_int() as i32;
                 }
                 // Taper into the sea at both ends.
                 let (edge, shore) = if x < w / 2 {
@@ -473,9 +481,19 @@ impl MapGenerator for Wildlands {
                 } else {
                     (w - 1 - x, shore_r)
                 };
-                if edge < shore {
+                let sea_floor = water_y + sc(40);
+                if shore < 0 {
+                    // A sea cliff (#648): the plateau runs out to a rounded lip a little
+                    // inside the map and drops steeply to a strand of sea, never a wall
+                    // cut by the map's edge.
+                    let reach = -shore;
+                    if edge < reach {
+                        let k = fx((edge - reach / 3).max(0) as i64, (reach * 2 / 3) as i64);
+                        let t = crate::noise::fade(crate::noise::fade(k));
+                        y = sea_floor + (((y - sea_floor) as i64 * t.raw()) >> 32) as i32;
+                    }
+                } else if edge < shore {
                     let t = crate::noise::fade(fx(edge as i64, shore as i64));
-                    let sea_floor = water_y + sc(40);
                     y = sea_floor + (((y - sea_floor) as i64 * t.raw()) >> 32) as i32;
                 }
                 y.clamp(h / 16, h - 4)
@@ -493,8 +511,10 @@ impl MapGenerator for Wildlands {
             Look::Volcanic => (sc(12), None),
             Look::Desert => (sc(60), Some((m::SAND, sc(14)))),
             Look::Arctic => (sc(30), Some((m::SNOW, sc(9)))),
-            Look::Alien => (sc(34), None),
-            _ => (sc(40), None),
+            Look::Alien => (sc(50), None),
+            // Earth over rock (#648): a deep soil mantle, the rock showing in cliffs,
+            // cave walls and the depths, not a thin skin on a quarry.
+            _ => (sc(85), None),
         };
         for x in 0..w {
             match surface[x as usize] {
@@ -590,7 +610,8 @@ impl MapGenerator for Wildlands {
                 &hall_lo,
                 hall_hi,
                 sc(5).max(4),
-                (sc(120) as i64, sc(55) as i64),
+                // Rounder than wide (#648): chambers with domed roofs, not slabs.
+                (sc(130) as i64, sc(85) as i64),
                 &local,
             );
             // Shafts winding down from the surface into the halls.
@@ -642,6 +663,10 @@ impl MapGenerator for Wildlands {
                 11,
             );
         }
+        // Smooth the land (#648): no stair steps, scallops or single-pixel noise anywhere.
+        // The thin things (spikes, bridges, ruins, hoodoos) come after.
+        c.smooth(3);
+        c.fill_pockets(sc(70) as usize * sc(70) as usize);
         // Stalactites and stalagmites in the halls and tunnels.
         if features > Fx::ZERO {
             sculpt::formations(
@@ -802,7 +827,9 @@ impl MapGenerator for Wildlands {
             let xm = (x0..x1).max_by_key(|&x| (top_of(x), -x)).unwrap_or(x0);
             let rim_l = (x0..xm).map(top_of).min().unwrap_or(h);
             let rim_r = (xm..x1).map(top_of).min().unwrap_or(h);
-            let level = rim_l.max(rim_r) + sc(6);
+            // A lake, not a reservoir (#648): never deeper than a couple of moles' jumps,
+            // so stepping stones are stones, not pillars.
+            let level = (rim_l.max(rim_r) + sc(6)).max(top_of(xm) - sc(34).max(26));
             if level >= top_of(xm) - sc(8) || level >= water_y - sc(10) {
                 continue;
             }
@@ -970,6 +997,7 @@ impl MapGenerator for Wildlands {
             }
         }
 
+        c.drop_crumbs(sc(40) as usize * sc(40) as usize);
         let mut t = c.to_terrain(ctx.materials);
         t.water_level = Fx::from_i64(water_y as i64);
         t.border = BorderFlags::empty();
