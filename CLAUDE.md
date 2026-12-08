@@ -996,7 +996,10 @@ rather than a lasting hollow); a hovercraft or a submarine near the surface trai
 Cells where the surface is inside solid ground are shore: held still, so waves come back
 off them (found again in `read_terrain` when the sea level moves or a crater opens near
 the line). `water.wgsl` adds the heights (an `R32Float` row, uploaded only while it moves)
-to the surface, so the mirror and the foam follow them, and froths on steep waves.
+to the surface, so the mirror and the foam follow them, and froths on steep waves. A
+rising sea (a tide, a flood, sudden death, a tsunami) rolls in as swells from both ends.
+Sprites under the surface (`SceneState::submerge`: a sinking mole, a submarine, a crate
+going down) are tinted toward the sea's blue and fade with depth, as seen through it.
 `cargo run -p tt-render --example wave_gallery` films a splash.
 
 An HDR `Rgba16Float` scene target is resolved to the swapchain. Every colour-target pass goes
