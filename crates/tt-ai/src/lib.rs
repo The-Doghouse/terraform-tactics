@@ -38,6 +38,6 @@ pub mod profile;
 pub mod search;
 pub mod shot;
 
-pub use player::AiPlayer;
+pub use player::{craft_choice, AiPlayer};
 pub use profile::{Pacing, Profile};
 pub use shot::{Shot, Step};

@@ -676,3 +676,83 @@ fn a_planned_bounce_setting_is_set_before_the_throw() {
     let (_, g) = sim.projectiles.iter().next().expect("thrown");
     assert!(g.low_bounce, "and thrown on it");
 }
+
+/// Step until team 0's turn can be acted on.
+fn to_team0_turn(w: &mut World, c: &Content) {
+    while !(w.turn.team == Some(TeamId(0))
+        && w.active.is_some()
+        && matches!(w.turn.phase, TurnPhase::Ready { .. } | TurnPhase::Aim))
+    {
+        let mut input = TickInput::empty(w.tick, 2);
+        if w.turn.team == Some(TeamId(1)) && matches!(w.turn.phase, TurnPhase::Aim) {
+            input.players[1].command = Some(tt_proto::Command::SkipTurn);
+        }
+        w.step(&input, c);
+        w.events.drain().for_each(drop);
+        assert!(w.tick < 5000, "a turn for team 0");
+    }
+}
+
+#[test]
+fn the_ai_crafts_a_weapon_it_can_afford_then_plays_on() {
+    // #610: with materials for dynamite it crafts it at the start of its turn.
+    let c = content();
+    let mut w = world(&c, 4);
+    to_team0_turn(&mut w, &c);
+    let k = w.rules.craft.kinds;
+    let t = &mut w.teams[0];
+    t.salvage.resize(c.craft.salvage.len(), 0);
+    t.salvage[k.powder.expect("powder").0 as usize] = 3;
+    t.salvage[k.wire.expect("wire").0 as usize] = 1;
+    let dynamite = c.weapons.id_of("dynamite").expect("dynamite");
+    let before = w.ammo(&c, TeamId(0), dynamite);
+    let mut ai = AiPlayer::new(Profile::for_difficulty(4), 1);
+    let mut crafted = false;
+    for _ in 0..200 {
+        let mut input = TickInput::empty(w.tick, 2);
+        input.players[0] = ai.input(&w, &c, PlayerId(0), 2);
+        w.step(&input, &c);
+        crafted |= w
+            .events
+            .drain()
+            .any(|e| matches!(e, tt_proto::SimEvent::Crafted { .. }));
+        if crafted {
+            break;
+        }
+    }
+    assert!(crafted, "it crafted");
+    assert_eq!(w.ammo(&c, TeamId(0), dynamite), before.map(|n| n + 1));
+    // And the turn goes on to a shot or a skip, not a stall.
+    let turn = w.turn.turn_number;
+    for _ in 0..3000 {
+        if w.turn.turn_number != turn {
+            break;
+        }
+        let mut input = TickInput::empty(w.tick, 2);
+        input.players[0] = ai.input(&w, &c, PlayerId(0), 2);
+        w.step(&input, &c);
+        w.events.drain().for_each(drop);
+    }
+    assert_ne!(w.turn.turn_number, turn, "the turn ended");
+}
+
+#[test]
+fn a_healthy_ai_doesnt_waste_materials_on_first_aid() {
+    let c = content();
+    let mut w = world(&c, 4);
+    to_team0_turn(&mut w, &c);
+    let k = w.rules.craft.kinds;
+    let t = &mut w.teams[0];
+    t.salvage.clear();
+    t.salvage.resize(c.craft.salvage.len(), 0);
+    t.salvage[k.crystal.expect("c").0 as usize] = 1;
+    t.salvage[k.stone.expect("s").0 as usize] = 1;
+    let worm = w.active.expect("active").worm;
+    assert_eq!(tt_ai::craft_choice(&w, &c, worm), None, "full health");
+    w.worms.get_mut(worm).expect("w").health = Fx::from_int(30);
+    assert_eq!(
+        tt_ai::craft_choice(&w, &c, worm),
+        c.craft.recipe_id("first_aid"),
+        "hurt: heal"
+    );
+}
