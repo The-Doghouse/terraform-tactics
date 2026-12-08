@@ -4,9 +4,11 @@ Theme(
     name: "Underwater",
     sky: (top: "#0d3b5c", bottom: "#43a3b2", sun: Some((x: 0.5, y: 0.06, radius: 0.09, color: "#d8fff6"))),
     layers: [
-        (shape: Mountains, color: "#2f7689", haze: 0.3, parallax: 0.12, base_y: -40.0, amplitude: 260.0, wavelength: 520.0, seed: 23),
-        (shape: Hills, color: "#245a6c", haze: 0.15, parallax: 0.25, base_y: 80.0, amplitude: 180.0, wavelength: 380.0, seed: 37),
-        (shape: Canopy, color: "#1a4050", haze: 0.04, parallax: 0.42, base_y: 150.0, amplitude: 150.0, wavelength: 160.0, seed: 41),
+        (shape: Mountains, color: "#2f7689", haze: 0.3, parallax: 0.1, base_y: -20.0, amplitude: 240.0, wavelength: 520.0, seed: 23),
+        (shape: Kelp, color: "#2a6a7c", haze: 0.25, parallax: 0.17, base_y: 60.0, amplitude: 260.0, wavelength: 200.0, seed: 27),
+        (shape: Hills, color: "#245a6c", haze: 0.15, parallax: 0.25, base_y: 110.0, amplitude: 160.0, wavelength: 360.0, seed: 37),
+        (shape: Canopy, color: "#1f4e5e", haze: 0.08, parallax: 0.33, base_y: 150.0, amplitude: 130.0, wavelength: 160.0, seed: 39),
+        (shape: Kelp, color: "#1a4050", haze: 0.04, parallax: 0.43, base_y: 190.0, amplitude: 280.0, wavelength: 180.0, seed: 41),
     ],
     materials: {
         "soil": (base: "#d8c08e", dark: "#8f6d58", accent: "#e0746a", crust: 5.0, grass: 0.0),

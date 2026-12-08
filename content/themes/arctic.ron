@@ -4,10 +4,12 @@ Theme(
     name: "Arctic",
     sky: (top: "#203a68", bottom: "#f0c8b8", sun: Some((x: 0.7, y: 0.42, radius: 0.045, color: "#ffe0c8"))),
     layers: [
-        (shape: Clouds, color: "#ffeee6", haze: 0.35, opacity: 0.75, parallax: 0.05, base_y: -420.0, amplitude: 80.0, wavelength: 360.0, seed: 11, drift: 6.0),
-        (shape: Mountains, color: "#9fb5d3", haze: 0.3, parallax: 0.12, base_y: -40.0, amplitude: 260.0, wavelength: 520.0, seed: 23),
-        (shape: Hills, color: "#7f9bbf", haze: 0.18, parallax: 0.25, base_y: 80.0, amplitude: 180.0, wavelength: 380.0, seed: 37),
-        (shape: Mountains, color: "#e6eef8", haze: 0.05, parallax: 0.42, base_y: 150.0, amplitude: 150.0, wavelength: 300.0, seed: 41),
+        (shape: Clouds, color: "#ffeee6", haze: 0.3, opacity: 0.7, parallax: 0.04, base_y: -440.0, amplitude: 80.0, wavelength: 380.0, seed: 11, drift: 4.0),
+        (shape: Mountains, color: "#a9bdd8", haze: 0.4, parallax: 0.09, base_y: -80.0, amplitude: 300.0, wavelength: 600.0, seed: 21),
+        (shape: Mountains, color: "#8fa8c8", haze: 0.25, parallax: 0.15, base_y: 0.0, amplitude: 230.0, wavelength: 440.0, seed: 23),
+        (shape: Icebergs, color: "#9fc0dc", haze: 0.15, parallax: 0.24, base_y: 110.0, amplitude: 120.0, wavelength: 360.0, seed: 31),
+        (shape: Hills, color: "#c4d4e8", haze: 0.1, parallax: 0.33, base_y: 150.0, amplitude: 120.0, wavelength: 340.0, seed: 35),
+        (shape: Icebergs, color: "#e6eef8", haze: 0.05, parallax: 0.44, base_y: 190.0, amplitude: 110.0, wavelength: 300.0, seed: 41),
     ],
     materials: {
         "soil": (base: "#eaf1f9", dark: "#a9bad3", accent: "#ffffff", crust: 6.0, grass: 0.0),
