@@ -1340,6 +1340,19 @@ impl HudState {
         if fade > 0.0 {
             // Placed plates (min, max), so clustered worms' plates stack instead of overdrawing.
             let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
+            // The turn dial and the round clock under it (#685) hold the top right corner:
+            // a plate pinned to the screen's edge there stacks below them, never under.
+            {
+                let dial_r = 38.0 * u;
+                let dcx = vp.x - 20.0 * u - dial_r;
+                let w = small * 1.1 + 6.0 * u + HudBatch::text_width("Sudden death", small);
+                let left = (vp.x - 20.0 * u - 2.0 * dial_r).min(dcx - w / 2.0 - 8.0 * u);
+                let mut bottom = 12.0 * u + 2.0 * dial_r + 10.0 * u;
+                if cur.turn.round.is_some() {
+                    bottom += 2.0 * small + 16.0 * u;
+                }
+                placed.push((Vec2::new(left - 4.0 * u, 0.0), Vec2::new(vp.x, bottom)));
+            }
             for (i, w) in cur.worms.iter().enumerate() {
                 // While things fly only the plates of worms just hurt stay up (#249); the
                 // rest fade out and back in (#409).
@@ -1417,14 +1430,17 @@ impl HudState {
                     .x
                     .clamp(half_w + edge, (vp.x - half_w - edge).max(half_w + edge));
                 head.y = head.y.max(small * 1.6 + edge);
-                for _ in 0..6 {
+                for _ in 0..12 {
                     let r = plate(head);
                     match placed.iter().find(|q| hits(r, q)) {
                         Some(q) => {
                             let up = r.1.y - q.0.y + 2.0 * u;
                             // No room above (the top of the screen): stack below instead,
                             // so a plate never slides back off the edge it was kept in.
-                            if r.0.y - up < edge {
+                            // Nor up into another plate or the dial's corner (#685): there
+                            // it would bounce between the two and end up under one.
+                            let lifted = plate(Vec2::new(head.x, head.y - up));
+                            if r.0.y - up < edge || placed.iter().any(|p| hits(lifted, p)) {
                                 head.y += q.1.y - r.0.y + 2.0 * u;
                             } else {
                                 head.y -= up;
