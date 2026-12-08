@@ -72,7 +72,9 @@ impl Voicing {
                 Pad => Strings,
                 Fm => Clarinet,
                 Brass => Horn,
-                SawBass | SubBass | FunkBass => Upright,
+                // A held bass is the low strings, sawing under it all (#671).
+                SubBass => Strings,
+                SawBass | FunkBass => Upright,
                 other => other,
             },
             Voicing::Chip => match inst {
@@ -92,10 +94,11 @@ impl Voicing {
         use Drum::*;
         match self {
             Voicing::Synth => d,
+            // The orchestra's snare is a field drum, not brushes (#671); hats tick soft.
             Voicing::Orchestral => match d {
                 Kick => GranCassa,
-                Snare | Clap => Brush,
-                Hat | OpenHat => Shaker,
+                Clap => Snare,
+                Hat | OpenHat => Brush,
                 other => other,
             },
             Voicing::Chip => match d {
@@ -166,12 +169,16 @@ enum Inst {
     /// An inharmonic FM bell.
     Bell,
     /// Wooden bars: a fundamental and a fourth partial.
+    #[allow(dead_code)]
+    // in the palette for writing songs; #671's martial score doesn't use it
     Marimba,
     /// A filtered saw bass.
     SawBass,
     /// A round sine bass.
     SubBass,
     /// A saw bass with a resonant filter snapping shut.
+    #[allow(dead_code)]
+    // in the palette for writing songs; #671's martial score doesn't use it
     FunkBass,
     /// Detuned saws through a slow low-pass.
     Pad,
@@ -214,7 +221,9 @@ enum Drum {
     Snare,
     Hat,
     OpenHat,
+    #[allow(dead_code)] // in the palette for writing songs; #671's martial score doesn't use it
     Shaker,
+    #[allow(dead_code)] // in the palette for writing songs; #671's martial score doesn't use it
     Clap,
     /// A big low drum.
     Taiko,
@@ -224,6 +233,8 @@ enum Drum {
     HandLo,
     HandHi,
     /// A wooden click.
+    #[allow(dead_code)]
+    // in the palette for writing songs; #671's martial score doesn't use it
     Block,
     /// The orchestra's bass drum (gran cassa): low, soft, long (#441).
     GranCassa,
@@ -1036,9 +1047,11 @@ struct Song {
     seed: u32,
 }
 
+#[allow(dead_code)] // in the palette for writing songs; #671's martial score doesn't use it
 const MAJOR: &[i32] = &[0, 2, 4, 5, 7, 9, 11];
 const MINOR: &[i32] = &[0, 2, 3, 5, 7, 8, 10];
 const DORIAN: &[i32] = &[0, 2, 3, 5, 7, 9, 10];
+#[allow(dead_code)] // in the palette for writing songs; #671's martial score doesn't use it
 const LYDIAN: &[i32] = &[0, 2, 4, 6, 7, 9, 11];
 const PHRYGIAN_DOM: &[i32] = &[0, 1, 4, 5, 7, 8, 10];
 const WHOLE_TONE: &[i32] = &[0, 2, 4, 6, 8, 10];
@@ -1124,119 +1137,133 @@ fn written(id: &str) -> Option<Song> {
         pan,
     };
     Some(match id {
-        // Calm and welcoming: soft keys, a plucked arpeggio and a little bell melody.
+        // The score is martial and dramatic (#671): minor and modal keys, low strings and
+        // horns, a low piano ostinato, taiko, toms and a marching snare. No bells, marimbas
+        // or bouncing leads.
+        //
+        // Before battle: a slow minor hymn, low strings under a horn, a distant drum.
         "menu" => Song {
-            bpm: 92.0,
-            root: 60,
-            scale: MAJOR,
-            chords: &[0, 5, 3, 4],
-            sevenths: true,
-            form: Vec::new(),
-            swing: 0.0,
-            parts: vec![
-                p(Pad, "X---------------", -1, 0.5, 0.0),
-                p(Pluck, "a.a.a.a.a.a.a.a.", 0, 0.35, 0.4),
-                p(SubBass, "R-------R---F---", -2, 0.55, 0.0),
-            ],
-            lead: Some(Lead {
-                inst: Bell,
-                octave: 1,
-                density: 0.45,
-                max_len: 8,
-                gain: 0.22,
-                pan: -0.3,
-            }),
-            drums: vec![(Shaker, "..x...x...x...x.", 0.5)],
-            reverb: 0.35,
-            seed: 11,
-        },
-        // Bright and bouncy.
-        "grassland" => Song {
-            bpm: 126.0,
-            root: 55,
-            scale: MAJOR,
-            chords: &[0, 4, 5, 3],
+            bpm: 72.0,
+            root: 50,
+            scale: MINOR,
+            chords: &[0, 5, 2, 6],
             sevenths: false,
             form: Vec::new(),
             swing: 0.0,
             parts: vec![
-                p(SawBass, "R.R.F.R.R.O.F.R.", -2, 0.45, 0.0),
-                p(Keys, "..X...X...X...X.", 0, 0.3, 0.35),
+                p(Pad, "X---------------", -1, 0.5, 0.0),
+                p(SubBass, "R---------------", -2, 0.5, 0.0),
+                p(Keys, "R...R...F...R...", -1, 0.22, 0.35),
             ],
             lead: Some(Lead {
-                inst: Square,
-                octave: 1,
-                density: 0.8,
-                max_len: 4,
+                inst: Brass,
+                octave: 0,
+                density: 0.35,
+                max_len: 8,
                 gain: 0.3,
                 pan: -0.2,
             }),
             drums: vec![
-                (Kick, "x...x...x...x...", 0.9),
-                (Snare, "....x.......x...", 0.6),
-                (Hat, "x.x.x.x.x.x.x.x.", 0.6),
+                (Taiko, "x...............", 0.7),
+                (Tom(80.0), "..........x.x...", 0.35),
             ],
-            reverb: 0.2,
+            reverb: 0.45,
+            seed: 11,
+        },
+        // A march into the field: driving low strings, a marching snare, horns over it.
+        "grassland" => Song {
+            bpm: 104.0,
+            root: 52,
+            scale: MINOR,
+            chords: &[0, 5, 6, 4],
+            sevenths: false,
+            form: Vec::new(),
+            swing: 0.0,
+            parts: vec![
+                p(SawBass, "R.RRR.RRF.FFR.RR", -2, 0.45, 0.0),
+                p(Pad, "X-------X-------", -1, 0.4, 0.0),
+                p(Keys, "R.R.R.R.F.F.O.O.", -1, 0.2, 0.4),
+            ],
+            lead: Some(Lead {
+                inst: Brass,
+                octave: 0,
+                density: 0.6,
+                max_len: 6,
+                gain: 0.32,
+                pan: -0.2,
+            }),
+            drums: vec![
+                (Kick, "x.......x.......", 0.8),
+                (Snare, "x..x..x.x.x.x.xx", 0.45),
+                (Taiko, "x...........x...", 0.8),
+                (Tom(110.0), "..............xx", 0.45),
+            ],
+            reverb: 0.3,
             seed: 21,
         },
-        // Phrygian, plucked, over hand drums and a drone.
+        // Heat and dread: a drone in the Phrygian dominant, war drums, a reed lamenting.
         "desert" => Song {
-            bpm: 98.0,
+            bpm: 92.0,
             root: 50,
             scale: PHRYGIAN_DOM,
             chords: &[0, 1, 0, 6],
             sevenths: false,
             form: Vec::new(),
-            swing: 0.1,
+            swing: 0.06,
             parts: vec![
-                p(SubBass, "R-----R-----R---", -2, 0.5, 0.0),
-                p(Pluck, "R..R..F.R..O..F.", -1, 0.3, 0.45),
+                p(SubBass, "R---------------", -2, 0.5, 0.0),
+                p(Pad, "X---------------", -1, 0.35, 0.0),
+                p(SawBass, "R..R..R.R..R..F.", -2, 0.3, 0.3),
             ],
             lead: Some(Lead {
-                inst: Pluck,
+                inst: Fm,
                 octave: 0,
-                density: 0.7,
-                max_len: 4,
-                gain: 0.4,
+                density: 0.6,
+                max_len: 6,
+                gain: 0.32,
                 pan: -0.25,
             }),
             drums: vec![
-                (HandLo, "x..x..x.x..x....", 0.9),
-                (HandHi, "...x.x.....x.xx.", 0.7),
-                (Shaker, "x.xxx.xxx.xxx.xx", 0.35),
+                (Taiko, "x.....x...x.....", 1.0),
+                (HandLo, "x..x..x.x..x....", 0.7),
+                (Tom(140.0), "...x.....x...x.x", 0.4),
             ],
-            reverb: 0.3,
+            reverb: 0.35,
             seed: 31,
         },
-        // Sparse bells over a cold pad.
+        // Cold and vast: slow minor strings, a lone horn, a bass drum like distant guns.
         "arctic" => Song {
-            bpm: 70.0,
-            root: 57,
-            scale: LYDIAN,
-            chords: &[0, 1, 5, 4],
-            sevenths: true,
+            bpm: 66.0,
+            root: 49,
+            scale: MINOR,
+            chords: &[0, 3, 5, 4],
+            sevenths: false,
             form: Vec::new(),
             swing: 0.0,
             parts: vec![
                 p(Pad, "X---------------", -1, 0.45, 0.0),
-                p(Bell, "a.......a.......", 1, 0.18, 0.5),
+                p(SubBass, "R---------------", -2, 0.45, 0.0),
+                p(Keys, "R.......F.......", -1, 0.2, 0.4),
             ],
             lead: Some(Lead {
-                inst: Bell,
-                octave: 1,
+                inst: Brass,
+                octave: 0,
                 density: 0.35,
                 max_len: 8,
                 gain: 0.3,
-                pan: -0.4,
+                pan: -0.3,
             }),
-            drums: vec![(Block, "........x.......", 0.3)],
+            drums: vec![
+                (Kick, "x...............", 0.7),
+                (Tom(70.0), "........x.....x.", 0.35),
+            ],
             reverb: 0.55,
             seed: 41,
         },
-        // Low drums, minor, brass.
+        // Molten and relentless: low brass stabs over taiko and toms.
         "volcanic" => Song {
             bpm: 84.0,
-            root: 48,
+            root: 45,
             scale: MINOR,
             chords: &[0, 5, 6, 0],
             sevenths: false,
@@ -1245,87 +1272,89 @@ fn written(id: &str) -> Option<Song> {
             parts: vec![
                 p(SawBass, "R---R---R-R-F---", -2, 0.5, 0.0),
                 p(Brass, "X-------X-------", -1, 0.35, 0.0),
+                p(Keys, "RRR.RRR.RRR.FFO.", -1, 0.18, 0.35),
             ],
             lead: Some(Lead {
                 inst: Brass,
                 octave: 0,
-                density: 0.55,
-                max_len: 8,
-                gain: 0.35,
-                pan: 0.2,
+                density: 0.5,
+                max_len: 6,
+                gain: 0.32,
+                pan: -0.2,
             }),
             drums: vec![
                 (Taiko, "x.....x.x.......", 1.0),
                 (Tom(90.0), "........x...x.xx", 0.6),
                 (Tom(140.0), "....x.......x...", 0.45),
+                (Snare, "............xxxx", 0.3),
             ],
             reverb: 0.4,
             seed: 51,
         },
-        // A funky bass, offbeat keys and a busy kit.
+        // A ruined city: a hard ostinato, a backbeat like artillery, brass in the dark.
         "urban" => Song {
-            bpm: 102.0,
-            root: 52,
-            scale: DORIAN,
-            chords: &[0, 3, 0, 6],
-            sevenths: true,
+            bpm: 100.0,
+            root: 47,
+            scale: MINOR,
+            chords: &[0, 5, 3, 4],
+            sevenths: false,
             form: Vec::new(),
-            swing: 0.18,
+            swing: 0.0,
             parts: vec![
-                p(FunkBass, "R..R..O.R.F.R..T", -2, 0.55, 0.0),
-                p(Keys, "..X-..X...X-.X..", 0, 0.28, 0.4),
+                p(SawBass, "RRRRRRRRFFFFRROO", -2, 0.4, 0.0),
+                p(Pad, "X---------------", -1, 0.35, 0.0),
+            ],
+            lead: Some(Lead {
+                inst: Brass,
+                octave: 0,
+                density: 0.5,
+                max_len: 6,
+                gain: 0.32,
+                pan: -0.25,
+            }),
+            drums: vec![
+                (Kick, "x.....x...x.....", 0.9),
+                (Snare, "....x.......x...", 0.6),
+                (Tom(100.0), "............x.xx", 0.4),
+                (Hat, "x.x.x.x.x.x.x.x.", 0.25),
+            ],
+            reverb: 0.3,
+            seed: 61,
+        },
+        // Hunted in the green: war drums, a pizzicato ostinato, a reed and the strings.
+        "jungle" => Song {
+            bpm: 108.0,
+            root: 50,
+            scale: DORIAN,
+            chords: &[0, 6, 3, 0],
+            sevenths: false,
+            form: Vec::new(),
+            swing: 0.04,
+            parts: vec![
+                p(SawBass, "R..R..F.R..R..O.", -2, 0.45, 0.0),
+                p(Pad, "X-------X-------", -1, 0.35, 0.0),
             ],
             lead: Some(Lead {
                 inst: Fm,
-                octave: 1,
-                density: 0.5,
+                octave: 0,
+                density: 0.6,
                 max_len: 4,
-                gain: 0.2,
-                pan: -0.35,
-            }),
-            drums: vec![
-                (Kick, "x..x......x..x..", 0.9),
-                (Clap, "....x.......x...", 0.6),
-                (Hat, "xxxxxxxxxxxxxx.x", 0.4),
-                (OpenHat, "..............x.", 0.5),
-            ],
-            reverb: 0.2,
-            seed: 61,
-        },
-        // Marimba and hand drums.
-        "jungle" => Song {
-            bpm: 112.0,
-            root: 53,
-            scale: MAJOR,
-            chords: &[0, 3, 5, 4],
-            sevenths: false,
-            form: Vec::new(),
-            swing: 0.12,
-            parts: vec![
-                p(SubBass, "R..R..F.R..R..O.", -2, 0.5, 0.0),
-                p(Marimba, "a.aa.a.aa.a.a.aa", 0, 0.35, 0.45),
-            ],
-            lead: Some(Lead {
-                inst: Marimba,
-                octave: 1,
-                density: 0.75,
-                max_len: 3,
-                gain: 0.45,
+                gain: 0.3,
                 pan: -0.3,
             }),
             drums: vec![
-                (HandLo, "x.....x...x.....", 0.9),
-                (HandHi, "..x.x...x.x.xx..", 0.7),
-                (Shaker, "xxxxxxxxxxxxxxxx", 0.3),
-                (Block, "x..x..x...x..x..", 0.3),
+                (Taiko, "x.....x...x.....", 0.9),
+                (HandLo, "x.....x...x.....", 0.6),
+                (HandHi, "..x.x...x.x.xx..", 0.5),
+                (Tom(120.0), "...........x.xxx", 0.45),
             ],
-            reverb: 0.3,
+            reverb: 0.35,
             seed: 71,
         },
-        // Whole-tone synths that never quite resolve.
+        // Wrong and threatening: whole-tone strings, a low pulse, distant impacts.
         "alien" => Song {
-            bpm: 88.0,
-            root: 51,
+            bpm: 76.0,
+            root: 46,
             scale: WHOLE_TONE,
             chords: &[0, 1, 2, 1],
             sevenths: false,
@@ -1333,47 +1362,47 @@ fn written(id: &str) -> Option<Song> {
             swing: 0.0,
             parts: vec![
                 p(Pad, "X---------------", -1, 0.4, 0.0),
-                p(Fm, "a..a..a.a..a..a.", 0, 0.18, 0.5),
                 p(SubBass, "R-------R-------", -2, 0.5, 0.0),
+                p(Fm, "a..a..a.a..a..a.", -1, 0.14, 0.5),
             ],
             lead: Some(Lead {
-                inst: Fm,
-                octave: 1,
-                density: 0.45,
-                max_len: 6,
-                gain: 0.25,
+                inst: Pad,
+                octave: 0,
+                density: 0.4,
+                max_len: 8,
+                gain: 0.28,
                 pan: -0.4,
             }),
             drums: vec![
-                (Kick, "x.......x.......", 0.6),
-                (Block, "...x.....x...x..", 0.3),
+                (Taiko, "x...............", 0.7),
+                (Tom(75.0), "........x.......", 0.4),
             ],
             reverb: 0.5,
             seed: 81,
         },
-        // Slow pads, a sub, a muffled flute.
+        // The deep: slow minor strings, a sunken horn, the pressure of a bass drum.
         "underwater" => Song {
-            bpm: 64.0,
-            root: 51,
-            scale: MAJOR,
-            chords: &[0, 3, 5, 3],
-            sevenths: true,
+            bpm: 66.0,
+            root: 46,
+            scale: MINOR,
+            chords: &[0, 5, 3, 4],
+            sevenths: false,
             form: Vec::new(),
             swing: 0.0,
             parts: vec![
                 p(Pad, "X---------------", -1, 0.5, 0.0),
                 p(SubBass, "R---------------", -2, 0.45, 0.0),
-                p(Marimba, "a...a...a...a...", 0, 0.15, 0.5),
+                p(Keys, "R.......R.......", -1, 0.18, 0.4),
             ],
             lead: Some(Lead {
-                inst: Flute,
-                octave: 0,
-                density: 0.4,
+                inst: Brass,
+                octave: -1,
+                density: 0.3,
                 max_len: 8,
                 gain: 0.3,
                 pan: -0.3,
             }),
-            drums: vec![],
+            drums: vec![(Kick, "x.......x.......", 0.5)],
             reverb: 0.55,
             seed: 91,
         },

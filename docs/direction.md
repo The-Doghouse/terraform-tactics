@@ -191,3 +191,14 @@ December 2026, the owner's playtest report:
   carpet bomb looks like a carpet (#662).
 - Generated terrain must be cohesive and varied like the classics: one readable landmass or
   a few islands with hills, cliffs, overhangs and caves, not a spaghetti of tunnels (#663).
+
+8 December 2026, the owner's second report:
+- An online rematch must work for both players: the host starts it, the joiner follows (#668).
+- Digging tools dig over time, as in the classics, not in one carve (#669).
+- Grass must never shimmer or flicker as the view moves (#670).
+- The music should be dramatic and martial, not childish or cute: minor keys, low strings,
+  horns, war drums (#671).
+- Driving a vehicle into the side of the map must not kill it (#672).
+- The style should lean warlike, not toylike (#673): grittier, weathered, military.
+- Terrain is still too boring, and maps must be rerollable with a new seed (#674).
+- Air and napalm strikes were too fast (#675).
