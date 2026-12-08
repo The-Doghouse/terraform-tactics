@@ -480,6 +480,10 @@ pub struct Misc {
     /// (#523); leaving the map still kills.
     #[serde(alias = "anti_sink")]
     pub anti_sink: bool,
+    /// Moles bump into each other (#573): one can't walk through another, a falling one
+    /// slides off another's head, and one thrown hard knocks the one it hits.
+    #[serde(alias = "mole_collision", alias = "wormCollision")]
+    pub mole_collision: bool,
     /// Red flecks when a mole is hit (#523). Presentation only.
     pub blood: bool,
     /// A mole out of health stays in the world until the turn is over, can still be thrown
@@ -504,6 +508,7 @@ impl Default for Misc {
             friendly_fire: true,
             donor_cards: false,
             anti_sink: false,
+            mole_collision: true,
             blood: true,
             deferred_death: true,
             replay_auto_save: true,

@@ -143,8 +143,10 @@ fn a_dropped_player_pauses_the_match_then_another_peers_ai_takes_over() {
         "play went on after the drop: {} ticks",
         r.ticks
     );
-    // After the takeover, player 2 is played again (by client 0's AI): its input changes.
-    let after: Vec<_> = r.log[1500..].iter().map(|f| f.players[2].clone()).collect();
+    // After the takeover (about tick 750: the drop at 600, the 0.5 s timeout, the 2 s grace),
+    // player 2 is played again (by client 0's AI): its input changes. Checked from 900, just after
+    // the takeover, so the window holds player 2's next turn whatever the map.
+    let after: Vec<_> = r.log[900..].iter().map(|f| f.players[2].clone()).collect();
     assert!(
         after.windows(2).any(|w| w[0] != w[1]) || after.iter().any(|i| i.command.is_some()),
         "nobody plays the dropped player"

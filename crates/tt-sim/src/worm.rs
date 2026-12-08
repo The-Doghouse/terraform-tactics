@@ -82,6 +82,8 @@ pub struct MovementParams {
     /// `misc.antiSink` (#523): a mole that falls into the sea is put back on the nearest land
     /// instead of drowning ([`ANTI_SINK_REACH`]). Leaving the map still kills.
     pub anti_sink: bool,
+    /// `misc.moleCollision` (#573): moles bump into each other ([`collide`]).
+    pub collide: bool,
 }
 
 /// How far either side anti-sink looks for land to put a sinking mole on, px (#523).
@@ -113,6 +115,7 @@ impl Default for MovementParams {
             fall_damage_cap: Fx::from_int(30),
             wall_restitution: r(1, 4),
             anti_sink: false,
+            collide: true,
         }
     }
 }
@@ -329,6 +332,133 @@ pub(crate) fn rope_knock(world: &mut crate::world::World) {
     }
     if let Some(w) = world.worms.get_mut(me) {
         w.vel *= BUMP_KEEP;
+    }
+}
+
+/// Speed at which a mole thrown into another knocks it (#573), px/tick.
+const COLLIDE_KNOCK_SPEED: Fx = Fx::from_raw(5i64 << 31); // 2.5
+/// Share of a thrown mole's velocity handed to the one it hits (#573).
+const COLLIDE_TRANSFER: Fx = Fx::from_raw(1i64 << 31); // 0.5
+/// How much of its into-contact speed a mole keeps bouncing off another (#573).
+const COLLIDE_RESTITUTION: Fx = Fx::from_raw((3i64 << 32) / 10); // 0.3
+
+/// Moles bump into each other (#573, `misc.moleCollision`), after every mole has moved.
+/// `before` is each mole's position at the start of the tick.
+///
+/// Pairs are visited in worm index order. For two overlapping moles that have come
+/// closer this tick:
+/// - Both on the ground: whichever moved is put back where it was, so a mole can't walk
+///   through another (nor shove it).
+/// - One or both in the air: the airborne ones are pushed apart along the line between
+///   them, never straight up, so a mole landing on another's head slides off it rather
+///   than resting there; the into-contact part of their velocity bounces back at
+///   [`COLLIDE_RESTITUTION`]. One that came in at [`COLLIDE_KNOCK_SPEED`] or more knocks
+///   a grounded one ([`SimEvent::Bumped`]). A push that would bury it in terrain is undone.
+///
+/// Moles on a rope, riding, dead or out of the world take no part.
+pub(crate) fn collide(world: &mut crate::world::World, before: &[(WormId, Vec2Fx)]) {
+    let p = &world.rules.movement;
+    if !p.collide {
+        return;
+    }
+    let r = p.radius;
+    let min = r * 2;
+    let ids: Vec<WormId> = world
+        .worms
+        .iter()
+        .filter(|(_, w)| {
+            w.is_present()
+                && !matches!(
+                    w.motion.mode,
+                    MovementMode::Rope | MovementMode::Riding | MovementMode::Dead
+                )
+        })
+        .map(|(id, _)| id)
+        .collect();
+    let was = |id: WormId| before.iter().find(|(i, _)| *i == id).map(|(_, p)| *p);
+    for i in 0..ids.len() {
+        for j in i + 1..ids.len() {
+            let (ia, ib) = (ids[i], ids[j]);
+            let (Some(a), Some(b)) = (world.worms.get(ia), world.worms.get(ib)) else {
+                continue;
+            };
+            let d = b.pos - a.pos;
+            let dist = d.length();
+            if dist >= min {
+                continue;
+            }
+            let (pa, pb) = (was(ia).unwrap_or(a.pos), was(ib).unwrap_or(b.pos));
+            // Already this close before: don't fight an overlap nobody is deepening (two
+            // moles dropped into one pit), only one that is.
+            if dist >= (pb - pa).length() {
+                continue;
+            }
+            let air_a = a.motion.mode != MovementMode::Walk;
+            let air_b = b.motion.mode != MovementMode::Walk;
+            if !air_a && !air_b {
+                for (id, prev) in [(ia, pa), (ib, pb)] {
+                    if let Some(w) = world.worms.get_mut(id) {
+                        if w.pos != prev {
+                            w.pos = prev;
+                            w.motion.walk_ticks = 0;
+                        }
+                    }
+                }
+                continue;
+            }
+            // The normal from a to b, tilted off the vertical so stacks slide apart.
+            let mut n = if dist > Fx::ZERO {
+                d / dist
+            } else {
+                Vec2Fx::new(Fx::ONE, Fx::ZERO)
+            };
+            let half = Fx::from_ratio(1, 2);
+            if n.x.abs() < half {
+                // Straight above: the later mole (b) goes to +x.
+                let sx = if n.x >= Fx::ZERO { Fx::ONE } else { -Fx::ONE };
+                n = Vec2Fx::new(sx * half, n.y.signum() * Fx::from_ratio(87, 100));
+            }
+            let overlap = min - dist;
+            let (va, vb) = (a.vel, b.vel);
+            let share = if air_a && air_b { half } else { Fx::ONE };
+            let t = &world.terrain;
+            for (id, prev, sign, air) in [(ia, pa, -Fx::ONE, air_a), (ib, pb, Fx::ONE, air_b)] {
+                if !air {
+                    continue;
+                }
+                let Some(w) = world.worms.get_mut(id) else {
+                    continue;
+                };
+                let out = n * sign; // away from the other mole
+                let moved = w.pos + out * (overlap * share);
+                w.pos = if disk_free(t, moved, r) { moved } else { prev };
+                let into = w.vel.dot(out);
+                if into < Fx::ZERO {
+                    w.vel -= out * (into * (Fx::ONE + COLLIDE_RESTITUTION));
+                }
+            }
+            // A mole thrown into a standing one knocks it.
+            for (hit, hit_air, from_v, toward) in
+                [(ib, air_b, va, n), (ia, air_a, vb, n * -Fx::ONE)]
+            {
+                let speed = from_v.dot(toward);
+                if hit_air || speed < COLLIDE_KNOCK_SPEED {
+                    continue;
+                }
+                if let Some(o) = world.worms.get_mut(hit) {
+                    let at = o.pos - toward * r;
+                    knock(
+                        o,
+                        from_v * COLLIDE_TRANSFER + Vec2Fx::new(Fx::ZERO, -Fx::ONE),
+                    );
+                    world.events.push(SimEvent::Bumped {
+                        worm: hit,
+                        pos: at,
+                        speed,
+                    });
+                }
+            }
+        }
     }
 }
 

@@ -55,7 +55,7 @@
     "weapon-proximity-charge": "--seed 13 --players 2 --ticks 2400 --match --weapon proximity_charge",
     "weapon-railgun": "--seed 13 --players 2 --ticks 2400 --match --weapon railgun",
     "weapon-self-destruct": "--seed 13 --players 2 --ticks 2400 --match --weapon self_destruct",
-    "weapon-shotgun": "--seed 13 --players 2 --ticks 2400 --match --weapon shotgun",
+    "weapon-shotgun": "--seed 14 --players 2 --ticks 2400 --match --weapon shotgun",
     "weapon-smg": "--seed 13 --players 2 --ticks 2400 --match --weapon smg",
     "weapon-sticky-bomb": "--seed 13 --players 2 --ticks 2400 --match --weapon sticky_bomb",
     "weapon-super-mole": "--seed 13 --players 2 --ticks 4400 --match --weapon super_mole",
