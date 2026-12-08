@@ -945,6 +945,9 @@ count simulated ticks; `AiPlayer::with_deadline` adds a wall-clock cut-off).
   ready recipe worth most (a heal by the health it restores once under 60 HP or poisoned, a
   shield 8 a turn, ammo half its weapon's blast per round, boons nothing) if worth 12 or
   more, then waits out the input delay and plans with the new stock.
+- **The Reckoning** (#567): a simulated shot stops when it settles, before the doomed go
+  off, so `reckoning_toll` adds each doomed mole's `death_blast` (linear falloff from each
+  mole's edge, no chains) to the score, and a kill beside its own moles costs the AI.
 - **Habits:** heal when hurt, retreat from live charges, prefer infinite ammo on ties, never
   waste ammo when every shot scores ≤ 0 (#187), `SkipTurn` when it can't act.
 - **Delay:** its input lands `delay` ticks later like anyone's, so closed-loop steps account

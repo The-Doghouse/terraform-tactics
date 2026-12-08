@@ -756,3 +756,34 @@ fn a_healthy_ai_doesnt_waste_materials_on_first_aid() {
         "hurt: heal"
     );
 }
+
+#[test]
+fn the_reckoning_toll_counts_death_blasts_on_moles_nearby() {
+    // #567: a doomed mole goes off after the retreat; the forward model counts its blast on
+    // the moles round it (a kill next to your own mole costs you).
+    let c = content();
+    let mut w = world(&c, 3);
+    let ids: Vec<_> = w.worms.iter().map(|(id, _)| id).collect();
+    let (doomed, near, far) = (ids[0], ids[1], ids[2]);
+    let at = w.worms.get(doomed).expect("mole").pos;
+    if let Some(m) = w.worms.get_mut(doomed) {
+        m.health = Fx::ZERO;
+        m.doom = Some(tt_proto::DamageSource::Fall);
+    }
+    if let Some(m) = w.worms.get_mut(near) {
+        m.pos = at + tt_proto::Vec2Fx::from_ints(12, 0);
+    }
+    if let Some(m) = w.worms.get_mut(far) {
+        m.pos = at + tt_proto::Vec2Fx::from_ints(400, 0);
+    }
+    let toll = tt_ai::search::reckoning_toll(&w, &c);
+    let hit = |id| toll.iter().find(|(w, _)| *w == id).map(|(_, h)| *h);
+    let h = hit(near).expect("the neighbour is in reach");
+    assert!(h > Fx::from_int(5) && h <= Fx::from_int(25), "{h:?}");
+    assert_eq!(hit(far), None, "out of reach");
+    assert_eq!(hit(doomed), None, "the doomed don't count themselves");
+    // Off without deferred death: nobody is ever doomed.
+    let mut w2 = world(&c, 3);
+    w2.rules.death_blast = None;
+    assert!(tt_ai::search::reckoning_toll(&w2, &c).is_empty());
+}
