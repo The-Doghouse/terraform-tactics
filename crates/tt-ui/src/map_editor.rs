@@ -46,7 +46,7 @@ pub const PALETTE: [(MaterialId, &str, [u8; 3]); 15] = [
     (m::BRICK, "brick", [0xa4, 0x54, 0x3a]),
 ];
 
-fn colour(id: MaterialId) -> [u8; 3] {
+pub(crate) fn colour(id: MaterialId) -> [u8; 3] {
     PALETTE
         .iter()
         .find(|(m, _, _)| *m == id)

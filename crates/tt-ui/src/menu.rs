@@ -167,6 +167,8 @@ pub struct Menu {
     host_relay: bool,
     join_code: String,
     seed_text: String,
+    /// The setup's map as a picture (#674), and the params it was drawn for.
+    preview: Option<(tt_proto::MapParams, Option<Preview>)>,
     settings: Settings,
     /// Interface strings in the settings' language (#69).
     strings: crate::i18n::Strings,
@@ -214,7 +216,8 @@ impl Menu {
             host_remote: 1,
             host_relay: false,
             join_code: String::new(),
-            seed_text: "1".into(),
+            seed_text: setup_from(&settings.last_match, &catalog).seed.to_string(),
+            preview: None,
             setup: setup_from(&settings.last_match, &catalog),
             strings: crate::i18n::Strings::new(&settings.language),
             capture: None,
@@ -506,6 +509,23 @@ impl Menu {
                 }
                 return;
             }
+            // Custom match and Host keep Back and Start under the body and its map (#674).
+            if matches!(self.screen, Screen::Play | Screen::Host) {
+                let mut act = None;
+                let me = std::cell::RefCell::new(&mut *self);
+                card_with_footer(
+                    ui,
+                    backdrop,
+                    760.0,
+                    |_| {},
+                    |ui| me.borrow_mut().setup_screen(ui),
+                    |ui| me.borrow_mut().setup_footer(ui, &mut act),
+                );
+                if act.is_some() {
+                    action = act;
+                }
+                return;
+            }
             // Forms sit in a centred column, not against the window's edge.
             card(ui, backdrop, 760.0, |ui| match self.screen.clone() {
                 Screen::Main | Screen::MapEditor => {}
@@ -521,7 +541,7 @@ impl Menu {
                     }
                     None => {}
                 },
-                Screen::Play | Screen::Host => self.setup_screen(ui, &mut action),
+                Screen::Play | Screen::Host => {}
                 Screen::Join => self.join(ui, &mut action),
                 Screen::Settings => {}
                 Screen::Replays => self.replays_screen(ui, &mut action),
@@ -791,7 +811,7 @@ impl Menu {
         ui.end_row();
     }
 
-    fn setup_screen(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+    fn setup_screen(&mut self, ui: &mut egui::Ui) {
         let hosting = self.screen == Screen::Host;
         ui.vertical_centered(|ui| {
             ui.label(
@@ -867,11 +887,24 @@ impl Menu {
                     });
                 ui.end_row();
                 ui.label("Seed");
-                if ui.text_edit_singleline(&mut self.seed_text).changed() {
-                    if let Ok(v) = self.seed_text.trim().parse() {
-                        s.seed = v;
+                ui.horizontal(|ui| {
+                    let edit = egui::TextEdit::singleline(&mut self.seed_text).desired_width(150.0);
+                    if ui.add(edit).changed() {
+                        if let Ok(v) = self.seed_text.trim().parse() {
+                            s.seed = v;
+                        }
                     }
-                }
+                    // Reroll (#674): a new seed is a new map, shown below.
+                    if ui
+                        .button("New map")
+                        .on_hover_text("Roll a new seed for another map")
+                        .clicked()
+                    {
+                        self.entropy = splitmix(self.entropy ^ s.seed);
+                        s.seed = (self.entropy >> 33) + 1;
+                        self.seed_text = s.seed.to_string();
+                    }
+                });
                 ui.end_row();
                 // A browser host invites players with codes: no address to set (#401).
                 if hosting && !BROWSER {
@@ -894,7 +927,12 @@ impl Menu {
                     ui.end_row();
                 }
             });
-        ui.add_space(16.0);
+        self.map_preview(ui);
+    }
+
+    /// The setup screen's Back and Start (or Host), kept under its scrolling body (#674).
+    fn setup_footer(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+        let hosting = self.screen == Screen::Host;
         ui.horizontal(|ui| {
             if ui.button("Back").clicked() {
                 self.screen = self.screen.parent();
@@ -914,6 +952,40 @@ impl Menu {
                 *action = Some(MenuAction::Start(setup));
             }
         });
+    }
+
+    /// The map this setup plays on (#674), regenerated when the map type, theme, size,
+    /// scheme or seed changes.
+    fn map_preview(&mut self, ui: &mut egui::Ui) {
+        let Some(content) = self.content.as_ref() else {
+            return;
+        };
+        let s = &self.setup;
+        let params = crate::map_preview::params(
+            content,
+            &s.scheme,
+            s.map.as_deref(),
+            s.theme.as_deref(),
+            &s.size,
+            s.seed,
+        );
+        if self.preview.as_ref().map(|(p, _)| p) != Some(&params) {
+            let tex = crate::map_preview::image(content, &params).map(|img| {
+                Preview(
+                    ui.ctx()
+                        .load_texture("map-preview", img, egui::TextureOptions::LINEAR),
+                )
+            });
+            self.preview = Some((params, tex));
+        }
+        if let Some((_, Some(Preview(tex)))) = &self.preview {
+            ui.add_space(10.0);
+            ui.vertical_centered(|ui| {
+                let size = tex.size_vec2();
+                let w = size.x.min(ui.available_width());
+                ui.add(egui::Image::new(tex).fit_to_exact_size(egui::vec2(w, size.y * w / size.x)));
+            });
+        }
     }
 
     fn join(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
@@ -1525,6 +1597,16 @@ fn setup_from(last: &LastMatch, catalog: &Catalog) -> MatchSetup {
 }
 
 /// SplitMix64: one step of a well-mixed sequence (presentation only, never the sim's RNG).
+/// A map preview's texture (#674); egui's handle has no `Debug`.
+#[derive(Clone)]
+struct Preview(egui::TextureHandle);
+
+impl std::fmt::Debug for Preview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Preview")
+    }
+}
+
 fn splitmix(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
