@@ -2171,6 +2171,10 @@ and Retreat. The AI crafts too (§9.4).
   ±6% pitch, so the soundscape never repeats.
 - **Music** (#408, `music`): one track per theme plus `menu`, each a small song: tempo,
   scale, chords, bass, drum and chord patterns, instruments, and a seeded melody.
+  The score is martial and dramatic (#671): every track is minor or modal (whole-tone for
+  alien), 60–110 bpm, led by horns, low strings or a reed over a low piano ostinato, with
+  taiko, toms and a field snare; no bells, marimbas or bouncing leads. In the orchestra a
+  held bass is the low strings and the snare a field drum.
   - **Form** (#454, #650, `form_for`): an intro, then two or three passes of A A' B A''
     with a bridge between passes (a breakdown, then a build), then an outro leading back
     into the intro. That's 2–3 minutes before it repeats (one pass in the browser, which
