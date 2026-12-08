@@ -1,8 +1,10 @@
 //! GPU frame cost on a heavy scene (#587): a large wildlands map, 8 teams of 4, blasts
 //! every half second (craters, lights, particles, smoke), weather and the sea in view.
 //!
-//! `cargo run --release -p tt-render --example frame_bench [-- WIDTHxHEIGHT [STYLE [QUALITY]]]`
-//! (default 2560x1440 classic high; `-- 1920x1080 classic low`). `WGPU_POWER_PREF=low` measures the integrated GPU.
+//! `cargo run --release -p tt-render --example frame_bench [-- WIDTHxHEIGHT [STYLE [QUALITY
+//! [cluster]]]]` (default 2560x1440 classic high; `-- 1920x1080 classic low`).
+//! `WGPU_POWER_PREF=low` measures the integrated GPU. `cluster` (#550) adds 24 blasts at
+//! once in view every 1.5 s, the worst a cluster bomb or a meteor shower throws at it.
 //! Prints the mean GPU time of every pass, the CPU cost of building the scene, and the
 //! whole frame's wall time with the GPU waited on.
 
@@ -38,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("low") => tt_render::Quality::Low,
         _ => tt_render::Quality::High,
     };
+    let cluster = args.get(3).is_some_and(|a| a == "cluster");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (content, _) = tt_content::load::load_dir(&root.join("content"))?;
     let theme = content.themes.get("grassland").ok_or("theme")?;
@@ -128,6 +131,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }
         let time = t as f32 / 60.0;
+        // 24 at once round the middle of the view (#550).
+        if cluster && t % 90 == 45 {
+            let cx = w as f32 / 2.0 + (time * 0.7).sin() * 200.0;
+            for k in 0..24 {
+                let x = (cx + (k as f32 - 11.5) * 22.0) as i32;
+                let y = (0..h)
+                    .find(|&y| world.terrain.is_solid(x, y))
+                    .unwrap_or(h / 2);
+                events.push(SimEvent::Explosion {
+                    pos: tt_proto::Vec2Fx::new(Fx::from_int(x), Fx::from_int(y)),
+                    radius: Fx::from_int(20),
+                    shake: Fx::from_ratio(2, 10),
+                    weapon: blast,
+                });
+            }
+        }
         let cur = SceneSnapshot::capture(&world, &content);
         r.scene().state.read_terrain(&events, &world.terrain);
         r.scene().state.on_events(&events);
