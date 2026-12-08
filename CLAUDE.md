@@ -1761,6 +1761,10 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   squelches, `carry` clanks, `point` zips, `brace` breathes in (`synth::equip`). The weapon
   panel glows warm and its name flashes gold for 0.45 s (`EQUIP_FLASH_S`); the grid's
   highlight ticks `ui/hover` as it moves, and the pane swishes open and shut (#588).
+  Moles' feet are heard where they are (`Game::feet` → `Game::foley` →
+  `AudioEngine::play_at`): a step every half stride by the ground under them
+  (`foley/step/soft|hard|snow|metal|ice`, four takes each), a push-off on a jump and a thump
+  on landing scaled by the speed it came down at.
 - **Browser** (#371): cpal's Web Audio backend. An `AudioContext` needs a user gesture, so
   `without_output` synthesizes the bank up front and `start_output` opens the output on the
   first key or click (or the page's "Click to play").

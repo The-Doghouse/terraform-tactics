@@ -357,6 +357,7 @@ impl Game {
     fn update_playback(&mut self, dt: f64) -> FrameStats {
         let mut stats = FrameStats::default();
         self.frame_events.clear();
+        self.foley.clear();
         self.wall += dt;
         self.time += dt;
         self.last_dt = dt as f32;
@@ -401,6 +402,64 @@ impl Game {
         let mut next = SceneSnapshot::capture(&self.world, &self.content);
         self.label(&mut next);
         self.snapshots.0 = std::mem::replace(&mut self.snapshots.1, next);
+        self.feet();
+    }
+
+    /// Moles' feet (#586): a footstep every [`STEP_PX`] walked on the ground under them,
+    /// a push-off on a jump and a thump on landing, louder the harder it hits. Queued in
+    /// [`Game::foley`] for the window to play where they happen.
+    fn feet(&mut self) {
+        use tt_sim::worm::MovementMode as M;
+        let f = tt_render::scene::to_f32;
+        let r = f(self.world.rules.movement.radius);
+        let t = &self.world.terrain;
+        let mut seen = Vec::with_capacity(self.world.worms.len());
+        for (id, w) in self.world.worms.iter() {
+            if !w.is_present() {
+                continue;
+            }
+            let pos = [f(w.pos.x), f(w.pos.y)];
+            let grounded = w.motion.mode == M::Walk;
+            let (was_grounded, last_x, mut walked, fall) = self
+                .feet
+                .iter()
+                .find(|(i, ..)| *i == id)
+                .map_or((grounded, pos[0], 0.0, 0.0), |&(_, g, x, d, v)| {
+                    (g, x, d, v)
+                });
+            let under = |x: f32| {
+                let m = t.material_at(x as i32, (pos[1] + r + 1.5) as i32);
+                use tt_terrain::materials as mat;
+                match m {
+                    m if m == mat::ROCK || m == mat::BEDROCK || m == mat::CONCRETE => {
+                        "foley/step/hard"
+                    }
+                    m if m == mat::SNOW => "foley/step/snow",
+                    m if m == mat::GIRDER => "foley/step/metal",
+                    m if m == mat::ICE => "foley/step/ice",
+                    _ => "foley/step/soft",
+                }
+            };
+            if grounded && was_grounded {
+                walked += (pos[0] - last_x).abs();
+                if walked >= STEP_PX {
+                    walked -= STEP_PX;
+                    self.foley.push((under(pos[0]), pos, -4.0));
+                }
+            } else if grounded && !was_grounded {
+                // Landing: louder with the speed it came down at (px/tick).
+                if fall > 0.8 {
+                    let db = (-10.0 + 4.0 * fall).min(2.0);
+                    self.foley.push(("foley/land", pos, db));
+                }
+                walked = 0.0;
+            } else if !grounded && was_grounded && f(w.vel.y) < -1.0 {
+                self.foley.push(("foley/jump", pos, -6.0));
+            }
+            let v = if grounded { 0.0 } else { f(w.vel.y).max(0.0) };
+            seen.push((id, grounded, pos[0], walked, v));
+        }
+        self.feet = seen;
     }
 
     /// Jump a watched replay to `tick` (#362). The terrain is replaced wholesale, so the
@@ -721,6 +780,9 @@ pub const PLAY_ZOOM_HEIGHT: f32 = 400.0;
 /// While the turn's mole aims an angle-aimed weapon, the camera leads along the aim by this
 /// fraction of the view's width, so the tighter play zoom (#510) still shows where it points.
 const AIM_LEAD: f32 = 0.22;
+/// How far a mole walks between footsteps, world px (#586): a step per half stride.
+const STEP_PX: f32 = tt_render::rig::STRIDE / 2.0;
+
 /// The sound of picking up a weapon held like `hold` (#586).
 pub fn equip_cue(hold: tt_render::rig::Hold) -> &'static str {
     use tt_render::rig::Hold;
@@ -866,6 +928,12 @@ pub struct Game {
     pub ui_sounds: Vec<&'static str>,
     /// The weapon pane was open last frame (its slide sounds, #588).
     grid_was_open: bool,
+    /// Footsteps, landings and jumps to play this frame, where they happen (#586):
+    /// `(cue, world position, extra dB)`.
+    pub foley: Vec<(&'static str, [f32; 2], f32)>,
+    /// Each mole's feet last tick: grounded, x, distance walked since its last step, and
+    /// its falling speed (px/tick).
+    feet: Vec<(tt_proto::WormId, bool, f32, f32, f32)>,
     /// The grid's highlighted cell last frame: moving it ticks (#586).
     grid_cursor_seen: (usize, usize),
     /// Fire was held last tick (for press edges).
@@ -1324,6 +1392,8 @@ impl Game {
             veil: 0.0,
             ui_sounds: Vec::new(),
             grid_was_open: false,
+            foley: Vec::new(),
+            feet: Vec::new(),
             grid_cursor_seen: (0, 0),
             prev_fire: false,
             tool_watch: None,
@@ -1593,6 +1663,7 @@ impl Game {
         // Paused locally: nothing steps and no input goes out, so no ticks close (#258).
         if self.paused && self.local_only {
             self.frame_events.clear();
+            self.foley.clear();
             self.camera.update(dt as f32);
             return FrameStats::default();
         }
@@ -1603,6 +1674,7 @@ impl Game {
         if self.hit_stop > 0.0 {
             self.hit_stop -= dt;
             self.frame_events.clear();
+            self.foley.clear();
             self.last_dt = 0.0;
             self.camera.update(dt as f32);
             return FrameStats::default();
@@ -1612,6 +1684,7 @@ impl Game {
         self.accumulator = (self.accumulator + dt).min(STEP_S * MAX_STEPS_PER_FRAME as f64);
         let mut stats = FrameStats::default();
         self.frame_events.clear();
+        self.foley.clear();
         if self.snapshots.1.tick == 0 && self.snapshots.1.worms.is_empty() {
             if self.names.0.is_empty() {
                 self.names = team_names(&self.world, &load_teams());
@@ -2253,6 +2326,7 @@ impl Game {
         self.last_dt = dt as f32;
         self.accumulator = 0.0;
         self.frame_events.clear();
+        self.foley.clear();
         if self.snapshots.1.worms.is_empty() {
             if self.names.0.is_empty() {
                 self.names = team_names(&self.world, &load_teams());
@@ -6244,6 +6318,30 @@ pub(crate) mod tests {
             kinds.insert(cue);
         }
         assert!(kinds.len() >= 7, "families: {kinds:?}");
+    }
+
+    #[test]
+    fn walking_moles_make_footsteps_on_what_they_walk_on() {
+        // #586: a step every half stride, by the ground under the feet.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        let mut heard = Vec::new();
+        g.input.key_down(KeyName::from("KeyD"));
+        for _ in 0..120 {
+            g.update(STEP_S);
+            heard.extend(g.foley.iter().map(|(c, ..)| *c));
+        }
+        g.input.key_up(&KeyName::from("KeyD"));
+        let steps = heard
+            .iter()
+            .filter(|c| c.starts_with("foley/step/"))
+            .count();
+        assert!(steps >= 3, "{heard:?}");
+        for c in &heard {
+            assert!(tt_audio::engine::has_cue(c), "{c}");
+        }
     }
 
     #[test]
