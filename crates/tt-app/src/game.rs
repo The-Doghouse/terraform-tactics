@@ -721,6 +721,22 @@ pub const PLAY_ZOOM_HEIGHT: f32 = 400.0;
 /// While the turn's mole aims an angle-aimed weapon, the camera leads along the aim by this
 /// fraction of the view's width, so the tighter play zoom (#510) still shows where it points.
 const AIM_LEAD: f32 = 0.22;
+/// The sound of picking up a weapon held like `hold` (#586).
+pub fn equip_cue(hold: tt_render::rig::Hold) -> &'static str {
+    use tt_render::rig::Hold;
+    match hold {
+        Hold::Gun => "equip/gun",
+        Hold::Shoulder => "equip/shoulder",
+        Hold::Throw => "equip/throw",
+        Hold::Swing => "equip/swing",
+        Hold::Plant => "equip/plant",
+        Hold::Radio => "equip/radio",
+        Hold::Carry => "equip/carry",
+        Hold::Point => "equip/point",
+        Hold::Brace => "equip/brace",
+    }
+}
+
 /// The soft zone round the turn's mole, as a fraction of the half-view (#585): its steps
 /// inside it leave the camera still.
 const MOLE_DEAD_ZONE: Vec2 = Vec2::new(0.22, 0.28);
@@ -850,6 +866,8 @@ pub struct Game {
     pub ui_sounds: Vec<&'static str>,
     /// The weapon pane was open last frame (its slide sounds, #588).
     grid_was_open: bool,
+    /// The grid's highlighted cell last frame: moving it ticks (#586).
+    grid_cursor_seen: (usize, usize),
     /// Fire was held last tick (for press edges).
     prev_fire: bool,
     /// A tool or call-in was fired: if no `Fired` arrives by this tick, it couldn't engage.
@@ -1306,6 +1324,7 @@ impl Game {
             veil: 0.0,
             ui_sounds: Vec::new(),
             grid_was_open: false,
+            grid_cursor_seen: (0, 0),
             prev_fire: false,
             tool_watch: None,
             trajectory_on: false,
@@ -2020,7 +2039,11 @@ impl Game {
             } else {
                 "ui/close"
             });
+        } else if self.grid.open && self.grid.cursor != self.grid_cursor_seen {
+            // The highlight moving from cell to cell ticks softly (#586).
+            self.ui_sounds.push("ui/hover");
         }
+        self.grid_cursor_seen = self.grid.cursor;
         for e in &self.frame_events {
             match e {
                 tt_proto::SimEvent::TurnStarted { .. } => self.ui_sounds.push("ui/turn"),
@@ -2049,7 +2072,12 @@ impl Game {
         }
         let weapon = self.world.turn.weapon;
         if weapon.is_some() && weapon != last_weapon && self.local_active_team().is_some() {
-            self.ui_sounds.push("ui/select");
+            // Picking a weapon up sounds like it (#586): a gun racks, a launcher clunks onto
+            // the shoulder, a grenade's pin pings, a radio squelches.
+            let cue = weapon
+                .and_then(|w| self.content.weapons.get(w))
+                .map_or("ui/select", |w| equip_cue(tt_render::scene::hold_of(w)));
+            self.ui_sounds.push(cue);
         }
         let charge = cur.turn.charge.is_some() && !self.paused;
         if charge != charging {
@@ -4840,9 +4868,10 @@ pub(crate) mod tests {
         }
         run(&mut g, 20, &mut heard);
         assert!(heard.contains(&"ui/turn"), "{heard:?}");
+        // The bazooka comes back to hand with its own sound (#586).
         assert!(
-            heard.contains(&"ui/select"),
-            "the restored weapon clicks: {heard:?}"
+            heard.contains(&"equip/shoulder"),
+            "the restored weapon is picked up: {heard:?}"
         );
         heard.clear();
         // Charge the bazooka: the whine starts and stops.
@@ -6202,6 +6231,19 @@ pub(crate) mod tests {
         through_delay(&mut g);
         assert!(!g.world.terrain.is_solid(x, y), "carved at the click");
         assert_ne!(g.world.checksum(), before);
+    }
+
+    #[test]
+    fn every_listed_weapon_sounds_like_itself_when_picked_up() {
+        // #586: each weapon family has its own equip sound in the bank.
+        let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let mut kinds = std::collections::BTreeSet::new();
+        for (_, w) in g.content.weapons.iter() {
+            let cue = equip_cue(tt_render::scene::hold_of(w));
+            assert!(tt_audio::engine::has_cue(cue), "{}: {cue}", w.id);
+            kinds.insert(cue);
+        }
+        assert!(kinds.len() >= 7, "families: {kinds:?}");
     }
 
     #[test]

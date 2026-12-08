@@ -94,6 +94,8 @@ pub fn target_cursor(
 pub struct HudState {
     /// Each mole's health bar (#572), by id.
     bars: Vec<(tt_proto::WormId, HealthBar)>,
+    /// The weapon in hand last frame and when it was picked up: the panel lights up (#586).
+    equipped: (Option<String>, f32),
     shown_health: Vec<f32>,
     max_health: Vec<f32>,
     /// The turn banner: `(palette, text, shown until)` (#250).
@@ -143,6 +145,8 @@ struct HealthBar {
 const GHOST_HOLD_S: f32 = 0.5;
 /// How fast it drains, as a fraction of the full bar per second.
 const GHOST_DRAIN: f32 = 0.6;
+/// How long the weapon panel glows after a weapon comes to hand, s (#586).
+const EQUIP_FLASH_S: f32 = 0.45;
 /// How long a heal's green flash lasts, s.
 const HEAL_FLASH_S: f32 = 0.7;
 
@@ -1214,6 +1218,11 @@ impl HudState {
             );
             batch.text(label, Vec2::new(x, y), small, [1.0, 0.85, 0.3, 1.0]);
         }
+        // A weapon picked up lights its panel for a moment (#586).
+        if cur.turn.weapon != self.equipped.0 {
+            self.equipped = (cur.turn.weapon.clone(), time);
+        }
+        let flash = (1.0 - (time - self.equipped.1) / EQUIP_FLASH_S).clamp(0.0, 1.0);
         if cur.turn.weapon.is_some() {
             let x = 20.0 * u;
             // Angle and power only mean something for angle-aimed and charged weapons; cursor
@@ -1236,32 +1245,42 @@ impl HudState {
             // Bottom-anchored, and never past the window's bottom edge (#411: short windows
             // hit the 14 px text floor, so the panel outgrew its slot).
             let panel_h = lines.len() as f32 * (small + 6.0 * u) + 30.0 * u;
-            let y = (vp.y - 96.0 * u).min(vp.y - 10.0 * u - panel_h + 8.0 * u);
+            // It hops and settles a few px as the weapon comes to hand (upward, so it never
+            // crosses the window's bottom edge).
+            let y = (vp.y - 96.0 * u).min(vp.y - 10.0 * u - panel_h + 8.0 * u)
+                - 8.0 * u * flash * flash;
             let w = lines
                 .iter()
                 .map(|l| HudBatch::text_width(l, small))
                 .fold(0.0, f32::max)
                 .max(160.0 * u);
+            let size = Vec2::new(
+                w + 16.0 * u,
+                lines.len() as f32 * (small + 6.0 * u) + 30.0 * u,
+            );
+            if flash > 0.0 {
+                // A warm glow round it, fading.
+                let g = (2.0 + 6.0 * flash) * u;
+                batch.panel(
+                    Vec2::new(x - 8.0 * u, y - 8.0 * u) - Vec2::splat(g),
+                    size + Vec2::splat(2.0 * g),
+                    [1.0, 0.78, 0.35, 0.55 * flash],
+                );
+            }
             batch.panel(
                 Vec2::new(x - 8.0 * u, y - 8.0 * u),
-                Vec2::new(
-                    w + 16.0 * u,
-                    lines.len() as f32 * (small + 6.0 * u) + 30.0 * u,
-                ),
+                size,
                 // Near-opaque, like nameplates: it sits over snow and sky alike (#267).
                 [PLATE[0], PLATE[1], PLATE[2], 0.8],
             );
             for (k, l) in lines.iter().enumerate() {
-                batch.text(
-                    l,
-                    Vec2::new(x, y + k as f32 * (small + 6.0 * u)),
-                    small,
-                    if k == 0 {
-                        WHITE
-                    } else {
-                        [0.85, 0.85, 0.85, 1.0]
-                    },
-                );
+                let c = if k == 0 {
+                    // The name flashes gold, then settles to white.
+                    [1.0, 1.0 - 0.2 * flash, 1.0 - 0.6 * flash, 1.0]
+                } else {
+                    [0.85, 0.85, 0.85, 1.0]
+                };
+                batch.text(l, Vec2::new(x, y + k as f32 * (small + 6.0 * u)), small, c);
             }
             let py = y + lines.len() as f32 * (small + 6.0 * u) + 4.0 * u;
             if cur.turn.charges {

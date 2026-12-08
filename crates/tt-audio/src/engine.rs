@@ -201,6 +201,10 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     add("ui/hover", vec![synth::hover()]);
     add("ui/click", vec![synth::click()]);
     add("ui/open", vec![synth::pane_open()]);
+    // Picking a weapon up sounds like it (#586).
+    for cue in synth::EQUIP_CUES {
+        add(cue, vec![synth::equip(&cue["equip/".len()..])]);
+    }
     add("ui/close", vec![synth::pane_close()]);
     add(
         "ui/intro",
@@ -288,6 +292,15 @@ const KEYS: &[&str] = &[
     "ui/click",
     "ui/open",
     "ui/close",
+    "equip/gun",
+    "equip/shoulder",
+    "equip/throw",
+    "equip/swing",
+    "equip/plant",
+    "equip/radio",
+    "equip/carry",
+    "equip/point",
+    "equip/brace",
     "ui/intro",
     "ui/fanfare",
     "ui/crate",
