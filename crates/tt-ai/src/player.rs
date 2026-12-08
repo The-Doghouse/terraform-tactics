@@ -4,10 +4,13 @@ use crate::moves;
 use crate::profile::{Pacing, Profile, MAX_SWEEP_TICKS};
 use crate::search::{self, Scored};
 use crate::shot::{Executor, Shot, Step};
+use tt_content::craft::RecipeOutput;
+use tt_content::weapon::EffectSpec;
 use tt_content::Content;
 use tt_fixed::Fx;
-use tt_proto::{Command, PlayerId, PlayerInput};
+use tt_proto::{Command, PlayerId, PlayerInput, RecipeId, WeaponId};
 use tt_rng::Pcg64;
+use tt_sim::crafting::RecipeStatus;
 use tt_sim::turn::TurnPhase;
 use tt_sim::World;
 
@@ -58,6 +61,8 @@ pub struct AiPlayer {
     walked: Option<u32>,
     /// The turn it last considered driving its vehicle (#275).
     drove: Option<u32>,
+    /// The turn it last considered crafting (#610).
+    crafted: Option<u32>,
     /// Nothing to do: send `SkipTurn` next.
     skip: bool,
     /// The plan in hand ends in a shot (not a walk).
@@ -97,6 +102,7 @@ impl AiPlayer {
             last: None,
             walked: None,
             drove: None,
+            crafted: None,
             skip: false,
             shooting: false,
             awaiting: None,
@@ -246,6 +252,20 @@ impl AiPlayer {
         };
         let turn = world.turn.turn_number;
         let lo = self.profile.reaction.0 + self.pacing.before_move;
+        // Craft first (#610), once a turn, so a new weapon is there for the search.
+        if self.crafted != Some(turn) && self.profile.difficulty >= 2 {
+            self.crafted = Some(turn);
+            if let Some(recipe) = craft_choice(world, content, active.worm) {
+                self.exec = Some(Executor::new([
+                    Step::Wait(lo),
+                    Step::Cmd(Command::Craft { recipe }),
+                    // Let it land (the input delay) before planning with the new stock.
+                    Step::Wait(CRAFT_SETTLE_TICKS),
+                ]));
+                self.shooting = false;
+                return;
+            }
+        }
         if self.walked != Some(turn) && self.profile.walk_spots > 0 {
             self.walked = Some(turn);
             if let Some(x) = self.better_spot(world, content, active.worm) {
@@ -752,4 +772,66 @@ impl AiPlayer {
         }
         s
     }
+}
+/// Ticks the AI waits after crafting before it plans again: past the longest input delay.
+const CRAFT_SETTLE_TICKS: u32 = 10;
+
+/// What a recipe is worth to the AI now, in HP-ish points (#610). Heals count the health
+/// they'd restore to a hurt mole (or cure poison), shields a flat amount per turn, ammo half
+/// its weapon's blast damage per round; boons are worth nothing to it.
+fn craft_value(
+    world: &World,
+    content: &Content,
+    worm: tt_proto::WormId,
+    out: &RecipeOutput<WeaponId>,
+) -> i64 {
+    match out {
+        RecipeOutput::Heal { hp } => world.worms.get(worm).map_or(0, |w| {
+            let health = w.health.floor_int();
+            let missing = (100 - health).clamp(0, i64::from(*hp));
+            // Only worth it once hurt; poison makes it worth more.
+            let poison = if w.poison > Fx::ZERO { 15 } else { 0 };
+            if health >= 60 && poison == 0 {
+                0
+            } else {
+                missing + poison
+            }
+        }),
+        RecipeOutput::Shield { turns, .. } => 8 * i64::from(*turns),
+        RecipeOutput::Ammo { weapon, count } => {
+            let punch = content.weapons.get(*weapon).map_or(0, |w| {
+                w.effects
+                    .iter()
+                    .filter_map(|e| match e {
+                        EffectSpec::Explosion(x) => Some(x.damage.floor_int()),
+                        _ => None,
+                    })
+                    .max()
+                    .unwrap_or(20)
+            });
+            punch.min(60) / 2 * i64::from(*count)
+        }
+        RecipeOutput::Boon { .. } => 0,
+    }
+}
+
+/// The recipe the AI crafts now, if any is ready and worth at least 12 points: the best,
+/// ties to the lowest id (a pure function of the world, like its shots).
+pub fn craft_choice(world: &World, content: &Content, worm: tt_proto::WormId) -> Option<RecipeId> {
+    let team = world.worms.get(worm)?.team;
+    if !world.rules.craft.enabled {
+        return None;
+    }
+    let mut best: Option<(i64, RecipeId)> = None;
+    for (i, r) in content.craft.recipes.iter().enumerate() {
+        let id = RecipeId(i as u16);
+        if world.recipe_status(content, team, id) != RecipeStatus::Ready {
+            continue;
+        }
+        let v = craft_value(world, content, worm, &r.output);
+        if v >= 12 && best.is_none_or(|(b, _)| v > b) {
+            best = Some((v, id));
+        }
+    }
+    best.map(|(_, id)| id)
 }

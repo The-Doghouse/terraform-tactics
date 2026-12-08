@@ -905,6 +905,10 @@ count simulated ticks; `AiPlayer::with_deadline` adds a wall-clock cut-off).
   and every simulated shot with a bouncing weapon is tried on the other bounce setting
   too, keeping the better (`Shot::bounce`, `Step::Bounce` toggles with `CycleVariant`).
   The AI doesn't fire from the rope, knock with it, or fly the super mole yet (#508).
+- **Crafting** (#610, `craft_choice`, tier 2+): once a turn, before moving, it crafts the
+  ready recipe worth most (a heal by the health it restores once under 60 HP or poisoned, a
+  shield 8 a turn, ammo half its weapon's blast per round, boons nothing) if worth 12 or
+  more, then waits out the input delay and plans with the new stock.
 - **Habits:** heal when hurt, retreat from live charges, prefer infinite ammo on ties, never
   waste ammo when every shot scores ≤ 0 (#187), `SkipTurn` when it can't act.
 - **Delay:** its input lands `delay` ticks later like anyone's, so closed-loop steps account
@@ -1757,7 +1761,7 @@ flight, then bobbing with a glint every couple of seconds at rest. The weapon pa
 tab (`weapon_grid::Tab::Craft`, `CraftView` built by `Game::craft_view`) lists the pouch and
 every allowed recipe; arrows, Enter or a click craft (`WeaponGrid::handle_craft`,
 `craft_selected`), refusals say what's missing. The pane may stay open on it through Ready
-and Retreat. The AI is #610.
+and Retreat. The AI crafts too (§9.4).
 
 ## 15. Replays & persistence
 
