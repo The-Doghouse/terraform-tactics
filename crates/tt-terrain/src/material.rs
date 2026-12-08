@@ -119,6 +119,12 @@ pub mod materials {
     pub const CONCRETE: MaterialId = MaterialId(9);
     /// Sand (#521): pours and slumps to a low angle of repose.
     pub const SAND: MaterialId = MaterialId(10);
+    /// Strata (#648): banded sedimentary rock: shale, sandstone, obsidian or blue ice,
+    /// by theme. As hard as rock.
+    pub const STRATA: MaterialId = MaterialId(11);
+    /// Ore (#648): a pocket of glinting ore or crystal in the rock (gold, gems, amber, by
+    /// theme). A crater in it yields crystal (§14.1).
+    pub const ORE: MaterialId = MaterialId(12);
 }
 
 impl MaterialTable {
@@ -193,9 +199,22 @@ impl MaterialTable {
             granular: 2,
             ..Material::new("sand")
         };
+        let strata = Material {
+            density: Fx::TWO,
+            friction: Fx::from_ratio(8, 10),
+            tint_index: 11,
+            ..Material::new("strata")
+        };
+        let ore = Material {
+            density: Fx::from_ratio(5, 2),
+            friction: Fx::from_ratio(8, 10),
+            tint_index: 12,
+            ..Material::new("ore")
+        };
         MaterialTable {
             materials: alloc::vec![
-                air, soil, rock, bedrock, ice, snow, lava, water, girder, concrete, sand
+                air, soil, rock, bedrock, ice, snow, lava, water, girder, concrete, sand, strata,
+                ore
             ],
         }
     }

@@ -931,5 +931,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xc61b_41be_2498_98eb_0f84_cf1b_9f80_1cc9;
+    const GOLDEN: u128 = 0xd165_45a8_6104_24e3_9100_9164_1b1c_80c1;
 }

@@ -330,7 +330,13 @@ impl Impact {
             RayEnd::Terrain(id) if id == m::ICE => Impact::Ice,
             RayEnd::Terrain(id) if id == m::GIRDER => Impact::Metal,
             RayEnd::Terrain(id) if id == m::LAVA => Impact::Embers,
-            RayEnd::Terrain(id) if id == m::ROCK || id == m::BEDROCK || id == m::CONCRETE => {
+            RayEnd::Terrain(id)
+                if id == m::ROCK
+                    || id == m::BEDROCK
+                    || id == m::CONCRETE
+                    || id == m::STRATA
+                    || id == m::ORE =>
+            {
                 Impact::Stone
             }
             RayEnd::Terrain(_) => Impact::Dirt,

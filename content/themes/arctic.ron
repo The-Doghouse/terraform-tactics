@@ -21,6 +21,8 @@ Theme(
         "water": (base: "#5f8fb8", dark: "#14294a", accent: "#d8f0ff", crust: 0.0, grass: 0.0),
         "girder": (base: "#c0603a", dark: "#6a2e18", accent: "#e89a70", crust: 0.0, grass: 0.0),
         "concrete": (base: "#a8a8a0", dark: "#6c6c66", accent: "#c8c8c0", crust: 2.0, grass: 0.0),
+        "strata": (base: "#8fb4cc", dark: "#4a6a86", accent: "#d8f0ff", crust: 4.0, grass: 0.0),
+        "ore": (base: "#4a5260", dark: "#262b33", accent: "#7ac8ff", crust: 4.0, grass: 0.0),
     },
     outline: "#1a2433",
     ambience: "ambience/blizzard",

@@ -28,7 +28,7 @@ const ERROR: Color32 = Color32::from_rgb(0xff, 0x7a, 0x6a);
 const MAX_TEXTURE: u32 = 2048;
 
 /// Mask colours, one per material: what a saved map's PNG uses, and how imports are read.
-pub const PALETTE: [(MaterialId, &str, [u8; 3]); 11] = [
+pub const PALETTE: [(MaterialId, &str, [u8; 3]); 13] = [
     (m::AIR, "air", [0x87, 0xce, 0xeb]),
     (m::SOIL, "soil", [0x5a, 0x8f, 0x3c]),
     (m::ROCK, "rock", [0x6b, 0x6b, 0x6b]),
@@ -40,6 +40,8 @@ pub const PALETTE: [(MaterialId, &str, [u8; 3]); 11] = [
     (m::GIRDER, "girder", [0xc0, 0x60, 0x3a]),
     (m::CONCRETE, "concrete", [0xa0, 0xa0, 0x9b]),
     (m::SAND, "sand", [0xe2, 0xc0, 0x84]),
+    (m::STRATA, "strata", [0x8d, 0x85, 0x79]),
+    (m::ORE, "ore", [0xd4, 0xa0, 0x2a]),
 ];
 
 fn colour(id: MaterialId) -> [u8; 3] {
