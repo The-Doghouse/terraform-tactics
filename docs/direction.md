@@ -111,6 +111,14 @@ hand-painted stage.**
   parallax (#576) and more decoration (#577); a studio-grade HUD (#579); no judder anywhere
   (#578); menus that fit a laptop screen (#571, #556). The owner saw placeholder moles
   because the atlas was stale, so the game now rebuilds stale art itself (#570). Epic #580.
+- **Responsive, no shortcuts** (owner, Dec 2026): every interaction answers at once with a
+  realistic sound and a visual highlight (selecting a gun sounds like one, #586); high FPS
+  (#587); a proper follow camera (#585); and nothing faked: a mole thrown into the side of
+  the map flies on and drowns where it lands in the sea, it doesn't "drown" at the edge
+  (#584). "This is from a premier game studio, and needs to be a smash hit."
+- **Rig and animate everything; craft** (owner, Dec 2026): the inventory slides open like a
+  pane; moles and vehicles fully rigged; screen shake and effects with weight; and a full
+  crafting system with material drops (#588 onward).
 - **Moles read at a glance** (#510): play zoom puts a mole at about 6% of the screen's
   height, with a thin outline in its team's colour.
 - **Readability is never traded away** (pillar 6, §11.4). Team colour plus glyph, 14 px
