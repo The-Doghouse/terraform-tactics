@@ -563,14 +563,16 @@ pipeline owns the RNG (one fork per attempt), spawn solving, validation, retries
 `layout` (#475; 0 = random) sets the silhouette: a continent, an archipelago of islands
 joined by sea arches over the straits, highlands rising to a central massif, a valley
 between high ends spanned by an arch, or a coast whose plateau ends in a sea cliff. The
-land is cut into regions (about one per 650 px), each a landform: hills, a mesa (cliff on one
+land is cut into a few broad regions (about one per 1100 px, blended over 160 px, #663),
+each a landform: hills, a mesa (cliff on one
 side, ramp on the other), pinnacles, terraces of jumpable steps, dunes with slip faces, a
 basin, a crater field, a canyon down to the sea, or a valley under a landmark arch. They
 blend at the seams and taper into the sea; a coast's plateau ends in a rounded sea cliff a
 little inside the map. Then, scaled by `features` (default 0.7):
-underground halls (2D fBm below a 70 px crust, denser in places) with stalactites and
-stalagmites, shafts winding down to them, winding tunnels with chambers, undercut
-overhangs below every big cliff, arch windows through narrow ridges, a stone or girder
+a few big underground halls (2D fBm below a 70 px crust) with stalactites and
+stalagmites, cave mouths opening into hillsides down to a chamber, sea grottos eating into
+the land's foot at the coasts (no winding tunnels or shafts: #663 removed the spaghetti),
+undercut overhangs below every big cliff, arch windows through narrow ridges, a stone or girder
 bridge over every canyon, lakes in basins (at most ~34 px deep) sealed against draining (with stepping stones, alternately high and low,
 across any too wide to jump), floating islands with
 bedrock cores, hoodoos, boulders, sea stacks and ruins. It reads the theme
@@ -586,6 +588,9 @@ worlds.
 - `Canvas::fill_pockets` fills sealed air pockets under about 70 × 70 px.
 - Last, `Canvas::drop_crumbs` removes loose ground under about 40 × 40 px that has no
   bedrock.
+- **The land is earth** (#663): a deep body of soil over a rock plinth by the sea (rock
+  rises under the soil only where the land is low), a quarter of the map's height kept as
+  sky, and open sea at both ends (a coast's cliff stands back from the edge).
 - **Strata** (#648) are laid down before the caves are carved, so cave walls show them:
   - `materials::STRATA` bands fold through the rock under the soil, half as steep as the
     surface: shale, sandstone, blue ice, obsidian, clay and so on, by theme;
