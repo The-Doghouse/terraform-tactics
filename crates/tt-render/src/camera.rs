@@ -125,6 +125,9 @@ pub struct CameraController {
     /// The target is never let further from the centre than this fraction of the half-view
     /// (#585): however fast it goes, it stays on screen.
     pub keep_in_view: f32,
+    /// A long flight to a new target (a turn's hand-over) pulls back as it goes and settles
+    /// in as it arrives, so the player sees where the camera is going (#585).
+    pub swoop: bool,
     /// Where the target was last frame: a jump (a new thing to follow) eases over instead of
     /// being held on screen at once.
     last_target: Option<Vec2>,
@@ -174,6 +177,7 @@ impl CameraController {
             manual: false,
             dead_zone: Vec2::ZERO,
             keep_in_view: 0.8,
+            swoop: true,
             last_target: None,
             locked: false,
             easing_back: false,
@@ -268,6 +272,7 @@ impl CameraController {
     /// Advance by `dt` seconds of wall-clock time.
     pub fn update(&mut self, dt: f32) {
         self.time += dt;
+        let mut swoop = 1.0f32;
         if let (Some(t), false) = (self.target, self.manual) {
             let half = self.camera.viewport / (2.0 * self.camera.zoom.max(1e-3));
             let mut goal = t + self.target_velocity * self.lookahead_s;
@@ -279,6 +284,10 @@ impl CameraController {
             // A long way to go (a turn's hand-over, a far blast): a slower, eased flight
             // instead of a whip pan, easing back to the normal rate as it arrives (#585).
             let dist = excess.length();
+            if self.swoop && dist > half.x * 1.5 {
+                // At most about half the zoom, in proportion to the way left.
+                swoop = (half.x * 1.5 / dist).clamp(0.55, 1.0);
+            }
             let rate = self.follow_rate * (half.x * 1.2 / dist.max(1e-3)).clamp(0.45, 1.0);
             let (x, v) = spring(self.camera.center - goal, self.velocity, rate, dt);
             self.camera.center = goal + x;
@@ -307,9 +316,7 @@ impl CameraController {
             self.last_target = None;
             self.locked = false;
         }
-        let tz = self
-            .target_zoom
-            .clamp(self.zoom_limits.0, self.zoom_limits.1);
+        let tz = (self.target_zoom * swoop).clamp(self.zoom_limits.0, self.zoom_limits.1);
         // Zoom in log space so in and out feel symmetric.
         let (x, v) = spring(
             Vec2::new(self.camera.zoom.ln() - tz.ln(), 0.0),
@@ -676,5 +683,29 @@ mod tests {
             k.update(1.0 / 60.0);
         }
         assert_eq!(k.render_camera().center, k.camera.center);
+    }
+
+    #[test]
+    fn a_long_hand_over_pulls_back_then_settles_in() {
+        let mut c = CameraController::new(Camera::new(Vec2::ZERO, 2.0, Vec2::new(1920.0, 1080.0)));
+        c.target_zoom = 2.0;
+        c.target = Some(Vec2::new(4000.0, 0.0));
+        let mut min_zoom = f32::MAX;
+        let mut last = c.camera.center;
+        for _ in 0..600 {
+            c.update(1.0 / 60.0);
+            min_zoom = min_zoom.min(c.camera.zoom);
+            // Never a jump: at most a fifth of the view a frame.
+            let step = (c.camera.center - last).length() * c.camera.zoom;
+            assert!(step < 1920.0 * 0.2, "jumped {step} screen px");
+            last = c.camera.center;
+        }
+        assert!(min_zoom < 1.6, "pulled back to {min_zoom}");
+        assert!(
+            (c.camera.zoom - 2.0).abs() < 0.02,
+            "settled in at {}",
+            c.camera.zoom
+        );
+        assert!((c.camera.center.x - 4000.0).abs() < 2.0);
     }
 }
