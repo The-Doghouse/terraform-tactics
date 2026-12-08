@@ -45,6 +45,9 @@ pub const WORM_SELECT: u64 = domain("worm_select");
 /// Crafting: salvage drops (ADR 0005). Seeded once into `CraftState::rng`.
 pub const SALVAGE: u64 = domain("salvage");
 
+/// Loot caches placed at setup (#694).
+pub const CACHES: u64 = domain("caches");
+
 /// Every domain, for the uniqueness test. Keep in sync.
 pub const ALL: &[(&str, u64)] = &[
     ("turn_order", TURN_ORDER),
@@ -60,6 +63,7 @@ pub const ALL: &[(&str, u64)] = &[
     ("fire", FIRE),
     ("worm_select", WORM_SELECT),
     ("salvage", SALVAGE),
+    ("caches", CACHES),
 ];
 
 #[cfg(test)]

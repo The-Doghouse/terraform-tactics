@@ -372,6 +372,7 @@ impl World {
                 }
             }
         }
+        crate::crates::place_caches(self);
         let first = rng.below(teams.len() as u64) as u8;
         self.turn.phase = TurnPhase::Deploy {
             team: TeamId(first),

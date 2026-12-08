@@ -6,7 +6,7 @@ Scheme(
     match: (turn_time_s: 30.0, retreat_time_s: 3.0, turn_gap_s: 1.0, round_time_limit_min: 10.0),
     physics: (wind_drift: 0.1),
     // A way back for the team behind (#695).
-    crates: (rate: 0.1, trap_chance: 0.1, underdog: 0.25),
+    crates: (rate: 0.1, trap_chance: 0.1, underdog: 0.25, caches: true),
     // A living battlefield (#687): weather and hazards, telegraphed, shaped by the theme.
     environment: (
         enabled: true,

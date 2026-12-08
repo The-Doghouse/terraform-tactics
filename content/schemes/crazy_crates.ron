@@ -2,7 +2,7 @@ Scheme(
     id: "crazy_crates",
     name: "Crazy Crates",
     description: "A crate every turn, lots of traps, and the big weapons are common.",
-    crates: (rate: 1.0, health_amount: 50.0, trap_chance: 0.25, utility_chance: 0.2, fuel_chance: 0.1),
+    crates: (rate: 1.0, health_amount: 50.0, trap_chance: 0.25, utility_chance: 0.2, fuel_chance: 0.1, caches: true),
     // A living battlefield (#687): weather and hazards, telegraphed, shaped by the theme.
     environment: (
         enabled: true,

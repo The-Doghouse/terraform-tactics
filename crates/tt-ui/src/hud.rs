@@ -1247,7 +1247,7 @@ impl HudState {
                     + bar_w
                     + 64.0 * u
                     + nudge
-                    + if t.salvage > 0 { 44.0 * u } else { 0.0 },
+                    + if t.salvage > 0 { 56.0 * u } else { 0.0 },
                 row_h + 2.0 * u,
             );
             if lit > 0.0 {
@@ -1334,18 +1334,18 @@ impl HudState {
             );
             // Its crafting materials (#693), so a hoard shows.
             if t.salvage > 0 {
-                let hp_w = HudBatch::text_width("000", small);
+                let hp_w = HudBatch::text_width("0000", small);
                 let at = Vec2::new(x0 + bar_w + 14.0 * u + hp_w, y + row_h / 2.0);
                 batch.icon(
-                    "salvage/stone",
+                    "salvage/crystal",
                     at,
-                    Vec2::splat(row_h * 0.75),
+                    Vec2::splat(row_h * 0.95),
                     false,
-                    [1.0, 1.0, 1.0, 0.9 * a],
+                    [1.0, 1.0, 1.0, a],
                 );
                 batch.text(
                     &t.salvage.to_string(),
-                    Vec2::new(at.x + row_h * 0.45, y + 4.0 * u),
+                    Vec2::new(at.x + row_h * 0.55, y + 4.0 * u),
                     small,
                     [0.95, 0.88, 0.62, a],
                 );

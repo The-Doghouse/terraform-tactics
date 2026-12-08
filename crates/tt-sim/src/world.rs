@@ -131,6 +131,7 @@ impl Rules {
             r.crates.jetpack = crate::crates::CrateRules::jetpack(content);
             r.crates.underdog =
                 tt_content::fixed::decimal_to_fx(m.def.crates.underdog).unwrap_or(Fx::ZERO);
+            r.crates.caches = m.def.crates.caches;
             r.crates.tiers =
                 crate::crates::CrateRules::tiers(content, &r.crates.weights, &m.def.crates.tiers);
             let v = &m.def.vehicles;
@@ -950,5 +951,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x9f7a_899f_59d1_c914_aa82_e5ae_5156_c20a;
+    const GOLDEN: u128 = 0x7304_20f1_dfc3_770b_7837_642d_5133_c5f1;
 }

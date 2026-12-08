@@ -276,6 +276,9 @@ pub struct Crates {
     /// one reached applies), weights are multiplied by its `scale`, keyed by weapon id or
     /// category (`super`, `air`, …). The opening, midgame and endgame drop different arms.
     pub tiers: Vec<CrateTier>,
+    /// Loot caches at setup (#694): one in each structure room and a rich one on the
+    /// contested ground between the teams, at least three, all reachable.
+    pub caches: bool,
 }
 
 /// One band of [`Crates::tiers`].
@@ -302,6 +305,7 @@ impl Default for Crates {
             exclusions: Vec::new(),
             underdog: 0.0,
             tiers: Vec::new(),
+            caches: false,
         }
     }
 }

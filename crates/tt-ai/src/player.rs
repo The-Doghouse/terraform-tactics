@@ -65,6 +65,9 @@ pub struct AiPlayer {
     crafted: Option<u32>,
     /// Nothing to do: send `SkipTurn` next.
     skip: bool,
+    /// The turn a `SkipTurn` went out in: it lands after the input delay, so nothing more
+    /// is planned that turn meanwhile.
+    skipped: Option<u32>,
     /// The plan in hand ends in a shot (not a walk).
     shooting: bool,
     /// A shot's inputs are all sent: wait for the sim to show it (input delay, #186)
@@ -104,6 +107,7 @@ impl AiPlayer {
             drove: None,
             crafted: None,
             skip: false,
+            skipped: None,
             shooting: false,
             awaiting: None,
             pacing: Pacing::FAST,
@@ -177,6 +181,7 @@ impl AiPlayer {
         if self.skip {
             self.skip = false;
             self.exec = None;
+            self.skipped = Some(world.turn.turn_number);
             return PlayerInput {
                 command: Some(Command::SkipTurn),
                 ..PlayerInput::EMPTY
@@ -226,6 +231,7 @@ impl AiPlayer {
             && matches!(world.turn.phase, TurnPhase::Aim)
             && self.exec.as_ref().is_none_or(Executor::is_done)
             && !self.skip
+            && self.skipped != Some(world.turn.turn_number)
             && !self.awaiting_shot(world)
     }
 
@@ -341,13 +347,29 @@ impl AiPlayer {
         };
         let here = best_from(worm.pos);
         let mut best: Option<(Fx, i32)> = None;
-        for k in 1..=self.profile.walk_spots as i32 {
+        // Spots: 40, -40, 80, -80, … then every resting crate within reach (#694), so it
+        // goes for a cache or crate a short walk away when nothing better holds it.
+        let mut xs: Vec<i32> = (1..=self.profile.walk_spots as i32)
+            .map(|k| feet.x + 40 * ((k + 1) / 2) * if k % 2 == 1 { 1 } else { -1 })
+            .collect();
+        xs.extend(
+            world
+                .crates
+                .iter()
+                .filter(|(_, c)| c.resting)
+                .map(|(_, c)| c.pos.x.floor_int() as i32)
+                .filter(|&x| (x - feet.x).abs() <= CRATE_WALK_PX && (x - feet.x).abs() > 8)
+                // Only with time to walk there (at under 1 px a tick, with stops) and
+                // still aim and fire after.
+                .filter(|&x| {
+                    let walk = (x - feet.x).unsigned_abs() * 2;
+                    walk + CRATE_SHOT_TICKS <= world.turn.turn_ticks_left
+                }),
+        );
+        for x in xs {
             if self.expired() {
                 break;
             }
-            // 40, -40, 80, -80, …
-            let dx = 40 * ((k + 1) / 2) * if k % 2 == 1 { 1 } else { -1 };
-            let x = feet.x + dx;
             // Ground in that column near our height (walkable spots stay close in y).
             let ground = (feet.y - 40..feet.y + 80)
                 .find(|&y| world.terrain.is_solid(x, y + 1) && !world.terrain.is_solid(x, y));
@@ -778,8 +800,14 @@ impl AiPlayer {
 /// Ticks the AI waits after crafting before it plans again: past the longest input delay.
 const CRAFT_SETTLE_TICKS: u32 = 10;
 
+/// How far the AI walks for a crate or cache (#694), px.
+const CRATE_WALK_PX: i32 = 300;
+/// Ticks a crate walk leaves for planning, aiming and firing after it.
+const CRATE_SHOT_TICKS: u32 = 15 * 60;
+
 /// What the crates and materials resting along a walk from `from_x` to `to_x` near
-/// ground height `fy` are worth, in HP-ish points (#693): a crate 12, each material 3. So
+/// ground height `fy` are worth, in HP-ish points (#693): a crate 12, a cache 22, each
+/// material 3. So
 /// the AI walks over what lies close by, the way a player would.
 fn pickups_on_the_way(world: &World, from_x: i32, to_x: i32, fy: i32) -> Fx {
     let (lo, hi) = (from_x.min(to_x) - 8, from_x.max(to_x) + 8);
@@ -787,11 +815,13 @@ fn pickups_on_the_way(world: &World, from_x: i32, to_x: i32, fy: i32) -> Fx {
         let (x, y) = (p.x.floor_int() as i32, p.y.floor_int() as i32);
         (lo..=hi).contains(&x) && (fy - 30..=fy + 12).contains(&y)
     };
-    let crates = world
+    // A cache (#694) is worth more: a weapon from the late-match table.
+    let crates: i64 = world
         .crates
         .iter()
         .filter(|(_, c)| c.resting && near(c.pos))
-        .count() as i64;
+        .map(|(_, c)| if c.cache { 22 } else { 12 })
+        .sum();
     let mats: i64 = if world.rules.craft.enabled {
         world
             .craft
@@ -803,7 +833,7 @@ fn pickups_on_the_way(world: &World, from_x: i32, to_x: i32, fy: i32) -> Fx {
     } else {
         0
     };
-    Fx::from_int((12 * crates + 3 * mats).min(1000) as i32)
+    Fx::from_int((crates + 3 * mats).min(1000) as i32)
 }
 
 /// What a recipe is worth to the AI now, in HP-ish points (#610). Heals count the health
