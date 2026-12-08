@@ -2536,6 +2536,33 @@ mod tests {
             &dir.join("wheel.png"),
         )
         .expect("png");
+        // The action prompt by the mole, then the power ring while charging (#575), in a
+        // fresh match.
+        let mut game = Game::new(&args.match_config(), vp).expect("game");
+        game.input.settings.seen_controls = true;
+        game.input.settings.tutorial_done = true;
+        frame(&mut game, &mut renderer, 60);
+        // Out of the hand-over with a nudge of the aim.
+        game.input.key_down(tt_ui::input::KeyName::from("KeyW"));
+        frame(&mut game, &mut renderer, 3);
+        game.input.key_up(&tt_ui::input::KeyName::from("KeyW"));
+        frame(&mut game, &mut renderer, 90);
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("prompt.png"),
+        )
+        .expect("png");
+        game.input.key_down(tt_ui::input::KeyName::from("KeyF"));
+        frame(&mut game, &mut renderer, 28);
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("charge.png"),
+        )
+        .expect("png");
     }
 
     #[test]

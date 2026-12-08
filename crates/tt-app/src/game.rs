@@ -3839,9 +3839,9 @@ impl Game {
                 .get(w)
                 .map_or_else(|| String::from("weapon"), |w| w.name.clone())
         };
-        self.hud.0.set_keys(tt_ui::hud::KeyHints::from_bindings(
-            &self.input.settings.bindings,
-        ));
+        let mut keys = tt_ui::hud::KeyHints::from_bindings(&self.input.settings.bindings);
+        keys.mouse = self.input.settings.pointer_aim;
+        self.hud.0.set_keys(keys);
         self.hud.0.fine_aim = self.input.held_buttons().contains(tt_proto::Buttons::FINE);
         self.hud.0.on_events(
             &self.frame_events,
