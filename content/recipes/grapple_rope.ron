@@ -1,0 +1,7 @@
+// Rope is scarce now (#688): wire and scrap braid two more swings.
+Recipe(
+    id: "grapple_rope",
+    name: "Grappling rope",
+    inputs: {"wire": 2, "scrap": 1},
+    output: Ammo(weapon: "grapple_rope", count: 2),
+)

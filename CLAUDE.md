@@ -795,7 +795,9 @@ to add a node: `docs/behaviour-nodes.md`.
 
 ### 7.3 Roster
 
-About 60 weapons in `content/weapons/`, by family: ballistic, hitscan, melee/push
+About 60 weapons in `content/weapons/`, each with one role (`docs/weapon-roles.md`, #688:
+the grenade 42 / 44 px, the homing missile 38, the sticky bomb 58 at 36 px; the rope 5 a
+match, 3 in `pro`, free in `beginner`, craftable; one teleport), by family: ballistic, hitscan, melee/push
 (including self-destruct, `LaunchKind::Dash`), placed charges and mines, walking bombs (mole bomb, super mole), air strikes,
 terrain tools (girder, bridge kit, drills, blowtorch), movement tools, utilities, elemental
 (flamethrower, freeze ray, acid flask, lightning rod, lava bomb) and supers (anvil drop,
@@ -1081,6 +1083,11 @@ count simulated ticks; `AiPlayer::with_deadline` adds a wall-clock cut-off).
 - **The Reckoning** (#567): a simulated shot stops when it settles, before the doomed go
   off, so `reckoning_toll` adds each doomed mole's `death_blast` (linear falloff from each
   mole's edge, no chains) to the score, and a kill beside its own moles costs the AI.
+- **Ammo has a price** (#688, `search::ammo_cost`): a limited weapon's shot scores 6 HP
+  less plus 12 shared over the rounds left (18 for the last), in the filter and the forward
+  model, so the AI saves scarce weapons for the shot that needs them. Hitscan candidates
+  include a ray straight at each enemy, and homing weapons lock on to each enemy
+  (`Shot::target` with a hold: targeted, then aimed and fired).
 - **Habits:** heal when hurt, retreat from live charges, prefer infinite ammo on ties, never
   waste ammo when every shot scores ≤ 0 (#187), `SkipTurn` when it can't act.
 - **Delay:** its input lands `delay` ticks later like anyone's, so closed-loop steps account

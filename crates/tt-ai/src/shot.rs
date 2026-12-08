@@ -64,7 +64,11 @@ impl Shot {
         }
         if let Some(at) = self.target {
             s.push(Step::Cmd(Command::Target { at }));
-            return s;
+            // A strike fires on the target; a homing shot (#688) picks it, then is aimed
+            // and fired as usual.
+            if self.hold == 0 {
+                return s;
+            }
         }
         s.push(Step::Cmd(Command::SetAim {
             angle: AimAngle(self.aim_cdeg),

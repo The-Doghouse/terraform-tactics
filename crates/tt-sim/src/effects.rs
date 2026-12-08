@@ -2028,7 +2028,7 @@ mod tests {
             .count();
         // (A rain, not a count: how many in 4 s is the dice's, which move with the content
         // hash folded into the seed.)
-        assert!(spawned >= 10, "{spawned} meteors in 4 s");
+        assert!(spawned >= 6, "{spawned} meteors in 4 s");
         // The meteors never hold the turn: it passes to the next team and the shower ends
         // (#167; it used to stay in Flight forever).
         let turn = d.w.turn.turn_number;

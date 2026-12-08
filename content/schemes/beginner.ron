@@ -9,6 +9,7 @@ Scheme(
     // Instant deaths are easier to read for new players (#519).
     misc: (trajectory_hint: true, deferred_death: false),
     weapons: {
+        "grapple_rope": (ammo: Infinite),
         "thunder_grenade": (ammo: Limited(2), delay_turns: 0),
         "turnip_bomb": (ammo: Limited(2), delay_turns: 0),
         "air_strike": (delay_turns: 0),

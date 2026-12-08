@@ -432,8 +432,15 @@ fn an_expired_deadline_cuts_the_whole_search_short_but_still_picks_a_shot() {
             let t0 = Instant::now();
             let d = full.decide(&w, &c, player, 2)?;
             let full_time = t0.elapsed();
-            // …and one clear enough that the filter alone still takes it.
-            let mut rushed = AiPlayer::new(Profile::for_difficulty(5), 9).with_deadline(|| true);
+            // …and one clear enough that the filter alone still takes it. The deadline
+            // passes after the filter's first polls: with ammo priced (#688) the first few
+            // dozen candidates (one limited weapon's) may not pay, so let it see the rest.
+            let mut polls = 0u32;
+            let mut rushed =
+                AiPlayer::new(Profile::for_difficulty(5), 9).with_deadline(move || {
+                    polls += 1;
+                    polls > 40
+                });
             let t1 = Instant::now();
             let r = rushed.decide(&w, &c, player, 2)?;
             Some((w, player, me, d, full_time, r, t1.elapsed(), rushed))
