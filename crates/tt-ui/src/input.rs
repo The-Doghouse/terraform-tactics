@@ -49,6 +49,30 @@ pub enum Group {
     Utility,
 }
 
+impl Group {
+    /// Every group, in the order the Settings screen lists them.
+    pub const ALL: [Group; 6] = [
+        Group::Movement,
+        Group::Weapons,
+        Group::Firing,
+        Group::Targeting,
+        Group::Vehicles,
+        Group::Utility,
+    ];
+
+    /// Its heading's string key (#556).
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Group::Movement => "group-movement",
+            Group::Weapons => "group-weapons",
+            Group::Firing => "group-firing",
+            Group::Targeting => "group-targeting",
+            Group::Vehicles => "group-vehicles",
+            Group::Utility => "group-utility",
+        }
+    }
+}
+
 /// Everything a key can do (§11.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[allow(missing_docs)]
@@ -108,6 +132,52 @@ pub enum Action {
 }
 
 impl Action {
+    /// Its name's string key (`action-…` in the i18n tables) and the number it carries,
+    /// if any, as the `n` argument (#556): "Weapon row 3", "Quick slot F2", "Fuse 4 s".
+    pub fn label_key(self) -> (&'static str, Option<u8>) {
+        use Action::*;
+        let k = match self {
+            WalkLeft => "action-walk-left",
+            WalkRight => "action-walk-right",
+            AimUp => "action-aim-up",
+            AimDown => "action-aim-down",
+            Fine => "action-fine",
+            Jump => "action-jump",
+            BackJump => "action-back-jump",
+            WeaponGrid => "action-weapon-grid",
+            Category(n) => return ("action-category", Some(n)),
+            QuickSlot(n) => return ("action-quick-slot", Some(n + 1)),
+            PrevWeapon => "action-prev-weapon",
+            NextWeapon => "action-next-weapon",
+            CycleVariant => "action-cycle-variant",
+            LastWeapon => "action-last-weapon",
+            WeaponWheel => "action-weapon-wheel",
+            Fire => "action-fire",
+            Fuse(n) => return ("action-fuse", Some(n)),
+            Cursor => "action-cursor",
+            ConfirmTarget => "action-confirm-target",
+            ToggleVehicle => "action-toggle-vehicle",
+            VehicleUp => "action-vehicle-up",
+            VehicleDown => "action-vehicle-down",
+            VehicleLeft => "action-vehicle-left",
+            VehicleRight => "action-vehicle-right",
+            CenterCamera => "action-center-camera",
+            CycleOwnWorms => "action-cycle-moles",
+            ToggleTrajectory => "action-trajectory",
+            Pause => "action-pause",
+            Console => "action-console",
+            Bookmark => "action-bookmark",
+            Chat => "action-chat",
+            ZoomIn => "action-zoom-in",
+            ZoomOut => "action-zoom-out",
+            MapView => "action-map-view",
+            Help => "action-help",
+            Emote => "action-emote",
+            Craft => "action-craft",
+        };
+        (k, None)
+    }
+
     /// The action's context group.
     pub fn group(self) -> Group {
         use Action::*;

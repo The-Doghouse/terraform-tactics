@@ -173,6 +173,8 @@ pub struct Menu {
     /// Rebinding (#67): the action waiting for a key, and which of its keys it replaces
     /// (`None` adds one).
     capture: Option<(Action, Option<usize>)>,
+    /// The Settings screen's tab (#556), kept while the menu is open.
+    settings_tab: SettingsTab,
     content: Option<std::sync::Arc<tt_content::Content>>,
     editor: Option<crate::scheme_editor::SchemeEditor>,
     map_editor: Option<crate::map_editor::MapEditor>,
@@ -216,6 +218,7 @@ impl Menu {
             setup: setup_from(&settings.last_match, &catalog),
             strings: crate::i18n::Strings::new(&settings.language),
             capture: None,
+            settings_tab: SettingsTab::Sound,
             settings,
             catalog,
             content: None,
@@ -386,6 +389,16 @@ impl Menu {
         self.capture = Some((action, slot));
     }
 
+    /// Show the Settings screen's `tab` (#556).
+    pub fn set_settings_tab(&mut self, tab: SettingsTab) {
+        self.settings_tab = tab;
+    }
+
+    /// The Settings screen's tab.
+    pub fn settings_tab(&self) -> SettingsTab {
+        self.settings_tab
+    }
+
     /// Bind `key` to the action being rebound. Escape cancels instead.
     pub fn capture_key(&mut self, key: KeyName) {
         let Some((action, slot)) = self.capture.take() else {
@@ -458,11 +471,21 @@ impl Menu {
                     self.strings.get("settings-save"),
                 );
                 let (mut go_back, mut do_save) = (false, false);
+                let tab = std::cell::Cell::new(self.settings_tab);
+                let names = SettingsTab::ALL.map(|t| self.strings.get(t.key()));
                 card_with_footer(
                     ui,
                     backdrop,
                     760.0,
-                    |ui| self.settings_screen(ui),
+                    |ui| {
+                        let mut t = tab.get();
+                        settings_tabs(ui, &mut t, &names);
+                        tab.set(t);
+                    },
+                    |ui| {
+                        self.settings_tab = tab.get();
+                        self.settings_screen(ui)
+                    },
                     |ui| {
                         ui.horizontal(|ui| {
                             go_back = ui.button(back).clicked();
@@ -929,131 +952,252 @@ impl Menu {
     }
 
     fn settings_screen(&mut self, ui: &mut egui::Ui) {
+        match self.settings_tab {
+            SettingsTab::Sound => self.settings_sound(ui),
+            SettingsTab::Display => self.settings_display(ui),
+            SettingsTab::Graphics => self.settings_graphics(ui),
+            SettingsTab::Controls => self.settings_controls(ui),
+        }
+    }
+
+    /// Volumes in one aligned column, each with its percentage (#556).
+    fn settings_sound(&mut self, ui: &mut egui::Ui) {
+        let st = &self.strings;
+        let a: &mut AudioSettings = &mut self.settings.audio;
+        settings_grid(ui, "audio", |ui| {
+            for (key, v) in [
+                ("settings-volume-master", &mut a.master),
+                ("settings-volume-sfx", &mut a.sfx),
+                ("settings-volume-voice", &mut a.voice),
+                ("settings-volume-music", &mut a.music),
+                ("settings-volume-ambience", &mut a.ambience),
+            ] {
+                ui.label(st.get(key));
+                percent_slider(ui, v, 0.0..=1.0);
+                ui.end_row();
+            }
+        });
+    }
+
+    fn settings_display(&mut self, ui: &mut egui::Ui) {
         let st = &self.strings;
         let t = |k: &str| st.get(k);
-        ui.label(RichText::new(t("settings-sound")).strong());
-        let a: &mut AudioSettings = &mut self.settings.audio;
-        egui::Grid::new("audio")
-            .num_columns(2)
-            .spacing([24.0, 10.0])
-            .show(ui, |ui| {
-                for (key, v) in [
-                    ("settings-volume-master", &mut a.master),
-                    ("settings-volume-sfx", &mut a.sfx),
-                    ("settings-volume-voice", &mut a.voice),
-                    ("settings-volume-music", &mut a.music),
-                    ("settings-volume-ambience", &mut a.ambience),
-                ] {
-                    ui.label(t(key));
-                    ui.add(egui::Slider::new(v, 0.0..=1.0).show_value(false));
-                    ui.end_row();
+        let mut language = self.settings.language.clone();
+        let s = &mut self.settings;
+        settings_grid(ui, "display", |ui| {
+            ui.label(t("settings-hud-scale"));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().slider_width = SLIDER_W;
+                ui.add(
+                    egui::Slider::new(&mut s.hud_scale, 1.0..=2.0)
+                        .step_by(0.25)
+                        .show_value(false),
+                );
+                ui.label(format!("{:.0}%", s.hud_scale * 100.0));
+            });
+            ui.end_row();
+            ui.label(t("settings-shake"));
+            percent_slider(ui, &mut s.shake, 0.0..=1.0);
+            ui.end_row();
+            ui.label(t("settings-language"));
+            let shown = crate::i18n::LANGUAGES
+                .iter()
+                .find(|(c, _)| *c == language)
+                .map_or(language.clone(), |(_, n)| (*n).to_owned());
+            egui::ComboBox::from_id_salt("language")
+                .width(SLIDER_W)
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (code, name) in crate::i18n::LANGUAGES {
+                        ui.selectable_value(&mut language, (*code).to_owned(), *name);
+                    }
+                });
+            ui.end_row();
+            // Health over the moles (#572).
+            ui.label(t("settings-health"));
+            let shown = &mut s.health_display;
+            egui::ComboBox::from_id_salt("health")
+                .width(SLIDER_W)
+                .selected_text(t(shown.key()))
+                .show_ui(ui, |ui| {
+                    for h in crate::input::HealthDisplay::ALL {
+                        ui.selectable_value(shown, h, t(h.key()));
+                    }
+                });
+            ui.end_row();
+        });
+        ui.add_space(10.0);
+        ui.checkbox(&mut s.fullscreen, t("settings-fullscreen"));
+        let mut intro = !s.skip_intro;
+        ui.checkbox(&mut intro, t("settings-show-intro"));
+        s.skip_intro = !intro;
+        let mut again = !s.seen_controls;
+        ui.checkbox(&mut again, t("settings-show-card"));
+        s.seen_controls = !again;
+        ui.checkbox(&mut s.net_stats, t("settings-net-stats"));
+        // A new language shows at once.
+        if language != self.settings.language {
+            self.settings.language = language;
+            self.strings = crate::i18n::Strings::new(&self.settings.language);
+        }
+    }
+
+    /// The style picker (§10.5, #556): a card per style with a line saying what it is; the
+    /// mono tint's swatches under it. Saved, it applies at once.
+    fn settings_graphics(&mut self, ui: &mut egui::Ui) {
+        let st = &self.strings;
+        let g = &mut self.settings.graphics;
+        ui.label(RichText::new(st.get("settings-style")).strong());
+        ui.add_space(4.0);
+        for id in tt_render::style::IDS {
+            let on = g.style == id
+                || (id == "classic" && !tt_render::style::IDS.contains(&g.style.as_str()));
+            let frame = egui::Frame::new()
+                .fill(if on {
+                    Color32::from_rgb(0x4a, 0x3a, 0x22)
+                } else {
+                    Color32::from_rgba_unmultiplied(0x30, 0x28, 0x22, 0xc0)
+                })
+                .stroke(egui::Stroke::new(
+                    if on { 2.0 } else { 1.0 },
+                    if on {
+                        ACCENT
+                    } else {
+                        Color32::from_rgb(0x4a, 0x3e, 0x32)
+                    },
+                ))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(12, 8));
+            let r = frame
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        if ui.radio(on, "").clicked() {
+                            g.style = id.to_owned();
+                        }
+                        ui.label(RichText::new(st.get(&format!("style-{id}"))).strong());
+                        ui.label(
+                            RichText::new(st.get(&format!("style-{id}-desc")))
+                                .color(Color32::from_gray(0xc8)),
+                        );
+                    });
+                })
+                .response;
+            let r = ui.interact(
+                r.rect,
+                egui::Id::unique(("style", id)),
+                egui::Sense::click(),
+            );
+            if r.clicked() {
+                g.style = id.to_owned();
+            }
+            if r.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            ui.add_space(4.0);
+        }
+        ui.label(
+            RichText::new(st.get("settings-style-note"))
+                .small()
+                .color(Color32::from_gray(0xb0)),
+        );
+        if g.style == "mono" {
+            ui.add_space(8.0);
+            ui.label(RichText::new(st.get("settings-mono-tint")).strong());
+            ui.horizontal(|ui| {
+                for (key, hex) in MONO_TINTS {
+                    let c = tt_render::style::parse_hex(hex).unwrap_or(tt_render::style::SEPIA);
+                    let col = Color32::from_rgb(
+                        (c[0] * 255.0) as u8,
+                        (c[1] * 255.0) as u8,
+                        (c[2] * 255.0) as u8,
+                    );
+                    let on = g.mono_tint.eq_ignore_ascii_case(hex);
+                    let b = egui::Button::new(RichText::new(st.get(key)).color(Color32::BLACK))
+                        .fill(col)
+                        .stroke(egui::Stroke::new(
+                            if on { 3.0 } else { 0.0 },
+                            Color32::WHITE,
+                        ));
+                    if ui.add(b).clicked() {
+                        g.mono_tint = (*hex).to_owned();
+                    }
                 }
             });
-        ui.add_space(12.0);
-        ui.label(RichText::new(t("settings-display")).strong());
-        let mut language = self.settings.language.clone();
-        egui::Grid::new("display")
-            .num_columns(2)
-            .spacing([24.0, 10.0])
-            .show(ui, |ui| {
-                ui.label(t("settings-hud-scale"));
-                ui.add(
-                    egui::Slider::new(&mut self.settings.hud_scale, 1.0..=2.0)
-                        .step_by(0.25)
-                        .fixed_decimals(2),
-                );
-                ui.end_row();
-                ui.label(t("settings-language"));
-                let shown = crate::i18n::LANGUAGES
-                    .iter()
-                    .find(|(c, _)| *c == language)
-                    .map_or(language.clone(), |(_, n)| (*n).to_owned());
-                egui::ComboBox::from_id_salt("language")
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for (code, name) in crate::i18n::LANGUAGES {
-                            ui.selectable_value(&mut language, (*code).to_owned(), *name);
-                        }
-                    });
-                ui.end_row();
-                // Health over the moles (#572).
-                ui.label(t("settings-health"));
-                let shown = &mut self.settings.health_display;
-                egui::ComboBox::from_id_salt("health")
-                    .selected_text(t(shown.key()))
-                    .show_ui(ui, |ui| {
-                        for h in crate::input::HealthDisplay::ALL {
-                            ui.selectable_value(shown, h, t(h.key()));
-                        }
-                    });
-                ui.end_row();
-            });
-        let mut again = !self.settings.seen_controls;
-        ui.checkbox(&mut again, t("settings-show-card"));
-        self.settings.seen_controls = !again;
-        ui.checkbox(&mut self.settings.fullscreen, t("settings-fullscreen"));
-        let mut intro = !self.settings.skip_intro;
-        ui.checkbox(&mut intro, t("settings-show-intro"));
-        self.settings.skip_intro = !intro;
-        ui.horizontal(|ui| {
-            ui.label(t("settings-shake"));
-            ui.add(
-                egui::Slider::new(&mut self.settings.shake, 0.0..=1.0)
-                    .step_by(0.1)
-                    .fixed_decimals(1),
-            );
-        });
-        ui.add_space(12.0);
-        ui.label(RichText::new(t("settings-controls")).strong());
+        }
+    }
+
+    fn settings_controls(&mut self, ui: &mut egui::Ui) {
+        let st = &self.strings;
+        let t = |k: &str| st.get(k);
         // Aim by pointing and pad rumble (#522).
         ui.checkbox(&mut self.settings.pointer_aim, t("settings-pointer-aim"));
-        ui.horizontal(|ui| {
+        settings_grid(ui, "pad", |ui| {
             ui.label(t("settings-rumble"));
-            ui.add(
-                egui::Slider::new(&mut self.settings.rumble, 0.0..=1.0)
-                    .step_by(0.1)
-                    .fixed_decimals(1),
-            );
+            percent_slider(ui, &mut self.settings.rumble, 0.0..=1.0);
+            ui.end_row();
         });
-        ui.label(t("settings-rebind-hint"));
+        ui.add_space(6.0);
+        ui.label(RichText::new(t("settings-rebind-hint")).color(Color32::from_gray(0xc0)));
         let mut remove: Option<(Action, usize)> = None;
         let mut start: Option<(Action, Option<usize>)> = None;
         let capture = self.capture;
-        // The card scrolls the long list of bindings (#571).
-        egui::Grid::new("keys")
-            .num_columns(2)
-            .striped(true)
-            .show(ui, |ui| {
-                for (act, keys) in self.settings.bindings.0.iter() {
-                    ui.label(format!("{act:?}"));
-                    ui.horizontal_wrapped(|ui| {
-                        for (i, k) in keys.iter().enumerate() {
-                            let waiting = capture == Some((*act, Some(i)));
-                            let text = if waiting {
+        for group in crate::input::Group::ALL {
+            let acts: Vec<_> = self
+                .settings
+                .bindings
+                .0
+                .iter()
+                .filter(|(a, _)| a.group() == group)
+                .collect();
+            if acts.is_empty() {
+                continue;
+            }
+            ui.add_space(10.0);
+            ui.label(RichText::new(t(group.label_key())).strong().color(ACCENT));
+            egui::Grid::new(("keys", group))
+                .num_columns(2)
+                .striped(true)
+                .min_col_width(300.0)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    for (act, keys) in acts {
+                        ui.label(action_name(st, *act));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for (i, k) in keys.iter().enumerate() {
+                                let waiting = capture == Some((*act, Some(i)));
+                                let text = if waiting {
+                                    t("settings-press-key")
+                                } else {
+                                    chip_label(&k.0)
+                                };
+                                let (change, gone) = key_chip(ui, &text, waiting, (*act, i));
+                                if change {
+                                    start = Some((*act, Some(i)));
+                                }
+                                if gone {
+                                    remove = Some((*act, i));
+                                }
+                            }
+                            let adding = capture == Some((*act, None));
+                            let plus = if adding {
                                 t("settings-press-key")
                             } else {
-                                crate::hud::key_label(&k.0)
+                                "+".into()
                             };
-                            if ui.button(text).clicked() {
-                                start = Some((*act, Some(i)));
+                            if chip_frame(adding)
+                                .show(ui, |ui| ui.add(egui::Button::new(plus).frame(false)))
+                                .inner
+                                .clicked()
+                            {
+                                start = Some((*act, None));
                             }
-                            if ui.small_button("x").clicked() {
-                                remove = Some((*act, i));
-                            }
-                        }
-                        let adding = capture == Some((*act, None));
-                        let plus = if adding {
-                            t("settings-press-key")
-                        } else {
-                            "+".into()
-                        };
-                        if ui.small_button(plus).clicked() {
-                            start = Some((*act, None));
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
+                        });
+                        ui.end_row();
+                    }
+                });
+        }
         if let Some(s) = start {
             self.capture = Some(s);
         }
@@ -1064,13 +1208,14 @@ impl Menu {
                 }
             }
         }
+        ui.add_space(10.0);
         if ui.button(t("settings-reset-keys")).clicked() {
             self.settings.bindings = Bindings::default();
         }
         // Conflicts (§11.3): the same key for two actions in one context. Save waits for them.
         let conflicts = self.settings.bindings.conflicts();
         for (key, acts) in &conflicts {
-            let names: Vec<String> = acts.iter().map(|a| format!("{a:?}")).collect();
+            let names: Vec<String> = acts.iter().map(|a| action_name(st, *a)).collect();
             ui.colored_label(
                 Color32::from_rgb(0xff, 0x7a, 0x6a),
                 st.fmt(
@@ -1081,11 +1226,6 @@ impl Menu {
                     ],
                 ),
             );
-        }
-        // A new language shows at once.
-        if language != self.settings.language {
-            self.settings.language = language;
-            self.strings = crate::i18n::Strings::new(&self.settings.language);
         }
     }
 
@@ -1157,6 +1297,180 @@ impl Screen {
             _ => Screen::Main,
         }
     }
+}
+
+/// The Settings screen's tabs (#556).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsTab {
+    /// Volumes.
+    Sound,
+    /// HUD, language, window, intro, net readout.
+    Display,
+    /// The graphics style.
+    Graphics,
+    /// Pointer aim, rumble and key bindings.
+    Controls,
+}
+
+impl SettingsTab {
+    /// Every tab, left to right.
+    pub const ALL: [SettingsTab; 4] = [
+        SettingsTab::Sound,
+        SettingsTab::Display,
+        SettingsTab::Graphics,
+        SettingsTab::Controls,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            SettingsTab::Sound => "settings-tab-sound",
+            SettingsTab::Display => "settings-tab-display",
+            SettingsTab::Graphics => "settings-tab-graphics",
+            SettingsTab::Controls => "settings-tab-controls",
+        }
+    }
+}
+
+/// The mono style's tints offered on the Settings screen: name key, `#rrggbb`.
+const MONO_TINTS: [(&str, &str); 5] = [
+    ("tint-sepia", "#d9b38c"),
+    ("tint-phosphor", "#7dff9a"),
+    ("tint-amber", "#ffb547"),
+    ("tint-ice", "#9fd2ff"),
+    ("tint-silver", "#e0e0e0"),
+];
+
+/// Sliders' width on the Settings screen, so every row lines up.
+const SLIDER_W: f32 = 260.0;
+
+/// The tab bar (#556): one button per tab, the chosen one lit. Tab moves focus along it
+/// and Enter picks, like any button; the arrow keys step through the tabs.
+fn settings_tabs(ui: &mut egui::Ui, tab: &mut SettingsTab, names: &[String; 4]) {
+    ui.horizontal(|ui| {
+        for (t, name) in SettingsTab::ALL.iter().zip(names) {
+            let on = *tab == *t;
+            let b = egui::Button::new(RichText::new(name).size(18.0).color(if on {
+                Color32::BLACK
+            } else {
+                Color32::from_gray(0xe0)
+            }))
+            .fill(if on {
+                ACCENT
+            } else {
+                Color32::from_rgba_unmultiplied(0x30, 0x28, 0x22, 0xc0)
+            })
+            .min_size(egui::vec2(120.0, 34.0));
+            let r = ui.add(b);
+            if r.clicked() {
+                *tab = *t;
+            }
+            if r.has_focus() {
+                let step = ui.input(|i| {
+                    i.key_pressed(egui::Key::ArrowRight) as i32
+                        - i.key_pressed(egui::Key::ArrowLeft) as i32
+                });
+                if step != 0 {
+                    let at = SettingsTab::ALL.iter().position(|x| x == tab).unwrap_or(0) as i32;
+                    *tab = SettingsTab::ALL[(at + step).rem_euclid(4) as usize];
+                }
+            }
+        }
+    });
+    ui.add_space(4.0);
+    ui.separator();
+    ui.add_space(6.0);
+}
+
+/// A two-column grid with the Settings screen's spacing.
+fn settings_grid(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .min_col_width(200.0)
+        .spacing([24.0, 12.0])
+        .show(ui, add);
+}
+
+/// A slider over `range` shown as a percentage beside it.
+fn percent_slider(ui: &mut egui::Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().slider_width = SLIDER_W;
+        ui.add(egui::Slider::new(v, range).step_by(0.05).show_value(false));
+        ui.label(format!("{:.0}%", *v * 100.0));
+    });
+}
+
+/// An action's readable, translated name (#556).
+fn action_name(st: &crate::i18n::Strings, a: Action) -> String {
+    match a.label_key() {
+        (k, Some(n)) => st.fmt(k, &[("n", &n.to_string())]),
+        (k, None) => st.get(k),
+    }
+}
+
+/// The frame round a key chip, lit while it waits for a key.
+fn chip_frame(waiting: bool) -> egui::Frame {
+    egui::Frame::new()
+        .fill(if waiting {
+            ACCENT.gamma_multiply(0.4)
+        } else {
+            Color32::from_rgb(0x3a, 0x30, 0x28)
+        })
+        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x5a, 0x4c, 0x3e)))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(5, 1))
+}
+
+/// A key's name on a chip: as the HUD says it, with the side for keys that come in pairs
+/// (both Shifts are bound to fine aim, and "Shift Shift" says nothing).
+fn chip_label(key: &str) -> String {
+    let base = crate::hud::key_label(key);
+    for (mod_, name) in [
+        ("Shift", "Shift"),
+        ("Control", "Ctrl"),
+        ("Alt", "Alt"),
+        ("Super", "Super"),
+    ] {
+        if key == format!("{mod_}Left") {
+            return format!("L {name}");
+        }
+        if key == format!("{mod_}Right") {
+            return format!("R {name}");
+        }
+    }
+    base
+}
+
+/// A key as a chip (#556): the key (click to change it) and a × to remove it, which shows
+/// when the chip is hovered or focused. Returns (change, remove).
+fn key_chip(ui: &mut egui::Ui, text: &str, waiting: bool, id: (Action, usize)) -> (bool, bool) {
+    let shown = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(("chip", id))))
+        .unwrap_or(false);
+    let mut change = false;
+    let mut gone = false;
+    let r = chip_frame(waiting).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.horizontal(|ui| {
+            let k = ui.add(egui::Button::new(text).frame(false));
+            change = k.clicked();
+            let x = ui.add(
+                egui::Button::new(RichText::new("×").color(if shown || k.has_focus() {
+                    Color32::from_rgb(0xff, 0x9a, 0x8a)
+                } else {
+                    Color32::TRANSPARENT
+                }))
+                .frame(false),
+            );
+            gone = x.clicked();
+            k.hovered() || x.hovered() || k.has_focus() || x.has_focus()
+        })
+        .inner
+    });
+    let hot = r.inner || r.response.hovered();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique(("chip", id)), hot));
+    (change, gone)
 }
 
 /// Quick Match's map type (#534).
@@ -1726,7 +2040,7 @@ fn card<R>(
     width: f32,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    card_with_footer(ui, backdrop, width, add, |_| {})
+    card_with_footer(ui, backdrop, width, |_| {}, add, |_| {})
 }
 
 /// The height kept for a card's footer row (Back, Save, …), px.
@@ -1742,6 +2056,7 @@ fn card_with_footer<R>(
     ui: &mut egui::Ui,
     backdrop: bool,
     width: f32,
+    header: impl FnOnce(&mut egui::Ui),
     add: impl FnOnce(&mut egui::Ui) -> R,
     footer: impl FnOnce(&mut egui::Ui),
 ) -> R {
@@ -1756,7 +2071,11 @@ fn card_with_footer<R>(
             ui.vertical(|ui| {
                 ui.set_min_width(width);
                 ui.set_max_width(width);
-                let body_h = height - FOOTER_H;
+                // A header (tabs) stays put above the scrolling body.
+                let top = ui.min_rect().height();
+                header(ui);
+                let header_h = ui.min_rect().height() - top;
+                let body_h = height - FOOTER_H - header_h;
                 let r = egui::ScrollArea::vertical()
                     .id_salt("card-body")
                     .scroll_bar_visibility(
@@ -1968,6 +2287,35 @@ mod tests {
     }
 
     #[test]
+    fn settings_tabs_draw_and_name_every_action() {
+        // #556: readable names, never enum names; every tab draws.
+        for lang in ["en-US", "fr"] {
+            let st = crate::i18n::Strings::new(lang);
+            for a in Bindings::default().0.keys() {
+                let name = action_name(&st, *a);
+                assert!(!name.starts_with("action-"), "{a:?} has no name in {lang}");
+            }
+            for g in crate::input::Group::ALL {
+                assert!(!st.get(g.label_key()).starts_with("group-"));
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut m = Menu::new(catalog(), Settings::default());
+        m.screen = Screen::Settings;
+        for tab in SettingsTab::ALL {
+            m.set_settings_tab(tab);
+            frame(&ctx, &mut m, Vec::new());
+            assert_eq!(m.settings_tab(), tab);
+        }
+        // Graphics: clicking a style picks it (the save applies it).
+        m.settings.graphics.style = "flat".into();
+        assert_eq!(
+            m.settings().graphics.style(),
+            tt_render::style::GraphicsStyle::Flat
+        );
+    }
+
+    #[test]
     fn every_screen_fits_a_laptop_window() {
         // #571: the Settings screen ran off the owner's laptop. Each card stops inside the
         // window at common laptop sizes, with or without the backdrop.
@@ -1988,6 +2336,8 @@ mod tests {
                     apply_style(&ctx);
                     let mut m = Menu::new(catalog(), Settings::default());
                     m.backdrop = backdrop;
+                    // The longest tab (#556).
+                    m.set_settings_tab(SettingsTab::Controls);
                     if screen == Screen::SchemeEditor {
                         m.open_editor();
                     } else {

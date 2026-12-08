@@ -391,6 +391,19 @@ enum Backdrop {
     Off,
 }
 
+/// Switch the graphics style live (§10.5): the renderer, its atlas, and the music's
+/// voicing, since the sound follows the look (#441).
+fn apply_style(
+    renderer: &mut Renderer,
+    audio: &mut AudioEngine,
+    gpu: &Gpu,
+    style: tt_render::style::GraphicsStyle,
+) {
+    renderer.set_style(style);
+    audio.set_voicing(tt_audio::music::Voicing::for_style(style.id()));
+    files::load_sprites(renderer, gpu);
+}
+
 /// Build the menus' backdrop in the background.
 fn start_backdrop(viewport: Vec2) -> Backdrop {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1139,6 +1152,15 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
             Ok(()) => {
                 st.audio.set_volumes(game_settings_audio());
                 set_fullscreen(st, s.fullscreen);
+                // The style picker (#556) applies at once, the backdrop included.
+                let style = s.graphics.style();
+                if style != st.renderer.style() {
+                    apply_style(&mut st.renderer, &mut st.audio, &st.gpu, style);
+                    if let Backdrop::Ready { game, .. } = &mut st.backdrop {
+                        game.graphics = style;
+                        game.input.settings.graphics = s.graphics.clone();
+                    }
+                }
             }
             Err(e) => st.ui.menu.set_error(e),
         },
@@ -1380,12 +1402,8 @@ impl ApplicationHandler for App {
                         _ => tt_render::style::SEPIA,
                     };
                     let next = st.renderer.style().next(tint);
-                    st.renderer.set_style(next);
-                    // The sound follows the look (#441).
-                    st.audio
-                        .set_voicing(tt_audio::music::Voicing::for_style(next.id()));
+                    apply_style(&mut st.renderer, &mut st.audio, &st.gpu, next);
                     game.graphics = next;
-                    files::load_sprites(&mut st.renderer, &st.gpu);
                     game.toast =
                         Some((format!("Graphics style: {}", next.id()), game.time() as f64));
                     return;
@@ -2676,6 +2694,23 @@ mod tests {
             enc.set_depth(png::BitDepth::Eight);
             enc.write_header().expect("header").write_image_data(&px).expect("png");
         }
+        // Each Settings tab (#556).
+        menu.screen = Screen::Settings;
+        for tab in tt_ui::menu::SettingsTab::ALL {
+            menu.set_settings_tab(tab);
+            let px = render_menu(&gpu, &mut menu, size);
+            let name = format!("{tab:?}").to_lowercase();
+            let file = std::fs::File::create(dir.join(format!("menu-settings-{name}.png")))
+                .expect("create");
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), size.0, size.1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .expect("header")
+                .write_image_data(&px)
+                .expect("png");
+        }
+        menu.set_settings_tab(tt_ui::menu::SettingsTab::Controls);
         // A laptop's window (#571): the long screens fit, scrolling their bodies.
         let small = (1280u32, 720u32);
         for (name, screen) in [("settings", Screen::Settings), ("play", Screen::Play)] {
