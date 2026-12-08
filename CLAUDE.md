@@ -1952,7 +1952,13 @@ and Retreat. The AI crafts too (§9.4).
   Moles' feet are heard where they are (`Game::feet` → `Game::foley` →
   `AudioEngine::play_at`): a step every half stride by the ground under them
   (`foley/step/soft|hard|snow|metal|ice`, four takes each), a push-off on a jump and a thump
-  on landing scaled by the speed it came down at.
+  on landing scaled by the speed it came down at. The local player's aim ticks
+  (`ui/aim`) at every 5° it crosses; a stepped fuse, bounce or girder angle knocks a
+  detent (`ui/setting`) and flashes its chip on the panel (`CHIP_FLASH_S`); letting a
+  charge go thunks (`fire/release`); a crate opens with an arpeggio (`pickup/crate`) and a
+  gold burst of sparks; the weapon wheel swishes like the pane. `game::feedback_of` names
+  every `Action`'s sound and visual (no wildcard), and `every_action_answers_with_a_cue`
+  checks the sounds are in the bank.
 - **Browser** (#371): cpal's Web Audio backend. An `AudioContext` needs a user gesture, so
   `without_output` synthesizes the bank up front and `start_output` opens the output on the
   first key or click (or the page's "Click to play").

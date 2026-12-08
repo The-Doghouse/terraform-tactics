@@ -2658,6 +2658,43 @@ impl SceneState {
                         Vec2::ZERO,
                     );
                 }
+                // A crate opened (#586): a gold burst of sparks and glints where the mole
+                // took it, and a puff of wood dust.
+                SimEvent::CrateCollected { worm, .. } => {
+                    if let Some(p) = self.anims.get(worm).and_then(|a| a.last_pos) {
+                        let at = p - Vec2::new(0.0, 4.0);
+                        self.burst(
+                            Spark,
+                            at,
+                            18,
+                            (40.0, 150.0),
+                            (0.3, 0.7),
+                            (1.5, 3.0),
+                            [3.0, 2.2, 0.8, 1.0],
+                            Vec2::new(0.0, -90.0),
+                        );
+                        self.burst(
+                            Spark,
+                            at,
+                            8,
+                            (10.0, 60.0),
+                            (0.5, 0.9),
+                            (2.0, 3.5),
+                            [2.6, 2.6, 2.4, 1.0],
+                            Vec2::new(0.0, -50.0),
+                        );
+                        self.burst(
+                            Smoke,
+                            at,
+                            4,
+                            (8.0, 24.0),
+                            (0.4, 0.8),
+                            (5.0, 8.0),
+                            [0.75, 0.62, 0.45, 0.5],
+                            Vec2::new(0.0, -20.0),
+                        );
+                    }
+                }
                 // A dud (#600): the mine fizzles, a few weak sparks and a grey puff.
                 SimEvent::MineDud { pos, .. } => {
                     let at = v2(*pos) - Vec2::new(0.0, 3.0);

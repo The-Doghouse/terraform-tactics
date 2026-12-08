@@ -110,6 +110,42 @@ pub fn chime() -> Vec<f32> {
     a
 }
 
+/// The aim passing each 5° (#586): a tiny ratchet tick, felt more than heard.
+pub fn aim_tick() -> Vec<f32> {
+    mix(
+        sweep(0.018, 3200.0, 2900.0, 120.0, 0.05),
+        noise_burst(0.012, 200.0, 5000.0, 0x3a1, 0.04),
+    )
+}
+
+/// A setting stepped (fuse, bounce, girder angle; #586): a dial's detent, a low knock
+/// and a bright click on top.
+pub fn detent() -> Vec<f32> {
+    let knock = sweep(0.05, 420.0, 240.0, 50.0, 0.22);
+    let click = mix(
+        sweep(0.02, 2600.0, 2400.0, 90.0, 0.12),
+        noise_burst(0.015, 150.0, 6000.0, 0x7d3, 0.1),
+    );
+    mix_at(knock, click, 0.004)
+}
+
+/// A charge let go (#586): a soft, low thunk as the power is spent.
+pub fn release() -> Vec<f32> {
+    mix(
+        sweep(0.12, 190.0, 70.0, 22.0, 0.35),
+        noise_burst(0.05, 60.0, 1400.0, 0x1f9, 0.18),
+    )
+}
+
+/// A crate opened (#586): a bright rising arpeggio with a shimmer over it.
+pub fn crate_get() -> Vec<f32> {
+    let mut a = sweep(0.07, 784.0, 784.0, 14.0, 0.24);
+    a = mix_at(a, sweep(0.07, 988.0, 988.0, 14.0, 0.24), 0.06);
+    a = mix_at(a, sweep(0.32, 1175.0, 1175.0, 6.0, 0.26), 0.12);
+    a = mix_at(a, sweep(0.3, 2350.0, 2350.0, 9.0, 0.07), 0.12);
+    mix_at(a, noise_burst(0.25, 12.0, 9000.0, 0x5ee, 0.05), 0.1)
+}
+
 /// Short beep (mine armed/triggered).
 pub fn beep(freq: f32) -> Vec<f32> {
     sweep(0.09, freq, freq, 12.0, 0.35)
