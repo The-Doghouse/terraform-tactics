@@ -42,21 +42,48 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (is_pixel8()) {
         at = (pixel8_cell(in.pos.xy) + 0.5) * pixel8_block();
     }
+    // Screen effects (#590): a heavy shake rolls the picture, zoomed in just enough that
+    // its corners stay covered; a nuclear blast smears it outward from the blast.
+    var uv = in.uv;
+    let roll = g.fx.x;
+    let moved = roll != 0.0 || g.fx.y > 0.0;
+    if (roll != 0.0) {
+        let asp = g.viewport.x / g.viewport.y;
+        let cs = cos(roll);
+        let sn = sin(roll);
+        let fill = abs(cs) + abs(sn) * max(asp, 1.0 / asp);
+        let d = (uv - 0.5) * vec2<f32>(asp, 1.0);
+        let r = vec2<f32>(cs * d.x - sn * d.y, sn * d.x + cs * d.y) / fill;
+        uv = r / vec2<f32>(asp, 1.0) + 0.5;
+    }
     var hdr_c = textureLoad(hdr, vec2<i32>(at), 0).rgb;
     // The scene drawn at a lower resolution (#587): scale it up smoothly.
-    if (g.flags.z == 1u) {
-        hdr_c = textureSampleLevel(hdr, lin, in.uv, 0.0).rgb;
+    if (g.flags.z == 1u || moved) {
+        hdr_c = textureSampleLevel(hdr, lin, uv, 0.0).rgb;
+    }
+    if (g.fx.y > 0.0 && !is_flat()) {
+        // Eight taps toward the blast, the nearest weighted most.
+        let toward = (g.fx.zw - uv) * (0.09 * g.fx.y);
+        var sum = hdr_c;
+        var w = 1.0;
+        for (var i = 1; i < 8; i = i + 1) {
+            let k = f32(i) / 7.0;
+            let wi = 1.0 - 0.6 * k;
+            sum = sum + textureSampleLevel(hdr, lin, uv + toward * k, 0.0).rgb * wi;
+            w = w + wi;
+        }
+        hdr_c = sum / w;
     }
     // Chromatic aberration (explosion pulse): red and blue split radially, growing towards
     // the edges; the centre of the screen stays sharp.
     if (g.post.w > 0.0 && !is_flat() && !is_pixel8()) {
-        let d = in.uv - 0.5;
+        let d = uv - 0.5;
         let off = d * (g.post.w * 2.0 / g.viewport);
-        hdr_c.r = textureSampleLevel(hdr, lin, in.uv + off, 0.0).r;
-        hdr_c.b = textureSampleLevel(hdr, lin, in.uv - off, 0.0).b;
+        hdr_c.r = textureSampleLevel(hdr, lin, uv + off, 0.0).r;
+        hdr_c.b = textureSampleLevel(hdr, lin, uv - off, 0.0).b;
     }
     if (g.post.x > 0.0 && !is_flat() && !is_pixel8()) {
-        hdr_c = hdr_c + textureSampleLevel(bloom, lin, in.uv, 0.0).rgb * g.post.x;
+        hdr_c = hdr_c + textureSampleLevel(bloom, lin, uv, 0.0).rgb * g.post.x;
     }
     var c = tonemap(hdr_c * g.exposure);
     // The classic look's grade (#439): shadows a touch cooler, highlights a touch warmer,

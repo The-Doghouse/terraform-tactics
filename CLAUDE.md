@@ -457,7 +457,9 @@ view (`SceneState::view`). The art is `decor/*` in `art.rs`.
 **Small juice** (#590): bullets (`Bullet`/`Burst` tracers) eject a brass casing that
 bounces on the real ground and rests like a clod (`SceneState::casing_ground`, sampled in
 `read_terrain`); a mole landing faster than 2 px/tick throws a low ring of dust out
-sideways; a crate touching down puffs dust.
+sideways; a crate touching down puffs dust; walking scuffs a little dust behind the feet
+every half stride; a splash throws a crown of droplets, a low spray to both sides and,
+when hard, a breath of mist, all scaled by its strength.
 
 **Debris** (#513, `tt_render::debris`): right after a carve, the ground round a crater is
 what was blown out of it, so `SceneState::read_terrain` (fed each frame's events and the
@@ -1177,7 +1179,12 @@ closed form, #409):
 - Explosions add trauma (`on_explosion`) and, with `auto_zoom`, a zoom punch. Shake has
   weight (#590): a blast also kicks the view (a springy offset, `KICK_HZ` 4.2, damped 0.38)
   so the picture jumps away from it, far blasts are felt less, and big blasts shake slower
-  (`SLOW_SHAKE_HZ`) than small ones rattle (`FAST_SHAKE_HZ`). A hard landing on screen
+  (`SLOW_SHAKE_HZ`) than small ones rattle (`FAST_SHAKE_HZ`). The heaviest shakes (trauma
+  past `ROLL_FROM`) also roll the picture, a slow sway up to `MAX_ROLL` (1.5°), which
+  tonemap applies to the scene (zooming just enough to keep the corners covered;
+  `FrameParams::roll`), never the HUD, and not in pixel8. A nuclear blast smears the
+  picture outward from it for `lighting::BLUR_S` (0.7 s; `LightState::zoom_blur`, eight
+  taps in tonemap, scaled by the aberration setting). A hard landing on screen
   (over 4.5 px/tick, `Game::feet`) thumps it down (`thump`). Blasts of `shake` ≥ 0.7 on
   screen flash it warm-white for 0.12 s under the HUD. `settings.ron` `shake` (0–1, a
   Settings slider) scales all of it, punch and flash included; `shake_never_moves_the_hud`

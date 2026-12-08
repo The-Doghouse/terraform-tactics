@@ -1269,6 +1269,8 @@ const TPS: f32 = 60.0;
 #[derive(Clone, Debug)]
 struct WormAnim {
     walked: f32,
+    /// Ground walked since its last footstep puff (#590).
+    step_dust: f32,
     last_pos: Option<Vec2>,
     hurt_until: f32,
     /// Scene clock when it last fired, landed and died (#331).
@@ -1314,6 +1316,7 @@ impl Default for WormAnim {
     fn default() -> Self {
         WormAnim {
             walked: 0.0,
+            step_dust: 0.0,
             last_pos: None,
             hurt_until: 0.0,
             fired_at: f32::NEG_INFINITY,
@@ -2719,18 +2722,45 @@ impl SceneState {
                         Vec2::new(0.0, -14.0),
                     );
                 }
+                // A splash (#590): a crown of droplets thrown up, a low spray out to both
+                // sides and a breath of mist, all scaled by how hard it went in.
                 SimEvent::Splash { pos, strength } => {
-                    let n = (8.0 + 16.0 * to_f32(*strength)) as u32;
+                    let k = to_f32(*strength).clamp(0.0, 1.0);
+                    let at = v2(*pos);
                     self.burst(
                         Droplet,
-                        v2(*pos),
-                        n,
-                        (40.0, 140.0),
-                        (0.5, 1.0),
-                        (3.0, 5.0),
-                        [0.5, 0.75, 1.0, 0.9],
-                        Vec2::new(0.0, -160.0),
+                        at,
+                        (8.0 + 22.0 * k) as u32,
+                        (30.0, 110.0 + 90.0 * k),
+                        (0.5, 0.9 + 0.4 * k),
+                        (2.5, 4.5 + 1.5 * k),
+                        [0.62, 0.82, 1.0, 0.95],
+                        Vec2::new(0.0, -170.0 - 160.0 * k),
                     );
+                    for side in [-1.0f32, 1.0] {
+                        self.burst(
+                            Droplet,
+                            at,
+                            (3.0 + 8.0 * k) as u32,
+                            (20.0, 60.0),
+                            (0.35, 0.7),
+                            (2.0, 3.5),
+                            [0.75, 0.9, 1.0, 0.85],
+                            Vec2::new(side * (70.0 + 80.0 * k), -60.0 - 40.0 * k),
+                        );
+                    }
+                    if k > 0.2 {
+                        self.burst(
+                            Smoke,
+                            at - Vec2::new(0.0, 2.0),
+                            (2.0 + 4.0 * k) as u32,
+                            (6.0, 20.0),
+                            (0.5, 1.0),
+                            (5.0, 8.0 + 6.0 * k),
+                            [0.85, 0.92, 1.0, 0.28],
+                            Vec2::new(0.0, -24.0),
+                        );
+                    }
                 }
                 SimEvent::Fired { worm, pos, dir, .. } => {
                     self.anims.entry(*worm).or_default().fired_at = self.time;
@@ -2941,6 +2971,8 @@ impl SceneState {
 
         // Worms. Landings kick up a ring of dust once the loop is done (#590).
         let mut land_dust: Vec<(Vec2, f32)> = Vec::new();
+        // Footsteps scuff a little dust behind them (#590): `(feet, which way it walks)`.
+        let mut step_dust: Vec<(Vec2, f32)> = Vec::new();
         for w in &cur.worms {
             let before = prev.worms.iter().find(|p| p.id == w.id).map(|p| p.pos);
             let pos = lerp(before, w.pos);
@@ -2976,6 +3008,16 @@ impl SceneState {
                 }
             }
             anim.air_vy = if airborne(Some(w.mode)) { w.vel.y } else { 0.0 };
+            // A puff every half stride on the ground (a whole-pixel step is at most a few
+            // px a frame; a bigger jump is a teleport or a respawn, not a step).
+            if w.mode == MovementMode::Walk && moved > 0.05 && moved < 8.0 {
+                anim.step_dust += moved;
+                if anim.step_dust >= WALK_STRIDE / 2.0 {
+                    anim.step_dust = 0.0;
+                    let dir = (pos.x - before.unwrap_or(pos).x).signum();
+                    step_dust.push((feet, if dir == 0.0 { w.facing } else { dir }));
+                }
+            }
             if w.mode == MovementMode::Air
                 && was == Some(MovementMode::Walk)
                 && w.vel.y < 0.0
@@ -3691,6 +3733,19 @@ impl SceneState {
         }
         self.anims
             .retain(|id, _| cur.worms.iter().any(|w| w.id == *id));
+        for (feet, dir) in step_dust {
+            let tint = self.particle_tint;
+            self.burst(
+                ParticleKind::Smoke,
+                feet + Vec2::new(-dir * 2.0, -1.0),
+                2,
+                (4.0, 12.0),
+                (0.3, 0.55),
+                (2.5, 4.0),
+                [tint[0], tint[1], tint[2], 0.28],
+                Vec2::new(-dir * 18.0, -8.0),
+            );
+        }
         // A hard landing throws a low ring of dust out sideways (#590), bigger the faster
         // it came down.
         for (feet, vy) in land_dust {
