@@ -281,8 +281,105 @@ fn step_burst(world: &mut World, content: &Content) {
     world.turn.burst = (b.rays_left > 0).then_some(b);
 }
 
+/// Ticks a strike's plane flies before its first drop (#662): it comes in from off screen.
+pub const PLANE_LEAD_TICKS: i32 = 80;
+
+/// Send a plane over `target` (#662). It flies the way the shooter faces, level above the
+/// map, and lets its bodies go so they land `spacing` apart centred on the target: each
+/// leaves it carrying its speed, so it lets go early by as far as a body travels on the way
+/// down to the ground under the target (solved in fixed point, like the flight itself,
+/// without wind).
+fn call_plane(
+    world: &mut World,
+    worm: WormId,
+    weapon: tt_proto::WeaponId,
+    a: &tt_content::weapon::AirStrikeSpec<Fx>,
+    target: Vec2Fx,
+    facing: i32,
+) {
+    let speed = a.plane_speed.unwrap_or(Fx::from_int(5)).max(Fx::HALF);
+    let vx = if facing < 0 { -speed } else { speed };
+    let y = -Fx::from_int(AIRSTRIKE_START);
+    // The ground under the target: the first solid pixel down its column.
+    let tx = target.x.floor_int() as i32;
+    let ground = (0..world.terrain.height() as i32)
+        .find(|&gy| world.terrain.solid_at(tx, gy))
+        .map_or(target.y, Fx::from_int);
+    // How far a body carries along the way down to it.
+    let g = world.rules.movement.gravity * a.projectile.gravity_scale * world.env_gravity();
+    let carry = a.carry.unwrap_or(Fx::ONE).clamp(Fx::ZERO, Fx::ONE);
+    let (mut px, mut py, mut vvx, mut vvy) = (Fx::ZERO, y, speed * carry, a.speed);
+    let mut ticks = 0;
+    while py < ground && ticks < 1200 {
+        vvy += g;
+        vvx = vvx - vvx * a.projectile.drag;
+        vvy = vvy - vvy * a.projectile.drag;
+        px += vvx;
+        py += vvy;
+        ticks += 1;
+    }
+    let n = a.count.max(1);
+    let spacing = a.spacing_px;
+    let dir = if facing < 0 { -Fx::ONE } else { Fx::ONE };
+    // The first body lands half the stick before the target, the way the plane comes from.
+    let half = spacing * Fx::from_ratio(i64::from(n) - 1, 2);
+    let first = target.x - dir * (half + px);
+    let x = first - vx * Fx::from_int(PLANE_LEAD_TICKS);
+    world.turn.strike = Some(crate::turn::Strike {
+        worm,
+        weapon,
+        x,
+        y,
+        vx,
+        first,
+        spacing,
+        next: 0,
+        count: n,
+    });
+    world.events.push(SimEvent::PlanePass {
+        weapon,
+        from: Vec2Fx::new(x, y),
+        vel: Vec2Fx::new(vx, Fx::ZERO),
+    });
+}
+
+/// The plane of an air strike flies on (#662), dropping each body as it passes its mark.
+fn step_strike(world: &mut World, content: &Content) {
+    let Some(mut s) = world.turn.strike else {
+        return;
+    };
+    let Some(tt_content::weapon::LaunchKind::AirStrike(a)) =
+        content.weapons.get(s.weapon).map(|w| &w.launch)
+    else {
+        world.turn.strike = None;
+        return;
+    };
+    s.x += s.vx;
+    let dir = if s.vx < Fx::ZERO { -Fx::ONE } else { Fx::ONE };
+    while s.next < s.count {
+        let mark = s.first + dir * s.spacing * Fx::from_int(s.next as i32);
+        if (s.x - mark) * dir < Fx::ZERO {
+            break;
+        }
+        world.spawn_projectile(
+            content,
+            s.weapon,
+            Vec2Fx::new(mark, s.y),
+            Vec2Fx::new(
+                s.vx * a.carry.unwrap_or(Fx::ONE).clamp(Fx::ZERO, Fx::ONE),
+                a.speed,
+            ),
+            Some(s.worm),
+            None,
+        );
+        s.next += 1;
+    }
+    world.turn.strike = (s.next < s.count).then_some(s);
+}
+
 pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     step_burst(world, content);
+    step_strike(world, content);
     let (Some(active), Some(team)) = (world.active, world.turn.team) else {
         return;
     };
@@ -625,6 +722,16 @@ fn fire(
                 p.placed = true;
                 p.low_bounce = low;
             }
+        }
+        LaunchKind::AirStrike(a) if a.plane_speed.is_some() => {
+            let Some(t) = target else {
+                return; // unreachable: cursor weapons fire only with a target
+            };
+            let facing = world
+                .worms
+                .get(worm_id)
+                .map_or(1, |w| w.motion.facing.sign());
+            call_plane(world, worm_id, wid, a, t, facing);
         }
         LaunchKind::AirStrike(a) => {
             let Some(t) = target else {
@@ -1812,6 +1919,155 @@ mod tests {
             assert!(p.w.turn.burst.is_none(), "{weapon}: the burst ends");
             (before - p.w.worms.get(other).expect("o").health, fastest)
         })
+    }
+
+    /// Where a strike's stick lands on average with wind `wind` (−1..1), px.
+    fn strike_lands(c: &Content, weapon: &str, wind: Fx, target_x: i32) -> i64 {
+        let mut w = duel(c);
+        let mut p = Pad {
+            w: &mut w,
+            c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.w.wind.current = wind;
+        p.w.wind.target = wind;
+        p.w.turn.turn_number = 40;
+        p.select(weapon);
+        let gy = (0..p.w.terrain.height() as i32)
+            .find(|&y| p.w.terrain.solid_at(target_x, y))
+            .expect("ground");
+        p.tick(
+            Buttons::empty(),
+            Some(Command::Target {
+                at: IVec2::new(target_x, gy - 2),
+            }),
+        );
+        let mut last: std::collections::BTreeMap<u32, Fx> = Default::default();
+        let mut landed: std::collections::BTreeMap<u32, Fx> = Default::default();
+        for _ in 0..600 {
+            p.tick(Buttons::empty(), None);
+            let now: std::collections::BTreeMap<u32, Fx> =
+                p.w.projectiles
+                    .iter()
+                    .map(|(id, pr)| (id.0.index, pr.pos.x))
+                    .collect();
+            for (k, x) in &last {
+                if !now.contains_key(k) {
+                    landed.entry(*k).or_insert(*x);
+                }
+            }
+            last = now;
+        }
+        let xs: Vec<i64> = landed.values().map(|x| x.floor_int()).collect();
+        xs.iter().sum::<i64>() / xs.len().max(1) as i64
+    }
+
+    #[test]
+    fn strikes_drift_with_the_wind_by_their_weight() {
+        // #662: bombs barely move in a full wind; letters a little more; a bazooka's shell
+        // is the yardstick for "wind-affected".
+        let c = content();
+        for (weapon, most) in [
+            ("air_strike", 60),
+            ("carpet_bomb", 40),
+            ("napalm_strike", 70),
+            ("mine_strike", 60),
+            ("brick_strike", 140),
+        ] {
+            let calm = strike_lands(&c, weapon, Fx::ZERO, 600);
+            let windy = strike_lands(&c, weapon, Fx::ONE, 600);
+            std::println!("{weapon}: drifts {} px in a full wind", windy - calm);
+            assert!(windy >= calm, "{weapon}: drifts downwind");
+            assert!(windy - calm <= most, "{weapon}: drifts {} px", windy - calm);
+        }
+    }
+
+    #[test]
+    fn a_plane_delivers_the_strike_across_the_target() {
+        // #662: the bodies leave a passing plane one by one, carrying its speed, and land
+        // spaced across the target; the plane holds Flight until its last drop.
+        let c = content();
+        for weapon in ["air_strike", "carpet_bomb", "napalm_strike", "mine_strike"] {
+            let mut w = duel(&c);
+            let mut p = Pad {
+                w: &mut w,
+                c: &c,
+                events: Vec::new(),
+            };
+            p.idle(30);
+            p.w.wind.current = Fx::ZERO;
+            p.w.wind.target = Fx::ZERO;
+            // Past every strike's opening delay.
+            p.w.turn.turn_number = 40;
+            p.select(weapon);
+            let me = p.w.active.expect("active").worm;
+            let target_x = 700;
+            // The ground under the target.
+            let gy = (0..p.w.terrain.height() as i32)
+                .find(|&y| p.w.terrain.solid_at(target_x, y))
+                .expect("ground");
+            p.tick(
+                Buttons::empty(),
+                Some(Command::Target {
+                    at: IVec2::new(target_x, gy - 2),
+                }),
+            );
+            let pass = p
+                .events
+                .iter()
+                .find_map(|e| match e {
+                    SimEvent::PlanePass { from, vel, .. } => Some((*from, *vel)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{weapon}: a plane"));
+            assert!(pass.0.y < Fx::ZERO, "{weapon}: it flies above the map");
+            assert!(p.w.turn.strike.is_some());
+            assert!(
+                p.w.projectiles.is_empty(),
+                "{weapon}: nothing drops at once"
+            );
+            let count = match &c
+                .weapons
+                .get(c.weapons.id_of(weapon).expect("w"))
+                .expect("w")
+                .launch
+            {
+                tt_content::weapon::LaunchKind::AirStrike(a) => a.count as usize,
+                _ => unreachable!(),
+            };
+            // Where each ends: its last place before it's gone (a blast, a fire, a mine).
+            let mut last: std::collections::BTreeMap<u32, Fx> = Default::default();
+            let mut landed: std::collections::BTreeMap<u32, Fx> = Default::default();
+            for _ in 0..600 {
+                p.tick(Buttons::empty(), None);
+                assert!(
+                    p.w.turn.strike.is_none() || p.w.turn.phase == TurnPhase::Flight,
+                    "{weapon}: the plane holds Flight"
+                );
+                let now: std::collections::BTreeMap<u32, Fx> =
+                    p.w.projectiles
+                        .iter()
+                        .map(|(id, pr)| (id.0.index, pr.pos.x))
+                        .collect();
+                for (k, x) in &last {
+                    if !now.contains_key(k) {
+                        landed.entry(*k).or_insert(*x);
+                    }
+                }
+                last = now;
+                p.events.clear();
+            }
+            assert!(p.w.turn.strike.is_none(), "{weapon}: every body dropped");
+            assert!(landed.len() >= count.min(3), "{weapon}: {landed:?}");
+            let xs: Vec<i64> = landed.values().map(|x| x.floor_int()).collect();
+            let mean = xs.iter().sum::<i64>() / xs.len() as i64;
+            assert!(
+                (mean - i64::from(target_x)).abs() < 40,
+                "{weapon}: the stick lands round {mean}, not the target {target_x}: {xs:?}"
+            );
+            let _ = me;
+        }
     }
 
     #[test]

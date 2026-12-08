@@ -804,6 +804,19 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
   `cargo run -p tt-render --example walking_bombs` writes a contact sheet.
 - Placed charges and fused charges at rest don't hold Flight (`Projectile::placed`, #141):
   the shooter retreats while the fuse burns and the final Settle waits for the blast.
+- **Strikes by plane** (#662, `AirStrikeSpec::plane_speed`): a plane flies over the way
+  the shooter faces, `PLANE_LEAD_TICKS` (80) from off screen, level above the map
+  (`TurnState::strike`, `firing::step_strike`, holding Flight like a burst), and lets each
+  body go as it passes its mark, carrying `carry` (default all) of its speed. The marks are
+  solved in fixed point (`call_plane`: a body's flight down to the ground under the target,
+  without wind) so the stick lands `spacingPx` apart centred on the target. The carpet bomb
+  keeps none of the speed (its carpets drop straight and bounce in place); the anvil has no
+  plane. Wind factors go by weight: bombs 0.15–0.4 (20–30 px in a full wind), the mail
+  strike's letters 0.6 (`strikes_drift_with_the_wind_by_their_weight`).
+  `SimEvent::PlanePass` draws the plane (`veh/plane/*`, `SceneState::fly_planes`: bobbing,
+  its propeller a blur, exhaust trailing), the camera frames it on its way in, and its
+  engines (`loop/plane`) follow it, Doppler and all. `cargo run -p tt-render --example
+  strike_gallery [-- WEAPON]` films one.
 - Supers start content events at once via `SpawnWeather` (no telegraph, since they're player
   actions). Meteors are `Projectile::weather` and never hold Flight or Settle. The anvil's
   `Smash { count }` goes off at each contact and keeps falling.

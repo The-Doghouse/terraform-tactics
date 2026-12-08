@@ -181,6 +181,8 @@ pub struct TurnState {
     pub worm_committed: bool,
     /// A bullet burst still firing (#453); it holds Flight until its last round.
     pub burst: Option<Burst>,
+    /// A plane still delivering an air strike (#662); it holds Flight until its last drop.
+    pub strike: Option<Strike>,
     /// Recipes crafted this turn (ADR 0005).
     pub crafts: u8,
 }
@@ -201,6 +203,30 @@ pub struct Burst {
     pub aim: Fx,
     /// Facing when the burst was fired: −1 or 1.
     pub facing: i32,
+}
+
+/// A plane delivering an air strike (#662): it flies level at `y`, moving `vx` px a tick,
+/// and drops body `next` when it passes `first + spacing × next` (along its way).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Strike {
+    /// Who called it.
+    pub worm: WormId,
+    /// With what.
+    pub weapon: tt_proto::WeaponId,
+    /// Where the plane is, px.
+    pub x: Fx,
+    /// Its altitude, px.
+    pub y: Fx,
+    /// Its speed, px per tick: negative flying left.
+    pub vx: Fx,
+    /// Where it lets the first body go, px.
+    pub first: Fx,
+    /// Between drops, px along its way (positive).
+    pub spacing: Fx,
+    /// The next body to drop.
+    pub next: u32,
+    /// Bodies in all.
+    pub count: u32,
 }
 
 /// Longest a Flight may last, ticks: 60 s, the lifetime of any projectile (§4.5). Only
@@ -451,9 +477,12 @@ pub(crate) fn post_step(world: &mut World) {
             // came to rest) don't hold the shooter: retreat runs while they tick down (#141).
             // Flight is capped like Settle, so nothing can hold it forever (#167).
             world.turn.flight_ticks += 1;
-            let quiet = world.projectiles_waiting_only() && world.turn.burst.is_none();
+            let quiet = world.projectiles_waiting_only()
+                && world.turn.burst.is_none()
+                && world.turn.strike.is_none();
             if quiet || world.turn.flight_ticks >= FLIGHT_CAP_TICKS {
                 world.turn.burst = None;
+                world.turn.strike = None;
                 let then = world.turn.after_flight;
                 world.settle(then);
             }
@@ -692,6 +721,7 @@ impl World {
         self.turn.shots = 0;
         self.turn.crafts = 0;
         self.turn.burst = None;
+        self.turn.strike = None;
         self.turn.target = None;
         self.turn.low_gravity = None;
         self.turn.crate_spy = false;

@@ -1,4 +1,4 @@
-// Light letters that float down on the wind: aim upwind.
+// Letters dropped from a mail plane: they flutter a little with the wind on the way down.
 Weapon(
     id: "brick_strike",
     name: "Brick Strike",
@@ -15,13 +15,14 @@ Weapon(
             sprite: "proj/brick",
             mass: 0.3,
             drag: 0.02,
-            wind_factor: 2.5,
+            wind_factor: 0.6,
             gravity_scale: 0.6,
             impact: Detonate,
         ),
         count: 5,
         spacing_px: 22.0,
         speed: 1.5,
+        plane_speed: Some(4.5),
     )),
     effects: [
         Explosion(ExplosionSpec(

@@ -160,6 +160,17 @@ pub enum SimEvent {
         /// What it ended on.
         end: RayEnd,
     },
+    /// A plane flies over to deliver an air strike (#662): presentation draws it from
+    /// `from` moving `vel` px per tick (level) until it leaves the map; the sim drops the
+    /// bodies as it passes.
+    PlanePass {
+        /// The strike's weapon.
+        weapon: WeaponId,
+        /// Where the plane is on this tick.
+        from: Vec2Fx,
+        /// Its velocity, px per tick.
+        vel: Vec2Fx,
+    },
     /// A projectile was spawned (for trails/sprites).
     ProjectileSpawned {
         /// The projectile.

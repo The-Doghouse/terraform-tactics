@@ -1248,6 +1248,20 @@ struct Crust {
 /// Seconds a crust takes to melt back.
 const CRUST_S: f32 = 4.0;
 
+/// A strike's plane (#662), flying level from where the sim said at its speed.
+#[derive(Clone, Copy, Debug)]
+struct Plane {
+    from: Vec2,
+    /// World px per second.
+    vel: Vec2,
+    born: f32,
+}
+
+/// Seconds a strike's plane is drawn: long enough to cross any map.
+pub const PLANE_S: f32 = 14.0;
+/// The plane drawn this wide, world px.
+pub const PLANE_W: f32 = 64.0;
+
 /// Something the sea took (#515): the sim removed it at the surface, so its sprite sinks
 /// as a presentation ghost, rocking and slowing, fading with depth, trailing bubbles.
 #[derive(Clone, Debug)]
@@ -1649,6 +1663,8 @@ pub struct SceneState {
     /// What the sea took (#515): crates, mines, barrels and vehicles the sim removed at
     /// the surface, drawn sinking.
     sinkers: Vec<Sinker>,
+    /// Strike planes overhead (#662).
+    planes: Vec<Plane>,
     /// Cooling crusts on lava (#515).
     crusts: Vec<Crust>,
     /// The last snapshot whose lava dips were splashed.
@@ -1783,6 +1799,7 @@ impl Default for SceneState {
             pending_ground: Default::default(),
             pending_landing: Default::default(),
             sinkers: Vec::new(),
+            planes: Vec::new(),
             crusts: Vec::new(),
             dipped_tick: u64::MAX,
             casing_ground: Vec::new(),
@@ -2937,6 +2954,54 @@ impl SceneState {
         self.sinkers = sinkers;
     }
 
+    /// Strike planes (#662): each flies level along its path, nose first, the propeller a
+    /// blur, trailing a thin exhaust.
+    fn fly_planes(&mut self, atlas: &GpuAtlas, time: f32) {
+        self.planes.retain(|p| time - p.born < PLANE_S);
+        if !atlas.has("veh/plane/body") {
+            return;
+        }
+        let planes = std::mem::take(&mut self.planes);
+        for p in &planes {
+            let age = time - p.born;
+            let at = p.from + p.vel * age;
+            let flip = if p.vel.x < 0.0 { -1.0 } else { 1.0 };
+            // A gentle bob and pitch, so it rides the air rather than a rail.
+            let bob = (age * 2.3).sin() * 1.5;
+            let pitch = -0.04 * flip * (age * 1.1).sin();
+            let body = atlas.region("veh/plane/body");
+            let mut inst =
+                SpriteInstance::new(body, at + Vec2::new(0.0, bob), pitch, flip, [1.0; 4]);
+            let scale = PLANE_W / inst.size[0].max(1.0);
+            inst.size = [inst.size[0] * scale, inst.size[1] * scale];
+            self.instances[Layer::Overlay as usize].push(inst);
+            if atlas.has("veh/plane/prop") {
+                // Side-on, the spinning blade sweeps its length: drawn squashed to a beat.
+                let prop = atlas.region("veh/plane/prop");
+                let spin = (age * 90.0).sin().abs().max(0.15);
+                let nose = at + Vec2::new(flip * PLANE_W * 0.47, bob);
+                let mut pi = SpriteInstance::new(prop, nose, pitch, flip, [1.0, 1.0, 1.0, 0.85]);
+                pi.size = [pi.size[0] * scale, pi.size[1] * scale * spin];
+                self.instances[Layer::Overlay as usize].push(pi);
+            }
+            // Exhaust from the engine, drifting back.
+            if self.rng.unit() < 0.5 {
+                let tail = at + Vec2::new(flip * PLANE_W * 0.05, bob + PLANE_W * 0.07);
+                self.burst(
+                    ParticleKind::Smoke,
+                    tail,
+                    1,
+                    (2.0, 8.0),
+                    (0.5, 1.0),
+                    (2.0, 3.5),
+                    [0.55, 0.55, 0.58, 0.35],
+                    Vec2::new(-flip * 20.0, -4.0),
+                );
+            }
+        }
+        self.planes = planes;
+    }
+
     /// Things under the sea (#515) are seen through it: tinted toward the water's blue and
     /// fading with depth below the (waving) surface, so a sinking mole, crate or barrel
     /// reads as underwater rather than pasted on top. The HUD isn't touched.
@@ -3117,6 +3182,11 @@ impl SceneState {
         use ParticleKind::*;
         for e in events {
             match e {
+                SimEvent::PlanePass { from, vel, .. } => self.planes.push(Plane {
+                    from: v2(*from),
+                    vel: v2(*vel) * 60.0,
+                    born: self.time,
+                }),
                 SimEvent::Explosion {
                     pos,
                     radius,
@@ -3486,6 +3556,7 @@ impl SceneState {
         self.pending_ground.clear();
         self.pending_landing.clear();
         self.sinkers.clear();
+        self.planes.clear();
         self.crusts.clear();
         self.dipped_tick = 0;
         self.casing_ground.clear();
@@ -3526,6 +3597,7 @@ impl SceneState {
         let lerp = |a: Option<Vec2>, b: Vec2| a.map_or(b, |a| a.lerp(b, alpha));
         self.draw_decor(atlas, cur.wind, time);
         self.sink_lost(atlas, prev, cur, time);
+        self.fly_planes(atlas, time);
         if cur.tick != self.dipped_tick {
             self.dipped_tick = cur.tick;
             for &(at, k) in &cur.lava_dips {

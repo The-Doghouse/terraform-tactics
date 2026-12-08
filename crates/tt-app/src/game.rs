@@ -441,6 +441,16 @@ impl Game {
                 tt_proto::SimEvent::Quake { strength } => {
                     self.camera.add_trauma((f(strength) * 0.12).min(0.5))
                 }
+                tt_proto::SimEvent::PlanePass { from, vel, .. } => {
+                    let now = self.time;
+                    self.planes
+                        .retain(|p| now - p.2 < f64::from(tt_render::scene::PLANE_S));
+                    self.planes.push((
+                        [f(from.x), f(from.y)],
+                        [f(vel.x) * 60.0, f(vel.y) * 60.0],
+                        self.time,
+                    ));
+                }
                 // Falling terrain lands with weight (#520): a kick by its mass and speed.
                 tt_proto::SimEvent::DebrisLanded {
                     pos,
@@ -1015,6 +1025,9 @@ pub struct Game {
     pub snapshots: (SceneSnapshot, SceneSnapshot),
     /// Sim events from this frame's ticks, for the renderer and audio.
     pub frame_events: Vec<tt_proto::SimEvent>,
+    /// Strike planes overhead (#662): where each was, its velocity (px/s) and when, so its
+    /// engines are heard where it's drawn after the sim is done with it.
+    planes: Vec<([f32; 2], [f32; 2], f64)>,
     /// The last impact flash (#590): when, and how bright at its start (alpha).
     flash: (f64, f32),
     /// HUD animation state and this frame's HUD (§11.2).
@@ -1514,6 +1527,7 @@ impl Game {
             input: InputMapper::new(settings),
             snapshots: Default::default(),
             frame_events: Vec::new(),
+            planes: Vec::new(),
             flash: (f64::NEG_INFINITY, 0.0),
             hud: Default::default(),
             grid: Default::default(),
@@ -2699,13 +2713,21 @@ impl Game {
             }
         }
         // Follow what flies, not a charge left burning on the ground (the worm retreats).
-        let flying: Vec<(Vec2, Vec2)> = self
+        let mut flying: Vec<(Vec2, Vec2)> = self
             .world
             .projectiles
             .iter()
             .filter(|(_, p)| !(p.placed || p.resting || p.stuck))
             .map(|(id, p)| (self.drawn_projectile(id).unwrap_or(v2(p.pos)), v2(p.vel)))
             .collect();
+        // A strike's plane on its way in (#662) is followed too, so it's seen coming and
+        // letting its load go.
+        if let Some(s) = self.world.turn.strike {
+            flying.push((
+                v2(tt_proto::Vec2Fx::new(s.x, s.y)),
+                v2(tt_proto::Vec2Fx::new(s.vx, tt_proto::Fx::ZERO)),
+            ));
+        }
         self.fit_projectiles(&flying);
         let target = if !flying.is_empty() {
             // Several (a cluster): their centroid.
@@ -4407,6 +4429,21 @@ impl Game {
                     gain_db: -16.0 + 12.0 * level,
                 });
             }
+        }
+        // Strike planes' engines (#662), where they're drawn, Doppler and all.
+        for (i, (from, vel, born)) in self.planes.iter().enumerate() {
+            let age = (self.time - born) as f32;
+            if age > tt_render::scene::PLANE_S {
+                continue;
+            }
+            out.push(tt_audio::LoopSource {
+                key: key(5, i as u32),
+                cue: "loop/plane",
+                pos: [from[0] + vel[0] * age, from[1] + vel[1] * age],
+                vel: *vel,
+                rate: 1.0,
+                gain_db: -2.0,
+            });
         }
         out
     }
