@@ -832,6 +832,12 @@ Weight keys must name loaded events.
   being ridden, else a lit jetpack, else gives one jetpack.
 - Scheme-less matches drop none. The app plays `ui/crate`, says "Crate incoming!" and follows
   it down.
+- **Donor cards** (#567, `misc.donorCards`, on in `intermediate` and `pro`): when a team's
+  last mole leaves the world (`crates::present_teams` before and after each step), a
+  `CrateContents::Donor(team)` parachutes onto the nearest dry column to where it was,
+  unless the match is decided. Collecting it hands over every limited weapon the fallen
+  team had left (not fragments; nothing where the collector's ammo is infinite). It is a
+  purple crate with a card (`crate/donor`) and is always labelled "Donor card".
 
 ### 9.2 Vehicles
 
@@ -1844,6 +1850,7 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   (§4.3).
 - `blood` (#523): red flecks fly from a hurt mole (not drowning, poison or sudden death).
   Presentation only; the renderer reads it in `set_weapons`.
+- `donorCards` (#567): a fallen team's weapons drop in a crate (§9.1).
 
 ---
 

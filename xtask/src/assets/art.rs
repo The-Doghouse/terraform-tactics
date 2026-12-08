@@ -1183,6 +1183,27 @@ fn objects(items: &mut Vec<Item>) {
         }),
         [14, 27],
     ));
+    // A donor card (#567): a fallen team's weapons, a deep purple crate with a white card
+    // and a gold heart on it.
+    items.push(item(
+        "crate/donor",
+        crate_box(hex(0x7a4ab0), hex(0x3e2266), |c| {
+            c.shape(
+                rotate(rbox(14.0, 14.0, 5.0, 6.6, 1.0), 14.0, 14.0, -0.12),
+                INK,
+                0.8,
+                |_, _| hex(0xf6f2ea),
+            );
+            let heart = |x: f32, y: f32| {
+                let (x, y) = (x - 14.0, y - 14.2);
+                let lobes = circle(-1.5, -1.0, 1.8)(x, y).min(circle(1.5, -1.0, 1.8)(x, y));
+                let tip = (x.abs() * 0.95 + y - 2.6).max(-1.2 - y);
+                lobes.min(tip)
+            };
+            c.fill(heart, |_, _| hex(0xe0a020));
+        }),
+        [14, 27],
+    ));
     // A jetpack (#600), worn on the mole's back: two steel tanks on a strap with nozzles
     // below; the scene draws the flames. Facing right, its nozzles at (2.4, 9.6) and
     // (5.6, 9.6); pivot at its centre.

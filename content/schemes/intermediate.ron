@@ -8,6 +8,8 @@ Scheme(
     vehicles: (enabled: true),
     // Salvage drops from craters, barrels, mines and wrecks; craft it into weapons (ADR 0005).
     crafting: (enabled: true),
+    // A team's last mole leaves its weapons behind in a crate (#567).
+    misc: (donor_cards: true),
     weapons: {
         "call_tank": (delay_turns: 3),
         // The others come only from vehicle crates.

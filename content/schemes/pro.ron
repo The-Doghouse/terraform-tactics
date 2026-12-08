@@ -7,7 +7,7 @@ Scheme(
     physics: (wind_drift: 0.1),
     crates: (rate: 0.1, trap_chance: 0.1),
     sudden_death: (trigger_turn: 30),
-    misc: (mole_select: Manual),
+    misc: (mole_select: Manual, donor_cards: true),
     weapons: {
         "bazooka": (ammo: Infinite, damage_scale: 1.0, radius_scale: 1.0),
         "thunder_grenade": (ammo: Limited(1), delay_turns: 5, crate_probability: 0.02),

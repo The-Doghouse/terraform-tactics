@@ -349,6 +349,31 @@ fn crazy_crates_drop_crates() {
 }
 
 #[test]
+fn a_fallen_team_drops_a_donor_card() {
+    // #567: under intermediate (donor cards on), the first team out leaves its weapons.
+    let (world, ev) = events_of("scheme-donor-3p.ttrp");
+    let donors: Vec<_> = world
+        .crates
+        .iter()
+        .filter(|(_, c)| matches!(c.contents, tt_proto::CrateContents::Donor(_)))
+        .collect();
+    let collected = ev.iter().any(|e| {
+        matches!(
+            e,
+            SimEvent::CrateCollected {
+                contents: tt_proto::CrateContents::Donor(_),
+                ..
+            }
+        )
+    });
+    assert!(
+        !donors.is_empty() || collected,
+        "a donor card dropped (and maybe was taken)"
+    );
+    assert_eq!(world.diagnostics.saturations, 0);
+}
+
+#[test]
 fn blast_zone_has_telegraphed_environmental_events() {
     let (world, ev) = events_of("scheme-blast-zone.ttrp");
     let announced = ev

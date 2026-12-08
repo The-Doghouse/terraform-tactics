@@ -145,6 +145,9 @@ fn team_outline(parts: &[SpriteInstance], alpha: f32) -> Vec<SpriteInstance> {
         .collect()
 }
 
+/// A donor card crate's label (#567).
+pub const DONOR_LABEL: &str = "Donor card";
+
 /// One worm as the renderer sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WormSnap {
@@ -904,6 +907,7 @@ impl SceneSnapshot {
                     use tt_content::weapon::Category;
                     let sprite = match c.contents {
                         tt_proto::CrateContents::Health(_) => "crate/health",
+                        tt_proto::CrateContents::Donor(_) => "crate/donor",
                         tt_proto::CrateContents::Utility(_) | tt_proto::CrateContents::Fuel => {
                             "crate/utility"
                         }
@@ -916,21 +920,29 @@ impl SceneSnapshot {
                         }
                         _ => "crate/weapon",
                     };
-                    let spied = world.turn.crate_spy.then(|| match c.contents {
-                        tt_proto::CrateContents::Weapon(w) => content
-                            .weapons
-                            .get(w)
-                            .map_or_else(|| "Weapon".to_string(), |w| w.name.clone()),
-                        tt_proto::CrateContents::Health(hp) => format!("+{hp} HP"),
-                        tt_proto::CrateContents::Trap => "Trap!".to_string(),
-                        tt_proto::CrateContents::Utility(b) => boon_label(b),
-                        tt_proto::CrateContents::Fuel => "Fuel".to_string(),
-                        tt_proto::CrateContents::Salvage(k, n) => {
-                            content.craft.salvage.get(k.0 as usize).map_or_else(
-                                || format!("{n} materials"),
-                                |s| format!("{n} {}", s.name),
-                            )
-                        }
+                    // A donor card is no secret (#567): it always says whose it was.
+                    let donor = match c.contents {
+                        tt_proto::CrateContents::Donor(_) => Some(DONOR_LABEL.to_string()),
+                        _ => None,
+                    };
+                    let spied = donor.or_else(|| {
+                        world.turn.crate_spy.then(|| match c.contents {
+                            tt_proto::CrateContents::Weapon(w) => content
+                                .weapons
+                                .get(w)
+                                .map_or_else(|| "Weapon".to_string(), |w| w.name.clone()),
+                            tt_proto::CrateContents::Health(hp) => format!("+{hp} HP"),
+                            tt_proto::CrateContents::Trap => "Trap!".to_string(),
+                            tt_proto::CrateContents::Utility(b) => boon_label(b),
+                            tt_proto::CrateContents::Fuel => "Fuel".to_string(),
+                            tt_proto::CrateContents::Salvage(k, n) => {
+                                content.craft.salvage.get(k.0 as usize).map_or_else(
+                                    || format!("{n} materials"),
+                                    |s| format!("{n} {}", s.name),
+                                )
+                            }
+                            tt_proto::CrateContents::Donor(_) => DONOR_LABEL.to_string(),
+                        })
                     });
                     CrateSnap {
                         id,
