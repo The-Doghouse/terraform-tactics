@@ -14,6 +14,7 @@
 #![warn(missing_docs)]
 
 pub mod controls;
+pub mod deal;
 pub mod hud;
 pub mod i18n;
 pub mod input;
