@@ -118,6 +118,15 @@ pub fn aim_tick() -> Vec<f32> {
     )
 }
 
+/// The health tally counting down (#567): a quick wooden tick, lower than the aim's, so a
+/// run of them reads as a counter rolling.
+pub fn tally_tick() -> Vec<f32> {
+    mix(
+        sweep(0.03, 1400.0, 1100.0, 90.0, 0.1),
+        noise_burst(0.01, 120.0, 3200.0, 0x5b7, 0.05),
+    )
+}
+
 /// A setting stepped (fuse, bounce, girder angle; #586): a dial's detent, a low knock
 /// and a bright click on top.
 pub fn detent() -> Vec<f32> {

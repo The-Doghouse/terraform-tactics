@@ -100,6 +100,11 @@ pub fn target_cursor(
 pub struct HudState {
     /// Each mole's health bar (#572), by id.
     bars: Vec<(tt_proto::WormId, HealthBar)>,
+    /// Damage waiting for the tally (#567): what each mole took while the shot played out,
+    /// shown as one number when the count starts.
+    pending_damage: Vec<(tt_proto::WormId, u32)>,
+    /// Tally notches crossed since the app last asked (#567): one tick sound per notch.
+    tally_ticks: u32,
     /// The weapon in hand last frame and when it was picked up: the panel lights up (#586).
     equipped: (Option<String>, f32),
     /// When the current turn was announced: the action prompt is loud for a while (#575).
@@ -166,7 +171,17 @@ struct HealthBar {
     healed_at: f32,
     /// Health last frame.
     last: f32,
+    /// What the plate shows, HP (#567): held while the shot plays out, then counted down
+    /// to the health (heals show at once).
+    shown: f32,
 }
+
+/// The tally's speed (#567): HP/s, plus this many times what's left per second, so a small
+/// hit ticks down and a big one rolls fast.
+const TALLY_HP_S: f32 = 40.0;
+const TALLY_GAP_S: f32 = 2.5;
+/// HP between tally ticks.
+const TALLY_NOTCH: f32 = 5.0;
 
 /// How long a bar's ghost waits before draining, s (#572).
 const GHOST_HOLD_S: f32 = 0.5;
@@ -192,6 +207,26 @@ const WIND_SEGS: usize = 8;
 const ACTIVE: Rgba = [1.0, 0.78, 0.3, 1.0];
 /// A setting chip flashes this long when its value steps (#586).
 pub const CHIP_FLASH_S: f32 = 0.35;
+
+/// The tally waits while a shot plays out or the Reckoning is on (#567): plates keep the
+/// health they had until the dust settles, then count down.
+fn tally_held(cur: &SceneSnapshot) -> bool {
+    cur.turn.waiting || cur.turn.reckoning
+}
+
+/// A doomed mole's skull (#567), centred at `at`, pulsing red.
+fn skull_icon(batch: &mut HudBatch, at: Vec2, small: f32, fade: f32, time: f32) {
+    let pulse = 0.5 + 0.5 * (time * 7.0).sin();
+    let c = [1.0, 0.55 + 0.3 * pulse, 0.5 + 0.3 * pulse, fade];
+    let s = small * (1.0 + 0.08 * pulse);
+    batch.icon(
+        "hud/skull",
+        at - Vec2::splat(s / 2.0),
+        Vec2::splat(s),
+        false,
+        c,
+    );
+}
 
 /// Overshooting ease-out (a pane landing), 0..1 → 0..~1.08..1.
 fn ease_out_back(t: f32) -> f32 {
@@ -219,23 +254,40 @@ impl HealthBar {
             hurt_at: f32::NEG_INFINITY,
             healed_at: f32::NEG_INFINITY,
             last: health,
+            shown: health,
         }
     }
 
-    /// Follow this frame's health.
-    fn update(&mut self, health: f32, time: f32, dt: f32) {
-        if health < self.last {
+    /// Follow this frame's health; `hold` keeps the tally waiting (a shot playing out).
+    /// Returns the tally notches crossed.
+    fn update(&mut self, health: f32, hold: bool, time: f32, dt: f32) -> u32 {
+        let before = self.shown;
+        if health > self.shown {
+            self.shown = health;
+        } else if !hold && health < self.shown {
+            let gap = self.shown - health;
+            self.shown = (self.shown - (TALLY_HP_S + TALLY_GAP_S * gap) * dt.max(0.0)).max(health);
+        }
+        let shown = self.shown;
+        if shown < self.last {
             self.hurt_at = time;
-        } else if health > self.last + 0.01 {
+        } else if shown > self.last + 0.01 {
             self.healed_at = time;
         }
-        self.last = health;
-        self.max = self.max.max(health);
-        if health >= self.ghost {
-            self.ghost = health;
+        self.last = shown;
+        self.max = self.max.max(shown);
+        if shown >= self.ghost {
+            self.ghost = shown;
         } else if time - self.hurt_at > GHOST_HOLD_S {
-            self.ghost = (self.ghost - self.max * GHOST_DRAIN * dt.max(0.0)).max(health);
+            self.ghost = (self.ghost - self.max * GHOST_DRAIN * dt.max(0.0)).max(shown);
         }
+        let notch = |h: f32| (h / TALLY_NOTCH).ceil() as i32;
+        (notch(before) - notch(shown)).max(0) as u32
+    }
+
+    /// Still counting down.
+    fn tallying(&self, health: f32) -> bool {
+        self.shown > health + 0.01
     }
 }
 
@@ -823,6 +875,11 @@ impl HudState {
         lines
     }
 
+    /// Tally notches crossed since the last call (#567): the app ticks once per notch.
+    pub fn take_tally_ticks(&mut self) -> u32 {
+        std::mem::take(&mut self.tally_ticks)
+    }
+
     /// React to this frame's sim events: damage numbers, hurt worms' plates (#249), event
     /// text and the kill feed (#252). `weapon_name` names a weapon for crate pickups.
     pub fn on_events(
@@ -845,10 +902,25 @@ impl HudState {
             self.last_charge.push((team, name, c));
         }
         self.charge_seen = cur.turn.charge;
+        // The tally (#567): damage taken while the shot played out shows when the count
+        // starts, one number a mole.
+        let hold = tally_held(cur);
+        if !hold {
+            for (worm, amount) in std::mem::take(&mut self.pending_damage) {
+                self.on_damage(worm, amount, cur, time);
+            }
+        }
         for e in events {
             let (worm, text, color) = match e {
+                SimEvent::Damaged { worm, amount, .. } if hold => {
+                    match self.pending_damage.iter_mut().find(|(w, _)| w == worm) {
+                        Some(p) => p.1 += u32::from(*amount),
+                        None => self.pending_damage.push((*worm, u32::from(*amount))),
+                    }
+                    continue;
+                }
                 SimEvent::Damaged { worm, amount, .. } => {
-                    self.on_damage(*worm, *amount, cur, time);
+                    self.on_damage(*worm, u32::from(*amount), cur, time);
                     continue;
                 }
                 SimEvent::CrateCollected { worm, contents, .. } => match contents {
@@ -928,7 +1000,7 @@ impl HudState {
     }
 
     /// A damage number, merged with one on the same worm from the last 0.3 s.
-    fn on_damage(&mut self, worm: tt_proto::WormId, amount: u16, cur: &SceneSnapshot, time: f32) {
+    fn on_damage(&mut self, worm: tt_proto::WormId, amount: u32, cur: &SceneSnapshot, time: f32) {
         if amount == 0 {
             return;
         }
@@ -941,7 +1013,7 @@ impl HudState {
             .iter_mut()
             .find(|f| f.worm == Some(worm) && f.damage.is_some() && time - f.born < MERGE_SECONDS);
         if let Some(f) = merging {
-            let d = f.damage.unwrap_or(0) + u32::from(amount);
+            let d = f.damage.unwrap_or(0) + amount;
             f.damage = Some(d);
             f.text = format!("-{d}");
             return;
@@ -956,7 +1028,7 @@ impl HudState {
             text: format!("-{amount}"),
             color: team_color(w.palette, 1.0, self.graphics),
             born: time,
-            damage: Some(u32::from(amount)),
+            damage: Some(amount),
             slot,
             tag: false,
         });
@@ -1046,9 +1118,14 @@ impl HudState {
             if t.health < *shown - 0.5 && self.team_ghost[i] <= *shown + 0.5 {
                 self.team_hit_at[i] = time;
             }
-            // The fill drops at once; the ghost holds, then drains after it (#579).
+            // The fill counts down once the shot has played out (#567); the ghost holds,
+            // then drains after it (#579).
             if t.health < *shown {
-                *shown = t.health;
+                if !tally_held(cur) {
+                    let gap = *shown - t.health;
+                    *shown =
+                        (*shown - (TALLY_HP_S + TALLY_GAP_S * gap) * dt.max(0.0)).max(t.health);
+                }
             } else {
                 *shown += (t.health - *shown) * k;
                 if (t.health - *shown).abs() < 0.5 {
@@ -1187,15 +1264,17 @@ impl HudState {
                 .iter()
                 .any(|(w, t)| *w == id && time - *t < HURT_PLATE_SECONDS)
         };
-        // Health bars follow every living mole each frame, shown or not (#572).
+        // Health bars follow every living mole each frame, shown or not (#572), and tally
+        // down once the shot has played out (#567).
         self.bars
             .retain(|(id, _)| cur.worms.iter().any(|w| w.id == *id));
+        let hold = tally_held(cur);
         for w in &cur.worms {
             if w.mode == tt_sim::worm::MovementMode::Dead {
                 continue;
             }
             match self.bars.iter_mut().find(|(id, _)| *id == w.id) {
-                Some((_, b)) => b.update(w.health, time, dt),
+                Some((_, b)) => self.tally_ticks += b.update(w.health, hold, time, dt),
                 None => self.bars.push((w.id, HealthBar::new(w.health))),
             }
         }
@@ -1228,14 +1307,27 @@ impl HudState {
                     .world_to_screen(pos - Vec2::new(0.0, cur.worm_radius * 3.8 + marker * 1.5))
                     - Vec2::new(0.0, small * 1.2);
                 let c = team_color(w.palette, fade, style.graphics);
-                let hp = format!("{}", w.health.ceil() as i32);
+                let bar = self
+                    .bars
+                    .iter()
+                    .find(|(id, _)| *id == w.id)
+                    .map_or(HealthBar::new(w.health), |(_, b)| *b);
+                // A doomed mole that has counted down to nothing wears a skull (#567).
+                let skull = w.doomed && !bar.tallying(w.health);
+                let hp = if skull {
+                    String::new()
+                } else {
+                    format!("{}", bar.shown.ceil() as i32)
+                };
                 let label = worm_label(cur, i);
                 let name = label.as_str();
                 // The plate's box: glyph + name on top, health below: a bar in the team's
                 // colour, the number beside it, or both (#572).
                 let nw = HudBatch::text_width(name, small);
                 let gap = small * 0.35;
-                let num_w = if show_num {
+                let num_w = if skull {
+                    small
+                } else if show_num {
                     HudBatch::text_width(&hp, small)
                 } else {
                     0.0
@@ -1280,11 +1372,6 @@ impl HudState {
                 );
                 let hc = plate_text(w.palette, fade, style.graphics);
                 if show_bar {
-                    let bar = self
-                        .bars
-                        .iter()
-                        .find(|(id, _)| *id == w.id)
-                        .map_or(HealthBar::new(w.health), |(_, b)| *b);
                     let bh = (small * 0.62).max(7.0).round();
                     let x0 = head.x - row_w / 2.0;
                     let top = head.y + small * 0.05 - bh / 2.0;
@@ -1292,13 +1379,21 @@ impl HudState {
                         batch,
                         Vec2::new(x0, top),
                         Vec2::new(bar_w, bh),
-                        w.health,
+                        bar.shown,
                         &bar,
                         c,
                         fade,
                         time,
                     );
-                    if show_num {
+                    if skull {
+                        skull_icon(
+                            batch,
+                            Vec2::new(x0 + bar_w + gap + small * 0.5, head.y),
+                            small,
+                            fade,
+                            time,
+                        );
+                    } else if show_num {
                         batch.text(
                             &hp,
                             Vec2::new(x0 + bar_w + gap, head.y - small * 0.45),
@@ -1306,6 +1401,8 @@ impl HudState {
                             hc,
                         );
                     }
+                } else if skull {
+                    skull_icon(batch, Vec2::new(head.x, head.y), small, fade, time);
                 } else {
                     batch.text_centered(&hp, head.x, head.y - small * 0.2, small, hc);
                 }
@@ -2305,19 +2402,31 @@ mod tests {
 
     #[test]
     fn health_bars_ease_after_damage() {
-        // #579: the fill drops at once; a ghost holds where it was, then drains down.
+        // #579, #567: the fill counts down (held while a shot plays out); a ghost holds
+        // where it was, then drains down after it.
         let mut st = HudState::default();
         let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         let s = snap();
         frame(&mut st, &s, &cam, None, 0.0);
         let mut hurt = s.clone();
         hurt.teams[0].health = 100.0;
+        let mut flying = hurt.clone();
+        flying.turn.waiting = true;
+        frame(&mut st, &flying, &cam, None, 0.05);
+        assert_eq!(st.shown_health[0], 400.0, "held while the shot plays out");
         frame(&mut st, &hurt, &cam, None, 0.1);
-        assert_eq!(st.shown_health[0], 100.0);
+        let f = st.shown_health[0];
+        assert!(f < 400.0 && f > 100.0, "then counts down: {f}");
         assert_eq!(st.team_ghost[0], 400.0, "the ghost holds");
-        frame(&mut st, &hurt, &cam, None, 0.1 + GHOST_HOLD_S + 0.2);
+        let mut t = 0.1;
+        while st.shown_health[0] > 100.0 && t < 3.0 {
+            t += 0.016;
+            frame(&mut st, &hurt, &cam, None, t);
+        }
+        assert_eq!(st.shown_health[0], 100.0, "counted down by {t}");
+        frame(&mut st, &hurt, &cam, None, t + GHOST_HOLD_S + 0.2);
         let g = st.team_ghost[0];
-        assert!(g < 400.0 && g > 100.0, "then drains: {g}");
+        assert!(g < 400.0 && g > 100.0, "then the ghost drains: {g}");
         for k in 0..200 {
             frame(&mut st, &hurt, &cam, None, 1.0 + k as f32 * 0.016);
         }
@@ -2463,6 +2572,7 @@ mod tests {
             crouch: 0.0,
             flung: false,
             jetpack: false,
+            doomed: false,
             name: String::new(),
         }];
         let mut st = HudState::default();
@@ -2580,6 +2690,7 @@ mod tests {
             crouch: 0.0,
             flung: false,
             jetpack: false,
+            doomed: false,
             name: "Ada".into(),
         };
         let at = |hp: f32| SceneSnapshot {
@@ -2617,7 +2728,8 @@ mod tests {
             "the ghost holds the old health"
         );
         let mut later = hit;
-        for i in 0..120 {
+        // The tally counts down (#567), the ghost waits after it, then drains.
+        for i in 0..200 {
             later = frame(&mut st, &at(40.0), &cam, None, 0.2 + i as f32 * 0.016);
         }
         let drained = ghost_w(&later);
@@ -2647,6 +2759,125 @@ mod tests {
     }
 
     #[test]
+    fn health_tallies_once_the_shot_has_played_out() {
+        // #567: the plate keeps its health while the shot plays out, then counts down with
+        // ticks; the damage number waits for the count; a doomed mole ends on a skull.
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 3.0, Vec2::new(1920.0, 1080.0));
+        let id = tt_proto::WormId(tt_proto::EntityId {
+            index: 0,
+            generation: 0,
+        });
+        let at = |hp: f32, waiting: bool, doomed: bool| SceneSnapshot {
+            worms: vec![tt_render::scene::WormSnap {
+                id,
+                pos: Vec2::new(500.0, 520.0),
+                vel: Vec2::ZERO,
+                facing: 1.0,
+                mode: tt_sim::worm::MovementMode::Walk,
+                aim_deg: 0.0,
+                palette: 2,
+                health: hp,
+                frozen: false,
+                poisoned: false,
+                shielded: false,
+                rope: Vec::new(),
+                grave_floor: None,
+                crouch: 0.0,
+                flung: false,
+                jetpack: false,
+                doomed,
+                name: "Ada".into(),
+            }],
+            worm_radius: 5.0,
+            turn: TurnSnap {
+                waiting,
+                ..TurnSnap::default()
+            },
+            ..snap()
+        };
+        let hit = |amount| tt_proto::SimEvent::Damaged {
+            worm: id,
+            amount,
+            source: tt_proto::DamageSource::Fall,
+        };
+        let none = |_| String::new();
+        let mut st = HudState::default();
+        frame(&mut st, &at(100.0, false, false), &cam, None, 0.0);
+        // Hit while the shot is still in the air: nothing moves yet.
+        st.on_events(&[hit(60)], &at(40.0, true, false), 0.1, &none);
+        let mut b = HudBatch::default();
+        for i in 0..30 {
+            b = frame(
+                &mut st,
+                &at(40.0, true, false),
+                &cam,
+                None,
+                0.1 + i as f32 * 0.016,
+            );
+        }
+        assert!(
+            texts(&b).iter().any(|t| t == "100"),
+            "held: {:?}",
+            texts(&b)
+        );
+        assert_eq!(
+            st.floating(0.5).count(),
+            0,
+            "the number waits for the tally"
+        );
+        assert_eq!(st.take_tally_ticks(), 0);
+        // It settles: the number pops and the plate counts down, ticking.
+        st.on_events(&[], &at(40.0, false, false), 0.6, &none);
+        let shown: Vec<_> = st.floating(0.6).map(|(t, _)| t.to_owned()).collect();
+        assert_eq!(shown, ["-60"]);
+        let mut ticks = 0;
+        let mut seen = Vec::new();
+        for i in 0..90 {
+            b = frame(
+                &mut st,
+                &at(40.0, false, false),
+                &cam,
+                None,
+                0.6 + i as f32 * 0.016,
+            );
+            ticks += st.take_tally_ticks();
+            seen.extend(texts(&b));
+        }
+        assert!(
+            texts(&b).iter().any(|t| t == "40"),
+            "counted down: {:?}",
+            texts(&b)
+        );
+        assert!(
+            seen.iter()
+                .any(|t| t.parse::<i32>().is_ok_and(|n| n > 40 && n < 100)),
+            "and passed through the numbers between"
+        );
+        assert_eq!(ticks, 12, "a tick every 5 HP");
+        // Heals show at once, held or not.
+        frame(&mut st, &at(65.0, true, false), &cam, None, 2.5);
+        let b = frame(&mut st, &at(65.0, true, false), &cam, None, 2.52);
+        assert!(texts(&b).iter().any(|t| t == "65"));
+        // Doomed: it counts down to nothing, then wears a skull instead of a number.
+        let mut b = HudBatch::default();
+        for i in 0..120 {
+            b = frame(
+                &mut st,
+                &at(0.0, false, true),
+                &cam,
+                None,
+                3.0 + i as f32 * 0.016,
+            );
+        }
+        let skull = b
+            .items
+            .iter()
+            .any(|i| matches!(i, HudItem::Icon { region, .. } if region == "hud/skull"));
+        assert!(skull, "a skull on the plate");
+        assert!(!texts(&b).iter().any(|t| t == "0"), "not a zero");
+    }
+
+    #[test]
     fn nameplates_of_clustered_worms_stack_instead_of_overlapping() {
         let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
         let worm = |i: u32, x: f32| tt_render::scene::WormSnap {
@@ -2669,6 +2900,7 @@ mod tests {
             crouch: 0.0,
             flung: false,
             jetpack: false,
+            doomed: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -2719,6 +2951,7 @@ mod tests {
             crouch: 0.0,
             flung: false,
             jetpack: false,
+            doomed: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -2810,6 +3043,7 @@ mod tests {
             crouch: 0.0,
             flung: false,
             jetpack: false,
+            doomed: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -3179,6 +3413,7 @@ mod tests {
                 crouch: 0.0,
                 flung: false,
                 jetpack: false,
+                doomed: false,
                 name: String::new(),
             };
             let mut s = SceneSnapshot {
@@ -3352,6 +3587,7 @@ mod tests {
             crouch: 0.0,
             flung: false,
             jetpack: false,
+            doomed: false,
             name: String::new(),
         };
         let with = |fuel| {

@@ -203,6 +203,7 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     add("ui/open", vec![synth::pane_open()]);
     // Responsive (#586): the aim's 5° ticks, a setting's detent, a charge let go, a crate.
     add("ui/aim", vec![synth::aim_tick()]);
+    add("ui/tally", vec![synth::tally_tick()]);
     add("ui/setting", vec![synth::detent()]);
     add("fire/release", vec![synth::release()]);
     add("pickup/crate", vec![synth::crate_get()]);
@@ -310,6 +311,7 @@ const KEYS: &[&str] = &[
     "ui/open",
     "ui/close",
     "ui/aim",
+    "ui/tally",
     "ui/setting",
     "fire/release",
     "pickup/crate",

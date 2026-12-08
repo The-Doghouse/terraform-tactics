@@ -1495,6 +1495,29 @@ fn hud_and_particles(items: &mut Vec<Item>) {
         |_, _| hex(0xffffff),
     );
     items.push(tinted(item("hud/chevron", chevron, [6, 8])));
+    // A skull (#567): a doomed mole's plate. White to be tinted; the eyes and nose cut out.
+    let mut skull = canvas(16, 16);
+    skull.fill(
+        |px, py| {
+            let dome = circle(8.0, 6.8, 5.8)(px, py);
+            // The jaw: a rounded box under the dome.
+            let jx = (px - 8.0).abs() - 3.4;
+            let jy = (py - 11.8).abs() - 2.4;
+            let jaw =
+                jx.max(jy).min(0.0) + (jx.max(0.0).powi(2) + jy.max(0.0).powi(2)).sqrt() - 0.6;
+            let head = dome.min(jaw);
+            let eye = circle(5.7, 7.4, 1.75)(px, py).min(circle(10.3, 7.4, 1.75)(px, py));
+            let nose = (9.5 - py)
+                .max(py - 11.4)
+                .max((px - 8.0).abs() - (11.4 - py) * 0.6);
+            let teeth = ((px - 8.0).abs() - 2.6)
+                .max((py - 13.6).abs() - 0.6)
+                .max(0.55 - ((px - 8.0 + 0.85).rem_euclid(1.7) - 0.85).abs());
+            head.max(-eye).max(-nose).max(-teeth)
+        },
+        |_, _| hex(0xffffff),
+    );
+    items.push(tinted(item("hud/skull", skull, [8, 8])));
 
     // A soft contact shadow (#438): a blurred black ellipse, drawn under things on the
     // ground and stretched to their width.
