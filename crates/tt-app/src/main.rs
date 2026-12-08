@@ -679,6 +679,20 @@ fn poll_pending(mut p: game::Pending, tx: std::sync::mpsc::Sender<Starting>) {
     }
 }
 
+/// Finish setting up a match that waits on other players (a rematch, #668) off the window
+/// thread, like [`start_match`]; the browser polls it once a frame.
+fn start_pending(p: game::Pending) -> std::sync::mpsc::Receiver<Starting> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    #[cfg(not(target_arch = "wasm32"))]
+    background(move || {
+        let made = p.finish().map(Box::new).map_err(|e| format!("{e:#}"));
+        let _ = tx.send(Starting::Done(made));
+    });
+    #[cfg(target_arch = "wasm32")]
+    background(move || poll_pending(p, tx));
+    rx
+}
+
 /// Load a saved replay on a worker thread (#362), like a match being set up.
 fn start_replay(path: std::path::PathBuf, viewport: Vec2) -> std::sync::mpsc::Receiver<Starting> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1616,26 +1630,14 @@ impl ApplicationHandler for App {
                     st.window.set_title("Terraform Tactics");
                     return;
                 }
-                // The browser can't wait on other players in the middle of a frame (#401):
-                // a rematch of an online match starts from the menu, with a new invite.
-                #[cfg(target_arch = "wasm32")]
-                if matches!(
-                    request,
-                    Some(game::Request::Restart | game::Request::NewMatch)
-                ) && st
-                    .match_cfg
-                    .as_ref()
-                    .is_some_and(|c| c.net != NetMode::Local)
+                // Restart (same seed), a new match with the next seed, or following the
+                // host's rematch (#668). A match this machine hosts starts the next on the
+                // same session's connections and brings every player along; a joined one
+                // follows on its own connection. A replay just starts a match.
+                if let Some(
+                    r @ (game::Request::Restart | game::Request::NewMatch | game::Request::Follow),
+                ) = request
                 {
-                    quit(game);
-                    st.mode = Mode::Menu;
-                    st.ui.menu.screen = tt_ui::menu::Screen::Main;
-                    st.ui.menu.note =
-                        Some("For a rematch, host again and send a new invite.".into());
-                    return;
-                }
-                // Restart (same seed), or after the match a new one with the next seed.
-                if let Some(r @ (game::Request::Restart | game::Request::NewMatch)) = request {
                     quit(game);
                     let vp = game.camera.camera.viewport;
                     let mut cfg = st
@@ -1646,16 +1648,37 @@ impl ApplicationHandler for App {
                         cfg.seed = cfg.seed.wrapping_add(1);
                     }
                     st.match_cfg = Some(cfg.clone());
-                    match Game::new(&cfg, vp) {
-                        Ok(g) => {
-                            **game = g;
-                            st.entered = Instant::now();
-                            dress(&mut st.renderer, &mut st.audio, game);
-                            st.renderer
-                                .set_terrain(&st.gpu, &game.world.terrain, &game.palette());
+                    if game.playback.is_some() {
+                        match Game::new(&cfg, vp) {
+                            Ok(g) => begin(st, g),
+                            Err(e) => eprintln!("new match: {e}"),
                         }
-                        Err(e) => eprintln!("new match: {e}"),
+                        return;
                     }
+                    let Mode::Playing(old) = std::mem::replace(&mut st.mode, Mode::Menu) else {
+                        return;
+                    };
+                    match old.rematch(&cfg) {
+                        // Waiting on remote players: the lobby screen shows meanwhile.
+                        Ok(p) if p.waits() => {
+                            st.ui.menu.lobby(if r == game::Request::Follow {
+                                "Joining the rematch"
+                            } else {
+                                "Starting the rematch"
+                            });
+                            st.mode = Mode::Starting(start_pending(p));
+                        }
+                        // A local match: only the map to build.
+                        Ok(p) => match p.finish() {
+                            Ok(g) => begin(st, g),
+                            Err(e) => st.ui.menu.set_error(format!("new match: {e:#}")),
+                        },
+                        Err(e) => {
+                            st.ui.menu.set_replays(replay_list());
+                            st.ui.menu.set_error(format!("{e:#}"));
+                        }
+                    }
+                    return;
                 }
                 game.update_cursor(dt as f32);
                 let stats = game.update(dt);
@@ -1882,18 +1905,25 @@ fn end_screen(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Vec2)
         y += row_h;
     }
     y += size * 0.9;
-    keycap_row(
-        batch,
+    // A joined player follows the host's choice (#668).
+    let keys: &[(&str, &str)] = if game.hosts() {
         &[
             ("Enter", "New match"),
             ("R", "Rematch"),
             ("Esc", "Main menu"),
-        ],
-        viewport.x / 2.0,
-        y,
-        size,
-        u,
-    );
+        ]
+    } else {
+        batch.text_centered(
+            game::WAIT_FOR_HOST,
+            viewport.x / 2.0,
+            y - size * 0.2,
+            small,
+            [0.85, 0.85, 0.9, 1.0],
+        );
+        y += size * 1.4;
+        &[("Esc", "Main menu")]
+    };
+    keycap_row(batch, keys, viewport.x / 2.0, y, size, u);
     if let Some(p) = &game.saved_replay {
         batch.text_centered(
             &format!(

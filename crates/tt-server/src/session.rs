@@ -18,6 +18,10 @@
 //! - **Countdown → InMatch:** when every world agrees, the host announces the countdown,
 //!   then sends [`HostMsg::Start`] and runs the [`Authority`].
 //! - **PostMatch:** every peer reported the end ([`Authority::over_at`]).
+//! - **Rematch** (#668): [`Session::rematch`] opens the next match's session on the same
+//!   transport and tells every peer ([`HostMsg::Rematch`]); each says hello again, and the
+//!   handshake above runs once more with the new setup. Connections, lobby codes and peer
+//!   ids carry over, so nobody reconnects.
 //!
 //! Peer timeouts, drops and AI takeover are #51.
 
@@ -141,6 +145,35 @@ impl<T: Transport> Session<T> {
             Stage::Match(a) => Some(a),
             _ => None,
         }
+    }
+
+    /// Whether [`Session::rematch`] can bring every player back: none was dropped (#668).
+    /// A dropped peer is gone from its connection, so a rematch would wait for it forever.
+    pub fn can_rematch(&self) -> bool {
+        match &self.stage {
+            Stage::Match(a) => a.dropped().is_empty(),
+            Stage::Pre { .. } => true,
+            Stage::Moving => false,
+        }
+    }
+
+    /// Start the next match on the same transport (a rematch, #668): tell every peer of
+    /// this one ([`HostMsg::Rematch`]) and return a session in the lobby for `cfg`, which
+    /// they join again with a fresh hello. Spectators of this match aren't brought along.
+    /// `None` only if the transport is gone (mid-start, which a caller can't observe).
+    pub fn rematch(self, cfg: SessionConfig) -> Option<Session<T>> {
+        let peers: Vec<PeerId> = self.peers.keys().copied().collect();
+        let mut transport = match self.stage {
+            Stage::Pre { transport, .. } => transport,
+            Stage::Match(a) => a.into_transport(),
+            Stage::Moving => return None,
+        };
+        let msg = encode(&HostMsg::Rematch);
+        for p in peers {
+            // A peer that went away times out in the new session like in any other.
+            let _ = transport.send(p, Channel::Reliable, &msg);
+        }
+        Some(Session::new(transport, cfg))
     }
 
     /// Messages before the start from unknown peers or that didn't decode.
@@ -446,6 +479,70 @@ mod tests {
         host.poll(3030);
         assert_eq!(host.phase(), Phase::PostMatch);
         assert_eq!(host.authority().unwrap().over_at(), Some(120));
+    }
+
+    #[test]
+    fn a_rematch_runs_the_handshake_again_on_the_same_connections() {
+        let (host_ep, eps) = net(2);
+        let mut host = Session::new(host_ep, cfg(2, 0));
+        let mut clients: Vec<_> = eps
+            .into_iter()
+            .map(|ep| SessionClient::new(ep, PeerId(0), "p", manifest(1)))
+            .collect();
+        pump(&mut host, &mut clients, 0, |_| 5);
+        assert_eq!(host.phase(), Phase::InMatch);
+        let mut lock: Vec<_> = clients
+            .into_iter()
+            .map(|c| c.into_lockstep(|_| {}).ok().unwrap())
+            .collect();
+        for c in &mut lock {
+            c.poll(10).unwrap();
+        }
+        host.poll(10);
+        for c in &mut lock {
+            c.poll(20).unwrap();
+            c.report_over(60, 5).unwrap();
+        }
+        host.poll(30);
+        assert_eq!(host.phase(), Phase::PostMatch);
+        assert!(host.can_rematch());
+
+        // The next match: same peers, a new setup.
+        let mut next = cfg(2, 0);
+        next.setup = encode_setup(&("match", 42u64));
+        next.checksum_interval = 60;
+        let mut host = host.rematch(next).unwrap();
+        assert_eq!(host.phase(), Phase::Lobby);
+        let mut clients: Vec<_> = lock
+            .into_iter()
+            .map(|mut c| {
+                c.poll(40).unwrap();
+                assert!(c.rematch(), "the lockstep client sees the rematch");
+                c.into_session("p", manifest(1))
+            })
+            .collect();
+        let ev = pump(&mut host, &mut clients, 50, |_| 6);
+        assert_eq!(host.phase(), Phase::InMatch);
+        for e in &ev {
+            let [SessionEvent::Setup(a), SessionEvent::Countdown { ms: 0 }, SessionEvent::Start] =
+                &e[..]
+            else {
+                panic!("{e:?}")
+            };
+            assert_eq!(a.checksum_interval, 60);
+        }
+        // Lockstep from tick 0 again.
+        let mut lock: Vec<_> = clients
+            .into_iter()
+            .map(|c| c.into_lockstep(|_| {}).ok().unwrap())
+            .collect();
+        for c in &mut lock {
+            c.poll(60).unwrap();
+            assert_eq!(c.next_tick(), 0);
+        }
+        host.poll(60);
+        assert!(host.authority().unwrap().stats().closes > 0);
+        assert_eq!(host.authority().unwrap().over_at(), None);
     }
 
     #[test]

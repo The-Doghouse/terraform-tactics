@@ -479,6 +479,10 @@ up from the start and then follows live. The host chooses the map, the scheme an
 their team with `--ai 1`. There's no lobby screen yet; the match starts once everyone has
 joined.
 
+When the match ends, the host picks what's next: **R** for a rematch on the same map, or
+**Enter** for a new map. Everyone who played comes along on the same connection; joined
+players don't press anything, their end screen just waits for the host.
+
 The host's UDP port must be reachable. If you're behind a router, either forward the port
 or host through a **relay**: a small server with a public address that passes packets
 between the host and the players. The relay can't read or change the match, because
