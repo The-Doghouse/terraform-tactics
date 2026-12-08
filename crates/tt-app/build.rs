@@ -5,6 +5,9 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+// The art generator's fingerprint (#570), shared with `cargo xtask assets`.
+include!("../../xtask/src/assets/stamp.rs");
+
 fn walk(root: &Path, dir: &Path, keep: &dyn Fn(&Path) -> bool, out: &mut Vec<(String, PathBuf)>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -67,4 +70,18 @@ fn main() {
     table("ASSETS", &a, &mut src);
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("embedded.rs");
     std::fs::write(out, src).expect("write embedded.rs");
+
+    // The game compares this with the atlases' `stamp` and rebuilds stale art (#570).
+    for input in ART_INPUTS {
+        println!("cargo:rerun-if-changed={}", ws.join(input).display());
+    }
+    let hash = art_hash(&ws);
+    println!("cargo:rustc-env=TT_ART_HASH={hash}");
+    let stamp = std::fs::read_to_string(generated.join(STAMP_FILE)).unwrap_or_default();
+    if stamp.trim() != hash {
+        println!(
+            "cargo:warning=assets/generated is missing or older than the art generator: \
+             the game rebuilds it at start-up, or run `cargo xtask assets`"
+        );
+    }
 }

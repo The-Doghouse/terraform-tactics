@@ -103,6 +103,14 @@ hand-painted stage.**
   per weapon, #512; layered sound, #514; mouse and stick aim, #522; moles that act, #516),
   then gameplay depth (turn-end reckoning with chain reactions, #519; terrain that tumbles
   and pours, #520, #521), then modes and reasons to come back (#526 onward).
+- **Production quality** (owner, Dec 2026): the game must read as if a premier studio made
+  it, with an extremely smooth interaction surface. The owner listed: knockback in line
+  with the classic's look and feel, and falls that hurt only when they look like they
+  should (#574); using items intuitive at a glance (#575); moles solid to each other
+  (#573); a health bar over every mole, not just a number (#572); better graphics, deeper
+  parallax (#576) and more decoration (#577); a studio-grade HUD (#579); no judder anywhere
+  (#578); menus that fit a laptop screen (#571, #556). The owner saw placeholder moles
+  because the atlas was stale, so the game now rebuilds stale art itself (#570). Epic #580.
 - **Moles read at a glance** (#510): play zoom puts a mole at about 6% of the screen's
   height, with a thin outline in its team's colour.
 - **Readability is never traded away** (pillar 6, §11.4). Team colour plus glyph, 14 px

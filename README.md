@@ -15,7 +15,7 @@ You need Rust (the version is pinned in `rust-toolchain.toml`, and `rustup` inst
 GPU with Vulkan, Metal, DX12 or GL.
 
 ```sh
-cargo xtask assets           # generate sprites and the font (once, and after art changes)
+cargo xtask assets           # generate sprites and the font (the game also does it when they're stale)
 cargo run --release -p tt-app
 ```
 
@@ -33,8 +33,10 @@ checks it as you go, compares it with any preset, and saves it as a new preset. 
 has the volumes and lists the controls. The menus work from the keyboard: Tab or the arrows
 move between controls, Enter or Space picks one, and
 Esc goes back. Any match option on the command line (see below) skips the menu and starts
-that match straight away. Without `cargo xtask assets`
-the game still runs, but draws moles as coloured boxes.
+that match straight away. When the sprites are missing or older than the build, the game
+rebuilds them in the background at start-up (the menu says so) and switches to them when
+they're ready; without the source tree it draws moles as coloured boxes until you run
+`cargo xtask assets`.
 
 ### Play in the browser
 

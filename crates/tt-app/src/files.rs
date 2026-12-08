@@ -278,3 +278,114 @@ mod tests {
         }
     }
 }
+
+/// The art generator's fingerprint this build was compiled with (#570).
+#[cfg(not(target_arch = "wasm32"))]
+pub const ART_HASH: &str = env!("TT_ART_HASH");
+
+/// The styles with an atlas of their own (`cargo xtask assets --style <s>`), beside classic.
+#[cfg(not(target_arch = "wasm32"))]
+const STYLE_ATLASES: [&str; 3] = ["flat", "vector", "pixel8"];
+
+/// Atlases on disk that this build's art generator didn't make (#570): the generated
+/// directory the game reads and, for each stale atlas, the `cargo xtask assets` arguments
+/// that rebuild it. Empty when every stamp matches.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn stale_art() -> (PathBuf, Vec<Vec<String>>) {
+    let candidates = [
+        PathBuf::from("assets/generated"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/generated"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|d| d.join("sprites.ron").is_file())
+        .unwrap_or(&candidates[1])
+        .clone();
+    let stale =
+        |d: &Path| std::fs::read_to_string(d.join("stamp")).map_or(true, |s| s.trim() != ART_HASH);
+    let mut jobs = Vec::new();
+    if stale(&dir) {
+        jobs.push(vec![
+            "assets".into(),
+            "--out".into(),
+            dir.display().to_string(),
+        ]);
+    }
+    for s in STYLE_ATLASES {
+        if stale(&dir.join(s)) {
+            jobs.push(vec![
+                "assets".into(),
+                "--style".into(),
+                s.into(),
+                "--out".into(),
+                dir.display().to_string(),
+            ]);
+        }
+    }
+    (dir, jobs)
+}
+
+/// The workspace this binary was built from, when it's still there to rebuild art with.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn workspace_root() -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    root.join("xtask/Cargo.toml").is_file().then_some(root)
+}
+
+/// Rebuild stale atlases off the window thread (#570): runs each `cargo xtask` job in the
+/// workspace and reports the first failure. The window keeps drawing meanwhile.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn rebuild_art(
+    root: PathBuf,
+    jobs: Vec<Vec<String>>,
+) -> std::sync::mpsc::Receiver<Result<(), String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let mut result = Ok(());
+        for job in jobs {
+            let out = std::process::Command::new(&cargo)
+                .arg("xtask")
+                .args(&job)
+                .current_dir(&root)
+                .stdin(std::process::Stdio::null())
+                .output();
+            match out {
+                Ok(o) if o.status.success() => {}
+                Ok(o) => {
+                    let err = String::from_utf8_lossy(&o.stderr);
+                    let last = err.lines().rev().find(|l| !l.trim().is_empty());
+                    result = Err(last.unwrap_or("cargo xtask assets failed").to_string());
+                    break;
+                }
+                Err(e) => {
+                    result = Err(format!("couldn't run cargo: {e}"));
+                    break;
+                }
+            }
+        }
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[allow(dead_code)]
+mod art_stamp_tests {
+    include!("../../../xtask/src/assets/stamp.rs");
+
+    #[test]
+    fn compiled_art_hash_matches_the_generator_sources() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert_eq!(super::ART_HASH, art_hash(&root));
+    }
+
+    #[test]
+    fn stale_art_names_a_rebuild_for_each_out_of_date_atlas() {
+        let (_, jobs) = super::stale_art();
+        for job in &jobs {
+            assert_eq!(job[0], "assets");
+            assert!(job.iter().any(|a| a == "--out"));
+        }
+    }
+}
