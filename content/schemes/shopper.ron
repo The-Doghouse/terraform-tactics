@@ -4,6 +4,7 @@ Scheme(
     name: "Shopper",
     description: "Start with the basics; every other weapon comes from a crate every turn.",
     crates: (rate: 1.0, trap_chance: 0.05),
+    crafting: (enabled: true, crate_salvage_chance: 0.25),
     weapons: {
         "homing_missile": (ammo: Limited(0)),
         "mortar": (ammo: Limited(0)),

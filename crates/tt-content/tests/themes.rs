@@ -70,9 +70,15 @@ fn only_weather_reaches_the_hash() {
         edit(&mut themes);
         let mut c = base();
         c.add_themes(&themes).expect("valid");
-        // load_dir adds the imported maps last.
+        // load_dir adds the imported maps next.
         c.add_maps(&tt_content::load::read_maps(repo_content()).expect("maps"))
             .expect("maps");
+        // Then crafting (ADR 0005).
+        c.add_crafting(
+            &tt_content::load::read_salvage(repo_content()).expect("salvage"),
+            &tt_content::load::read_recipes(repo_content()).expect("recipes"),
+        )
+        .expect("crafting");
         c.hash
     };
     let shipped = with(&|_| {});

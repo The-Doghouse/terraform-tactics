@@ -1,0 +1,6 @@
+Recipe(
+    id: "air_strike",
+    name: "Air strike",
+    inputs: {"scrap": 3, "wire": 2, "powder": 2},
+    output: Ammo(weapon: "air_strike", count: 1),
+)

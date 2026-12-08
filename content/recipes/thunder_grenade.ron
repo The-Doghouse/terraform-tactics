@@ -1,0 +1,6 @@
+Recipe(
+    id: "thunder_grenade",
+    name: "Thunder grenade",
+    inputs: {"crystal": 2, "powder": 2, "wire": 1},
+    output: Ammo(weapon: "thunder_grenade", count: 1),
+)

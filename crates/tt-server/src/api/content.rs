@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
+use tt_content::craft::{RecipeDef, Salvage};
 use tt_content::env::EnvEventDef;
 use tt_content::map::{MapDef, Rgba};
 use tt_content::scheme::Scheme;
@@ -65,6 +66,8 @@ pub struct ContentStore {
     themes: BTreeMap<String, Entry<Theme>>,
     teams: BTreeMap<String, Entry<TeamDef>>,
     schemes: BTreeMap<String, Entry<Scheme>>,
+    salvage: BTreeMap<String, Entry<Salvage>>,
+    recipes: BTreeMap<String, Entry<RecipeDef>>,
     maps: Vec<(MapDef, Rgba)>,
     content: Content,
     /// Matches running on this content.
@@ -122,6 +125,8 @@ impl ContentStore {
             themes: entries(l::read_themes(root)?),
             teams: entries(l::read_teams(root)?),
             schemes: entries(l::read_schemes(root)?),
+            salvage: entries(l::read_salvage(root)?),
+            recipes: entries(l::read_recipes(root)?),
             maps: l::read_maps(root)?,
             content: Content::default(),
             live: AtomicUsize::new(0),
@@ -191,6 +196,9 @@ impl ContentStore {
         report.merge(c.add_vehicles(&v).map_err(report_of)?);
         report.merge(c.add_themes(&t).map_err(report_of)?);
         report.merge(c.add_maps(&self.maps).map_err(report_of)?);
+        let sv: Vec<Salvage> = self.salvage.values().map(|e| e.def.clone()).collect();
+        let rc: Vec<RecipeDef> = self.recipes.values().map(|e| e.def.clone()).collect();
+        report.merge(c.add_crafting(&sv, &rc).map_err(report_of)?);
         Ok(c)
     }
 
@@ -207,6 +215,8 @@ impl ContentStore {
             themes: self.themes.clone(),
             teams: self.teams.clone(),
             schemes: self.schemes.clone(),
+            salvage: self.salvage.clone(),
+            recipes: self.recipes.clone(),
             maps: self.maps.clone(),
             content: Content::default(),
             live: AtomicUsize::new(0),
@@ -316,6 +326,41 @@ impl Kind for VehicleDef {
     }
     fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
         &mut s.vehicles
+    }
+}
+
+impl Kind for Salvage {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<Salvage>()
+    }
+    const DIR: &'static str = "salvage";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn table(s: &ContentStore) -> &BTreeMap<String, Entry<Self>> {
+        &s.salvage
+    }
+    fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
+        &mut s.salvage
+    }
+    fn check(&self) -> Report {
+        tt_content::craft::validate_salvage(self)
+    }
+}
+
+impl Kind for RecipeDef {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<RecipeDef>()
+    }
+    const DIR: &'static str = "recipes";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn table(s: &ContentStore) -> &BTreeMap<String, Entry<Self>> {
+        &s.recipes
+    }
+    fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
+        &mut s.recipes
     }
 }
 

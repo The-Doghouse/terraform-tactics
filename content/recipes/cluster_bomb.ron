@@ -1,0 +1,6 @@
+Recipe(
+    id: "cluster_bomb",
+    name: "Cluster bomb",
+    inputs: {"powder": 2, "scrap": 2},
+    output: Ammo(weapon: "cluster_bomb", count: 1),
+)

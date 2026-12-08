@@ -101,6 +101,7 @@ terraform-tactics/
 │   └── tt-replay/              # replay container read/write, verification harness
 ├── content/                    # shipped game data (RON)
 │   ├── weapons/ · vehicles/ · schemes/ · maps/ · effects/ · teams/ · themes/
+│   ├── salvage/ · recipes/     # crafting (ADR 0005)
 ├── assets/                     # textures, atlases, audio, fonts (git-lfs); placeholders: `cargo xtask assets`
 ├── xtask/                      # build tooling, codegen, asset pipeline, fuzz drivers
 ├── web/                        # the browser build's page and download budget (#374)
@@ -1685,6 +1686,8 @@ environment: enabled, events_per_match, earliest_turn, weights, theme_bias, anno
 ai:       difficulty, think_ms, takeover_on_drop
 weapons:  per-weapon overrides (§7.4)
 vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns, overrides
+crafting: enabled, drop_rate, death_drop, per_turn, recipes, starting_salvage,
+          crate_salvage_chance
 misc:     artillery_mode, mole_select(Random|Sequential|Manual), place_moles_manually,
           friendly_fire, donor_cards, anti_sink, mole_collision, blood, deferred_death, replay_auto_save,
           trajectory_hint
@@ -1713,6 +1716,20 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
   Presentation only; the renderer reads it in `set_weapons`.
 
 ---
+
+### 14.1 Crafting (ADR 0005, #591)
+
+Salvage (players say "materials"; the code avoids the word, which means terrain
+materials) and recipes are content: `content/salvage/<id>.ron` (`tt_content::craft::Salvage`:
+id, name, icon, rarity) and `content/recipes/<id>.ron` (`RecipeDef`: inputs by salvage id,
+an output of `Ammo`, `Heal`, `Shield` or `Boon`). `Content::add_crafting` validates them
+(recipes name loaded salvage and weapons, never fragments; counts 1–99; presets'
+`crafting` sections name loaded ids), resolves them into `Content::craft` (`SalvageId`,
+`RecipeId` index the id-sorted tables) and folds them into the content hash and the
+handshake manifest. The API serves both kinds (`/salvage`, `/recipes`). The scheme's
+`crafting` section (`enabled` in `intermediate`, `shopper` and `crazy_crates`) reaches the
+sim as `SchemeRules::craft_*`. Drops, the pouch and `Command::Craft` are #608; the Craft tab
+#609; the AI #610.
 
 ## 15. Replays & persistence
 
@@ -2158,4 +2175,6 @@ concurrent agents cannot see each other's un-merged work.
 - **Checksum** — the per-tick state hash used for desync detection and replay verification.
 - **Host-and-play** — one process running both the authoritative server and a local client.
 - **Content hash** — hash of all loaded content; must match across peers to start a match.
+- **Salvage** — a crafting material (ADR 0005); players see "materials". Not a terrain
+  `MaterialId`.
 

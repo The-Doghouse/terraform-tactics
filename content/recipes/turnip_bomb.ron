@@ -1,0 +1,6 @@
+Recipe(
+    id: "turnip_bomb",
+    name: "Turnip bomb",
+    inputs: {"stone": 2, "powder": 2},
+    output: Ammo(weapon: "turnip_bomb", count: 1),
+)

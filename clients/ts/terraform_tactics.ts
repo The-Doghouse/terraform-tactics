@@ -360,6 +360,16 @@ export class Client {
     return this.request("POST", `/lobbies`, { json, idempotencyKey });
   }
 
+  /**  (`POST /recipes`) */
+  async createRecipes(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("POST", `/recipes`, { query, json, idempotencyKey });
+  }
+
+  /**  (`POST /salvage`) */
+  async createSalvage(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("POST", `/salvage`, { query, json, idempotencyKey });
+  }
+
   /**  (`POST /schemes`) */
   async createSchemes(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
     return this.request("POST", `/schemes`, { query, json, idempotencyKey });
@@ -393,6 +403,16 @@ export class Client {
   /**  (`DELETE /lobbies/{id}`) */
   async deleteLobby(id: string, idempotencyKey?: string): Promise<void> {
     return this.request("DELETE", `/lobbies/${encodeURIComponent(id)}`, { idempotencyKey });
+  }
+
+  /**  (`DELETE /recipes/{id}`) */
+  async deleteRecipes(id: string, idempotencyKey?: string): Promise<void> {
+    return this.request("DELETE", `/recipes/${encodeURIComponent(id)}`, { idempotencyKey });
+  }
+
+  /**  (`DELETE /salvage/{id}`) */
+  async deleteSalvage(id: string, idempotencyKey?: string): Promise<void> {
+    return this.request("DELETE", `/salvage/${encodeURIComponent(id)}`, { idempotencyKey });
   }
 
   /**  (`DELETE /schemes/{id}`) */
@@ -450,9 +470,19 @@ export class Client {
     return this.request("GET", `/matches/${encodeURIComponent(id)}`, {  });
   }
 
+  /**  (`GET /recipes/{id}`) */
+  async getRecipes(id: string): Promise<Item> {
+    return this.request("GET", `/recipes/${encodeURIComponent(id)}`, {  });
+  }
+
   /**  (`GET /replays/{id}`) */
   async getReplay(id: string): Promise<ReplayInfo> {
     return this.request("GET", `/replays/${encodeURIComponent(id)}`, {  });
+  }
+
+  /**  (`GET /salvage/{id}`) */
+  async getSalvage(id: string): Promise<Item> {
+    return this.request("GET", `/salvage/${encodeURIComponent(id)}`, {  });
   }
 
   /**  (`GET /schemes/{id}`) */
@@ -505,9 +535,19 @@ export class Client {
     return this.request("GET", `/lobbies`, { query });
   }
 
+  /**  (`GET /recipes`) */
+  async listRecipes(query: { category?: string; tag?: string; page?: number; per_page?: number } = {}): Promise<Array<Item>> {
+    return this.request("GET", `/recipes`, { query });
+  }
+
   /**  (`GET /replays`) */
   async listReplays(query: { player?: string; since?: number; page?: number; per_page?: number } = {}): Promise<Array<ReplayInfo>> {
     return this.request("GET", `/replays`, { query });
+  }
+
+  /**  (`GET /salvage`) */
+  async listSalvage(query: { category?: string; tag?: string; page?: number; per_page?: number } = {}): Promise<Array<Item>> {
+    return this.request("GET", `/salvage`, { query });
   }
 
   /**  (`GET /schemes`) */
@@ -575,6 +615,16 @@ export class Client {
     return this.request("PUT", `/effects/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
   }
 
+  /**  (`PUT /recipes/{id}`) */
+  async replaceRecipes(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("PUT", `/recipes/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
+  }
+
+  /**  (`PUT /salvage/{id}`) */
+  async replaceSalvage(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("PUT", `/salvage/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
+  }
+
   /**  (`PUT /schemes/{id}`) */
   async replaceSchemes(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
     return this.request("PUT", `/schemes/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
@@ -603,6 +653,16 @@ export class Client {
   /**  (`GET /effects/schema`) */
   async schemaEffects(): Promise<Record<string, unknown>> {
     return this.request("GET", `/effects/schema`, {  });
+  }
+
+  /**  (`GET /recipes/schema`) */
+  async schemaRecipes(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/recipes/schema`, {  });
+  }
+
+  /**  (`GET /salvage/schema`) */
+  async schemaSalvage(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/salvage/schema`, {  });
   }
 
   /**  (`GET /schemes/schema`) */
@@ -648,6 +708,16 @@ export class Client {
   /**  (`POST /maps/validate`) */
   async validateMap(json: unknown, query: { teams?: number; moles_per_team?: number } = {}, idempotencyKey?: string): Promise<MapVerdict> {
     return this.request("POST", `/maps/validate`, { query, json, idempotencyKey });
+  }
+
+  /**  (`POST /recipes/validate`) */
+  async validateRecipes(json: unknown, idempotencyKey?: string): Promise<ValidationReport> {
+    return this.request("POST", `/recipes/validate`, { json, idempotencyKey });
+  }
+
+  /**  (`POST /salvage/validate`) */
+  async validateSalvage(json: unknown, idempotencyKey?: string): Promise<ValidationReport> {
+    return this.request("POST", `/salvage/validate`, { json, idempotencyKey });
   }
 
   /**  (`POST /schemes/validate`) */

@@ -1,0 +1,6 @@
+Recipe(
+    id: "first_aid",
+    name: "First aid",
+    inputs: {"crystal": 1, "stone": 1},
+    output: Heal(hp: 25),
+)

@@ -23,6 +23,7 @@
 
 extern crate alloc;
 
+pub mod craft;
 pub mod env;
 pub mod fixed;
 #[cfg(feature = "std")]
@@ -129,6 +130,9 @@ pub struct Content {
     /// Imported map masks by id (`content/maps/`, §6.1), added by [`Content::add_maps`];
     /// in the hash. Read by the `imported` map type.
     pub maps: tt_terrain::MapAssets,
+    /// Crafting (ADR 0005): salvage kinds and recipes, added by [`Content::add_crafting`];
+    /// in the hash.
+    pub craft: craft::CraftTables,
 }
 
 /// The scheme a match runs under.
@@ -164,6 +168,7 @@ impl Content {
         let ids: alloc::collections::BTreeSet<&str> =
             self.effects.iter().map(|e| e.id.as_str()).collect();
         report.merge(scheme_env_refs(scheme, &ids));
+        report.merge(scheme_craft_refs(scheme, &self.craft));
         if !report.ok {
             return Err(BuildError::Invalid(report));
         }
@@ -215,6 +220,7 @@ impl Content {
             theme_weather: self.theme_weather.clone(),
             vehicles,
             maps: self.maps.clone(),
+            craft: self.craft.clone(),
             scheme: Some(MatchScheme {
                 id: scheme.id.clone(),
                 def: scheme.clone(),
@@ -379,6 +385,7 @@ impl Content {
                 theme_weather: BTreeMap::new(),
                 vehicles: Vec::new(),
                 maps: BTreeMap::new(),
+                craft: craft::CraftTables::default(),
             },
             report,
         ))
@@ -446,6 +453,79 @@ impl Content {
             self.hash = fnv128(&bytes);
         }
         self.vehicles = resolved;
+        Ok(report)
+    }
+
+    /// Validate, resolve and add the crafting tables (ADR 0005): salvage kinds and recipes,
+    /// each sorted by id. Recipes must name loaded salvage and weapons, and presets'
+    /// `crafting` sections loaded recipes and salvage. They join [`Content::hash`] (only
+    /// when there are any, so content without crafting keeps its hash).
+    pub fn add_crafting(
+        &mut self,
+        salvage: &[craft::Salvage],
+        recipes: &[craft::RecipeDef],
+    ) -> Result<Report, BuildError> {
+        let mut report = Report::default();
+        let mut kinds = salvage.to_vec();
+        kinds.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut defs = recipes.to_vec();
+        defs.sort_by(|a, b| a.id.cmp(&b.id));
+        if kinds.len() > u16::MAX as usize || defs.len() > u16::MAX as usize {
+            report.errors.push(validate::Issue {
+                path: String::from("crafting"),
+                message: String::from("too many salvage kinds or recipes"),
+            });
+        }
+        for (i, s) in kinds.iter().enumerate() {
+            report.merge(craft::validate_salvage(s));
+            if i > 0 && kinds[i - 1].id == s.id {
+                report.errors.push(validate::Issue {
+                    path: alloc::format!("{}.id", s.id),
+                    message: String::from("duplicate salvage id"),
+                });
+            }
+        }
+        for (i, r) in defs.iter().enumerate() {
+            report.merge(craft::validate_recipe(r, &kinds, &self.defs));
+            if i > 0 && defs[i - 1].id == r.id {
+                report.errors.push(validate::Issue {
+                    path: alloc::format!("{}.id", r.id),
+                    message: String::from("duplicate recipe id"),
+                });
+            }
+        }
+        let tables = craft::CraftTables {
+            recipes: defs
+                .iter()
+                .map(|r| craft::resolve(r, &kinds, &self.defs))
+                .collect(),
+            salvage: kinds,
+            defs,
+        };
+        for sc in self.schemes.values() {
+            report.merge(scheme_craft_refs(sc, &tables));
+        }
+        report.ok = report.errors.is_empty();
+        if !report.ok {
+            return Err(BuildError::Invalid(report));
+        }
+        if !tables.salvage.is_empty() || !tables.recipes.is_empty() {
+            #[derive(Serialize)]
+            struct Canonical<'a> {
+                salvage: &'a [craft::Salvage],
+                recipes: &'a [craft::ResolvedRecipe],
+            }
+            let mut bytes = self.hash.to_le_bytes().to_vec();
+            bytes.extend(
+                postcard::to_allocvec(&Canonical {
+                    salvage: &tables.salvage,
+                    recipes: &tables.recipes,
+                })
+                .unwrap_or_else(|_| b"<unencodable crafting>".to_vec()),
+            );
+            self.hash = fnv128(&bytes);
+        }
+        self.craft = tables;
         Ok(report)
     }
 
@@ -584,6 +664,29 @@ fn env_refs(weapons: &[WeaponDef], effects: &[env::EnvEventDef]) -> Report {
                     message: alloc::format!("{weapon:?} is not a weapon that launches a body"),
                 });
             }
+        }
+    }
+    r.ok = r.errors.is_empty();
+    r
+}
+
+/// A scheme's `crafting` section must name loaded recipes and salvage (ADR 0005).
+fn scheme_craft_refs(scheme: &Scheme, craft: &craft::CraftTables) -> Report {
+    let mut r = Report::default();
+    for id in &scheme.crafting.recipes {
+        if craft.recipe_id(id).is_none() {
+            r.errors.push(validate::Issue {
+                path: alloc::format!("{}.crafting.recipes", scheme.id),
+                message: alloc::format!("unknown recipe {id:?}"),
+            });
+        }
+    }
+    for id in scheme.crafting.starting_salvage.keys() {
+        if craft.salvage_id(id).is_none() {
+            r.errors.push(validate::Issue {
+                path: alloc::format!("{}.crafting.startingSalvage", scheme.id),
+                message: alloc::format!("unknown salvage {id:?}"),
+            });
         }
     }
     r.ok = r.errors.is_empty();

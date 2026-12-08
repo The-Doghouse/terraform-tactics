@@ -1,0 +1,6 @@
+Recipe(
+    id: "sticky_bomb",
+    name: "Sticky bomb",
+    inputs: {"powder": 1, "scrap": 1, "stone": 1},
+    output: Ammo(weapon: "sticky_bomb", count: 1),
+)

@@ -189,6 +189,16 @@ pub fn parse_vehicle(src: &str) -> Result<crate::vehicle::VehicleDef, String> {
     ron::from_str(src).map_err(|e| e.to_string())
 }
 
+/// Parse one salvage kind (ADR 0005).
+pub fn parse_salvage(src: &str) -> Result<crate::craft::Salvage, String> {
+    ron::from_str(src).map_err(|e| e.to_string())
+}
+
+/// Parse one recipe (ADR 0005).
+pub fn parse_recipe(src: &str) -> Result<crate::craft::RecipeDef, String> {
+    ron::from_str(src).map_err(|e| e.to_string())
+}
+
 /// Read and parse `<root>/vehicles/*.ron` in file-name order (missing directory = none).
 pub fn read_vehicles(root: &Path) -> Result<Vec<crate::vehicle::VehicleDef>, LoadError> {
     read_all(
@@ -214,6 +224,26 @@ pub fn read_themes(root: &Path) -> Result<Vec<crate::theme::Theme>, LoadError> {
         "themes",
         parse_theme,
         |t: &crate::theme::Theme| t.id.clone(),
+    )
+}
+
+/// Read and parse `<root>/salvage/*.ron` in file-name order (missing directory = none).
+pub fn read_salvage(root: &Path) -> Result<Vec<crate::craft::Salvage>, LoadError> {
+    read_all(
+        &DirSource(root),
+        "salvage",
+        parse_salvage,
+        |s: &crate::craft::Salvage| s.id.clone(),
+    )
+}
+
+/// Read and parse `<root>/recipes/*.ron` in file-name order (missing directory = none).
+pub fn read_recipes(root: &Path) -> Result<Vec<crate::craft::RecipeDef>, LoadError> {
+    read_all(
+        &DirSource(root),
+        "recipes",
+        parse_recipe,
+        |r: &crate::craft::RecipeDef| r.id.clone(),
     )
 }
 
@@ -420,11 +450,28 @@ pub fn load_from(src: &dyn Source) -> Result<(Content, Report), LoadError> {
         |v: &crate::vehicle::VehicleDef| v.id.clone(),
     )?;
     let maps = read_maps_from(src)?;
+    let salvage = read_all(
+        src,
+        "salvage",
+        parse_salvage,
+        |s: &crate::craft::Salvage| s.id.clone(),
+    )?;
+    let recipes = read_all(
+        src,
+        "recipes",
+        parse_recipe,
+        |r: &crate::craft::RecipeDef| r.id.clone(),
+    )?;
     let (mut content, mut report) =
         Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)?;
     report.merge(content.add_vehicles(&vehicles).map_err(LoadError::Build)?);
     report.merge(content.add_themes(&themes).map_err(LoadError::Build)?);
     report.merge(content.add_maps(&maps).map_err(LoadError::Build)?);
+    report.merge(
+        content
+            .add_crafting(&salvage, &recipes)
+            .map_err(LoadError::Build)?,
+    );
     Ok((content, report))
 }
 

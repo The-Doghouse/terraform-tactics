@@ -6,6 +6,8 @@ Scheme(
     description: "Standard rules: 45 s turns, full wind, 100 HP moles. One tank call-in from round 4; crates sometimes bring vehicles.",
     crates: (vehicle_crate_chance: 0.15, utility_chance: 0.1, fuel_chance: 0.05),
     vehicles: (enabled: true),
+    // Salvage drops from craters, barrels, mines and wrecks; craft it into weapons (ADR 0005).
+    crafting: (enabled: true),
     weapons: {
         "call_tank": (delay_turns: 3),
         // The others come only from vehicle crates.

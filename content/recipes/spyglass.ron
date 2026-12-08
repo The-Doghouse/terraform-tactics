@@ -1,0 +1,6 @@
+Recipe(
+    id: "spyglass",
+    name: "Spyglass",
+    inputs: {"scrap": 1, "crystal": 1},
+    output: Boon(boon: CrateSpy),
+)
