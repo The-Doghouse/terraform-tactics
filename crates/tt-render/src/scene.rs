@@ -174,6 +174,8 @@ pub struct WormSnap {
     pub crouch: f32,
     /// Thrown by a blast and not yet at rest (#487): it tumbles.
     pub flung: bool,
+    /// Wearing a lit jetpack (#600), flying or parked: drawn on its back, with flames.
+    pub jetpack: bool,
 }
 
 /// One flame as the renderer sees it (#551).
@@ -569,6 +571,7 @@ impl SceneSnapshot {
                     })
                     .flatten(),
                 flung: w.motion.flung != tt_sim::worm::Fling::No,
+                jetpack: matches!(w.motion.tool, tt_sim::worm::Tool::Jetpack { .. }),
                 crouch: match w.motion.windup {
                     0 => 0.0,
                     left => {
@@ -1717,6 +1720,89 @@ impl SceneState {
                 )
                 .sized(Vec2::splat(size)),
             );
+        }
+    }
+
+    /// A jetpack (#600) on the back of the mole `w` centred at `pos`, turned `rot`,
+    /// facing `facing`. `dv` is its change of velocity over the last tick: against
+    /// gravity it's thrusting up, sideways it's steering. Full flames while thrusting, a
+    /// small flame coasting, a pilot light parked on the ground.
+    #[allow(clippy::too_many_arguments)]
+    fn jetpack(
+        &mut self,
+        atlas: &GpuAtlas,
+        w: &WormSnap,
+        pos: Vec2,
+        rot: f32,
+        facing: f32,
+        dv: Vec2,
+        time: f32,
+    ) {
+        let turn = |v: Vec2| Vec2::from_angle(rot).rotate(v);
+        // Strapped to its back, sticking out past the body so it reads.
+        const PACK: f32 = 1.35;
+        let centre = pos + turn(Vec2::new(-facing * 7.0, -1.0));
+        let lean = rot - facing * 0.22;
+        let pack =
+            SpriteInstance::new(atlas.region("mole/jetpack"), centre, lean, facing, [1.0; 4]);
+        let size = Vec2::new(pack.size[0], pack.size[1]) * PACK;
+        self.instances[Layer::Main as usize].push(pack.sized(size));
+        let flying = w.mode == MovementMode::Jetpack;
+        let power = if !flying {
+            0.22
+        } else if dv.y < 0.06 || dv.x.abs() > 0.01 {
+            1.0
+        } else {
+            0.4
+        };
+        let down = Vec2::from_angle(lean).rotate(Vec2::new(0.0, 1.0));
+        for nx in [-1.6, 1.6] {
+            let nozzle = centre + Vec2::from_angle(lean).rotate(Vec2::new(nx * facing, 4.4) * PACK);
+            let flick = 0.8 + 0.2 * (time * 41.0 + nx).sin() * (time * 29.0).cos();
+            let len = (4.0 + 16.0 * power) * flick;
+            if atlas.has("fx/glow") {
+                // A hot core and a longer orange plume, both pointing down the nozzle.
+                for (l, wid, tint) in [
+                    (len, 5.0, [3.0, 1.3, 0.35, 0.9]),
+                    (len * 0.55, 2.6, [4.0, 3.2, 1.6, 1.0]),
+                ] {
+                    self.instances[Layer::Main as usize].push(
+                        SpriteInstance::new(
+                            atlas.region("fx/glow"),
+                            nozzle + down * (l * 0.45),
+                            lean,
+                            1.0,
+                            tint,
+                        )
+                        .sized(Vec2::new(wid * (0.6 + 0.4 * power), l)),
+                    );
+                }
+            }
+            if self.rng.unit() < 0.25 + 0.6 * power {
+                let tip = nozzle + down * len * 0.8;
+                self.burst(
+                    ParticleKind::Spark,
+                    tip,
+                    1,
+                    (20.0, 60.0 * power + 10.0),
+                    (0.1, 0.25),
+                    (1.0, 2.2),
+                    [3.0, 1.4, 0.35, 1.0],
+                    down * 90.0 * power,
+                );
+                if power > 0.5 && self.rng.unit() < 0.35 {
+                    self.burst(
+                        ParticleKind::Smoke,
+                        tip,
+                        1,
+                        (4.0, 10.0),
+                        (0.5, 0.9),
+                        (3.0, 5.0),
+                        [0.6, 0.58, 0.55, 0.35],
+                        down * 30.0,
+                    );
+                }
+            }
         }
     }
 
@@ -2946,6 +3032,15 @@ impl SceneState {
             } else {
                 [1.0; 4]
             };
+            // A lit jetpack on its back (#600), behind the body, with flames.
+            if w.jetpack && atlas.has("mole/jetpack") {
+                let pv = prev
+                    .worms
+                    .iter()
+                    .find(|p| p.id == w.id)
+                    .map_or(w.vel, |p| p.vel);
+                self.jetpack(atlas, w, pos, rot, facing, w.vel - pv, time);
+            }
             // Rope: small segments from the anchor to the worm's centre.
             // It runs from the first pivot through every corner it wraps round (#489).
             let line: Vec<Vec2> = w.rope.iter().copied().chain(std::iter::once(pos)).collect();

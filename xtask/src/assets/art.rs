@@ -1183,6 +1183,22 @@ fn objects(items: &mut Vec<Item>) {
         }),
         [14, 27],
     ));
+    // A jetpack (#600), worn on the mole's back: two steel tanks on a strap with nozzles
+    // below; the scene draws the flames. Facing right, its nozzles at (2.4, 9.6) and
+    // (5.6, 9.6); pivot at its centre.
+    let mut jp = canvas(8, 11);
+    for x in [2.4, 5.6] {
+        jp.shape(
+            capsule(x, 2.6, x, 7.4, 1.75),
+            INK,
+            0.6,
+            lit(hex(0xc8ccd2), hex(0x5a6068), x - 1.6, x + 1.6),
+        );
+        jp.shape(rbox(x, 9.2, 0.9, 0.9, 0.3), INK, 0.5, |_, _| hex(0x2a2c30));
+    }
+    jp.fill(rbox(4.0, 5.0, 3.9, 0.7, 0.2), |_, _| hex(0x6a3a20));
+    jp.fill(circle(4.0, 2.2, 0.8), |_, _| hex(0xe8b040));
+    items.push(item_f("mole/jetpack", jp, [4.0, 5.5]));
     // A mine (#600): its physical size (a third of a mole wide), a low steel dome on a
     // base plate, with a socket for the light; the light is its own part
     // (`obj/mine/led`) so the scene can blink it bright.
