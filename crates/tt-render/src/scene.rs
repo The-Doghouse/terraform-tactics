@@ -401,6 +401,9 @@ pub struct SceneSnapshot {
     pub env_haze: Option<([f32; 3], f32)>,
     /// Sea level, world y, if the map has one (graves sink into it, #344).
     pub sea_y: Option<f32>,
+    /// Where something went into lava this tick (#515): the surface point and how heavy a
+    /// splash, 0–1.
+    pub lava_dips: Vec<(Vec2, f32)>,
     /// Running weather the motes show instead of the theme's (#440): rain, snow or sand.
     pub weather: Option<crate::motes::MoteKind>,
 }
@@ -844,7 +847,9 @@ impl SceneSnapshot {
                 },
             },
         };
+        let lava_dips = lava_dips(world);
         SceneSnapshot {
+            lava_dips,
             tick: world.tick,
             worms,
             projectiles,
@@ -1083,6 +1088,83 @@ pub enum ParticleKind {
     Droplet = 3,
 }
 
+/// What went into lava this tick (#515): moles, rounds, crates, objects and vehicles whose
+/// centre is in a lava pixel now and wasn't a tick ago (by its velocity), with the lava's
+/// surface above it and a weight for the splash.
+fn lava_dips(world: &World) -> Vec<(Vec2, f32)> {
+    let t = &world.terrain;
+    let lava = |p: tt_fixed::Vec2Fx| {
+        let (x, y) = (p.x.floor_int() as i32, p.y.floor_int() as i32);
+        t.material_flags(t.material_at(x, y))
+            .contains(tt_terrain::MaterialFlags::LIQUID | tt_terrain::MaterialFlags::HAZARD)
+    };
+    let mut out = Vec::new();
+    let mut dip = |pos: tt_fixed::Vec2Fx, vel: tt_fixed::Vec2Fx, k: f32| {
+        if vel == tt_fixed::Vec2Fx::ZERO || !lava(pos) || lava(pos - vel) {
+            return;
+        }
+        let (x, mut y) = (pos.x.floor_int() as i32, pos.y.floor_int() as i32);
+        let mut up = 0;
+        while up < 64 && lava(tt_fixed::Vec2Fx::from_ints(x, y - 1)) {
+            y -= 1;
+            up += 1;
+        }
+        let speed = to_f32(vel.length());
+        out.push((
+            Vec2::new(x as f32, y as f32),
+            (k * (0.5 + speed / 8.0)).clamp(0.2, 1.0),
+        ));
+    };
+    for (_, w) in world.worms.iter() {
+        dip(w.pos, w.vel, 0.7);
+    }
+    for (_, p) in world.projectiles.iter() {
+        dip(p.pos, p.vel, 0.4);
+    }
+    for (_, c) in world.crates.iter() {
+        dip(c.pos, c.vel, 0.7);
+    }
+    for (_, o) in world.objects.iter() {
+        dip(o.pos, o.vel, 0.5);
+    }
+    for (_, v) in world.vehicles.iter() {
+        dip(v.pos, v.vel, 1.0);
+    }
+    out
+}
+
+/// A dark skin of cooling rock where something went into lava (#515), glowing back into
+/// the lava as it goes.
+#[derive(Clone, Copy, Debug)]
+struct Crust {
+    at: Vec2,
+    width: f32,
+    born: f32,
+}
+
+/// Seconds a crust takes to melt back.
+const CRUST_S: f32 = 4.0;
+
+/// Something the sea took (#515): the sim removed it at the surface, so its sprite sinks
+/// as a presentation ghost, rocking and slowing, fading with depth, trailing bubbles.
+#[derive(Clone, Debug)]
+struct Sinker {
+    region: String,
+    /// Where its base went in.
+    base: Vec2,
+    /// Draw size, world px (`None`: the region's own).
+    size: Option<[f32; 2]>,
+    rot: f32,
+    born: f32,
+    /// Which way it rocks.
+    side: f32,
+}
+
+/// Seconds a sinker takes to fade out.
+pub const SINK_S: f32 = 3.0;
+/// How deep it gets, px.
+const SINK_PX: f32 = 70.0;
+
 /// GPU particle record (std430: 48 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -1119,6 +1201,11 @@ pub struct SpriteInstance {
 }
 
 impl SpriteInstance {
+    /// Where it's drawn (its pivot), world px.
+    pub fn position(&self) -> Vec2 {
+        Vec2::from(self.pos)
+    }
+
     fn new(r: SpriteRegion, at: Vec2, rot: f32, flip: f32, tint: [f32; 4]) -> Self {
         SpriteInstance {
             pos: at.to_array(),
@@ -1456,6 +1543,13 @@ pub struct SceneState {
     pending_ground: std::collections::VecDeque<std::sync::Arc<crate::debris::Ground>>,
     /// The ground under each `DebrisLanded` this frame (#520), in order.
     pending_landing: std::collections::VecDeque<std::sync::Arc<crate::debris::Ground>>,
+    /// What the sea took (#515): crates, mines, barrels and vehicles the sim removed at
+    /// the surface, drawn sinking.
+    sinkers: Vec<Sinker>,
+    /// Cooling crusts on lava (#515).
+    crusts: Vec<Crust>,
+    /// The last snapshot whose lava dips were splashed.
+    dipped_tick: u64,
     /// The ground round each bullet's muzzle this frame, for its casing (#590).
     casing_ground: Vec<(Vec2, std::sync::Arc<crate::debris::Ground>)>,
     /// Clods thrown out of craters (#513).
@@ -1583,6 +1677,9 @@ impl Default for SceneState {
             ),
             pending_ground: Default::default(),
             pending_landing: Default::default(),
+            sinkers: Vec::new(),
+            crusts: Vec::new(),
+            dipped_tick: u64::MAX,
             casing_ground: Vec::new(),
             clods: Vec::new(),
             particle_tint: DEFAULT_PARTICLE_TINT,
@@ -2559,6 +2656,164 @@ impl SceneState {
         }
     }
 
+    /// A lava splash (#515): slow, heavy glowing blobs on a low arc, embers rising, a
+    /// little smoke, and a crust where it went in.
+    fn lava_splash(&mut self, at: Vec2, k: f32, time: f32) {
+        self.burst(
+            ParticleKind::Droplet,
+            at - Vec2::new(0.0, 1.0),
+            (5.0 + 12.0 * k) as u32,
+            (15.0, 45.0 + 50.0 * k),
+            (0.7, 1.2 + 0.5 * k),
+            (3.0, 5.0 + 2.0 * k),
+            [3.2, 1.1, 0.25, 1.0],
+            Vec2::new(0.0, -80.0 - 70.0 * k),
+        );
+        self.burst(
+            ParticleKind::Spark,
+            at - Vec2::new(0.0, 2.0),
+            (6.0 + 14.0 * k) as u32,
+            (10.0, 50.0),
+            (0.8, 1.8),
+            (1.5, 2.5),
+            [3.0, 1.4, 0.4, 1.0],
+            Vec2::new(0.0, -60.0),
+        );
+        self.burst(
+            ParticleKind::Smoke,
+            at - Vec2::new(0.0, 4.0),
+            (2.0 + 4.0 * k) as u32,
+            (6.0, 18.0),
+            (0.8, 1.6),
+            (6.0, 10.0 + 6.0 * k),
+            [0.3, 0.27, 0.25, 0.5],
+            Vec2::new(0.0, -26.0),
+        );
+        if self.crusts.len() >= 24 {
+            self.crusts.remove(0);
+        }
+        self.crusts.push(Crust {
+            at,
+            width: 10.0 + 18.0 * k,
+            born: time,
+        });
+    }
+
+    /// Crusts on lava: dark cooling rock that glows back into the lava (#515).
+    fn draw_crusts(&mut self, atlas: &GpuAtlas, time: f32) {
+        self.crusts.retain(|c| time - c.born < CRUST_S);
+        if !atlas.has("hud/disc") {
+            return;
+        }
+        for c in &self.crusts {
+            let t = ((time - c.born) / CRUST_S).clamp(0.0, 1.0);
+            // Dark at first, its cracks glowing, then melting back into the lava's colour.
+            let glow = 0.25 + 2.4 * t * t;
+            let tint = [0.24 * glow, 0.08 * glow, 0.03 * glow, 1.0 - t * t];
+            let mut inst = SpriteInstance::new(
+                atlas.region("hud/disc"),
+                c.at + Vec2::new(0.0, 1.0),
+                0.0,
+                1.0,
+                tint,
+            );
+            inst.size = [c.width * (1.0 + 0.35 * t), 6.0 - 2.0 * t];
+            self.instances[Layer::Main as usize].push(inst);
+        }
+    }
+
+    /// Crates, mines, barrels and vehicles gone from `cur` at the sea become sinkers, and
+    /// every sinker is drawn (#515).
+    fn sink_lost(
+        &mut self,
+        atlas: &GpuAtlas,
+        prev: &SceneSnapshot,
+        cur: &SceneSnapshot,
+        time: f32,
+    ) {
+        if let Some(sea) = cur.sea_y {
+            // Only what went in at the surface, not what blew up or was picked up.
+            let wet = |y: f32| y >= sea - 6.0;
+            let side = |id: u32| if id.is_multiple_of(2) { 1.0 } else { -1.0 };
+            for c in &prev.crates {
+                if !cur.crates.iter().any(|q| q.id == c.id) && wet(c.pos.y + cur.crate_radius) {
+                    self.sinkers.push(Sinker {
+                        region: c.sprite.to_string(),
+                        base: c.pos + Vec2::new(0.0, cur.crate_radius),
+                        size: None,
+                        rot: 0.0,
+                        born: time,
+                        side: side(c.id.0.index),
+                    });
+                }
+            }
+            for o in &prev.objects {
+                if !cur.objects.iter().any(|q| q.id == o.id)
+                    && wet(o.pos.y + cur.object_radius)
+                    && !o.triggered
+                {
+                    self.sinkers.push(Sinker {
+                        region: if o.mine { "obj/mine" } else { "obj/barrel" }.into(),
+                        base: o.pos + Vec2::new(0.0, cur.object_radius),
+                        size: None,
+                        rot: o.tilt.unwrap_or(0.0),
+                        born: time,
+                        side: side(o.id.0.index),
+                    });
+                }
+            }
+            for v in &prev.vehicles {
+                if !cur.vehicles.iter().any(|q| q.id == v.id) && wet(v.pos.y + v.radius) {
+                    let region = atlas.region(&v.sprite);
+                    let size = vehicle_draw_size(Vec2::from(region.size), v.radius);
+                    self.sinkers.push(Sinker {
+                        region: v.sprite.clone(),
+                        base: v.pos + Vec2::new(0.0, v.radius),
+                        size: Some([size.x, size.y]),
+                        rot: v.tilt.unwrap_or(0.0),
+                        born: time,
+                        side: side(v.id.0.index),
+                    });
+                }
+            }
+        }
+        self.sinkers.retain(|s| time - s.born < SINK_S);
+        let sinkers = std::mem::take(&mut self.sinkers);
+        for s in &sinkers {
+            let t = ((time - s.born) / SINK_S).clamp(0.0, 1.0);
+            // Fast at first, slowing as the water takes it; rocking less as it goes.
+            let depth = SINK_PX * (1.0 - (-2.2 * t).exp()) / (1.0 - (-2.2f32).exp());
+            let rock = s.side * (t * 9.0).sin() * 0.3 * (1.0 - t);
+            let at = s.base + Vec2::new(s.side * 6.0 * t, depth);
+            let mut inst = SpriteInstance::new(
+                atlas.region(&s.region),
+                at,
+                s.rot + rock,
+                1.0,
+                [1.0, 1.0, 1.0, 1.0 - t * t],
+            );
+            if let Some(size) = s.size {
+                inst.size = size;
+            }
+            self.instances[Layer::Main as usize].push(inst);
+            if self.rng.unit() < 0.35 * (1.0 - t) {
+                let w = s.size.map_or(8.0, |z| z[0] * 0.4);
+                let p = at + Vec2::new(self.rng.range(-w, w), -4.0);
+                self.burst(
+                    ParticleKind::Droplet,
+                    p,
+                    1,
+                    (5.0, 15.0),
+                    (0.3, 0.7),
+                    (2.0, 3.2),
+                    [0.75, 0.9, 1.0, 0.8],
+                    Vec2::new(0.0, -45.0),
+                );
+            }
+        }
+        self.sinkers = sinkers;
+    }
+
     /// Things under the sea (#515) are seen through it: tinted toward the water's blue and
     /// fading with depth below the (waving) surface, so a sinking mole, crate or barrel
     /// reads as underwater rather than pasted on top. The HUD isn't touched.
@@ -3058,6 +3313,14 @@ impl SceneState {
         }
         let lerp = |a: Option<Vec2>, b: Vec2| a.map_or(b, |a| a.lerp(b, alpha));
         self.draw_decor(atlas, cur.wind, time);
+        self.sink_lost(atlas, prev, cur, time);
+        if cur.tick != self.dipped_tick {
+            self.dipped_tick = cur.tick;
+            for &(at, k) in &cur.lava_dips {
+                self.lava_splash(at, k, time);
+            }
+        }
+        self.draw_crusts(atlas, time);
 
         // Reactions (#516): a mole's team cheers when it hurts an enemy and facepalms when it
         // hurts itself; a kill gets a fist pump. Emotes play on the sending team's moles.

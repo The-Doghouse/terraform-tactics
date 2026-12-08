@@ -1032,6 +1032,14 @@ rising sea (a tide, a flood, sudden death, a tsunami) rolls in as swells from bo
 Sprites under the surface (`SceneState::submerge`: a sinking mole, a submarine, a crate
 going down) are tinted toward the sea's blue and fade with depth, as seen through it.
 `cargo run -p tt-render --example wave_gallery` films a splash.
+What the sea takes sinks (#515, `SceneState::sink_lost`): a crate, mine, barrel or vehicle
+the sim removes at the surface (gone between snapshots at the sea's line, not blown up) is
+drawn as a ghost that sinks `SINK_PX` (70 px) over `SINK_S` (3 s), slowing, rocking less,
+fading, trailing bubbles. A vehicle going in splashes at full strength (`Splash` from
+`vehicles`). Lava splashes are presentation (`SceneSnapshot::lava_dips`: anything whose centre
+entered a lava pixel this tick, by its velocity, with the surface above it): heavy glowing
+blobs on a low arc, embers, a little smoke, and a dark cooling crust on the surface that
+glows back into the lava over 4 s. `cargo run -p tt-render --example sink_gallery` films both.
 
 An HDR `Rgba16Float` scene target is resolved to the swapchain. Every colour-target pass goes
 through `gpu::color_pass`.
