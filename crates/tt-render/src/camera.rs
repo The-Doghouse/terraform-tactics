@@ -65,6 +65,14 @@ fn spring(x: Vec2, v: Vec2, w: f32, dt: f32) -> (Vec2, Vec2) {
     ((x + k * dt) * e, (v - w * k * dt) * e)
 }
 
+/// Shake frequency of a small blast and of the biggest (#590), radians per second of the
+/// noise's phase.
+const FAST_SHAKE_HZ: f32 = 40.0;
+const SLOW_SHAKE_HZ: f32 = 17.0;
+/// The kick spring's frequency (Hz) and damping ratio (#590).
+const KICK_HZ: f32 = 4.2;
+const KICK_DAMPING: f32 = 0.38;
+
 /// Smooth follow with lookahead, zoom easing, explosion auto-zoom and trauma-based shake.
 ///
 /// Follow and zoom are critically damped springs (#409): they ease in and out, never
@@ -95,6 +103,9 @@ pub struct CameraController {
     pub trauma_decay: f32,
     /// Maximum shake offset in screen pixels at trauma 1.
     pub max_shake_px: f32,
+    /// The player's shake strength (`settings.ron` `shake`, #590): `0` turns shake and kicks
+    /// off, `1` is full.
+    pub shake_strength: f32,
     /// Cinematic auto-zoom on explosions (toggleable, §10.4).
     pub auto_zoom: bool,
     /// Peak extra zoom of an explosion punch at full shake (0.12 = 12% closer).
@@ -124,6 +135,12 @@ pub struct CameraController {
     /// back inside them (#585).
     easing_back: bool,
     shake_offset: Vec2,
+    /// The kick (#590): a springy screen offset a blast pushes away from itself, or a heavy
+    /// landing pushes down, that wobbles back. Screen px, and its velocity.
+    kick: Vec2,
+    kick_vel: Vec2,
+    /// The shake's frequency (Hz-ish): small blasts rattle fast, big ones rumble slow.
+    shake_hz: f32,
     /// The follow spring's velocity (world px/s).
     velocity: Vec2,
     /// The zoom spring's velocity (log zoom per second).
@@ -149,6 +166,7 @@ impl CameraController {
             trauma: 0.0,
             trauma_decay: 1.6,
             max_shake_px: 18.0,
+            shake_strength: 1.0,
             auto_zoom: true,
             punch_zoom: 0.12,
             punch_rate: 5.0,
@@ -160,6 +178,9 @@ impl CameraController {
             locked: false,
             easing_back: false,
             shake_offset: Vec2::ZERO,
+            kick: Vec2::ZERO,
+            kick_vel: Vec2::ZERO,
+            shake_hz: FAST_SHAKE_HZ,
             velocity: Vec2::ZERO,
             zoom_velocity: 0.0,
             punch: (0.0, Vec2::ZERO),
@@ -168,9 +189,25 @@ impl CameraController {
         }
     }
 
-    /// Add shake (e.g. from a `SimEvent::Explosion`'s `shake`), clamped to 1.
+    /// Add shake (e.g. from a `SimEvent::Explosion`'s `shake`), clamped to 1, scaled by the
+    /// player's [`CameraController::shake_strength`].
     pub fn add_trauma(&mut self, amount: f32) {
+        let amount = amount * self.shake_strength.clamp(0.0, 1.0);
         self.trauma = (self.trauma + amount).clamp(0.0, 1.0);
+    }
+
+    /// Kick the view (#590) by an impulse in screen px/s, scaled by the shake strength: it
+    /// springs out and wobbles back.
+    pub fn kick(&mut self, impulse: Vec2) {
+        self.kick_vel += impulse * self.shake_strength.clamp(0.0, 1.0);
+    }
+
+    /// A heavy landing or a slam (#590), `amount` in `[0, 1]`: the view bumps down and
+    /// back, with a short rattle.
+    pub fn thump(&mut self, amount: f32) {
+        let a = amount.clamp(0.0, 1.0);
+        self.kick(Vec2::new(0.0, 520.0 * a));
+        self.add_trauma(0.18 * a);
     }
 
     /// React to a `SimEvent::Explosion` at `pos` (world px) with strength `shake` in
@@ -178,10 +215,26 @@ impl CameraController {
     /// on screen, a brief zoom punch about the blast point.
     pub fn on_explosion(&mut self, pos: Vec2, shake: f32) {
         let shake = shake.clamp(0.0, 1.0);
-        self.add_trauma(shake);
+        // Far blasts are felt less: full within a screen, fading over the next two.
+        let half = self.camera.viewport / (2.0 * self.camera.zoom);
+        let away = ((pos - self.camera.center) / half.max(Vec2::ONE)).length();
+        let near = (1.0 - (away - 1.0).max(0.0) / 2.0).clamp(0.0, 1.0);
+        self.add_trauma(shake * (0.35 + 0.65 * near));
+        // The kick: the picture is shoved away from the blast (the view lurches towards
+        // it, so everything on screen jumps away from where it went off), harder for bigger
+        // blasts.
+        let dir = (pos - self.camera.center)
+            .try_normalize()
+            .unwrap_or(Vec2::Y);
+        self.kick(dir * 1100.0 * shake * near);
+        // Bigger blasts shake slower and heavier.
+        let hz = FAST_SHAKE_HZ + (SLOW_SHAKE_HZ - FAST_SHAKE_HZ) * shake;
+        if self.trauma < 0.05 || hz < self.shake_hz {
+            self.shake_hz = hz;
+        }
         let (min, max) = self.camera.visible_rect(0.0);
         let on_screen = pos.cmpge(min).all() && pos.cmple(max).all();
-        let amount = self.punch_zoom * shake;
+        let amount = self.punch_zoom * shake * self.shake_strength.clamp(0.0, 1.0);
         if self.auto_zoom && on_screen && amount > self.punch.0 {
             self.punch = (amount, pos);
         }
@@ -301,8 +354,26 @@ impl CameraController {
         if self.punch.0 < 1e-4 {
             self.punch.0 = 0.0;
         }
+        // The kick: an underdamped spring back to rest (about 4 Hz, a wobble and a half).
+        let w = std::f32::consts::TAU * KICK_HZ;
+        let steps = (dt / (1.0 / 240.0)).ceil().clamp(1.0, 16.0) as u32;
+        let h = dt / steps as f32;
+        for _ in 0..steps {
+            let acc = -w * w * self.kick - 2.0 * KICK_DAMPING * w * self.kick_vel;
+            self.kick_vel += acc * h;
+            self.kick += self.kick_vel * h;
+        }
+        let cap = self.max_shake_px * 1.6;
+        self.kick = self.kick.clamp_length_max(cap);
+        if self.kick.length_squared() < 0.01 && self.kick_vel.length_squared() < 1.0 {
+            self.kick = Vec2::ZERO;
+            self.kick_vel = Vec2::ZERO;
+        }
         // Shake: smooth noise (two detuned sines per axis with random phase jumps).
         self.trauma = (self.trauma - self.trauma_decay * dt).max(0.0);
+        if self.trauma <= 0.0 {
+            self.shake_hz = FAST_SHAKE_HZ;
+        }
         let s = self.trauma * self.trauma * self.max_shake_px;
         if s > 0.0 {
             let n = |rng: &mut u64| {
@@ -312,14 +383,14 @@ impl CameraController {
                 (*rng >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
             };
             let jitter = Vec2::new(n(&mut self.rng), n(&mut self.rng)) * 0.35;
-            let t = self.time * 37.0;
+            let t = self.time * self.shake_hz;
             let base = Vec2::new(
                 (t).sin() + (t * 1.7 + 1.3).sin(),
                 (t * 1.3 + 0.7).cos() + (t * 2.1).sin(),
             ) * 0.5;
-            self.shake_offset = (base + jitter) * s;
+            self.shake_offset = (base + jitter) * s + self.kick;
         } else {
-            self.shake_offset = Vec2::ZERO;
+            self.shake_offset = self.kick;
         }
     }
 
@@ -552,6 +623,47 @@ mod tests {
         k.on_explosion(Vec2::new(-5000.0, 0.0), 1.0);
         assert_eq!(k.render_camera().zoom, k.camera.zoom);
         assert!(k.trauma > 0.0);
+    }
+
+    #[test]
+    fn a_blast_kicks_the_view_away_from_itself_then_it_settles() {
+        // #590.
+        let mut k = CameraController::new(Camera::new(Vec2::ZERO, 1.0, Vec2::new(1280.0, 720.0)));
+        k.trauma_decay = 100.0; // just the kick
+        k.auto_zoom = false;
+        k.on_explosion(Vec2::new(-200.0, 0.0), 0.8);
+        k.update(1.0 / 60.0);
+        let first = k.render_camera().center.x - k.camera.center.x;
+        // The view lurches left, toward a blast on the left: the picture jumps right, away.
+        assert!(first < -0.5, "kicked: {first}");
+        for _ in 0..120 {
+            k.update(1.0 / 60.0);
+        }
+        let rest = k.render_camera().center - k.camera.center;
+        assert!(rest.length() < 0.05, "settled: {rest}");
+    }
+
+    #[test]
+    fn shake_strength_zero_means_no_shake() {
+        let mut k = CameraController::new(Camera::new(Vec2::ZERO, 1.0, Vec2::new(1280.0, 720.0)));
+        k.shake_strength = 0.0;
+        k.on_explosion(Vec2::new(50.0, 0.0), 1.0);
+        k.thump(1.0);
+        for _ in 0..10 {
+            k.update(1.0 / 60.0);
+            assert_eq!(k.render_camera().center, k.camera.center);
+        }
+    }
+
+    #[test]
+    fn big_blasts_shake_slower_than_small_ones() {
+        let hz = |shake: f32| {
+            let mut k =
+                CameraController::new(Camera::new(Vec2::ZERO, 1.0, Vec2::new(1280.0, 720.0)));
+            k.on_explosion(Vec2::ZERO, shake);
+            k.shake_hz
+        };
+        assert!(hz(1.0) < hz(0.2));
     }
 
     #[test]

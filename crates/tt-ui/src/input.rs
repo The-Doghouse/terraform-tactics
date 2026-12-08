@@ -325,6 +325,8 @@ pub struct Settings {
     pub pointer_aim: bool,
     /// Pad rumble strength (#522), `0` (off) to `1`.
     pub rumble: f32,
+    /// Screen shake strength (#590), `0` (off) to `1`: blasts' shake and kick, landings.
+    pub shake: f32,
     /// The last local match's choices (#534): Quick Match and the custom match screen start
     /// from them.
     pub last_match: LastMatch,
@@ -473,6 +475,7 @@ impl Default for Settings {
             fullscreen: false,
             pointer_aim: true,
             rumble: 1.0,
+            shake: 1.0,
             last_match: LastMatch::default(),
             health_display: HealthDisplay::default(),
         }

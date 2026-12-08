@@ -441,6 +441,11 @@ Classic, pixel8 and mono only; flat and vector keep clean silhouettes. A replay 
 rebuilds them cold from the playback's scar log (`Playback::scars_until`, §15).
 `cargo run -p tt-render --example terrain_showcase` writes `terrain_fight*.png`.
 
+**Small juice** (#590): bullets (`Bullet`/`Burst` tracers) eject a brass casing that
+bounces on the real ground and rests like a clod (`SceneState::casing_ground`, sampled in
+`read_terrain`); a mole landing faster than 2 px/tick throws a low ring of dust out
+sideways; a crate touching down puffs dust.
+
 **Debris** (#513, `tt_render::debris`): right after a carve, the ground round a crater is
 what was blown out of it, so `SceneState::read_terrain` (fed each frame's events and the
 world's terrain, before `on_events`) samples two rings just outside each crater for its
@@ -1115,7 +1120,14 @@ closed form, #409):
 - After a shot it holds on the outcome (the fastest hurt worm, else the last blast) for 1.5 s
   and through Settle (`Game::follow`, #254). Between turns it stays on the outcome, then a
   falling crate, and never cuts back to the shooter (#347).
-- Explosions add trauma (`on_explosion`) and, with `auto_zoom`, a zoom punch. A weapon hit
+- Explosions add trauma (`on_explosion`) and, with `auto_zoom`, a zoom punch. Shake has
+  weight (#590): a blast also kicks the view (a springy offset, `KICK_HZ` 4.2, damped 0.38)
+  so the picture jumps away from it, far blasts are felt less, and big blasts shake slower
+  (`SLOW_SHAKE_HZ`) than small ones rattle (`FAST_SHAKE_HZ`). A hard landing on screen
+  (over 4.5 px/tick, `Game::feet`) thumps it down (`thump`). Blasts of `shake` ≥ 0.7 on
+  screen flash it warm-white for 0.12 s under the HUD. `settings.ron` `shake` (0–1, a
+  Settings slider) scales all of it, punch and flash included; `shake_never_moves_the_hud`
+  checks the HUD. A weapon hit
   of 25 HP or more on a mole freezes local matches for 60–100 ms (hit-stop, #497,
   `game::hit_stop_for`): like a pause, nothing steps and no input goes out, so the authority
   waits; only the shake moves. Online matches skip it. Shake lives

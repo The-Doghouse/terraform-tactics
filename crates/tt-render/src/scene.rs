@@ -1283,6 +1283,8 @@ struct WormAnim {
     grave: Option<(Grave, f32)>,
     /// Movement mode last frame (landing and backflip starts are transitions).
     last_mode: Option<MovementMode>,
+    /// Its fall speed while airborne (px/tick), for the landing's dust (#590).
+    air_vy: f32,
     /// When the current backflip started, while it lasts.
     flip_from: Option<f32>,
     /// Spin while tumbling from a blast (#487), radians; eased back upright after.
@@ -1321,6 +1323,7 @@ impl Default for WormAnim {
             lost: false,
             grave: None,
             last_mode: None,
+            air_vy: 0.0,
             flip_from: None,
             tumble: 0.0,
             ground: None,
@@ -1397,6 +1400,8 @@ pub struct SceneState {
     pub material_colors: [crate::debris::MatColors; 16],
     /// The ground round this frame's craters, in event order ([`SceneState::read_terrain`]).
     pending_ground: std::collections::VecDeque<std::sync::Arc<crate::debris::Ground>>,
+    /// The ground round each bullet's muzzle this frame, for its casing (#590).
+    casing_ground: Vec<(Vec2, std::sync::Arc<crate::debris::Ground>)>,
     /// Clods thrown out of craters (#513).
     clods: Vec<crate::debris::Clod>,
     /// The graphics style (team colours follow it); [`crate::Renderer::set_style`] sets it.
@@ -1511,6 +1516,7 @@ impl Default for SceneState {
                 &crate::terrain::TerrainPalette::grassland(),
             ),
             pending_ground: Default::default(),
+            casing_ground: Vec::new(),
             clods: Vec::new(),
             particle_tint: DEFAULT_PARTICLE_TINT,
             blood: false,
@@ -1562,6 +1568,32 @@ impl SceneState {
         }
         let seed = (self.rng.unit() * u32::MAX as f32) as u32;
         self.tracers.push(Tracer::new(from, to, style, seed));
+        // A brass casing kicks out of the gun, up and backwards, and rattles to rest (#590).
+        if matches!(style, TracerStyle::Bullet | TracerStyle::Burst) {
+            let ground = self
+                .casing_ground
+                .iter()
+                .find(|(p, _)| p.distance(from) < 24.0)
+                .map(|(_, g)| g.clone());
+            if let Some(ground) = ground {
+                if self.clods.len() >= crate::debris::MAX_CLODS {
+                    self.clods.remove(0);
+                }
+                let back = -(to - from).x.signum();
+                let a = -std::f32::consts::FRAC_PI_2 + back * self.rng.range(0.25, 0.7);
+                let speed = self.rng.range(70.0, 120.0);
+                let brass = [0.95, 0.68, 0.24];
+                self.clods.push(crate::debris::Clod::new(
+                    from + Vec2::new(back * 2.0, -2.0),
+                    Vec2::new(a.cos(), a.sin()) * speed,
+                    1.5,
+                    brass,
+                    1,
+                    self.rng.range(18.0, 30.0) * back,
+                    ground,
+                ));
+            }
+        }
         let d = to - from;
         let len = d.length();
         let dir = d.normalize_or_zero();
@@ -2464,7 +2496,32 @@ impl SceneState {
     /// debris takes the theme's tint and doesn't settle.
     pub fn read_terrain(&mut self, events: &[SimEvent], terrain: &tt_terrain::Terrain) {
         self.pending_ground.clear();
+        self.casing_ground.clear();
         for e in events {
+            // Bullets eject a casing onto the ground by the shooter (#590).
+            if let SimEvent::Ray { weapon, from, .. } = e {
+                use crate::tracers::TracerStyle;
+                let style = self.tracer_styles.get(weapon).copied();
+                if matches!(style, None | Some(TracerStyle::Bullet | TracerStyle::Burst)) {
+                    let at = v2(*from);
+                    if !self
+                        .casing_ground
+                        .iter()
+                        .any(|(p, _)| p.distance(at) < 24.0)
+                    {
+                        let c = tt_proto::IVec2::new(at.x as i32, at.y as i32);
+                        self.casing_ground.push((
+                            at,
+                            std::sync::Arc::new(crate::debris::Ground::sample(
+                                terrain,
+                                c,
+                                4.0,
+                                &self.material_colors,
+                            )),
+                        ));
+                    }
+                }
+            }
             if let SimEvent::TerrainCarved { center, radius } = e {
                 self.pending_ground
                     .push_back(std::sync::Arc::new(crate::debris::Ground::sample(
@@ -2783,7 +2840,8 @@ impl SceneState {
         // nearby, or a shot coming down close.
         let threats = threats(cur);
 
-        // Worms.
+        // Worms. Landings kick up a ring of dust once the loop is done (#590).
+        let mut land_dust: Vec<(Vec2, f32)> = Vec::new();
         for w in &cur.worms {
             let before = prev.worms.iter().find(|p| p.id == w.id).map(|p| p.pos);
             let pos = lerp(before, w.pos);
@@ -2814,7 +2872,11 @@ impl SceneState {
             };
             if w.mode == MovementMode::Walk && airborne(was) {
                 anim.landed_at = time;
+                if anim.air_vy > 2.0 {
+                    land_dust.push((feet, anim.air_vy));
+                }
             }
+            anim.air_vy = if airborne(Some(w.mode)) { w.vel.y } else { 0.0 };
             if w.mode == MovementMode::Air
                 && was == Some(MovementMode::Walk)
                 && w.vel.y < 0.0
@@ -3530,6 +3592,35 @@ impl SceneState {
         }
         self.anims
             .retain(|id, _| cur.worms.iter().any(|w| w.id == *id));
+        // A hard landing throws a low ring of dust out sideways (#590), bigger the faster
+        // it came down.
+        for (feet, vy) in land_dust {
+            let k = ((vy - 2.0) / 6.0).clamp(0.0, 1.0);
+            let tint = self.particle_tint;
+            let n = 4 + (10.0 * k) as u32;
+            for side in [-1.0f32, 1.0] {
+                self.burst(
+                    ParticleKind::Smoke,
+                    feet + Vec2::new(side * 3.0, -1.0),
+                    n,
+                    (5.0, 25.0),
+                    (0.35, 0.8),
+                    (4.0, 7.0 + 5.0 * k),
+                    [tint[0], tint[1], tint[2], 0.45],
+                    Vec2::new(side * (50.0 + 90.0 * k), -10.0),
+                );
+            }
+            self.burst(
+                ParticleKind::Debris,
+                feet,
+                2 + (5.0 * k) as u32,
+                (30.0, 80.0),
+                (0.3, 0.6),
+                (1.5, 2.5),
+                [tint[0], tint[1], tint[2], 1.0],
+                Vec2::new(0.0, -70.0),
+            );
+        }
 
         // Vehicles (#589): rigs of parts posed from springs, lying along the ground, the
         // rider in its hatch or at its window. An atlas without a kind's parts draws its
@@ -3665,6 +3756,27 @@ impl SceneState {
         for c in &cur.crates {
             let before = prev.crates.iter().find(|q| q.id == c.id).map(|q| q.pos);
             let base = lerp(before, c.pos) + Vec2::new(0.0, cur.crate_radius);
+            // Touchdown (#590): its parachute folds and it lands in a puff of dust.
+            let was_chute = prev
+                .crates
+                .iter()
+                .find(|q| q.id == c.id)
+                .is_some_and(|q| q.parachute);
+            if was_chute && !c.parachute {
+                let tint = self.particle_tint;
+                for side in [-1.0f32, 1.0] {
+                    self.burst(
+                        ParticleKind::Smoke,
+                        base + Vec2::new(side * 6.0, -1.0),
+                        6,
+                        (5.0, 20.0),
+                        (0.4, 0.9),
+                        (5.0, 9.0),
+                        [tint[0], tint[1], tint[2], 0.5],
+                        Vec2::new(side * 70.0, -12.0),
+                    );
+                }
+            }
             let rot = if c.parachute {
                 (time * 2.0 + c.id.0.index as f32).sin() * 0.12
             } else {
