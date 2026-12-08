@@ -45,6 +45,10 @@ pub struct Flame {
     pub damage: Fx,
     /// Credited source.
     pub source: DamageSource,
+    /// Caught from burning wood (#689), not thrown: it burns on between turns and never
+    /// holds one.
+    #[serde(default)]
+    pub spread: bool,
 }
 
 /// Scatter flames for a `Burn` effect at `at`. `amount` is HP per second to a worm standing
@@ -65,6 +69,7 @@ pub fn ignite(world: &mut World, at: Vec2Fx, spec: &StatusSpec<Fx>, source: Dama
             ticks_left: FLAME_TICKS + rng.below(30) as u32,
             damage: per_burn,
             source,
+            spread: false,
         });
     }
 }
@@ -73,6 +78,7 @@ pub fn ignite(world: &mut World, at: Vec2Fx, spec: &StatusSpec<Fx>, source: Dama
 pub(crate) fn step_all(world: &mut World) {
     let ids: Vec<FireId> = world.fires.iter().map(|(id, _)| id).collect();
     let r_worm = world.rules.movement.radius;
+    let mut catches = crate::elements::SPREAD_PER_TICK;
     for id in ids {
         let Some(mut f) = world.fires.get(id).cloned() else {
             continue;
@@ -99,6 +105,29 @@ pub(crate) fn step_all(world: &mut World) {
         if f.pos.y >= t.water_level || f.pos.y > Fx::from_int(t.height() as i32) {
             world.fires.remove(id); // hiss
             continue;
+        }
+        // The ground round a stuck flame reacts (#689): water puts it out, wood burns and
+        // the fire creeps along it, ice and snow melt.
+        if f.stuck && f.ticks_left % BURN_INTERVAL == 0 {
+            let r = crate::elements::flame_reacts(world, f.pos);
+            if r.quenched {
+                world.fires.remove(id);
+                continue;
+            }
+            if let Some(at) = r.catch {
+                if catches > 0 && world.fires.len() < crate::elements::MAX_FLAMES {
+                    catches -= 1;
+                    world.fires.insert(Flame {
+                        pos: at,
+                        vel: Vec2Fx::ZERO,
+                        stuck: false,
+                        ticks_left: FLAME_TICKS,
+                        damage: f.damage,
+                        source: f.source,
+                        spread: true,
+                    });
+                }
+            }
         }
         if f.ticks_left % BURN_INTERVAL == 0 {
             let wids: Vec<tt_proto::WormId> = world.worms.iter().map(|(w, _)| w).collect();

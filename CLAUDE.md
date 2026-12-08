@@ -847,6 +847,16 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
   cures it; `frozen_turns` makes Deploy skip that worm's team. Flames are sim entities
   (`tt_sim::fires`): they fall, stick (`SimEvent::FireLanded`, for the scorch, #513), burn
   touching worms every 10 ticks for 3 s, hold the turn and drown in water.
+- **Elements react with the world** (#689, `tt_sim::elements`, `SimEvent::Reacted`), by
+  material id (the terrain's flag byte is full):
+  - a stuck flame burns the wood round it (10 px a burn) and catches on what's left: caught
+    flames (`Flame::spread`, at most 4 new a tick and 160 alive) burn on between turns and
+    never hold one; burned-through structures come down as debris;
+  - fire melts ice and snow into water, and a water pixel within 3 px puts a flame out;
+  - a freeze ices over the water within 28 px of where it struck (a lake becomes a floor);
+  - lightning (`Beam`) ending beside water, girders or ore runs through every connected
+    conducting pixel (breadth first, at most 12,000) and hurts every mole touching them.
+  Each reaction has embers, steam, frost or a crackling arc and a sound.
 - Cluster bomblets and blast weapons are ordinary weapons tagged `Fragment` (`Limited(0)`,
   never in crates, hidden by UIs). Bomblets fan out evenly at one speed, with no jitter, so
   players can learn where they land (#500).
