@@ -402,6 +402,9 @@ pub struct Settings {
     pub last_match: LastMatch,
     /// How each mole's health shows over it (#572).
     pub health_display: HealthDisplay,
+    /// The battles Quick Match's deals were played lately, `scheme/map`, newest last
+    /// (#690): the next deal steers away from them.
+    pub recent_battles: Vec<String>,
 }
 
 /// The choices of the last local match started from the menu (`settings.ron`
@@ -598,6 +601,7 @@ impl Default for Settings {
             shake: 1.0,
             last_match: LastMatch::default(),
             health_display: HealthDisplay::default(),
+            recent_battles: Vec::new(),
         }
     }
 }

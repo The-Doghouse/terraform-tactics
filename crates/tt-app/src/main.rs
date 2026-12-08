@@ -3005,6 +3005,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("mkdir");
         for (name, screen) in [
             ("main", Screen::Main),
+            ("deal", Screen::Deal),
             ("play", Screen::Play),
             ("multiplayer", Screen::Multiplayer),
             ("workshop", Screen::Workshop),
@@ -3019,7 +3020,9 @@ mod tests {
                 error: None,
             }),
         ] {
-            if screen == Screen::SchemeEditor {
+            if screen == Screen::Deal {
+                menu.open_deal();
+            } else if screen == Screen::SchemeEditor {
                 menu.open_editor();
             } else if screen == Screen::MapEditor {
                 menu.open_map_editor();

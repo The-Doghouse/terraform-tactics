@@ -104,6 +104,8 @@ impl Default for MatchSetup {
 pub enum Screen {
     /// The hub: Quick Match and a tile per mode (#534).
     Main,
+    /// Quick Match's three battles to pick from (#690).
+    Deal,
     /// Custom match setup for local play.
     Play,
     /// Same screen, host or join (#534).
@@ -172,6 +174,13 @@ pub struct Menu {
     seed_text: String,
     /// The setup's map as a picture (#674), and the params it was drawn for.
     preview: Option<(tt_proto::MapParams, Option<Preview>)>,
+    /// Quick Match's hand (#690) and its cards' map pictures (made one a frame).
+    hand: Option<[crate::deal::Battle; 3]>,
+    hand_previews: [Option<(tt_proto::MapParams, Option<Preview>)>; 3],
+    /// Focus the first card on the next frame.
+    hand_focus: bool,
+    /// The battle code field on Custom match (#690).
+    code_text: String,
     settings: Settings,
     /// Interface strings in the settings' language (#69).
     strings: crate::i18n::Strings,
@@ -221,6 +230,10 @@ impl Menu {
             join_code: String::new(),
             seed_text: setup_from(&settings.last_match, &catalog).seed.to_string(),
             preview: None,
+            hand: None,
+            hand_previews: [None, None, None],
+            hand_focus: false,
+            code_text: String::new(),
             setup: setup_from(&settings.last_match, &catalog),
             strings: crate::i18n::Strings::new(&settings.language),
             capture: None,
@@ -458,6 +471,12 @@ impl Menu {
                 card(ui, backdrop, HUB_WIDTH, |ui| self.main(ui, &mut action));
                 return;
             }
+            if self.screen == Screen::Deal {
+                card(ui, backdrop, DEAL_WIDTH, |ui| {
+                    self.deal_screen(ui, &mut action)
+                });
+                return;
+            }
             if self.screen == Screen::MapEditor {
                 // Full width: the map preview needs the room.
                 match self.map_editor.as_mut().and_then(|e| e.show(ui)) {
@@ -533,7 +552,7 @@ impl Menu {
             }
             // Forms sit in a centred column, not against the window's edge.
             card(ui, backdrop, 760.0, |ui| match self.screen.clone() {
-                Screen::Main | Screen::MapEditor => {}
+                Screen::Main | Screen::MapEditor | Screen::Deal => {}
                 Screen::Multiplayer => self.multiplayer(ui),
                 Screen::Workshop => self.workshop(ui),
                 Screen::SchemeEditor => match self.editor.as_mut().and_then(|e| e.show(ui)) {
@@ -613,8 +632,7 @@ impl Menu {
             hero.request_focus();
         }
         if hero.clicked() {
-            *action = Some(MenuAction::Start(quick));
-            self.entropy = splitmix(self.entropy);
+            self.open_deal();
         }
         // The opponent's level, remembered for next time.
         let row = egui::vec2(w, 36.0);
@@ -924,6 +942,33 @@ impl Menu {
                     }
                 });
                 ui.end_row();
+                // Battle codes (#690): paste one to play that setup; copy this one.
+                ui.label("Battle code").on_hover_text(
+                    "Paste a code from Quick Match to play the same battle, or copy this one",
+                );
+                ui.horizontal(|ui| {
+                    let current = crate::deal::Battle {
+                        scheme: s.scheme.clone(),
+                        map: s.map.clone().unwrap_or_else(|| QUICK_MAP.into()),
+                        theme: s.theme.clone().unwrap_or_else(|| "grassland".into()),
+                        size: s.size.clone(),
+                        modifiers: s.modifiers,
+                        seed: s.seed,
+                    }
+                    .code();
+                    let edit = egui::TextEdit::singleline(&mut self.code_text)
+                        .hint_text(current.as_str())
+                        .desired_width(230.0);
+                    if ui.add(edit).changed() {
+                        if let Some(b) = crate::deal::Battle::parse(&self.code_text) {
+                            Self::apply_battle(&self.catalog, s, &mut self.seed_text, b);
+                        }
+                    }
+                    if ui.button("Copy").on_hover_text("Copy this battle's code").clicked() {
+                        ui.ctx().copy_text(current);
+                    }
+                });
+                ui.end_row();
                 // A browser host invites players with codes: no address to set (#401).
                 if hosting && !BROWSER {
                     ui.label(if self.host_relay {
@@ -968,6 +1013,203 @@ impl Menu {
                     Net::Local
                 };
                 *action = Some(MenuAction::Start(setup));
+            }
+        });
+    }
+
+    /// Deal Quick Match's three battles and show them (#690); Enter there plays the first.
+    pub fn open_deal(&mut self) {
+        let quick = self.quick_setup();
+        self.hand = Some(crate::deal::deal(
+            self.entropy,
+            &self.catalog,
+            &self.settings.recent_battles,
+            &quick.size,
+            quick.modifiers,
+        ));
+        self.hand_previews = [None, None, None];
+        self.hand_focus = true;
+        self.screen = Screen::Deal;
+        self.entropy = splitmix(self.entropy);
+    }
+
+    /// Set up the battle `code` names (#690), as pasting it into Custom match does.
+    /// Returns whether it was a code.
+    pub fn apply_code(&mut self, code: &str) -> bool {
+        match crate::deal::Battle::parse(code) {
+            Some(b) => {
+                Self::apply_battle(&self.catalog, &mut self.setup, &mut self.seed_text, b);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `setup` takes `b`'s choices, those the catalog knows.
+    fn apply_battle(
+        catalog: &Catalog,
+        s: &mut MatchSetup,
+        seed_text: &mut String,
+        b: crate::deal::Battle,
+    ) {
+        if catalog.schemes.iter().any(|(id, _)| *id == b.scheme) {
+            s.scheme = b.scheme;
+        }
+        if catalog.maps.contains(&b.map) {
+            s.map = Some(b.map);
+        }
+        if catalog.themes.contains(&b.theme) {
+            s.theme = Some(b.theme);
+        }
+        s.size = b.size;
+        s.modifiers = b.modifiers;
+        s.seed = b.seed;
+        *seed_text = s.seed.to_string();
+    }
+
+    /// The setup a dealt battle plays (#690): you against one AI at the remembered level.
+    pub fn battle_setup(&self, b: &crate::deal::Battle) -> MatchSetup {
+        MatchSetup {
+            teams: 2,
+            ai_teams: 1,
+            ai_level: self.setup.ai_level,
+            scheme: b.scheme.clone(),
+            map: Some(b.map.clone()),
+            theme: Some(b.theme.clone()),
+            size: b.size.clone(),
+            seed: b.seed,
+            net: Net::Local,
+            modifiers: b.modifiers,
+        }
+    }
+
+    /// The modifiers a battle rolls, by name (#532).
+    fn modifier_names(&self, b: &crate::deal::Battle) -> Vec<String> {
+        self.content.as_ref().map_or_else(Vec::new, |c| {
+            c.roll_modifiers(b.seed, b.modifiers as usize)
+                .iter()
+                .filter_map(|id| c.modifiers.get(id).map(|m| m.name.clone()))
+                .collect()
+        })
+    }
+
+    /// Quick Match's hand (#690): three battle cards. A card (click, or Enter on the
+    /// focused one: the first at the start) plays it; Reroll deals that card again; Copy
+    /// puts its battle code on the clipboard. Arrows move between cards.
+    fn deal_screen(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+        let Some(hand) = self.hand.clone() else {
+            self.screen = Screen::Main;
+            return;
+        };
+        heading(ui, "Choose your battle");
+        ui.vertical_centered(|ui| {
+            ui.label(
+                RichText::new("Enter plays the first · arrows move · R rerolls · Esc goes back")
+                    .color(Color32::from_gray(0xb8)),
+            );
+        });
+        ui.add_space(8.0);
+        // One picture a frame, so dealing never stalls the menu.
+        if let Some(content) = self.content.clone() {
+            for (i, b) in hand.iter().enumerate() {
+                let params = crate::map_preview::params(
+                    &content,
+                    &b.scheme,
+                    Some(&b.map),
+                    Some(&b.theme),
+                    &b.size,
+                    b.seed,
+                );
+                if self.hand_previews[i].as_ref().map(|(p, _)| p) != Some(&params) {
+                    let tex = crate::map_preview::image(&content, &params).map(|img| {
+                        Preview(ui.ctx().load_texture(
+                            format!("deal-{i}"),
+                            img,
+                            egui::TextureOptions::LINEAR,
+                        ))
+                    });
+                    self.hand_previews[i] = Some((params, tex));
+                    ui.ctx().request_repaint();
+                    break;
+                }
+            }
+        }
+        let gap = 14.0;
+        let w = ((ui.available_width() - 2.0 * gap) / 3.0).max(180.0);
+        let mut picked = None;
+        let mut rerolled = None;
+        let mut focus_to = None;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (i, b) in hand.iter().enumerate() {
+                let tex = self.hand_previews[i]
+                    .as_ref()
+                    .and_then(|(_, t)| t.as_ref())
+                    .map(|Preview(t)| t.clone());
+                let mods = self.modifier_names(b);
+                let scheme = self.scheme_name(&b.scheme);
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    let r = battle_card(ui, card_id(i), w, b, &scheme, &mods, tex.as_ref());
+                    if self.hand_focus && i == 0 {
+                        r.request_focus();
+                        self.hand_focus = false;
+                    }
+                    if r.has_focus() {
+                        let step = ui.input(|inp| {
+                            inp.key_pressed(egui::Key::ArrowRight) as i32
+                                - inp.key_pressed(egui::Key::ArrowLeft) as i32
+                        });
+                        if step != 0 {
+                            focus_to = Some((i as i32 + step).rem_euclid(3) as usize);
+                        }
+                        if ui.input(|inp| inp.key_pressed(egui::Key::R)) {
+                            rerolled = Some(i);
+                        }
+                    }
+                    if r.clicked() {
+                        picked = Some(i);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button("Reroll")
+                            .on_hover_text("Deal this card again")
+                            .clicked()
+                        {
+                            rerolled = Some(i);
+                        }
+                        if ui.button("Copy code").on_hover_text(b.code()).clicked() {
+                            ui.ctx().copy_text(b.code());
+                        }
+                    });
+                });
+            }
+        });
+        if let Some(i) = focus_to {
+            ui.memory_mut(|m| m.request_focus(card_id(i)));
+        }
+        if let Some(i) = rerolled {
+            if let Some(h) = self.hand.as_mut() {
+                crate::deal::reroll(
+                    h,
+                    i,
+                    self.entropy,
+                    &self.catalog,
+                    &self.settings.recent_battles,
+                );
+            }
+            self.entropy = splitmix(self.entropy);
+            ui.memory_mut(|m| m.request_focus(card_id(i)));
+        }
+        if let Some(i) = picked {
+            let b = &hand[i];
+            crate::deal::remember(&mut self.settings.recent_battles, b);
+            *action = Some(MenuAction::Start(self.battle_setup(b)));
+        }
+        ui.add_space(10.0);
+        ui.vertical_centered(|ui| {
+            if ui.button("Back").clicked() {
+                self.screen = Screen::Main;
             }
         });
     }
@@ -1582,6 +1824,9 @@ fn key_chip(ui: &mut egui::Ui, text: &str, waiting: bool, id: (Action, usize)) -
 /// Quick Match's map type (#534).
 pub const QUICK_MAP: &str = "wildlands";
 
+/// The Deal screen's card width (#690): three battle cards side by side.
+pub const DEAL_WIDTH: f32 = 960.0;
+
 /// The Modifiers picker's choices, by count (#532).
 pub const MODIFIER_CHOICES: [&str; 4] = ["Off", "1 random", "2 random", "3 random"];
 
@@ -1647,6 +1892,99 @@ fn pretty(id: &str) -> String {
 }
 
 /// A screen's heading.
+/// The id of Deal card `i` (#690), for moving the focus.
+fn card_id(i: usize) -> egui::Id {
+    egui::Id::unique(("deal-card", i))
+}
+
+/// One battle card (#690): the map's picture, its type and theme, the scheme and the
+/// modifiers. Lifts and lights under the pointer or the focus, like the hub's tiles.
+fn battle_card(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    w: f32,
+    b: &crate::deal::Battle,
+    scheme: &str,
+    mods: &[String],
+    tex: Option<&egui::TextureHandle>,
+) -> egui::Response {
+    let pic_h = w * 0.42;
+    let h = pic_h + 112.0;
+    let (_, rect) = ui.allocate_space(egui::vec2(w, h));
+    let r = ui.interact(rect, id, egui::Sense::click());
+    let hot = r.hovered() || r.has_focus();
+    let lift = if hot { 3.0 } else { 0.0 };
+    let rect = rect.translate(egui::vec2(0.0, -lift));
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        10.0,
+        if hot {
+            Color32::from_rgb(0x3a, 0x2e, 0x22)
+        } else {
+            Color32::from_rgb(0x26, 0x1f, 0x18)
+        },
+    );
+    p.rect_stroke(
+        rect,
+        10.0,
+        egui::Stroke::new(
+            if hot { 2.5 } else { 1.0 },
+            if hot {
+                ACCENT
+            } else {
+                Color32::from_gray(0x55)
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let pic = egui::Rect::from_min_size(
+        rect.min + egui::vec2(8.0, 8.0),
+        egui::vec2(w - 16.0, pic_h - 8.0),
+    );
+    match tex {
+        Some(t) => {
+            egui::Image::new(t).corner_radius(6.0).paint_at(ui, pic);
+        }
+        None => {
+            p.rect_filled(pic, 6.0, Color32::from_rgb(0x1a, 0x16, 0x12));
+            p.text(
+                pic.center(),
+                egui::Align2::CENTER_CENTER,
+                "Surveying...",
+                egui::FontId::proportional(15.0),
+                Color32::from_gray(0x90),
+            );
+        }
+    }
+    let mut y = pic.max.y + 8.0;
+    let x = rect.min.x + 12.0;
+    let line = |y: &mut f32, text: &str, size: f32, c: Color32| {
+        p.text(
+            egui::pos2(x, *y),
+            egui::Align2::LEFT_TOP,
+            text,
+            egui::FontId::proportional(size),
+            c,
+        );
+        *y += size + 6.0;
+    };
+    line(
+        &mut y,
+        &format!("{} · {}", pretty(&b.map), pretty(&b.theme)),
+        19.0,
+        Color32::WHITE,
+    );
+    line(&mut y, scheme, 15.0, Color32::from_gray(0xd0));
+    let m = if mods.is_empty() {
+        "No modifiers".to_owned()
+    } else {
+        mods.join(" · ")
+    };
+    line(&mut y, &m, 15.0, Color32::from_rgb(0xff, 0xcc, 0x5c));
+    r
+}
+
 fn heading(ui: &mut egui::Ui, text: &str) {
     ui.vertical_centered(|ui| {
         ui.label(RichText::new(text).size(26.0).strong().color(ACCENT));
@@ -2451,6 +2789,7 @@ mod tests {
                     Screen::Settings,
                     Screen::Replays,
                     Screen::SchemeEditor,
+                    Screen::Deal,
                 ] {
                     let ctx = egui::Context::default();
                     apply_style(&ctx);
@@ -2460,6 +2799,8 @@ mod tests {
                     m.set_settings_tab(SettingsTab::Controls);
                     if screen == Screen::SchemeEditor {
                         m.open_editor();
+                    } else if screen == Screen::Deal {
+                        m.open_deal();
                     } else {
                         m.screen = screen.clone();
                     }
@@ -2575,8 +2916,9 @@ mod tests {
     }
 
     #[test]
-    fn one_press_starts_a_quick_match() {
-        // #534: the hub opens on Quick Match; Enter starts it against one AI on wildlands.
+    fn quick_match_deals_three_battles_and_enter_plays_the_first() {
+        // #534, #690: the hub opens on Quick Match; Enter deals three battles, and Enter
+        // again plays the first against one AI. Keyboard only.
         let ctx = egui::Context::default();
         let mut cat = catalog();
         cat.maps.push(QUICK_MAP.into());
@@ -2585,18 +2927,31 @@ mod tests {
         m.entropy = 42;
         frame(&ctx, &mut m, vec![]); // focus lands on Quick Match
         let a = frame(&ctx, &mut m, key(egui::Key::Enter));
+        assert_eq!(a, None, "the first press deals");
+        assert_eq!(m.screen, Screen::Deal);
+        let hand = m.hand.clone().expect("dealt");
+        assert_ne!(hand[0].map, hand[1].map);
+        frame(&ctx, &mut m, vec![]); // focus lands on the first card
+                                     // R rerolls the focused card; the others stay.
+        frame(&ctx, &mut m, key(egui::Key::R));
+        frame(&ctx, &mut m, vec![]);
+        let after = m.hand.clone().expect("hand");
+        assert_ne!(after[0], hand[0], "rerolled");
+        assert_eq!(after[1..], hand[1..]);
+        let a = frame(&ctx, &mut m, key(egui::Key::Enter));
         let a = a.or_else(|| frame(&ctx, &mut m, vec![]));
         let Some(MenuAction::Start(s)) = a else {
             panic!("no match started: {a:?}");
         };
+        assert_eq!(s, m.battle_setup(&after[0]));
         assert_eq!((s.teams, s.ai_teams, s.ai_level), (2, 1, 3));
-        assert_eq!(s.map.as_deref(), Some(QUICK_MAP));
-        assert_eq!(s.scheme, "intermediate");
+        assert_eq!(s.map.as_ref(), Some(&after[0].map));
         assert_eq!(s.net, Net::Local);
-        assert!(s.theme.is_some());
-        // The next one is a different land.
-        let next = m.quick_setup();
-        assert_ne!((next.seed, next.theme.clone()), (s.seed, s.theme.clone()));
+        assert_eq!(m.settings().recent_battles, [after[0].recent_key()]);
+        // Esc from the deal goes back to the hub.
+        m.screen = Screen::Deal;
+        frame(&ctx, &mut m, key(egui::Key::Escape));
+        assert_eq!(m.screen, Screen::Main);
         // Themes and seeds vary across presses.
         let mut themes = std::collections::BTreeSet::new();
         for e in 0..32 {
@@ -2604,6 +2959,34 @@ mod tests {
             themes.insert(m.quick_setup().theme);
         }
         assert_eq!(themes.len(), 3, "every theme comes up");
+    }
+
+    #[test]
+    fn a_pasted_battle_code_sets_up_that_battle() {
+        // #690.
+        let ctx = egui::Context::default();
+        let mut m = Menu::new(catalog(), Settings::default());
+        m.screen = Screen::Play;
+        let b = crate::deal::Battle {
+            scheme: m.catalog.schemes[1].0.clone(),
+            map: m.catalog.maps[0].clone(),
+            theme: m.catalog.themes[0].clone(),
+            size: "large".into(),
+            modifiers: 2,
+            seed: 123_456,
+        };
+        frame(&ctx, &mut m, vec![]);
+        let code = b.code();
+        assert!(!m.apply_code("not a code"));
+        assert!(m.apply_code(&code));
+        frame(&ctx, &mut m, vec![]);
+        assert_eq!(m.setup.scheme, b.scheme);
+        assert_eq!(m.setup.map.as_ref(), Some(&b.map));
+        assert_eq!(
+            (m.setup.size.as_str(), m.setup.modifiers, m.setup.seed),
+            ("large", 2, 123_456)
+        );
+        assert_eq!(m.seed_text, "123456");
     }
 
     #[test]
@@ -2616,6 +2999,9 @@ mod tests {
         m.setup.teams = 4;
         m.setup.ai_teams = 2;
         m.setup.map = Some("cavern".into());
+        frame(&ctx, &mut m, vec![]);
+        // Quick Match deals (#690), then the first battle plays.
+        frame(&ctx, &mut m, key(egui::Key::Enter));
         frame(&ctx, &mut m, vec![]);
         let started =
             frame(&ctx, &mut m, key(egui::Key::Enter)).or_else(|| frame(&ctx, &mut m, vec![]));

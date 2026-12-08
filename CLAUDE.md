@@ -1533,9 +1533,14 @@ The menu experience (`tt-app`):
   Workshop, the rest to the hub.
 - **Hub (#534):** large tiles (`menu::tile`, icons drawn as shapes) that lift and light
   under the pointer or the focus; arrows, Tab and the pad move between them. **Quick Match**
-  has the focus at start, so one Enter plays: 1 vs AI on `wildlands` (`QUICK_MAP`) with a
-  random theme and seed from `Menu::entropy` (seeded from the clock), at the opponent level
-  picked on the row under it. A local start records its choices in `settings.ron`
+  has the focus at start; Enter deals three battles (#690, `Screen::Deal`, `tt_ui::deal`):
+  each a map type, theme, preset and modifier roll on its own seed from `Menu::entropy`
+  (seeded from the clock), never two sharing a map type or preset, weighted away from
+  `settings.ron` `recent_battles` (the last 12 `scheme/map` played). Enter plays the first
+  (1 vs AI at the level picked on the row under the tile), arrows move, R rerolls a card,
+  and each card shows its map (one preview made a frame), rules and modifiers. A battle
+  code (`scheme.map.theme.<size><modifiers>.<seed base 36>`, `Battle::code`) copies from a
+  card and pastes into Custom match's Battle code field (`Menu::apply_code`). A local start records its choices in `settings.ron`
   `last_match` (`LastMatch`); Quick Match reuses the scheme, level and size, and Custom
   match restores them all. Tiles for Campaign, Training, Daily and Teams join the hub as
   those features land. After a match the menu takes back the game's `settings.ron`

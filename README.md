@@ -20,10 +20,13 @@ cargo run --release -p tt-app
 ```
 
 This opens the main menu. **Quick Match** (focused at the start, so just press Enter)
-starts a one-on-one against the AI on a fresh landscape with a random theme; pick the
-opponent's level (Beginner to Expert) on the row under it. It uses the scheme, AI level and
-map size of your last match, so set them once under **Custom match** and Quick Match keeps
-them. **Custom match** sets up a match on this machine: choose teams, AI players and their
+deals three battles, each a map type, theme, rule set and match modifier with a picture of
+the map; press Enter again to play the first against the AI, or pick another (arrows and
+Enter, or click). **R** or **Reroll** deals a card again, and **Copy code** copies its
+battle code (like `pro.cavern.arctic.s1.k3f9`) to paste into Custom match's **Battle code**
+field and play that battle again. The deal steers away from what you played lately. Pick
+the opponent's level (Beginner to Expert) on the row under Quick Match; it uses the AI level
+and map size of your last match. **Custom match** sets up a match on this machine: choose teams, AI players and their
 level, the scheme, map, theme, size and seed. **Multiplayer** has **Same screen** (take
 turns on one computer), **Host online** and **Join online**. The **Workshop** has the
 editors: the **Map editor** generates a map of any type, lets you paint terrain (mouse, or
