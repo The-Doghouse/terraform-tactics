@@ -6,6 +6,14 @@ Scheme(
     match: (turn_time_s: 30.0, retreat_time_s: 3.0, turn_gap_s: 1.0, round_time_limit_min: 10.0),
     physics: (wind_drift: 0.1),
     crates: (rate: 0.1, trap_chance: 0.1),
+    // A living battlefield (#687): weather and hazards, telegraphed, shaped by the theme.
+    environment: (
+        enabled: true,
+        theme_bias: true,
+        events_per_match: (1, 3),
+        earliest_turn: 3,
+        weights: { "rain": 1.0, "fog": 0.6, "snow": 0.5, "thaw": 0.3, "sandstorm": 0.4, "tide": 0.6, "low_gravity": 0.5, "earthquake": 0.6, "eruption": 0.3, "meteor_shower": 0.3, "acid_rain": 0.4 },
+    ),
     sudden_death: (trigger_turn: 30),
     misc: (mole_select: Manual, donor_cards: true),
     weapons: {

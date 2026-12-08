@@ -3,6 +3,14 @@ Scheme(
     name: "Crazy Crates",
     description: "A crate every turn, lots of traps, and the big weapons are common.",
     crates: (rate: 1.0, health_amount: 50.0, trap_chance: 0.25, utility_chance: 0.2, fuel_chance: 0.1),
+    // A living battlefield (#687): weather and hazards, telegraphed, shaped by the theme.
+    environment: (
+        enabled: true,
+        theme_bias: true,
+        events_per_match: (3, 5),
+        earliest_turn: 3,
+        weights: { "rain": 1.0, "fog": 0.6, "snow": 0.5, "thaw": 0.3, "sandstorm": 0.4, "tide": 0.6, "low_gravity": 0.5, "earthquake": 0.6, "eruption": 0.3, "meteor_shower": 0.3, "acid_rain": 0.4 },
+    ),
     crafting: (enabled: true, drop_rate: 2.0, crate_salvage_chance: 0.3),
     weapons: {
         "thunder_grenade": (crate_probability: 0.6, delay_turns: 0),
