@@ -1728,8 +1728,29 @@ an output of `Ammo`, `Heal`, `Shield` or `Boon`). `Content::add_crafting` valida
 `RecipeId` index the id-sorted tables) and folds them into the content hash and the
 handshake manifest. The API serves both kinds (`/salvage`, `/recipes`). The scheme's
 `crafting` section (`enabled` in `intermediate`, `shopper` and `crazy_crates`) reaches the
-sim as `SchemeRules::craft_*`. Drops, the pouch and `Command::Craft` are #608; the Craft tab
-#609; the AI #610.
+sim as `SchemeRules::craft_*`, resolved into `Rules::craft` (`crafting::CraftRules`).
+
+In the sim (#608, `tt_sim::crafting`, `World::craft`):
+- **Drops** draw only from `CraftState::rng`, a `SALVAGE` sub-stream, and nothing is drawn
+  with crafting off. Craters sample nine points of what they blow out before the carve
+  (soil and rock give stone, rock now and then crystal, girders and concrete scrap and wire,
+  ice and snow ice shards, lava lava rock), scaled by crater size and `dropRate`. Barrels
+  drop powder and scrap, mines wire and powder, wrecks scrap, wire and a chance of crystal
+  or alien alloy. A mole that dies out of the sea drops `deathDrop` units taken from its
+  team's pouch, once (`CraftState::looted`). Crates may hold `CrateContents::Salvage` (rolled
+  first on the crate stream, only with crafting on).
+- **Bodies:** `SalvageDrop`s are thrown up and out, land and rest like crates, sink in the
+  sea, and go to the first living mole touching one (`SimEvent::SalvageCollected`). They
+  never hold the turn; past `MAX_DROPS` (64) the oldest goes.
+- **Pouch:** `Team::salvage` by `SalvageId`, at most `POUCH_MAX` (99) each, stocked with
+  `startingSalvage` at setup. `World::salvage_of` reads it.
+- **Craft:** `Command::Craft { recipe }` from the turn's player, handled after the turn's
+  pre-step. `World::recipe_status` (`Ready`, `Off`, `Barred`, `NotNow`, `Spent`, `Short`)
+  decides it; a refused craft costs nothing. A craft spends the inputs, applies the output
+  (ammo, a heal that cures poison, the team shield, a boon), counts `TurnState::crafts`
+  against `perTurn` and emits `SimEvent::Crafted`. It isn't a shot.
+- The HUD floats "+N materials" and "Crafted!", and both play `pickup`. The Craft tab is
+  #609; the AI #610.
 
 ## 15. Replays & persistence
 

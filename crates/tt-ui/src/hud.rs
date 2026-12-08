@@ -45,6 +45,8 @@ impl Default for HudStyle {
 pub const MIN_TEXT: f32 = 14.0;
 
 /// Placeholder worm names until team content (`content/teams`) supplies them.
+/// Floating text for salvage and crafting (ADR 0005): a warm brass.
+const SALVAGE: [f32; 4] = [1.0, 0.8, 0.45, 1.0];
 const NAMES: [&str; 16] = [
     "Ada", "Boris", "Cleo", "Dax", "Edda", "Finn", "Gus", "Hana", "Ivo", "Juno", "Kai", "Lux",
     "Mo", "Nell", "Otis", "Pip",
@@ -808,6 +810,18 @@ impl HudState {
                         [0.75, 0.95, 1.0, 1.0],
                     ),
                     CrateContents::Fuel => (*worm, "+Fuel".to_owned(), [1.0, 0.85, 0.4, 1.0]),
+                    CrateContents::Salvage(_, n) => (*worm, format!("+{n} materials"), SALVAGE),
+                },
+                // Salvage picked up (ADR 0005); the Craft tab names the kinds (#609).
+                SimEvent::SalvageCollected { worm, count, .. } => (
+                    *worm,
+                    format!("+{count} material{}", if *count == 1 { "" } else { "s" }),
+                    SALVAGE,
+                ),
+                // A craft shows over the turn's mole.
+                SimEvent::Crafted { .. } => match &cur.active {
+                    Some(a) => (a.worm, "Crafted!".to_owned(), SALVAGE),
+                    None => continue,
                 },
                 SimEvent::Healed { worm, amount } if *amount > 0 => {
                     (*worm, format!("+{amount}"), HEAL)

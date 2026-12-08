@@ -31,6 +31,7 @@ extern crate alloc;
 pub mod arena;
 mod body;
 pub mod checksum;
+pub mod crafting;
 pub mod crates;
 pub mod effects;
 pub mod entities;

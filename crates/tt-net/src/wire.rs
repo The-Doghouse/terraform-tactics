@@ -35,7 +35,7 @@ use tt_proto::{PlayerId, PlayerInput, TickInput};
 
 /// Bumped on any change to these types. 2: multi-slot clients. 3: session handshake, desync
 /// values. 5: chat.
-pub const PROTOCOL_VERSION: u8 = 5;
+pub const PROTOCOL_VERSION: u8 = 6;
 
 /// Longest chat line, characters (longer ones are cut).
 pub const MAX_CHAT: usize = 200;

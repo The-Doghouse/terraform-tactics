@@ -900,6 +900,12 @@ impl SceneSnapshot {
                         tt_proto::CrateContents::Trap => "Trap!".to_string(),
                         tt_proto::CrateContents::Utility(b) => boon_label(b),
                         tt_proto::CrateContents::Fuel => "Fuel".to_string(),
+                        tt_proto::CrateContents::Salvage(k, n) => {
+                            content.craft.salvage.get(k.0 as usize).map_or_else(
+                                || format!("{n} materials"),
+                                |s| format!("{n} {}", s.name),
+                            )
+                        }
                     });
                     CrateSnap {
                         id,

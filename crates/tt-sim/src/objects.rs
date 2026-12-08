@@ -214,6 +214,11 @@ fn step_one(world: &mut World, content: &Content, id: ObjectId) {
 /// Remove object `id` and run its blast weapon's effects where it was.
 fn go_off(world: &mut World, content: &Content, id: ObjectId, o: &MapObject) {
     world.objects.remove(id);
+    crate::crafting::object(
+        world,
+        o.pos,
+        o.kind == tt_content::weapon::EntityKind::Barrel,
+    );
     let ctx = EffectCtx {
         weapon: o.blast,
         owner: None,

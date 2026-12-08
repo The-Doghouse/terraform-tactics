@@ -4,7 +4,8 @@
 //! The headless server drops them for free.
 
 use crate::ids::{
-    CrateId, MaterialId, ObjectId, ProjectileId, TeamId, VehicleId, WeaponId, WormId,
+    CrateId, MaterialId, ObjectId, ProjectileId, RecipeId, SalvageId, TeamId, VehicleId, WeaponId,
+    WormId,
 };
 use crate::IVec2;
 use serde::{Deserialize, Serialize};
@@ -98,6 +99,8 @@ pub enum CrateContents {
     Utility(Boon),
     /// Refills the vehicle the collector rides or its lit jetpack, else one jetpack (#365).
     Fuel,
+    /// Salvage for the collector's team (ADR 0005): a kind and how many.
+    Salvage(SalvageId, u8),
 }
 
 /// What a utility crate grants (#365).
@@ -253,6 +256,24 @@ pub enum SimEvent {
         worm: WormId,
         /// What was in it.
         contents: CrateContents,
+    },
+    /// A mole picked up salvage lying in the world (ADR 0005) for its team.
+    SalvageCollected {
+        /// Who.
+        worm: WormId,
+        /// What kind.
+        salvage: SalvageId,
+        /// How many.
+        count: u8,
+        /// Where.
+        pos: Vec2Fx,
+    },
+    /// A team crafted a recipe (ADR 0005).
+    Crafted {
+        /// The team.
+        team: TeamId,
+        /// The recipe.
+        recipe: RecipeId,
     },
     /// A worm entered or left a vehicle.
     VehicleToggled {

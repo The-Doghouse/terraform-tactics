@@ -181,6 +181,8 @@ pub struct TurnState {
     pub worm_committed: bool,
     /// A bullet burst still firing (#453); it holds Flight until its last round.
     pub burst: Option<Burst>,
+    /// Recipes crafted this turn (ADR 0005).
+    pub crafts: u8,
 }
 
 /// A hitscan burst in progress (`HitscanSpec::interval_ticks` > 0): one ray per interval,
@@ -296,6 +298,7 @@ impl World {
             self.teams
                 .push(crate::entities::Team::new(i as u8, t.player));
         }
+        crate::crafting::stock(self);
         // Interleave so no team gets a cluster of adjacent points.
         let mut placed = alloc::vec![0u8; teams.len()];
         let mut k = 0;
@@ -687,6 +690,7 @@ impl World {
         // The team's own fuse setting carries over (#491).
         self.turn.fuse_seconds = self.teams[team.0 as usize].fuse_seconds;
         self.turn.shots = 0;
+        self.turn.crafts = 0;
         self.turn.burst = None;
         self.turn.target = None;
         self.turn.low_gravity = None;

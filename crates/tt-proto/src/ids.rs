@@ -36,6 +36,8 @@ entity_ids! {
     ObjectId;
     /// A burning flame (§7.2 `Burn`).
     FireId;
+    /// A salvage drop lying in the world (ADR 0005).
+    DropId;
 }
 
 macro_rules! index_ids {

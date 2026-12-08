@@ -23,8 +23,8 @@ mod map;
 
 pub use event::{Boon, CrateContents, DamageSource, RayEnd, SimEvent, SpeechCue, EXTRA_TIME_S};
 pub use ids::{
-    CrateId, EntityId, FireId, MaterialId, MineId, ObjectId, PlayerId, ProjectileId, RecipeId,
-    SalvageId, SchemeId, TeamId, VehicleId, VehicleKindId, WeaponId, WormId,
+    CrateId, DropId, EntityId, FireId, MaterialId, MineId, ObjectId, PlayerId, ProjectileId,
+    RecipeId, SalvageId, SchemeId, TeamId, VehicleId, VehicleKindId, WeaponId, WormId,
 };
 pub use input::{AimAngle, Buttons, Command, PlayerInput, TickInput};
 pub use map::{MapParams, MapSize, MapTypeId, ParamValue, ThemeId};
@@ -36,11 +36,11 @@ pub use tt_fixed::{Fx, Vec2Fx};
 /// **Bump this in any PR that changes `tt-sim`, `tt-terrain`, `tt-mapgen`, `tt-content` or
 /// `tt-fixed` behaviour** (CLAUDE.md §19), and re-bless golden replays. Replays and lockstep
 /// peers with a different `SIM_VERSION` are rejected up front instead of desyncing.
-pub const SIM_VERSION: u32 = 85;
+pub const SIM_VERSION: u32 = 86;
 
 /// Version of the network/replay wire format of the types in this crate. Bump when a
 /// serialized type changes shape (field added/removed/reordered, enum variant inserted).
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Integer pixel coordinate on the terrain grid (+y down).
 #[derive(

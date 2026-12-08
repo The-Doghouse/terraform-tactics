@@ -171,7 +171,11 @@ pub(crate) fn drop_phase(world: &mut World) {
     // Utility and fuel are rolled only when the scheme asks for them, so schemes without
     // them keep their crate draws (#365).
     let fuel_ok = rules.jetpack.is_some() || !rules.vehicle_calls.is_empty();
-    let contents = if rules.trap_blast.is_some() && rng.unit() < rules.trap_chance {
+    let salvage = crate::crafting::crate_contents(world, &mut rng);
+    let rules = &world.rules.crates;
+    let contents = if let Some(s) = salvage {
+        s
+    } else if rules.trap_blast.is_some() && rng.unit() < rules.trap_chance {
         CrateContents::Trap
     } else if rules.utility_chance > Fx::ZERO && rng.unit() < rules.utility_chance {
         CrateContents::Utility(match rng.below(2) {
@@ -377,6 +381,7 @@ fn collect(
             }
         }
         CrateContents::Fuel => refuel(world, content, worm, team),
+        CrateContents::Salvage(kind, n) => crate::crafting::give(world, team, kind, n),
     }
 }
 
@@ -853,6 +858,7 @@ mod tests {
         assert!(w.rules.crates.utility_chance > Fx::ZERO && w.rules.crates.fuel_chance > Fx::ZERO);
         w.rules.crates.rate = Fx::ONE;
         w.rules.crates.trap_chance = Fx::ZERO;
+        w.rules.craft.crate_chance = Fx::ZERO; // no salvage crates here
         let kinds = |w: &mut World| {
             let mut out = Vec::new();
             for _ in 0..40 {
