@@ -3465,6 +3465,48 @@ impl SceneState {
         }
     }
 
+    /// Forget the last match (#661): every mole's, gadget's and vehicle's animation state,
+    /// and whatever is still in the air, keeping the configuration (style, tint, weapons,
+    /// decoration). Their timers are on the scene clock and their keys are entity ids,
+    /// which the next match reuses from 0: kept, a mole would still be "hurt" or "landing"
+    /// until the new clock caught up with the old one, flashing red in a frozen pose.
+    pub fn new_match(&mut self) {
+        self.anims.clear();
+        self.spawns.clear();
+        self.trail_accum = 0.0;
+        self.spins.clear();
+        self.vehs.clear();
+        self.seats.clear();
+        self.hops.clear();
+        self.rotors.clear();
+        self.below.clear();
+        self.fuses.clear();
+        self.blasts.clear();
+        self.puffs.clear();
+        self.pending_ground.clear();
+        self.pending_landing.clear();
+        self.sinkers.clear();
+        self.crusts.clear();
+        self.dipped_tick = 0;
+        self.casing_ground.clear();
+        self.clods.clear();
+        self.tracers.clear();
+        self.hits.clear();
+        self.emotes.clear();
+    }
+
+    /// Move the scene clock to `time`, returning the step. A clock that went back means a
+    /// new match (or a restart, or a replay) on the same renderer: nothing timed on the old
+    /// clock may carry over (#661).
+    fn advance_clock(&mut self, time: f32) -> f32 {
+        if time + 0.5 < self.time {
+            self.new_match();
+        }
+        let dt = (time - self.time).clamp(0.0, 0.25);
+        self.time = time;
+        dt
+    }
+
     /// Build this frame's sprite instances and trail particles.
     pub fn build(
         &mut self,
@@ -3475,8 +3517,7 @@ impl SceneState {
         echo: Echo,
         time: f32,
     ) {
-        let dt = (time - self.time).clamp(0.0, 0.25);
-        self.time = time;
+        let dt = self.advance_clock(time);
         self.motes.step(dt, cur.wind, cur.weather);
         self.waves.step(dt);
         for l in &mut self.instances {
@@ -5847,6 +5888,35 @@ mod tests {
             s.anims[&worm].drowned,
             "drowned worms sink and leave no grave (#335)"
         );
+    }
+
+    #[test]
+    fn a_new_match_starts_with_no_hurt_or_landing_left_over() {
+        // #661: moles of the next match reuse the last one's ids, and its scene clock starts
+        // again at 0; left over, a "hurt" or "landed" time far ahead of the new clock kept
+        // them flashing red in a frozen pose.
+        let mut s = SceneState::default();
+        let worm = WormId(tt_proto::EntityId {
+            index: 0,
+            generation: 0,
+        });
+        s.time = 300.0;
+        s.on_events(&[SimEvent::Damaged {
+            worm,
+            amount: 10,
+            source: tt_proto::DamageSource::Fall,
+        }]);
+        s.anims.entry(worm).or_default().landed_at = 300.0;
+        assert!(s.anims[&worm].hurt_until > 300.0);
+        // A frame on (the clock moving on) keeps them.
+        s.advance_clock(300.1);
+        assert!(!s.anims.is_empty());
+        // The next match's first frame, on a fresh clock.
+        s.advance_clock(0.016);
+        assert!(s.anims.is_empty(), "the old match's moles are forgotten");
+        s.anims.entry(worm).or_default().hurt_until = 300.45;
+        s.new_match();
+        assert!(s.anims.is_empty());
     }
 
     #[test]

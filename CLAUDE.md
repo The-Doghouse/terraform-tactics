@@ -1171,6 +1171,9 @@ through `gpu::color_pass`.
   snapshot, never a back-channel. `scene::to_f32` is the only `Fx → f32` conversion, for
   presentation.
 - Entities are drawn from `scene::SceneSnapshot`, captured once per tick and interpolated.
+  The scene's animation state is keyed by entity ids and timed on the scene clock, so a
+  new match forgets it (`SceneState::new_match`: from `dress`, and whenever the clock goes
+  back). Kept, the next match's moles, reusing the ids, flashed red in a frozen pose (#661).
 - Lava glow is emissive terrain plus `lighting::lava_lights`. Particles are a 16k GPU pool fed
   from `SimEvent`s through the presentation RNG.
 - **Sprites** come from the generated atlas `assets/generated/sprites.*`

@@ -728,6 +728,8 @@ fn dress(renderer: &mut Renderer, audio: &mut AudioEngine, game: &Game) {
     renderer.set_background(&game.background());
     renderer.set_particle_tint(game.particle_tint());
     renderer.set_weapons(&game.content);
+    // A fresh scene for the match (#661): no animation state from the last one.
+    renderer.scene().state.new_match();
     renderer
         .scene()
         .state
