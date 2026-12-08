@@ -297,6 +297,23 @@ pub struct CrateSnap {
     pub spied: Option<String>,
 }
 
+/// A salvage drop (ADR 0005) as the renderer sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropSnap {
+    /// Identity.
+    pub id: tt_proto::DropId,
+    /// Centre, world px.
+    pub pos: Vec2,
+    /// Velocity, px/tick (it tumbles while flying).
+    pub vel: Vec2,
+    /// Lying on the ground.
+    pub resting: bool,
+    /// Its kind's sprite (`salvage/<id>`).
+    pub sprite: String,
+    /// How many (a stack of more than one shows a second piece).
+    pub count: u8,
+}
+
 /// The controlled worm and its aim limits (for the crosshair).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActiveSnap {
@@ -353,6 +370,8 @@ pub struct SceneSnapshot {
     pub object_radius: f32,
     /// Crates in arena order.
     pub crates: Vec<CrateSnap>,
+    /// Salvage drops in arena order (ADR 0005).
+    pub drops: Vec<DropSnap>,
     /// Burning flames (arena order).
     pub fires: Vec<FireSnap>,
     /// Crate collision radius, px.
@@ -917,6 +936,23 @@ impl SceneSnapshot {
                 })
                 .collect(),
             crate_radius: to_f32(tt_sim::crates::RADIUS),
+            drops: world
+                .craft
+                .drops
+                .iter()
+                .map(|(id, d)| DropSnap {
+                    id,
+                    pos: v2(d.pos),
+                    vel: v2(d.vel),
+                    resting: d.resting,
+                    sprite: content
+                        .craft
+                        .salvage
+                        .get(d.salvage.0 as usize)
+                        .map_or_else(|| "salvage/scrap".to_string(), |s| s.icon.clone()),
+                    count: d.count,
+                })
+                .collect(),
             fires: world
                 .fires
                 .iter()
@@ -3656,6 +3692,62 @@ impl SceneState {
                 1.0,
                 [1.0; 4],
             ));
+        }
+
+        // Salvage drops (ADR 0005): tumbling through the air, then lying on the ground with
+        // a gentle bob and a glint now and then, so they read as something to pick up.
+        for d in &cur.drops {
+            if !atlas.has(&d.sprite) {
+                continue;
+            }
+            let before = prev.drops.iter().find(|q| q.id == d.id).map(|q| q.pos);
+            let pos = lerp(before, d.pos);
+            let seed = d.id.0.index as f32 * 1.37;
+            let (at, rot) = if d.resting {
+                let bob = ((time * 2.2 + seed).sin() * 0.5 + 0.5) * 1.6;
+                (
+                    pos - Vec2::new(0.0, 1.0 + bob),
+                    (time * 1.3 + seed).sin() * 0.12,
+                )
+            } else {
+                (pos, time * 9.0 * d.vel.x.signum().max(-1.0) + seed)
+            };
+            if d.resting {
+                self.contact_shadow(atlas, pos + Vec2::new(0.0, 3.0), 9.0, 0.45);
+            }
+            let region = atlas.region(&d.sprite);
+            if d.count > 1 {
+                self.instances[Layer::Main as usize].push(SpriteInstance::new(
+                    region,
+                    at + Vec2::new(-2.2, 1.2),
+                    rot - 0.5,
+                    1.0,
+                    [0.82, 0.82, 0.82, 1.0],
+                ));
+            }
+            self.instances[Layer::Main as usize]
+                .push(SpriteInstance::new(region, at, rot, 1.0, [1.0; 4]));
+            // A glint sweeps over it every couple of seconds.
+            let phase = (time * 0.45 + seed * 0.21).fract();
+            if d.resting && phase < 0.14 && atlas.has("fx/glow") {
+                let k = (phase / 0.14 * std::f32::consts::PI).sin();
+                let glow = atlas.region("fx/glow");
+                for (s, ang) in [
+                    (Vec2::new(7.0 * k, 1.2), 0.0),
+                    (Vec2::new(1.2, 7.0 * k), 0.0),
+                ] {
+                    self.instances[Layer::Overlay as usize].push(
+                        SpriteInstance::new(
+                            glow,
+                            at + Vec2::new(1.5, -1.5),
+                            ang,
+                            1.0,
+                            [1.6, 1.5, 1.2, 0.85 * k],
+                        )
+                        .sized(s),
+                    );
+                }
+            }
         }
 
         // Lingering smoke and bubbles (#512): in front of the terrain, behind the moles.

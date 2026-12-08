@@ -15,11 +15,17 @@
 //!
 //! The grid only *chooses*: selection goes to the sim as `Command::SelectWeapon`, and
 //! availability comes from the sim (`World::weapon_status`).
+//!
+//! **Craft tab** (ADR 0005, #609): in schemes with crafting the pane has a second tab
+//! (Q / E switch, K opens the pane on it, or click a tab). It shows the team's materials and
+//! every recipe as a card: what it makes, each input as owned / needed, lit when it can be
+//! crafted now. Arrows move, Enter or a click crafts (`Command::Craft`), and a recipe that
+//! can't be crafted says why (`World::recipe_status`).
 
 use crate::input::UiAction;
 use glam::Vec2;
 use tt_content::weapon::Category;
-use tt_proto::WeaponId;
+use tt_proto::{RecipeId, WeaponId};
 use tt_render::hud::{HudBatch, Rgba};
 
 /// Rows in display order (= hotbar digit − 1).
@@ -112,6 +118,83 @@ pub struct WeaponGrid {
     pub cursor: (usize, usize),
     /// How far the pane has slid in, 0 (away) to 1 (in place) (#588).
     pub reveal: f32,
+    /// The tab showing (#609).
+    pub tab: Tab,
+    /// The highlighted recipe card, by index in [`CraftView::entries`].
+    pub craft_cursor: usize,
+    /// The match has crafting: the Craft tab is there.
+    pub craft_on: bool,
+}
+
+/// The weapon pane's tabs (#609).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    /// The weapon grid.
+    #[default]
+    Weapons,
+    /// Recipes and the team's materials.
+    Craft,
+}
+
+/// One input of a recipe as the Craft tab shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CraftInput {
+    /// The salvage kind's icon (`salvage/<id>`).
+    pub icon: String,
+    /// Its name.
+    pub name: String,
+    /// How many the recipe takes.
+    pub need: u8,
+    /// How many the team holds.
+    pub have: u16,
+}
+
+/// One recipe card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CraftEntry {
+    /// The recipe.
+    pub recipe: RecipeId,
+    /// Its name.
+    pub name: String,
+    /// What it makes, in a few words ("+1 Dynamite", "Heals 25 HP").
+    pub output: String,
+    /// The output's icon (a weapon's, else a utility icon).
+    pub icon: String,
+    /// Its inputs.
+    pub inputs: Vec<CraftInput>,
+    /// Why it can't be crafted now, or `None` if it can.
+    pub refusal: Option<String>,
+}
+
+/// A material the team holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PouchItem {
+    /// Icon (`salvage/<id>`).
+    pub icon: String,
+    /// Name.
+    pub name: String,
+    /// How many.
+    pub count: u16,
+}
+
+/// What the Craft tab shows, built by the app from the world each frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CraftView {
+    /// Every recipe the match allows.
+    pub entries: Vec<CraftEntry>,
+    /// Every material kind, held or not.
+    pub pouch: Vec<PouchItem>,
+}
+
+/// What a Craft tab action came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CraftOutcome {
+    /// Nothing for the sim.
+    None,
+    /// Send `Command::Craft`.
+    Craft(RecipeId),
+    /// The highlighted recipe can't be crafted: say why (`ui/deny`).
+    Refused(String),
 }
 
 /// How long the pane takes to slide in, s (#588); out is a little quicker.
@@ -263,9 +346,38 @@ impl WeaponGrid {
                 .enumerate()
                 .find_map(|(r, row)| row.iter().position(|e| e.weapon == w).map(|c| (r, c)))
         };
+        if self.open && self.tab == Tab::Craft {
+            match action {
+                UiAction::GridMove(..) | UiAction::GridConfirm | UiAction::Category(_) => {
+                    return None
+                }
+                _ => {}
+            }
+        }
         match action {
+            UiAction::GridTab(_) if self.open => {
+                if self.craft_on {
+                    self.tab = match self.tab {
+                        Tab::Weapons => Tab::Craft,
+                        Tab::Craft => Tab::Weapons,
+                    };
+                }
+                None
+            }
+            UiAction::CraftPane => {
+                if self.craft_on {
+                    if self.open && self.tab == Tab::Craft {
+                        self.open = false;
+                    } else {
+                        self.open = true;
+                        self.tab = Tab::Craft;
+                    }
+                }
+                None
+            }
             UiAction::WeaponGrid => {
                 self.open = !self.open;
+                self.tab = Tab::Weapons;
                 if self.open {
                     self.cursor = current
                         .and_then(find)
@@ -327,6 +439,84 @@ impl WeaponGrid {
         }
     }
 
+    /// React to a UI action on the Craft tab (#609); anything else is `None`.
+    pub fn handle_craft(&mut self, action: UiAction, view: &CraftView) -> CraftOutcome {
+        if !self.open || self.tab != Tab::Craft || view.entries.is_empty() {
+            return CraftOutcome::None;
+        }
+        let n = view.entries.len();
+        self.craft_cursor = self.craft_cursor.min(n - 1);
+        match action {
+            UiAction::GridMove(dx, dy) => {
+                let (row, col) = (self.craft_cursor / 2, self.craft_cursor % 2);
+                let rows = n.div_ceil(2);
+                let col = (col as i32 + i32::from(dx)).rem_euclid(2) as usize;
+                let row = (row as i32 + i32::from(dy)).rem_euclid(rows as i32) as usize;
+                self.craft_cursor = (row * 2 + col).min(n - 1);
+                CraftOutcome::None
+            }
+            UiAction::GridConfirm => self.craft_selected(view),
+            _ => CraftOutcome::None,
+        }
+    }
+
+    /// Craft the highlighted recipe, or say why not.
+    pub fn craft_selected(&mut self, view: &CraftView) -> CraftOutcome {
+        let Some(e) = view.entries.get(self.craft_cursor) else {
+            return CraftOutcome::None;
+        };
+        match &e.refusal {
+            None => {
+                self.open = false;
+                CraftOutcome::Craft(e.recipe)
+            }
+            Some(why) => CraftOutcome::Refused(format!("{}: {why}", e.name)),
+        }
+    }
+
+    /// The recipe card under screen point `at` on the Craft tab (mouse hover and click).
+    pub fn craft_at(
+        &self,
+        entries: &[GridEntry],
+        view: &CraftView,
+        viewport: Vec2,
+        scale: f32,
+        at: Vec2,
+    ) -> Option<usize> {
+        if !self.open || self.tab != Tab::Craft {
+            return None;
+        }
+        let l = self.pane(entries, Some(view), viewport, scale);
+        let c = craft_layout(&l, view.entries.len());
+        (0..view.entries.len()).find(|&i| {
+            let (min, size) = c.card(i);
+            at.x >= min.x && at.x < min.x + size.x && at.y >= min.y && at.y < min.y + size.y
+        })
+    }
+
+    /// The tab whose label is under screen point `at`, if the pane has tabs.
+    pub fn tab_at(
+        &self,
+        entries: &[GridEntry],
+        viewport: Vec2,
+        scale: f32,
+        at: Vec2,
+    ) -> Option<Tab> {
+        if !self.open || !self.craft_on {
+            return None;
+        }
+        let l = layout(entries, viewport, scale);
+        let l = if self.tab == Tab::Craft {
+            craft_pane(l, 17, viewport)
+        } else {
+            l
+        };
+        tab_rects(&l).into_iter().find_map(|(tab, min, size)| {
+            (at.x >= min.x && at.x < min.x + size.x && at.y >= min.y && at.y < min.y + size.y)
+                .then_some(tab)
+        })
+    }
+
     /// Move the cursor, skipping empty rows and clamping the column to the row length.
     fn step(&mut self, grid: &[Vec<&GridEntry>], dx: i8, dy: i8) {
         let (mut r, mut c) = self.cursor;
@@ -364,7 +554,7 @@ impl WeaponGrid {
         scale: f32,
         at: Vec2,
     ) -> Option<(usize, usize)> {
-        if !self.open {
+        if !self.open || self.tab == Tab::Craft {
             return None;
         }
         let l = layout(entries, viewport, scale);
@@ -386,6 +576,7 @@ impl WeaponGrid {
         &self,
         batch: &mut HudBatch,
         entries: &[GridEntry],
+        craft: Option<&CraftView>,
         current: Option<WeaponId>,
         viewport: Vec2,
         scale: f32,
@@ -406,7 +597,7 @@ impl WeaponGrid {
             w,
             h,
             shown,
-        } = layout(entries, viewport, scale);
+        } = self.pane(entries, craft, viewport, scale);
         let grid = rows(entries);
         // The pane slides in from the right edge (#588), the world dimming behind it; its
         // rows follow a beat apart. Open (as here, with a whole reveal) it sits centred.
@@ -429,6 +620,48 @@ impl WeaponGrid {
             [0.0, 0.0, 0.0, 0.25 * shown_frac],
         );
         batch.panel(origin, Vec2::new(w, h), [0.06, 0.047, 0.038, 0.94]);
+        let full = self.pane(entries, craft, viewport, scale);
+        let shift = origin - full.origin;
+        if self.craft_on {
+            for (tab, min, size) in tab_rects(&full) {
+                let on = tab == self.tab;
+                let min = min + shift;
+                batch.panel(
+                    min,
+                    size,
+                    if on {
+                        [0.06, 0.047, 0.038, 0.94]
+                    } else {
+                        [0.03, 0.025, 0.02, 0.8]
+                    },
+                );
+                if on {
+                    batch.rect(
+                        min + Vec2::new(6.0 * u, 2.0 * u),
+                        Vec2::new(size.x - 12.0 * u, 2.5 * u),
+                        ACCENT,
+                    );
+                }
+                let (name, key) = match tab {
+                    Tab::Weapons => ("Weapons", "Q"),
+                    Tab::Craft => ("Craft", "E"),
+                };
+                let label = format!("{name}  {key}");
+                batch.text_centered(
+                    &label,
+                    min.x + size.x / 2.0,
+                    min.y + (size.y - small) / 2.0,
+                    small,
+                    if on { WHITE } else { MUTED },
+                );
+            }
+        }
+        if self.tab == Tab::Craft {
+            if let Some(view) = craft {
+                self.draw_craft(batch, view, &full, shift, r);
+            }
+            return;
+        }
         // Header (#421): the highlighted weapon's icon, its name with ammo or lock, and
         // what it does; the keys on the right.
         let pad = 14.0 * u;
@@ -471,7 +704,11 @@ impl WeaponGrid {
                 );
             }
         }
-        let keys = "Arrows or 1-9 move  -  Enter or click picks  -  F-key pins  -  Esc closes";
+        let keys = if self.craft_on {
+            "Arrows or 1-9 move  -  Enter or click picks  -  F-key pins  -  E crafts  -  Esc closes"
+        } else {
+            "Arrows or 1-9 move  -  Enter or click picks  -  F-key pins  -  Esc closes"
+        };
         batch.text_centered(
             keys,
             origin.x + w / 2.0,
@@ -556,6 +793,261 @@ impl WeaponGrid {
     }
 }
 
+impl WeaponGrid {
+    /// The Craft tab's contents in the pane laid out by `l`, moved by `shift` (the slide).
+    fn draw_craft(&self, batch: &mut HudBatch, view: &CraftView, l: &Layout, shift: Vec2, r: f32) {
+        let (u, small, text) = (l.u, l.small, l.text);
+        let origin = l.origin + shift;
+        let pad = 14.0 * u;
+        // Header: the team's materials, held ones bright.
+        batch.text(
+            "Materials",
+            origin + Vec2::new(pad, pad),
+            (20.0 * u).max(16.0),
+            WHITE,
+        );
+        let isz = 30.0 * u;
+        let mut x = origin.x + pad;
+        let y = origin.y + pad + (20.0 * u).max(16.0) + 10.0 * u;
+        for p in &view.pouch {
+            let held = p.count > 0;
+            let t = p.count.to_string();
+            let tw = HudBatch::text_width(&t, text);
+            let cell = isz + 8.0 * u + tw + 14.0 * u;
+            batch.panel(
+                Vec2::new(x, y),
+                Vec2::new(cell - 6.0 * u, isz + 6.0 * u),
+                if held {
+                    [0.16, 0.13, 0.08, 0.95]
+                } else {
+                    [0.08, 0.07, 0.06, 0.8]
+                },
+            );
+            let k = if held { 1.0 } else { 0.45 };
+            batch.icon(
+                &p.icon,
+                Vec2::new(x + 3.0 * u + isz / 2.0, y + 3.0 * u + isz / 2.0),
+                Vec2::splat(isz),
+                false,
+                [k, k, k, 1.0],
+            );
+            batch.text(
+                &t,
+                Vec2::new(x + isz + 8.0 * u, y + (isz + 6.0 * u - text) / 2.0),
+                text,
+                if held { AMMO } else { MUTED },
+            );
+            x += cell;
+        }
+        // Recipe cards, two columns.
+        let c = craft_layout(l, view.entries.len());
+        for (i, e) in view.entries.iter().enumerate() {
+            let (min, size) = c.card(i);
+            let row = i / 2;
+            let p = ((r - 0.25 - row as f32 * 0.05) / 0.6).clamp(0.0, 1.0);
+            let dx = if self.open {
+                (1.0 - ease_out(p)) * 48.0 * u
+            } else {
+                0.0
+            };
+            let min = min + shift + Vec2::new(dx, 0.0);
+            let hl = self.craft_cursor == i;
+            let ready = e.refusal.is_none();
+            if hl {
+                let b = 3.0 * u;
+                batch.panel(min - Vec2::splat(b), size + 2.0 * b, ACCENT);
+            }
+            let bg = match (hl, ready) {
+                (true, _) => [0.24, 0.2, 0.14, 1.0],
+                (false, true) => [0.17, 0.14, 0.09, 0.98],
+                (false, false) => [0.1, 0.085, 0.07, 0.98],
+            };
+            batch.panel(min, size, bg);
+            if ready {
+                batch.rect(
+                    min + Vec2::new(0.0, 4.0 * u),
+                    Vec2::new(3.5 * u, size.y - 8.0 * u),
+                    GOOD,
+                );
+            }
+            let osz = size.y - 10.0 * u;
+            let dim = if ready { 1.0 } else { 0.6 };
+            batch.icon(
+                &e.icon,
+                min + Vec2::new(5.0 * u + osz / 2.0, size.y / 2.0),
+                Vec2::splat(osz),
+                false,
+                [dim, dim, dim, 1.0],
+            );
+            let tx = min.x + osz + 14.0 * u;
+            batch.text(
+                &e.name,
+                Vec2::new(tx, min.y + 5.0 * u),
+                text,
+                if ready { WHITE } else { MUTED },
+            );
+            let nw = HudBatch::text_width(&e.name, text);
+            let ox = tx + nw + 10.0 * u;
+            if ox + HudBatch::text_width(&e.output, small) < min.x + size.x - 6.0 * u {
+                batch.text(
+                    &e.output,
+                    Vec2::new(ox, min.y + 5.0 * u + (text - small) * 0.6),
+                    small,
+                    AMMO,
+                );
+            }
+            // Inputs: icon, then owned / needed (red when short).
+            let iy = min.y + size.y - small - 6.0 * u;
+            let is = small * 1.3;
+            let mut ix = tx;
+            for inp in &e.inputs {
+                batch.icon(
+                    &inp.icon,
+                    Vec2::new(ix + is / 2.0, iy + small / 2.0),
+                    Vec2::splat(is),
+                    false,
+                    WHITE,
+                );
+                let t = format!("{}/{}", inp.have.min(99), inp.need);
+                let enough = inp.have >= u16::from(inp.need);
+                batch.text(
+                    &t,
+                    Vec2::new(ix + is + 3.0 * u, iy),
+                    small,
+                    if enough { GOOD } else { LOCK },
+                );
+                ix += is + HudBatch::text_width(&t, small) + 14.0 * u;
+            }
+        }
+        // Footer: the highlighted recipe's state, then the keys.
+        if let Some(e) = view.entries.get(self.craft_cursor) {
+            let (t, col) = match &e.refusal {
+                None => (format!("Enter crafts {}: {}", e.name, e.output), AMMO),
+                Some(why) => (format!("{}: {why}", e.name), LOCK),
+            };
+            batch.text_centered(
+                &t,
+                origin.x + l.w / 2.0,
+                origin.y + l.h - 2.0 * small - 16.0 * u,
+                small,
+                col,
+            );
+        }
+        if view.entries.is_empty() {
+            batch.text_centered(
+                "No recipes in this match",
+                origin.x + l.w / 2.0,
+                origin.y + l.h / 2.0,
+                text,
+                MUTED,
+            );
+        }
+        batch.text_centered(
+            "Arrows move  -  Enter or click crafts  -  Q weapons  -  Esc closes",
+            origin.x + l.w / 2.0,
+            origin.y + l.h - small - 9.0 * u,
+            small,
+            MUTED,
+        );
+    }
+}
+
+impl WeaponGrid {
+    /// The pane's layout for the tab showing: the weapon grid's, grown on the Craft tab
+    /// until its cards fit (the pane keeps its size when switching tabs where it can).
+    fn pane(
+        &self,
+        entries: &[GridEntry],
+        craft: Option<&CraftView>,
+        viewport: Vec2,
+        scale: f32,
+    ) -> Layout {
+        let l = layout(entries, viewport, scale);
+        match (self.tab, craft) {
+            (Tab::Craft, Some(v)) => craft_pane(l, v.entries.len(), viewport),
+            _ => l,
+        }
+    }
+}
+
+/// `l` grown (and re-centred) so `n` recipe cards fit at a comfortable size, within the
+/// window, leaving room for the tabs above.
+fn craft_pane(mut l: Layout, n: usize, viewport: Vec2) -> Layout {
+    let u = l.u;
+    let rows = n.div_ceil(2).max(1) as f32;
+    let card = (l.small * 2.0 + 18.0 * u).max(44.0 * u);
+    let need_h = craft_head(&l) + craft_foot(&l) + rows * (card + 6.0 * u);
+    let need_w = 760.0 * u;
+    let tabs = l.small + 16.0 * u;
+    l.h = l.h.max(need_h).min(viewport.y - tabs - 4.0);
+    l.w = l.w.max(need_w).min(0.97 * viewport.x);
+    l.origin = Vec2::new(
+        (viewport.x - l.w) * 0.5,
+        ((viewport.y - l.h) * 0.5).max(tabs + 2.0),
+    );
+    l
+}
+
+fn craft_head(l: &Layout) -> f32 {
+    let u = l.u;
+    14.0 * u + (20.0 * u).max(16.0) + 10.0 * u + 36.0 * u + 12.0 * u
+}
+
+fn craft_foot(l: &Layout) -> f32 {
+    2.0 * l.small + 30.0 * l.u
+}
+
+/// Where the Craft tab's cards go inside the pane laid out by `l`.
+struct CraftLayout {
+    top: Vec2,
+    card: Vec2,
+    gap: f32,
+}
+
+impl CraftLayout {
+    fn card(&self, i: usize) -> (Vec2, Vec2) {
+        let (row, col) = (i / 2, i % 2);
+        let min = self.top
+            + Vec2::new(
+                col as f32 * (self.card.x + self.gap),
+                row as f32 * (self.card.y + self.gap),
+            );
+        (min, self.card)
+    }
+}
+
+fn craft_layout(l: &Layout, n: usize) -> CraftLayout {
+    let u = l.u;
+    let pad = 14.0 * u;
+    let gap = 6.0 * u;
+    let head = craft_head(l);
+    let foot = craft_foot(l);
+    let rows = n.div_ceil(2).max(1) as f32;
+    let avail = l.h - head - foot;
+    let ch = ((avail - gap * (rows - 1.0)) / rows).min(64.0 * u);
+    let cw = (l.w - 2.0 * pad - gap) / 2.0;
+    CraftLayout {
+        top: l.origin + Vec2::new(pad, head),
+        card: Vec2::new(cw, ch),
+        gap,
+    }
+}
+
+/// The pane's two tab labels, above its top-left corner: `(tab, min, size)`.
+fn tab_rects(l: &Layout) -> [(Tab, Vec2, Vec2); 2] {
+    let u = l.u;
+    let size = Vec2::new(
+        HudBatch::text_width("Weapons  Q", l.small) + 28.0 * u,
+        l.small + 14.0 * u,
+    );
+    let y = (l.origin.y - size.y + 2.0 * u).max(0.0);
+    let x = l.origin.x + 14.0 * u;
+    [
+        (Tab::Weapons, Vec2::new(x, y), size),
+        (Tab::Craft, Vec2::new(x + size.x + 6.0 * u, y), size),
+    ]
+}
+
 /// A padlock in a locked weapon's cell, centred at `c`, `s` wide, with the rounds left
 /// beside it.
 fn padlock(batch: &mut HudBatch, c: Vec2, s: f32, rounds: u32, text: f32) {
@@ -611,6 +1103,7 @@ const LOCK_METAL: Rgba = [0.72, 0.74, 0.78, 1.0];
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const MUTED: Rgba = [0.8, 0.82, 0.88, 1.0];
 const LOCK: Rgba = [1.0, 0.45, 0.35, 1.0];
+const GOOD: Rgba = [0.55, 0.95, 0.5, 1.0];
 
 fn first_cell(grid: &[Vec<&GridEntry>]) -> Option<(usize, usize)> {
     grid.iter().position(|r| !r.is_empty()).map(|r| (r, 0))
@@ -733,7 +1226,7 @@ mod tests {
         let vp = Vec2::new(1920.0, 1080.0);
         let pane_x = |g: &WeaponGrid| {
             let mut b = HudBatch::default();
-            g.draw(&mut b, &s, None, vp, 1.0);
+            g.draw(&mut b, &s, None, None, vp, 1.0);
             b.items.iter().find_map(|i| match i {
                 tt_render::hud::HudItem::Panel { min, .. } => Some(min.x),
                 _ => None,
@@ -773,7 +1266,7 @@ mod tests {
         g.handle(UiAction::WeaponGrid, &s, Some(WeaponId(3)));
         g.animate(1.0); // slid in (#588)
         let mut b = HudBatch::default();
-        g.draw(&mut b, &s, None, vp, 1.0);
+        g.draw(&mut b, &s, None, None, vp, 1.0);
         // Each drawn cell (66 x 58 at 1080p) maps back to a distinct cell.
         let cells: Vec<Vec2> = b
             .items
@@ -841,6 +1334,7 @@ mod tests {
         g.draw(
             &mut b,
             &entries,
+            None,
             Some(WeaponId(0)),
             Vec2::new(1920.0, 1080.0),
             1.0,
