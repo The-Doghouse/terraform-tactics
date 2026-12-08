@@ -2231,7 +2231,9 @@ fn prepare_scene(renderer: &mut Renderer, game: &mut Game) {
     ));
     renderer.lighting().set_steady(lava);
     renderer.scar(&game.frame_events, Some(game.time()));
+    let view = game.camera.render_camera().visible_rect(48.0);
     let scene = renderer.scene();
+    scene.state.view = Some(view);
     scene
         .state
         .read_terrain(&game.frame_events, &game.world.terrain);
