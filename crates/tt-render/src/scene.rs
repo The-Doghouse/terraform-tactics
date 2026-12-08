@@ -3116,6 +3116,8 @@ impl SceneState {
     /// them. Call with the same events just before [`SceneState::on_events`]; without it,
     /// debris takes the theme's tint and doesn't settle.
     pub fn read_terrain(&mut self, events: &[SimEvent], terrain: &tt_terrain::Terrain) {
+        // Structures' rooms (#704): a dented shell opens, a shattered one stops drawing.
+        self.veils.read_shells(events, terrain);
         self.pending_ground.clear();
         self.pending_landing.clear();
         self.casing_ground.clear();

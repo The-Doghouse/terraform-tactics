@@ -689,6 +689,10 @@ lamp under the ceiling. Over it, by `hide`, it draws the facade, styled per kind
 - portholes (pods, wrecks).
 
 Crates, objects and drops inside a hidden room aren't drawn, and decoration skips rooms.
+The renderer reads each room's shell (2 px outside its walls, `rooms::shell_of`) when the
+map is set and after carves near it (`Veils::read_shells`, #704), against its first read:
+a dented shell opens the room, and one down to 60% (or its ceiling to 45%) is `gone`, so a
+blown-apart house leaves open sky rather than a back wall hanging in the air.
 `cargo run -p tt-render --example structure_gallery` writes each closed and open.
 
 ---
