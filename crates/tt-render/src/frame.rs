@@ -44,8 +44,22 @@ impl Quality {
     }
 }
 
-/// The background column table's format (#587): surface, slope, occluder line.
-const COLS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// The background column table's format (#587): surface, slope, occluder line. Full floats
+/// where the GPU can render to them; else half floats (some GL drivers can't render to
+/// `Rgba32Float`), a little coarser on very tall layers.
+fn cols_format(gpu: &Gpu) -> wgpu::TextureFormat {
+    let full = wgpu::TextureFormat::Rgba32Float;
+    if gpu
+        .adapter
+        .get_texture_format_features(full)
+        .allowed_usages
+        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+    {
+        full
+    } else {
+        wgpu::TextureFormat::Rgba16Float
+    }
+}
 /// Scene target format: linear HDR.
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -161,6 +175,8 @@ struct Targets {
     scene_copy: wgpu::Texture,
     water_bind: wgpu::BindGroup,
     hdr_view: wgpu::TextureView,
+    /// The background pass's stencil (#587).
+    stencil_view: wgpu::TextureView,
     tonemap_bind: wgpu::BindGroup,
     bloom: BloomTargets,
 }
@@ -177,6 +193,8 @@ pub struct Renderer {
     /// (its width, view and bind group), made for the target's width.
     columns: wgpu::RenderPipeline,
     cols_layout: wgpu::BindGroupLayout,
+    /// The column table's format ([`cols_format`]).
+    cols_format: wgpu::TextureFormat,
     cols: Option<(u32, wgpu::TextureView, wgpu::BindGroup)>,
     bg_buffer: wgpu::Buffer,
     bg_bind: wgpu::BindGroup,
@@ -189,6 +207,10 @@ pub struct Renderer {
     bake_layout: wgpu::BindGroupLayout,
     terrain_pipeline: wgpu::RenderPipeline,
     bake_pipeline: wgpu::RenderPipeline,
+    /// Marks what the terrain covers, so the background skips it (#587).
+    mask_pipeline: wgpu::RenderPipeline,
+    /// Bakes the painted ground (#587).
+    albedo_pipeline: wgpu::RenderPipeline,
     relief_pipeline: wgpu::RenderPipeline,
     terrain: Option<TerrainRenderer>,
     scene: SceneGpu,
@@ -230,6 +252,58 @@ pub(crate) fn pipeline(
     format: wgpu::TextureFormat,
     blend: Option<wgpu::BlendState>,
 ) -> wgpu::RenderPipeline {
+    pipeline_ds(device, label, module, vs, fs, layouts, format, blend, None)
+}
+
+/// The background pass's stencil (#587): the terrain marks the pixels it will cover
+/// opaquely, and the sky, parallax layers and far motes skip them.
+pub(crate) const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
+
+/// Stencil state for the background pass: `mark` writes 1 where the fragment survives;
+/// otherwise draw only where it is still 0.
+pub(crate) fn stencil(mark: bool) -> wgpu::DepthStencilState {
+    let face = if mark {
+        wgpu::StencilFaceState {
+            compare: wgpu::CompareFunction::Always,
+            fail_op: wgpu::StencilOperation::Keep,
+            depth_fail_op: wgpu::StencilOperation::Keep,
+            pass_op: wgpu::StencilOperation::Replace,
+        }
+    } else {
+        wgpu::StencilFaceState {
+            compare: wgpu::CompareFunction::NotEqual,
+            fail_op: wgpu::StencilOperation::Keep,
+            depth_fail_op: wgpu::StencilOperation::Keep,
+            pass_op: wgpu::StencilOperation::Keep,
+        }
+    };
+    wgpu::DepthStencilState {
+        format: STENCIL_FORMAT,
+        depth_write_enabled: Some(false),
+        depth_compare: Some(wgpu::CompareFunction::Always),
+        stencil: wgpu::StencilState {
+            front: face,
+            back: face,
+            read_mask: 0xff,
+            write_mask: 0xff,
+        },
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
+/// [`pipeline`] with a depth-stencil state.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pipeline_ds(
+    device: &wgpu::Device,
+    label: &str,
+    module: &wgpu::ShaderModule,
+    vs: &str,
+    fs: &str,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+    depth_stencil: Option<wgpu::DepthStencilState>,
+) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
         bind_group_layouts: layouts,
@@ -245,7 +319,7 @@ pub(crate) fn pipeline(
             buffers: &[],
         },
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
+        depth_stencil,
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module,
@@ -254,7 +328,12 @@ pub(crate) fn pipeline(
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend,
-                write_mask: wgpu::ColorWrites::ALL,
+                // The stencil mark writes no colour.
+                write_mask: if fs == "fs_mask" {
+                    wgpu::ColorWrites::empty()
+                } else {
+                    wgpu::ColorWrites::ALL
+                },
             })],
         }),
         multiview_mask: None,
@@ -391,7 +470,7 @@ impl Renderer {
                 count: None,
             }],
         });
-        let sky = pipeline(
+        let sky = pipeline_ds(
             device,
             "sky",
             &bg_mod,
@@ -400,6 +479,7 @@ impl Renderer {
             &[Some(&globals_layout), Some(&bg_layout), Some(&cols_layout)],
             HDR_FORMAT,
             None,
+            Some(stencil(false)),
         );
         let columns = pipeline(
             device,
@@ -408,10 +488,10 @@ impl Renderer {
             "vs_fullscreen",
             "fs_columns",
             &[Some(&globals_layout), Some(&bg_layout)],
-            COLS_FORMAT,
+            cols_format(gpu),
             None,
         );
-        let layers = pipeline(
+        let layers = pipeline_ds(
             device,
             "parallax layers",
             &bg_mod,
@@ -429,6 +509,7 @@ impl Renderer {
                     operation: wgpu::BlendOperation::Add,
                 },
             }),
+            Some(stencil(false)),
         );
         let tonemap = pipeline(
             device,
@@ -446,6 +527,18 @@ impl Renderer {
             device,
             "terrain",
             &[common, include_str!("../shaders/terrain.wgsl")].concat(),
+        );
+        // The terrain's stencil mark under the background (#587).
+        let mask_pipeline = pipeline_ds(
+            device,
+            "terrain mask",
+            &terrain_mod,
+            "vs_fullscreen",
+            "fs_mask",
+            &[Some(&globals_layout), Some(&terrain_layout)],
+            HDR_FORMAT,
+            None,
+            Some(stencil(true)),
         );
         let terrain_pipeline = pipeline(
             device,
@@ -472,6 +565,17 @@ impl Renderer {
             crate::terrain::RELIEF_FORMAT,
             None,
         );
+        // The painted ground baked where it changes (#587), for Medium and Low.
+        let albedo_pipeline = pipeline(
+            device,
+            "terrain albedo",
+            &terrain_mod,
+            "vs_fullscreen",
+            "fs_albedo",
+            &[Some(&globals_layout), Some(&terrain_layout)],
+            crate::terrain::ALBEDO_FORMAT,
+            None,
+        );
         // Cave shade baked where the terrain changes (#587).
         let bake_pipeline = pipeline(
             device,
@@ -483,7 +587,7 @@ impl Renderer {
             crate::terrain::BAKE_FORMAT,
             None,
         );
-        let bloom = Bloom::new(device, &globals_layout, common, HDR_FORMAT);
+        let bloom = Bloom::new(device, &globals_layout, common, gpu.bloom_format());
         let water = WaterGpu::new(device, &globals_layout, common);
         let targets = Self::make_targets(device, &hdr_layout, &bloom, &water, size);
         let mut lights = LightGpuPass::new(gpu, &globals_layout, common, HDR_FORMAT);
@@ -503,6 +607,8 @@ impl Renderer {
             bake_layout,
             terrain_pipeline,
             bake_pipeline,
+            albedo_pipeline,
+            mask_pipeline,
             relief_pipeline,
             terrain: None,
             output_format,
@@ -513,6 +619,7 @@ impl Renderer {
             layers,
             columns,
             cols_layout,
+            cols_format: cols_format(gpu),
             cols: None,
             bg_buffer,
             bg_bind,
@@ -557,6 +664,22 @@ impl Renderer {
             view_formats: &[],
         });
         let hdr_view = hdr.create_view(&Default::default());
+        let stencil_view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("background stencil"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: STENCIL_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
         let scene_copy = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("scene copy (water refraction)"),
             size: wgpu::Extent3d {
@@ -576,7 +699,7 @@ impl Renderer {
             &scene_copy.create_view(&Default::default()),
             &bloom.sampler,
         );
-        let bloom_targets = bloom.targets(device, &hdr_view, size, HDR_FORMAT);
+        let bloom_targets = bloom.targets(device, &hdr_view, size, bloom.format);
         let tonemap_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tonemap input"),
             layout: hdr_layout,
@@ -601,6 +724,7 @@ impl Renderer {
             scene_copy,
             water_bind,
             hdr_view,
+            stencil_view,
             tonemap_bind,
             bloom: bloom_targets,
         }
@@ -732,7 +856,7 @@ impl Renderer {
     pub fn set_palette(&mut self, gpu: &Gpu, palette: &TerrainPalette) {
         self.palette = *palette;
         self.scene.state.material_colors = crate::debris::MatColors::table(palette);
-        if let Some(tr) = &self.terrain {
+        if let Some(tr) = &mut self.terrain {
             tr.set_palette(gpu, palette);
         }
     }
@@ -969,7 +1093,7 @@ impl Renderer {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: COLS_FORMAT,
+                    format: self.cols_format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
@@ -1005,15 +1129,24 @@ impl Renderer {
                 .timer
                 .as_mut()
                 .and_then(|t| t.pass(PassId::Background.name()));
-            let mut pass = crate::gpu::color_pass(
+            let mut pass = crate::gpu::color_stencil_pass(
                 &mut encoder,
                 PassId::Background.name(),
                 &self.targets.hdr_view,
+                &self.targets.stencil_view,
                 // Alpha 0 (not foreground, #162): the sky skips pixels hidden behind the
                 // layers (#587), and they keep this.
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                 ts,
             );
+            pass.set_stencil_reference(1);
+            // What the terrain will cover opaquely gets no background (#587).
+            if let Some(terrain) = &self.terrain {
+                pass.set_pipeline(&self.mask_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &terrain.bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
             pass.set_pipeline(&self.sky);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &self.bg_bind, &[]);
@@ -1046,6 +1179,23 @@ impl Renderer {
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, &terrain.bind, &[]);
                 for [x, y, w, h] in relief {
+                    pass.set_scissor_rect(x, y, w, h);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            let albedo = terrain.take_albedo();
+            if !albedo.is_empty() {
+                let mut pass = crate::gpu::color_pass(
+                    &mut encoder,
+                    "terrain albedo",
+                    &terrain.albedo_view,
+                    wgpu::LoadOp::Load,
+                    None,
+                );
+                pass.set_pipeline(&self.albedo_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &terrain.bind, &[]);
+                for [x, y, w, h] in albedo {
                     pass.set_scissor_rect(x, y, w, h);
                     pass.draw(0..3, 0..1);
                 }

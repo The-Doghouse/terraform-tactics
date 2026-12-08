@@ -109,7 +109,8 @@ impl Gpu {
         };
 
         // Timestamps are optional: per-pass timings are empty without them (§17 perf).
-        let wanted = wgpu::Features::TIMESTAMP_QUERY;
+        // Packed float render targets halve the bloom chain's bandwidth (#587).
+        let wanted = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::RG11B10UFLOAT_RENDERABLE;
         let features = adapter.features() & wanted;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -139,6 +140,20 @@ impl Gpu {
         ))
     }
 
+    /// The bloom chain's format (#587): packed `Rg11b10Ufloat` (4 bytes a texel; bloom
+    /// is never negative and needs no alpha) where it can be rendered to, else half floats.
+    pub fn bloom_format(&self) -> wgpu::TextureFormat {
+        if self
+            .device
+            .features()
+            .contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE)
+        {
+            wgpu::TextureFormat::Rg11b10Ufloat
+        } else {
+            wgpu::TextureFormat::Rgba16Float
+        }
+    }
+
     /// Human-readable adapter description.
     pub fn describe(&self) -> String {
         let i = self.adapter.get_info();
@@ -148,6 +163,41 @@ impl Gpu {
 
 /// A render pass that draws into `view` after `load` (a clear or the existing contents),
 /// timed with `timestamps` when GPU timing is on.
+/// [`color_pass`] with a stencil attachment, cleared to 0 (#587: the background skips what
+/// the terrain covers).
+pub(crate) fn color_stencil_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    label: &str,
+    view: &wgpu::TextureView,
+    stencil: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+    timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) -> wgpu::RenderPass<'e> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: stencil,
+            depth_ops: None,
+            stencil_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0),
+                store: wgpu::StoreOp::Discard,
+            }),
+        }),
+        timestamp_writes: timestamps,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
+}
+
 pub(crate) fn color_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     label: &str,

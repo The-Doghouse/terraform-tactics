@@ -1071,16 +1071,29 @@ through `gpu::color_pass`.
 - Targets: 144 fps at 1440p on a mid-range 2020 GPU, 60 fps on integrated graphics at 1080p.
   `cargo run --release -p tt-render --example frame_bench [-- 1920x1080 classic medium]`
   measures a heavy scene per pass (`WGPU_POWER_PREF=low` picks an integrated GPU; one
-  without Vulkan drivers runs through `WGPU_BACKEND=gl`). #587 measured an RTX-class GPU at
+  without Vulkan drivers runs through `WGPU_BACKEND=gl`; Mesa's llvmpipe, with
+  `LIBGL_ALWAYS_SOFTWARE=1`, stands in for a weak GPU). The ignored test `frame_profile`
+  (tt-app) times a whole app frame's phases over an AI match. #587 measured an RTX-class GPU at
   ~450 fps at 1440p, and a 2-CU Radeon 610M at 1080p: 10 fps before, now 16 / 34 / 54 fps
-  at High / Medium / Low.
+  at High / Medium / Low. The second round (#645) halved Medium's GPU time again (RTX:
+  0.34 → 0.17 ms; llvmpipe 39 → 46 fps, Low 60 → 69).
 - **What keeps it cheap** (#587):
-  - The terrain pass reads two bakes (`TerrainRenderer`, group 2), re-rendered only where
+  - The terrain pass reads three bakes (`TerrainRenderer`, group 2), re-rendered only where
     the terrain changed:
-    - cave occlusion and back walls at ¼ resolution (`fs_bake`, the changed chunks grown by
-      `BAKE_REACH`);
+    - at ¼ resolution (`fs_bake`, the changed chunks grown by `BAKE_REACH`; all of it when
+      the palette changes): cave occlusion, back walls, the cavity ring's average and the
+      far drop shadow;
     - the relief's gradient at world resolution (`fs_relief`, RG8 square-root encoded;
-      changed chunks only).
+      changed chunks only);
+    - the painted ground at world resolution (`fs_albedo`, sRGB: the blended patterns,
+      brush strokes and roots; chunks whose distance field changed). Medium and Low read
+      it; High paints per pixel. Alpha 0 marks lava and water, always painted live.
+  - Deep in the ground (past the 16 px bevel and the crust) the pass takes no edge normal,
+    and air 11 px out takes no near-shadow tap.
+  - The background pass has a stencil (`frame::stencil`): `fs_mask` marks what the
+    terrain will cover opaquely, and the sky, layers and far motes skip it (GPUs test it
+    before shading; llvmpipe doesn't).
+  - Bloom's levels are `Rg11b10Ufloat` where renderable (`Gpu::bloom_format`).
   - The background draws a column table first (`fs_columns`, Rgba32Float, one texel per
     screen column and layer): each layer's silhouette and slope once per column, and the
     line below which nearer opaque layers hide it. Layers and the sky discard hidden

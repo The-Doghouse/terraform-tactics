@@ -227,8 +227,8 @@ impl MotesGpu {
                 operation: wgpu::BlendOperation::Add,
             },
         };
-        let make = |label, entry| {
-            crate::frame::pipeline(
+        let make = |label, entry, ds| {
+            crate::frame::pipeline_ds(
                 device,
                 label,
                 &module,
@@ -237,11 +237,17 @@ impl MotesGpu {
                 &[Some(globals_layout), Some(&layout)],
                 format,
                 Some(blend),
+                ds,
             )
         };
         MotesGpu {
-            back: make("motes behind", "fs_motes_back"),
-            front: make("motes in front", "fs_motes_front"),
+            // Drawn in the background pass, under the terrain's stencil (#587).
+            back: make(
+                "motes behind",
+                "fs_motes_back",
+                Some(crate::frame::stencil(false)),
+            ),
+            front: make("motes in front", "fs_motes_front", None),
             buffer,
             bind,
         }

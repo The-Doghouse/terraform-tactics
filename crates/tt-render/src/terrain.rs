@@ -209,9 +209,15 @@ pub struct TerrainRenderer {
     pub(crate) bake_bind: wgpu::BindGroup,
     /// Texels of the bake still to render (x0, y0, x1, y1), after terrain changes.
     bake_dirty: Option<[u32; 4]>,
+    /// The bake's size in texels.
+    bake_size: (u32, u32),
     /// The relief gradient at world resolution (#587), and the chunks to re-bake (`None`:
     /// all of it).
     pub(crate) relief_view: wgpu::TextureView,
+    /// The painted ground colour at world resolution (#587), and the chunks to re-bake
+    /// (`None`: all of them).
+    pub(crate) albedo_view: wgpu::TextureView,
+    albedo_dirty: Option<Vec<usize>>,
     relief_dirty: Option<Vec<usize>>,
 }
 
@@ -265,12 +271,16 @@ const BAKE_REACH: (i32, i32) = (608, 448);
 pub(crate) const BAKE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// The baked relief gradient's format (#587).
 pub(crate) const RELIEF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
+/// The baked albedo's format (#587): the painted ground colour at world resolution, for
+/// Medium and Low. sRGB keeps its darks smooth; alpha 0 marks animated ground (lava,
+/// water) that the terrain pass paints live.
+pub(crate) const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// The terrain pass's group 2: the baked shade (#587).
 pub(crate) fn bake_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("terrain bake"),
-        entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+        entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
@@ -446,6 +456,21 @@ impl TerrainRenderer {
             view_formats: &[],
         });
         let relief_view = relief_tex.create_view(&Default::default());
+        let albedo_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain albedo"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: ALBEDO_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let albedo_view = albedo_tex.create_view(&Default::default());
         let bake_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terrain bake"),
             layout: bake_layout,
@@ -458,14 +483,21 @@ impl TerrainRenderer {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&relief_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&albedo_view),
+                },
             ],
         });
         TerrainRenderer {
             relief_view,
             relief_dirty: None,
+            albedo_view,
+            albedo_dirty: None,
             bake_view,
             bake_bind,
             bake_dirty: Some([0, 0, bake_size.0, bake_size.1]),
+            bake_size,
             chunks: (cw, ch),
             mat_tex,
             sdf_tex,
@@ -536,9 +568,13 @@ impl TerrainRenderer {
     }
 
     /// Replace the palette (theme change).
-    pub fn set_palette(&self, gpu: &Gpu, palette: &TerrainPalette) {
+    pub fn set_palette(&mut self, gpu: &Gpu, palette: &TerrainPalette) {
         gpu.queue
             .write_buffer(&self.palette, 0, bytemuck::bytes_of(palette));
+        // The bake holds the far drop shadow, cast along the theme's light, and the albedo
+        // the theme's colours (#587).
+        self.bake_dirty = Some([0, 0, self.bake_size.0, self.bake_size.1]);
+        self.albedo_dirty = None;
     }
 
     fn write_tile(&self, gpu: &Gpu, tex: &wgpu::Texture, c: usize, data: &[u8]) {
@@ -604,6 +640,22 @@ impl TerrainRenderer {
                 .into_iter()
                 .map(|c| [c as u32 % cw * CHUNK, c as u32 / cw * CHUNK, CHUNK, CHUNK])
                 .collect(),
+        }
+    }
+
+    /// The albedo to re-bake now (#587), as world px rectangles (x, y, w, h), clearing it.
+    pub(crate) fn take_albedo(&mut self) -> Vec<[u32; 4]> {
+        let (cw, ch) = self.chunks;
+        match self.albedo_dirty.replace(Vec::new()) {
+            None => vec![[0, 0, cw * CHUNK, ch * CHUNK]],
+            Some(mut cs) => {
+                cs.sort_unstable();
+                cs.dedup();
+                cs
+            }
+            .into_iter()
+            .map(|c| [c as u32 % cw * CHUNK, c as u32 / cw * CHUNK, CHUNK, CHUNK])
+            .collect(),
         }
     }
 
@@ -740,6 +792,10 @@ impl TerrainRenderer {
         };
         for (c, tile) in &tiles {
             self.write_tile(gpu, &self.sdf_tex, *c, tile);
+        }
+        // The albedo's roots follow the depth, so it re-bakes wherever the field changed.
+        if let Some(a) = &mut self.albedo_dirty {
+            a.extend(&dirty);
         }
         stats.sdf_chunks = tiles.len() as u32;
         stats
