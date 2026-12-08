@@ -106,6 +106,9 @@ pub struct FrameParams {
     pub post: PostParams,
     /// Sea level (world y) for the water pass; `None` = no sea.
     pub water_level: Option<f32>,
+    /// The shake's roll, radians (#590): tonemap turns the scene (never the HUD) and
+    /// zooms in just enough to keep the corners covered.
+    pub roll: f32,
 }
 
 impl Default for FrameParams {
@@ -116,6 +119,7 @@ impl Default for FrameParams {
             exposure: 1.0,
             post: PostParams::default(),
             water_level: None,
+            roll: 0.0,
         }
     }
 }
@@ -134,6 +138,9 @@ struct Globals {
     post: [f32; 4],
     /// The graphics style (§10.5): x = index, yzw = mono tint (linear).
     style: [f32; 4],
+    /// Screen effects (#590): x = roll (radians), y = zoom-blur strength, zw = its centre
+    /// (scene UV).
+    fx: [f32; 4],
     /// The 8-bit style's palette, sRGB (#122); zeros in other styles.
     pixel8: [[f32; 4]; crate::pixel8::PALETTE_SIZE],
 }
@@ -880,6 +887,23 @@ impl Renderer {
                 aberration,
             ],
             style: self.style.uniform(),
+            fx: {
+                let blur = self
+                    .lighting
+                    .zoom_blur(frame.time)
+                    .map(|(at, k)| (frame.camera.world_to_screen(at) / frame.camera.viewport, k));
+                let (c, k) = blur.unwrap_or((glam::Vec2::splat(0.5), 0.0));
+                [
+                    if pixel8 { 0.0 } else { frame.roll },
+                    if pixel8 {
+                        0.0
+                    } else {
+                        k * post.aberration_scale.clamp(0.0, 1.0)
+                    },
+                    c.x,
+                    c.y,
+                ]
+            },
             pixel8: if pixel8 {
                 crate::pixel8::palette(&self.bg_theme, &self.palette)
             } else {

@@ -4434,6 +4434,7 @@ impl Game {
             camera: self.camera.render_camera(),
             time: self.time as f32,
             water_level: Some(f(self.world.terrain.water_level)),
+            roll: self.camera.roll,
             ..Default::default()
         }
     }

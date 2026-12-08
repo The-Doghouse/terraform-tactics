@@ -69,6 +69,10 @@ fn spring(x: Vec2, v: Vec2, w: f32, dt: f32) -> (Vec2, Vec2) {
 /// noise's phase.
 const FAST_SHAKE_HZ: f32 = 40.0;
 const SLOW_SHAKE_HZ: f32 = 17.0;
+/// Trauma past which the view starts to roll (#590): only the heaviest blasts.
+pub const ROLL_FROM: f32 = 0.55;
+/// The roll at full trauma, radians (about 1.5°).
+pub const MAX_ROLL: f32 = 0.026;
 /// The kick spring's frequency (Hz) and damping ratio (#590).
 const KICK_HZ: f32 = 4.2;
 const KICK_DAMPING: f32 = 0.38;
@@ -103,6 +107,9 @@ pub struct CameraController {
     pub trauma_decay: f32,
     /// Maximum shake offset in screen pixels at trauma 1.
     pub max_shake_px: f32,
+    /// The view's roll this frame (radians, #590): only heavy shakes (trauma past
+    /// [`ROLL_FROM`]) tilt the picture, swaying slowly, up to [`MAX_ROLL`].
+    pub roll: f32,
     /// The player's shake strength (`settings.ron` `shake`, #590): `0` turns shake and kicks
     /// off, `1` is full.
     pub shake_strength: f32,
@@ -167,6 +174,7 @@ impl CameraController {
             zoom_rate: 6.0,
             zoom_limits: (0.25, 4.0),
             trauma: 0.0,
+            roll: 0.0,
             trauma_decay: 1.6,
             max_shake_px: 18.0,
             shake_strength: 1.0,
@@ -399,6 +407,10 @@ impl CameraController {
         } else {
             self.shake_offset = self.kick;
         }
+        // Huge blasts tilt the picture too, a slow sway rather than a rattle (#590).
+        let heavy = ((self.trauma - ROLL_FROM) / (1.0 - ROLL_FROM)).clamp(0.0, 1.0);
+        let t = self.time * SLOW_SHAKE_HZ * 0.6;
+        self.roll = MAX_ROLL * heavy * heavy * ((t + 0.4).sin() * 0.7 + (t * 1.9).sin() * 0.3);
     }
 
     /// The camera to render this frame: shake and explosion punch applied. World-anchored

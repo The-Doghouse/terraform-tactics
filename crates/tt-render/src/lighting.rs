@@ -161,12 +161,16 @@ pub struct LightState {
     steady: Vec<PointLight>,
     /// `(born, amount)` of the strongest recent aberration pulse.
     pulse: (f32, f32),
+    /// `(where, born, strength)` of the last nuclear blast's zoom blur (#590).
+    blur: Option<(glam::Vec2, f32, f32)>,
     /// Each weapon's blast style, by `WeaponId` (#512): its light's colours.
     pub blast_styles: Vec<crate::blasts::Style>,
 }
 
 /// Seconds an aberration pulse takes to fade.
 const PULSE_S: f32 = 0.35;
+/// Seconds a nuclear blast's zoom blur takes to fade (#590).
+pub const BLUR_S: f32 = 0.7;
 
 fn v2(v: tt_proto::Vec2Fx) -> Vec2 {
     let f = crate::scene::to_f32;
@@ -213,6 +217,10 @@ impl LightState {
                         life: 0.6 * long,
                     });
                     self.add_pulse(now, 0.35 + 0.65 * s);
+                    // A nuclear blast smears the picture outward from it for a moment.
+                    if style == crate::blasts::Style::Nuclear {
+                        self.blur = Some((v2(*pos), now, 1.0));
+                    }
                 }
                 // Where a ray struck (#511): a quick small flash.
                 SimEvent::Ray { to, end, .. } if *end != tt_proto::RayEnd::Nothing => {
@@ -260,6 +268,18 @@ impl LightState {
         }
         let t = 1.0 - age / PULSE_S;
         self.pulse.1 * t * t
+    }
+
+    /// The zoom blur now (#590): where it centres (world px) and how strong, 0..1, easing
+    /// out over [`BLUR_S`].
+    pub fn zoom_blur(&self, now: f32) -> Option<(glam::Vec2, f32)> {
+        let (at, born, k) = self.blur?;
+        let age = now - born;
+        if !(0.0..BLUR_S).contains(&age) {
+            return None;
+        }
+        let t = 1.0 - age / BLUR_S;
+        Some((at, k * t * t))
     }
 
     /// Lights currently alive (including ones that will be culled by [`MAX_LIGHTS`]).

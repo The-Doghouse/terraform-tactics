@@ -16,6 +16,8 @@ struct Globals {
     // Graphics style (§10.5): x = index (0 classic, 1 pixel8, 2 vector, 3 flat, 4 mono),
     // yzw = mono tint (linear). Passes branch on it.
     style: vec4<f32>,
+    // Screen effects (#590): x = roll (radians), y = zoom-blur strength, zw = its centre (UV).
+    fx: vec4<f32>,
     // The 8-bit style's 32-colour palette, sRGB (#122).
     pixel8: array<vec4<f32>, 32>,
 };
