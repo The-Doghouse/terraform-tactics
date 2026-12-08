@@ -396,6 +396,12 @@ tint). Most queries early-out on empty or full chunks.
   fall straight down, land exactly, merge into air only and sink below an open bottom.
   Over `max_debris`, the largest pieces fall and the rest drop instantly, lowest first.
   In-flight debris is part of `Terrain::state_hash`.
+- **Falling terrain hurts** (#520, `tt_sim::crush`, each tick before `step_debris`): a body
+  falling at 2 px/tick or more whose next `LOOKAHEAD_TICKS` (5) of fall pass over a mole
+  crushes it (`DamageSource::Crush`, speed × √pixels ÷ 6, at most 50 HP; a 40 × 40 slab
+  at 4 px/tick ≈ 26) and throws it out by the nearer side, fast enough to clear it, then
+  can't crush it again for 30 ticks (`Worm::crush_cd`). It sets off mines and barrels in its
+  way, and splashes by its mass as its bottom crosses the sea's line. Shields cover it.
 - Generators for floating terrain (`floating_platforms`, `sky_arena`) must anchor it (an
   indestructible core), or carving near it drops it.
 

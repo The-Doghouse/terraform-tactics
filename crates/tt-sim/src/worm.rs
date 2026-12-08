@@ -772,7 +772,10 @@ pub fn damage(
     let shielded = worm.shield_turns > 0
         && matches!(
             source,
-            DamageSource::Weapon { .. } | DamageSource::Fall | DamageSource::Environment
+            DamageSource::Weapon { .. }
+                | DamageSource::Fall
+                | DamageSource::Environment
+                | DamageSource::Crush
         );
     let amount = if shielded {
         amount * worm.shield_factor

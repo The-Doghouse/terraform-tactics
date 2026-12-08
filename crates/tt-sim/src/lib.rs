@@ -33,6 +33,7 @@ mod body;
 pub mod checksum;
 pub mod crafting;
 pub mod crates;
+pub mod crush;
 pub mod effects;
 pub mod entities;
 pub mod environment;

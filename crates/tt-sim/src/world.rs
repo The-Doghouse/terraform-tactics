@@ -475,7 +475,8 @@ impl World {
             }
         }
 
-        // Terrain: falling debris.
+        // Terrain: falling debris, crushing what it falls on first (#520).
+        crate::crush::step(self, &debris_cfg);
         self.terrain.step_debris(&debris_cfg);
 
         // Worms, in arena index order; only the active worm gets intent.
@@ -919,5 +920,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x3c56_67a8_401a_6e71_1059_f9ac_39f6_9b38;
+    const GOLDEN: u128 = 0xfa06_9357_fef2_38ba_6e6f_9d73_20d3_483f;
 }

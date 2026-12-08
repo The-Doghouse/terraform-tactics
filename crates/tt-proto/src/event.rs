@@ -35,6 +35,8 @@ pub enum DamageSource {
     SuddenDeath,
     /// Poison ticking at the start of a turn.
     Poison,
+    /// Crushed by falling terrain (#520).
+    Crush,
 }
 
 /// Category of a speech line; speech banks (`content/teams/*/speech.ron`) map cues to clips.

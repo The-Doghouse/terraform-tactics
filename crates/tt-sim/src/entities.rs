@@ -93,6 +93,9 @@ pub struct Worm {
     /// Its death waits for the reckoning (`misc.deferredDeath`; set at spawn).
     #[serde(default)]
     pub defer_death: bool,
+    /// Ticks before falling terrain can crush it again (#520, [`crate::crush`]).
+    #[serde(default)]
+    pub crush_cd: u8,
 }
 
 impl Worm {
@@ -114,6 +117,7 @@ impl Worm {
             shield_factor: Fx::ONE,
             doom: None,
             defer_death: false,
+            crush_cd: 0,
         }
     }
 
