@@ -1229,6 +1229,8 @@ The menu experience (`tt-app`):
 | Held weapon | the selected round in the worm's hands along the aim | Overlay layer |
 | Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name and description | keyboard and mouse; slides in from the right like a pane (0.2 s, a small overshoot, rows a beat apart, the world dimming; out in 0.14 s) with `ui/open` / `ui/close` swishes (#588, `WeaponGrid::animate`); input works from the first frame |
 | Aim panel | weapon and ammo, angle (0.1° with fine aim), fuse, shots left, power bar, a hint quoting the player's own keys; a dotted aim line with a power wedge; the optional arc (C) | no hints on others' turns |
+| Action prompt (#575) | under the turn's mole, a keycap and a verb for what to press now (`HudState::action_prompt`: "Enter / Click hold to charge", "release to fire", "Space let go", "Click choose where", "detonate"), naming the click when `pointer_aim` is on | loud for `PROMPT_LOUD_S` (4 s) after the turn starts or a weapon comes to hand, then quiet (45%); only on this player's turn |
+| Power ring (#575) | while charging, 32 dots round the mole fill clockwise from the top, yellow to orange, a white notch where the team last let go; the prompt moves below it | the eye stays on the mole |
 | Crate ping | off-screen crates as edge markers (`hud::edge_marker`) | |
 | Event banner | telegraphed environmental events and sudden death | |
 | Chat | bottom left | T opens, Enter sends, Esc cancels; lines fade after 12 s |

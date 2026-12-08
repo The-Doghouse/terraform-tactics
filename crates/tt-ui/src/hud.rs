@@ -96,6 +96,8 @@ pub struct HudState {
     bars: Vec<(tt_proto::WormId, HealthBar)>,
     /// The weapon in hand last frame and when it was picked up: the panel lights up (#586).
     equipped: (Option<String>, f32),
+    /// When the current turn was announced: the action prompt is loud for a while (#575).
+    turn_started_at: f32,
     shown_health: Vec<f32>,
     max_health: Vec<f32>,
     /// The turn banner: `(palette, text, shown until)` (#250).
@@ -145,6 +147,11 @@ struct HealthBar {
 const GHOST_HOLD_S: f32 = 0.5;
 /// How fast it drains, as a fraction of the full bar per second.
 const GHOST_DRAIN: f32 = 0.6;
+/// How long the action prompt by the mole stays at full strength after the turn starts or
+/// a weapon comes to hand, s (#575), before it fades to [`PROMPT_QUIET`].
+const PROMPT_LOUD_S: f32 = 4.0;
+/// The action prompt's strength once it has said its piece (#575).
+const PROMPT_QUIET: f32 = 0.45;
 /// How long the weapon panel glows after a weapon comes to hand, s (#586).
 const EQUIP_FLASH_S: f32 = 0.45;
 /// How long a heal's green flash lasts, s.
@@ -258,6 +265,9 @@ pub struct KeyHints {
     pub fine: String,
     /// Cycle variant, which sets a bouncing weapon's bounce ("R").
     pub variant: String,
+    /// The mouse aims and its left button fires (`settings.ron` `pointer_aim`, #522): prompts
+    /// mention the click.
+    pub mouse: bool,
 }
 
 impl Default for KeyHints {
@@ -273,6 +283,7 @@ impl Default for KeyHints {
             jump: "Space".into(),
             fine: "Shift".into(),
             variant: "R".into(),
+            mouse: false,
         }
     }
 }
@@ -330,6 +341,7 @@ impl KeyHints {
             jump: first(Action::Jump, "Space"),
             fine: first(Action::Fine, "Shift"),
             variant: first(Action::CycleVariant, "R"),
+            mouse: false,
         }
     }
 }
@@ -508,6 +520,7 @@ impl HudState {
             text.push_str(&format!(" ({w})"));
         }
         self.turn_banner = Some((palette, text, time + TURN_BANNER_SECONDS));
+        self.turn_started_at = time;
     }
 
     /// Float `text` up from `worm` (or the world point `at`), in `color`. Reusable by any
@@ -554,6 +567,59 @@ impl HudState {
             .iter()
             .find(|(t, n, _)| *t == turn.team && n == name)
             .map(|(_, _, c)| c.clamp(0.0, 1.0))
+    }
+
+    /// What to press right now, shown by the turn's mole (#575): a keycap and a verb, such
+    /// as `("F", "hold to charge")`. `None` when there's nothing to do with the weapon (none
+    /// held, someone else's turn, retreating, or a weapon that does nothing on Fire).
+    pub fn action_prompt(
+        &self,
+        turn: &tt_render::scene::TurnSnap,
+        can_act: bool,
+    ) -> Option<(String, &'static str)> {
+        use tt_render::scene::{AimHint, ToolHint};
+        if !can_act || self.others_turn || turn.weapon.is_none() || turn.retreat_left.is_some() {
+            return None;
+        }
+        let k = &self.keys;
+        let fire = if k.mouse {
+            format!("{} / Click", k.fire)
+        } else {
+            k.fire.clone()
+        };
+        if let Some(can_fly) = turn.walker {
+            return Some((fire, if can_fly { "take off" } else { "detonate" }));
+        }
+        if let Some(t) = turn.tool_on {
+            return Some(match t {
+                ToolHint::Jetpack => (k.up.clone(), "thrust"),
+                ToolHint::Rope | ToolHint::Bungee => (k.jump.clone(), "let go"),
+                ToolHint::Parachute => (k.jump.clone(), "close"),
+            });
+        }
+        Some(match turn.hint {
+            AimHint::None => return None,
+            AimHint::Charge if turn.charge.is_some() => (fire, "release to fire"),
+            AimHint::Charge => (fire, "hold to charge"),
+            AimHint::Tap => (fire, "fire"),
+            AimHint::Cursor | AimHint::Homing => {
+                let pick = if turn.hint == AimHint::Homing {
+                    "pick a target"
+                } else {
+                    "choose where"
+                };
+                let key = if k.mouse {
+                    "Click".to_string()
+                } else {
+                    format!("{}+Arrows, {}", k.cursor, k.fire)
+                };
+                (key, pick)
+            }
+            AimHint::Tool(ToolHint::Jetpack) => (fire, "light the jetpack"),
+            AimHint::Tool(ToolHint::Rope) => (fire, "fire the rope"),
+            AimHint::Tool(ToolHint::Bungee) => (fire, "arm the bungee"),
+            AimHint::Tool(ToolHint::Parachute) => (fire, "open it, falling"),
+        })
     }
 
     /// The weapon panel's lines for `turn`: name and ammo, then fuse, shots and a control
@@ -1539,6 +1605,81 @@ impl HudState {
                     false,
                     team_color(w.palette, 1.0, style.graphics),
                 );
+                let feet = camera.world_to_screen(pos + Vec2::new(0.0, cur.worm_radius));
+                let centre = camera.world_to_screen(pos);
+                let ring = ((feet.y - centre.y) * 4.5).max(40.0 * u);
+                let mut prompt_top = feet.y + 12.0 * u;
+                // The power ring (#575): the charge fills a ring round the mole, so the eye
+                // never leaves it; the notch marks where the team last let go.
+                if let (Some(c), false) = (cur.turn.charge, self.others_turn) {
+                    prompt_top = centre.y + ring + 10.0 * u;
+                    let c = c.clamp(0.0, 1.0);
+                    let last = self.last_charge(&cur.turn);
+                    const DOTS: usize = 32;
+                    let dot = (5.0 * u).max(4.0);
+                    for i in 0..DOTS {
+                        let k = i as f32 / DOTS as f32;
+                        // From straight above, clockwise all the way round.
+                        let a = std::f32::consts::TAU * k - std::f32::consts::FRAC_PI_2;
+                        let p = centre + Vec2::new(a.cos(), a.sin()) * ring;
+                        let lit = k < c;
+                        let col = if lit {
+                            [1.0, 0.35 + 0.5 * (1.0 - k), 0.1, 1.0]
+                        } else {
+                            // Faint cream: reads on dark rock and bright sky alike.
+                            [1.0, 0.95, 0.85, 0.3]
+                        };
+                        let s = if lit { dot * 1.25 } else { dot };
+                        batch.rect(p - Vec2::splat(s / 2.0), Vec2::splat(s), col);
+                    }
+                    if let Some(l) = last {
+                        let a =
+                            std::f32::consts::TAU * l.clamp(0.0, 1.0) - std::f32::consts::FRAC_PI_2;
+                        let p = centre + Vec2::new(a.cos(), a.sin()) * ring;
+                        batch.rect(
+                            p - Vec2::splat(dot),
+                            Vec2::splat(dot * 2.0),
+                            [1.0, 1.0, 1.0, 0.9],
+                        );
+                    }
+                }
+                // What to press now (#575): a keycap and a verb on a plate under the mole.
+                // Loud for a few seconds after the turn starts or a weapon comes to hand, then
+                // quiet, so it teaches without nagging.
+                if let Some((key, verb)) = self.action_prompt(&cur.turn, a.can_act) {
+                    let since = time - self.equipped.1.max(self.turn_started_at);
+                    let loud = (1.0 - (since - PROMPT_LOUD_S) / 0.6).clamp(PROMPT_QUIET, 1.0);
+                    let key_w = HudBatch::text_width(&key, small) + 12.0 * u;
+                    let verb_w = HudBatch::text_width(verb, small);
+                    let gap = 8.0 * u;
+                    let total = key_w + gap + verb_w;
+                    let top = prompt_top;
+                    let left = feet.x - total / 2.0;
+                    let h = small + 10.0 * u;
+                    batch.panel(
+                        Vec2::new(left - 6.0 * u, top - 4.0 * u),
+                        Vec2::new(total + 12.0 * u, h + 8.0 * u),
+                        [PLATE[0], PLATE[1], PLATE[2], 0.75 * loud],
+                    );
+                    // The keycap: a raised light key with dark text.
+                    batch.panel(
+                        Vec2::new(left, top),
+                        Vec2::new(key_w, h),
+                        [0.95, 0.92, 0.84, loud],
+                    );
+                    batch.text(
+                        &key,
+                        Vec2::new(left + 6.0 * u, top + 5.0 * u),
+                        small,
+                        [0.12, 0.1, 0.08, loud],
+                    );
+                    batch.text(
+                        verb,
+                        Vec2::new(left + key_w + gap, top + 5.0 * u),
+                        small,
+                        [CREAM[0], CREAM[1], CREAM[2], loud],
+                    );
+                }
             }
         }
 
@@ -1853,6 +1994,87 @@ mod tests {
             b.items.first(),
             Some(HudItem::Rect { size, color, .. }) if *size == Vec2::new(1920.0, 1080.0) && color[3] == 0.5
         ));
+    }
+
+    #[test]
+    fn the_mole_says_what_to_press_now() {
+        // #575: a keycap and a verb by the mole, for whatever the weapon wants next.
+        use tt_render::scene::{AimHint, ToolHint, TurnSnap};
+        let st = HudState::default();
+        let turn = |hint: AimHint| TurnSnap {
+            weapon: Some("Bazooka".into()),
+            hint,
+            ..TurnSnap::default()
+        };
+        let say = |t: &TurnSnap| st.action_prompt(t, true).map(|(k, v)| format!("{k}: {v}"));
+        assert_eq!(
+            say(&turn(AimHint::Charge)).as_deref(),
+            Some("Enter: hold to charge")
+        );
+        let mut charging = turn(AimHint::Charge);
+        charging.charge = Some(0.4);
+        assert_eq!(say(&charging).as_deref(), Some("Enter: release to fire"));
+        assert_eq!(say(&turn(AimHint::Tap)).as_deref(), Some("Enter: fire"));
+        assert_eq!(
+            say(&turn(AimHint::Cursor)).as_deref(),
+            Some("Ctrl+Arrows, Enter: choose where")
+        );
+        let mut rope = turn(AimHint::Tool(ToolHint::Rope));
+        rope.tool_on = Some(ToolHint::Rope);
+        assert_eq!(say(&rope).as_deref(), Some("Space: let go"));
+        let mut walker = turn(AimHint::Charge);
+        walker.walker = Some(false);
+        assert_eq!(say(&walker).as_deref(), Some("Enter: detonate"));
+        // Nothing to say: no weapon, retreating, or not this player's to play.
+        assert_eq!(say(&TurnSnap::default()), None);
+        let mut retreat = turn(AimHint::Charge);
+        retreat.retreat_left = Some(2.0);
+        assert_eq!(say(&retreat), None);
+        assert_eq!(st.action_prompt(&turn(AimHint::Charge), false), None);
+        // With the mouse aiming, the click is named too.
+        let mut mouse = HudState::default();
+        mouse.set_keys(KeyHints {
+            mouse: true,
+            ..KeyHints::default()
+        });
+        let p = mouse.action_prompt(&turn(AimHint::Cursor), true);
+        assert_eq!(p, Some(("Click".to_string(), "choose where")));
+    }
+
+    #[test]
+    fn the_prompt_and_power_ring_draw_by_the_mole() {
+        // #575.
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1280.0, 720.0));
+        let mut s = snap();
+        s.turn.hint = tt_render::scene::AimHint::Charge;
+        s.turn.charge = Some(0.5);
+        s.worm_radius = 5.0;
+        s.worms = vec![tt_render::scene::WormSnap {
+            id: tt_proto::WormId(tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            }),
+            pos: Vec2::new(0.0, 0.0),
+            vel: Vec2::ZERO,
+            facing: 1.0,
+            mode: tt_sim::worm::MovementMode::Walk,
+            aim_deg: 10.0,
+            palette: 1,
+            health: 100.0,
+            frozen: false,
+            poisoned: false,
+            shielded: false,
+            rope: Vec::new(),
+            grave_floor: None,
+            crouch: 0.0,
+            flung: false,
+            name: String::new(),
+        }];
+        let mut st = HudState::default();
+        let b = frame(&mut st, &s, &cam, Some(10.0), 0.0);
+        let t = texts(&b);
+        assert!(t.iter().any(|t| t == "release to fire"), "{t:?}");
+        assert!(t.iter().any(|t| t == "Enter"), "the keycap: {t:?}");
     }
 
     #[test]
