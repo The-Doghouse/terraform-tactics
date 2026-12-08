@@ -1125,6 +1125,22 @@ impl Menu {
                 }
             });
         }
+        // How much each frame costs (#587).
+        ui.add_space(12.0);
+        ui.label(RichText::new(st.get("settings-quality")).strong());
+        ui.horizontal_wrapped(|ui| {
+            for q in crate::input::QualitySetting::ALL {
+                if ui.radio(g.quality == q, st.get(q.label_key())).clicked() {
+                    g.quality = q;
+                }
+                ui.add_space(8.0);
+            }
+        });
+        ui.label(
+            RichText::new(st.get(&format!("{}-desc", g.quality.label_key())))
+                .small()
+                .color(Color32::from_gray(0xb0)),
+        );
     }
 
     fn settings_controls(&mut self, ui: &mut egui::Ui) {

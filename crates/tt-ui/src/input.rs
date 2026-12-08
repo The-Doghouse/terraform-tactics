@@ -478,6 +478,8 @@ pub struct GraphicsSettings {
     pub style: String,
     /// The `mono` style's tint, `#rrggbb`.
     pub mono_tint: String,
+    /// How much the renderer spends a frame (#587): `Auto` picks by measured frame time.
+    pub quality: QualitySetting,
 }
 
 impl Default for GraphicsSettings {
@@ -485,6 +487,51 @@ impl Default for GraphicsSettings {
         GraphicsSettings {
             style: "classic".into(),
             mono_tint: "#d9b38c".into(),
+            quality: QualitySetting::Auto,
+        }
+    }
+}
+
+/// The graphics quality setting (#587).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QualitySetting {
+    /// Start at the best the machine kept up with before, and step down if frames run long.
+    #[default]
+    Auto,
+    /// Always [`tt_render::Quality::High`].
+    High,
+    /// Always [`tt_render::Quality::Medium`].
+    Medium,
+    /// Always [`tt_render::Quality::Low`].
+    Low,
+}
+
+impl QualitySetting {
+    /// Every setting, in the order the Settings screen lists them.
+    pub const ALL: [QualitySetting; 4] = [
+        QualitySetting::Auto,
+        QualitySetting::High,
+        QualitySetting::Medium,
+        QualitySetting::Low,
+    ];
+
+    /// The fixed tier, or `None` for `Auto`.
+    pub fn fixed(self) -> Option<tt_render::Quality> {
+        match self {
+            QualitySetting::Auto => None,
+            QualitySetting::High => Some(tt_render::Quality::High),
+            QualitySetting::Medium => Some(tt_render::Quality::Medium),
+            QualitySetting::Low => Some(tt_render::Quality::Low),
+        }
+    }
+
+    /// The string key of its name on the Settings screen.
+    pub fn label_key(self) -> &'static str {
+        match self {
+            QualitySetting::Auto => "quality-auto",
+            QualitySetting::High => "quality-high",
+            QualitySetting::Medium => "quality-medium",
+            QualitySetting::Low => "quality-low",
         }
     }
 }

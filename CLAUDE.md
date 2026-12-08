@@ -986,6 +986,35 @@ through `gpu::color_pass`.
 - One instance buffer per sprite layer (Back, Main, Overlay), one draw per layer; no
   per-entity draws. Terrain uploads by dirty tile only.
 - Targets: 144 fps at 1440p on a mid-range 2020 GPU, 60 fps on integrated graphics at 1080p.
+  `cargo run --release -p tt-render --example frame_bench [-- 1920x1080 classic medium]`
+  measures a heavy scene per pass (`WGPU_POWER_PREF=low` picks an integrated GPU; one
+  without Vulkan drivers runs through `WGPU_BACKEND=gl`). #587 measured an RTX-class GPU at
+  ~450 fps at 1440p, and a 2-CU Radeon 610M at 1080p: 10 fps before, now 16 / 34 / 54 fps
+  at High / Medium / Low.
+- **What keeps it cheap** (#587):
+  - The terrain pass reads two bakes (`TerrainRenderer`, group 2), re-rendered only where
+    the terrain changed:
+    - cave occlusion and back walls at ¼ resolution (`fs_bake`, the changed chunks grown by
+      `BAKE_REACH`);
+    - the relief's gradient at world resolution (`fs_relief`, RG8 square-root encoded;
+      changed chunks only).
+  - The background draws a column table first (`fs_columns`, Rgba32Float, one texel per
+    screen column and layer): each layer's silhouette and slope once per column, and the
+    line below which nearer opaque layers hide it. Layers and the sky discard hidden
+    pixels.
+- **Quality** (`tt_render::Quality`, `Renderer::set_quality`, `g.flags.y`), presentation
+  only like the style:
+  - High evaluates the relief per pixel;
+  - Medium reads the baked relief (a touch softer up close);
+  - Low also draws the scene at `Quality::LOW_SCALE` (75%) and tonemap scales it up (not
+    in pixel8). The HUD has its own globals at the window's size, so it stays sharp.
+
+  `settings.ron` `graphics.quality` is `Auto` (default), High, Medium or Low, on the
+  Settings screen's Graphics tab. Auto's `quality::Governor` (tt-app) takes the median
+  frame cost of every 90 frames: the GPU's pass timings if it has timestamps, else the wall
+  time. Two windows over budget (GPU 13 ms, wall 19 ms, since behind vsync a frame is the
+  refresh period) step it down. Only GPU headroom steps it back up. The tier it settles on
+  is kept in `~/.terraform-tactics/quality`.
 - `tt-render` owns zero game logic. If it needs sim data, add it to `SimEvent` or the
   snapshot, never a back-channel. `scene::to_f32` is the only `Fx → f32` conversion, for
   presentation.

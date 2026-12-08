@@ -20,6 +20,7 @@ mod files;
 mod game;
 mod gamepad;
 mod playback;
+mod quality;
 mod splash;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -331,6 +332,8 @@ struct State {
     renderer: Renderer,
     /// Menus, the lobby, or a match.
     mode: Mode,
+    /// The graphics quality, picked by frame time on `Auto` (#587).
+    quality: quality::Governor,
     /// How the current match was set up (Enter after it ends replays it with the next seed).
     match_cfg: Option<MatchConfig>,
     /// egui for the menus (§11.1).
@@ -402,6 +405,24 @@ fn apply_style(
     renderer.set_style(style);
     audio.set_voicing(tt_audio::music::Voicing::for_style(style.id()));
     files::load_sprites(renderer, gpu);
+}
+
+/// Where Auto quality remembers the tier this machine kept up with (#587). Its own file, so
+/// writes of `settings.ron` from elsewhere never undo it.
+fn quality_file() -> std::path::PathBuf {
+    game::data_dir().join("quality")
+}
+
+/// Feed the frame's cost to the quality governor (#587) and switch tiers when it says so.
+fn govern(governor: &mut quality::Governor, renderer: &mut Renderer, gpu: &Gpu, wall_ms: f32) {
+    let t = renderer.timings();
+    let gpu_ms = (!t.is_empty()).then(|| t.iter().map(|p| p.ms).sum::<f32>());
+    if let Some(q) = governor.frame(wall_ms, gpu_ms) {
+        renderer.set_quality(gpu, q);
+        if let Err(e) = tt_ui::storage::write(&quality_file(), quality::tier_name(q)) {
+            eprintln!("quality: {e}");
+        }
+    }
 }
 
 /// Build the menus' backdrop in the background.
@@ -766,6 +787,12 @@ impl App {
         let settings = game_settings();
         // The player's graphics style (§10.5) before its atlas loads.
         renderer.set_style(settings.graphics.style());
+        // The quality tier (#587): the setting, or on Auto what this machine kept up with.
+        let remembered = tt_ui::storage::read_to_string(&quality_file())
+            .ok()
+            .and_then(|t| quality::parse_tier(&t));
+        let governor = quality::Governor::new(settings.graphics.quality, remembered);
+        renderer.set_quality(&gpu, governor.tier());
         files::load_sprites(&mut renderer, &gpu);
         let ctx = egui::Context::default();
         tt_ui::menu::apply_style(&ctx);
@@ -799,6 +826,7 @@ impl App {
             match_cfg: None,
             ui,
             last: Instant::now(),
+            quality: governor,
             cursor: Vec2::ZERO,
             dragging: false,
             right_at: None,
@@ -957,6 +985,7 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     let now = Instant::now();
     let dt = (now - st.last).as_secs_f32();
     st.last = now;
+    govern(&mut st.quality, &mut st.renderer, &st.gpu, dt * 1e3);
     // The title card (#422). In the browser it waits for the page's "Click to play", which
     // is also the gesture that lets sound start.
     #[cfg(target_arch = "wasm32")]
@@ -1152,6 +1181,9 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
             Ok(()) => {
                 st.audio.set_volumes(game_settings_audio());
                 set_fullscreen(st, s.fullscreen);
+                // The quality setting (#587) applies at once.
+                st.quality.set_setting(s.graphics.quality);
+                st.renderer.set_quality(&st.gpu, st.quality.tier());
                 // The style picker (#556) applies at once, the backdrop included.
                 let style = s.graphics.style();
                 if style != st.renderer.style() {
@@ -1488,6 +1520,7 @@ impl ApplicationHandler for App {
                 let now = Instant::now();
                 let dt = (now - st.last).as_secs_f64();
                 st.last = now;
+                govern(&mut st.quality, &mut st.renderer, &st.gpu, dt as f32 * 1e3);
                 // Gamepad presses go where key presses go (#67): the overlays first (Start is
                 // Esc there, South is Enter), else the input mapper.
                 st.pads.poll(|key, down| {
@@ -2513,6 +2546,17 @@ mod tests {
             &dir.join("play.png"),
         )
         .expect("png");
+        // Every quality tier (#587): Low draws the scene smaller and scales it up, the HUD
+        // staying sharp and in place.
+        for (q, name) in [
+            (tt_render::Quality::Medium, "play-medium.png"),
+            (tt_render::Quality::Low, "play-low.png"),
+        ] {
+            renderer.set_quality(&gpu, q);
+            frame(&mut game, &mut renderer, 1);
+            render_png(&gpu, &mut renderer, &game.frame_params(), &dir.join(name)).expect("png");
+        }
+        renderer.set_quality(&gpu, tt_render::Quality::High);
         game.pause();
         game.overlay_key("KeyS");
         frame(&mut game, &mut renderer, 2);

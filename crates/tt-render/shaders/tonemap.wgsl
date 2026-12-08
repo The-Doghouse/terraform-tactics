@@ -43,6 +43,10 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
         at = (pixel8_cell(in.pos.xy) + 0.5) * pixel8_block();
     }
     var hdr_c = textureLoad(hdr, vec2<i32>(at), 0).rgb;
+    // The scene drawn at a lower resolution (#587): scale it up smoothly.
+    if (g.flags.z == 1u) {
+        hdr_c = textureSampleLevel(hdr, lin, in.uv, 0.0).rgb;
+    }
     // Chromatic aberration (explosion pulse): red and blue split radially, growing towards
     // the edges; the centre of the screen stays sharp.
     if (g.post.w > 0.0 && !is_flat() && !is_pixel8()) {

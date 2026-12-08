@@ -13,6 +13,39 @@ use crate::uniforms::UniformRing;
 use bytemuck::{Pod, Zeroable};
 use tt_terrain::Terrain;
 
+/// How much the renderer spends per frame (#587). Presentation only, like the style; the
+/// app picks one by measured frame time (`settings.ron` `graphics.quality`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Quality {
+    /// Everything: the terrain's relief evaluated per pixel at full resolution.
+    #[default]
+    High,
+    /// The relief read from a baked texture (a touch softer up close).
+    Medium,
+    /// As medium, with the scene drawn at [`Quality::LOW_SCALE`] of the window and scaled up
+    /// (the HUD stays sharp).
+    Low,
+}
+
+impl Quality {
+    /// The scene's resolution at [`Quality::Low`], as a fraction of the window's.
+    pub const LOW_SCALE: f32 = 0.75;
+
+    /// Every tier, best first.
+    pub const ALL: [Quality; 3] = [Quality::High, Quality::Medium, Quality::Low];
+
+    /// The next tier down, if any.
+    pub fn lower(self) -> Option<Quality> {
+        match self {
+            Quality::High => Some(Quality::Medium),
+            Quality::Medium => Some(Quality::Low),
+            Quality::Low => None,
+        }
+    }
+}
+
+/// The background column table's format (#587): surface, slope, occluder line.
+const COLS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 /// Scene target format: linear HDR.
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -127,6 +160,11 @@ pub struct Renderer {
     hdr_layout: wgpu::BindGroupLayout,
     sky: wgpu::RenderPipeline,
     layers: wgpu::RenderPipeline,
+    /// The parallax layers' column table (#587): pipeline, layout, and the table itself
+    /// (its width, view and bind group), made for the target's width.
+    columns: wgpu::RenderPipeline,
+    cols_layout: wgpu::BindGroupLayout,
+    cols: Option<(u32, wgpu::TextureView, wgpu::BindGroup)>,
     bg_buffer: wgpu::Buffer,
     bg_bind: wgpu::BindGroup,
     bg_theme: BackgroundTheme,
@@ -135,7 +173,10 @@ pub struct Renderer {
     bg_dirty: bool,
     tonemap: wgpu::RenderPipeline,
     terrain_layout: wgpu::BindGroupLayout,
+    bake_layout: wgpu::BindGroupLayout,
     terrain_pipeline: wgpu::RenderPipeline,
+    bake_pipeline: wgpu::RenderPipeline,
+    relief_pipeline: wgpu::RenderPipeline,
     terrain: Option<TerrainRenderer>,
     scene: SceneGpu,
     hud: HudGpu,
@@ -150,6 +191,12 @@ pub struct Renderer {
     timer: Option<GpuTimer>,
     /// The graphics style (§10.5, #121).
     style: crate::style::GraphicsStyle,
+    quality: Quality,
+    /// The window's size; the scene targets are this times the quality's scale.
+    out_size: (u32, u32),
+    /// The HUD's globals: the scene's, with the window's size (#587).
+    hud_globals: wgpu::Buffer,
+    hud_globals_bind: wgpu::BindGroup,
 }
 
 fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
@@ -233,6 +280,20 @@ impl Renderer {
                 resource: globals.as_entire_binding(),
             }],
         });
+        let hud_globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hud globals"),
+            size: size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let hud_globals_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hud globals"),
+            layout: &globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: hud_globals.as_entire_binding(),
+            }],
+        });
         let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tonemap input"),
             entries: &[
@@ -303,14 +364,38 @@ impl Renderer {
             "tonemap",
             &[common, include_str!("../shaders/tonemap.wgsl")].concat(),
         );
+        // The parallax layers' column table (#587): one texel per screen column and layer.
+        let cols_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("background columns"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
         let sky = pipeline(
             device,
             "sky",
             &bg_mod,
             "vs_fullscreen",
             "fs_sky",
-            &[Some(&globals_layout), Some(&bg_layout)],
+            &[Some(&globals_layout), Some(&bg_layout), Some(&cols_layout)],
             HDR_FORMAT,
+            None,
+        );
+        let columns = pipeline(
+            device,
+            "background columns",
+            &bg_mod,
+            "vs_fullscreen",
+            "fs_columns",
+            &[Some(&globals_layout), Some(&bg_layout)],
+            COLS_FORMAT,
             None,
         );
         let layers = pipeline(
@@ -319,7 +404,7 @@ impl Renderer {
             &bg_mod,
             "vs_layer",
             "fs_layer",
-            &[Some(&globals_layout), Some(&bg_layout)],
+            &[Some(&globals_layout), Some(&bg_layout), Some(&cols_layout)],
             HDR_FORMAT,
             // Colour blends as usual; alpha stays 0, so distant layers aren't foreground
             // and blast light skips them (#162).
@@ -343,6 +428,7 @@ impl Renderer {
             None,
         );
         let terrain_layout = crate::terrain::bind_layout(device);
+        let bake_layout = crate::terrain::bake_layout(device);
         let terrain_mod = shader(
             device,
             "terrain",
@@ -354,9 +440,35 @@ impl Renderer {
             &terrain_mod,
             "vs_fullscreen",
             "fs_terrain",
-            &[Some(&globals_layout), Some(&terrain_layout)],
+            &[
+                Some(&globals_layout),
+                Some(&terrain_layout),
+                Some(&bake_layout),
+            ],
             HDR_FORMAT,
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
+        // The relief gradient baked where materials change (#587).
+        let relief_pipeline = pipeline(
+            device,
+            "terrain relief",
+            &terrain_mod,
+            "vs_fullscreen",
+            "fs_relief",
+            &[Some(&globals_layout), Some(&terrain_layout)],
+            crate::terrain::RELIEF_FORMAT,
+            None,
+        );
+        // Cave shade baked where the terrain changes (#587).
+        let bake_pipeline = pipeline(
+            device,
+            "terrain bake",
+            &terrain_mod,
+            "vs_fullscreen",
+            "fs_bake",
+            &[Some(&globals_layout), Some(&terrain_layout)],
+            crate::terrain::BAKE_FORMAT,
+            None,
         );
         let bloom = Bloom::new(device, &globals_layout, common, HDR_FORMAT);
         let water = WaterGpu::new(device, &globals_layout, common);
@@ -375,7 +487,10 @@ impl Renderer {
             bloom,
             water,
             terrain_layout,
+            bake_layout,
             terrain_pipeline,
+            bake_pipeline,
+            relief_pipeline,
             terrain: None,
             output_format,
             globals,
@@ -383,6 +498,9 @@ impl Renderer {
             hdr_layout,
             sky,
             layers,
+            columns,
+            cols_layout,
+            cols: None,
             bg_buffer,
             bg_bind,
             bg_theme: BackgroundTheme::grassland(),
@@ -394,6 +512,10 @@ impl Renderer {
             uniforms: UniformRing::new(device, 1 << 20),
             timer: gpu.timestamps.then(|| GpuTimer::new(device, &gpu.queue)),
             style: crate::style::GraphicsStyle::Classic,
+            quality: Quality::High,
+            out_size: size,
+            hud_globals,
+            hud_globals_bind,
         }
     }
 
@@ -471,8 +593,41 @@ impl Renderer {
         }
     }
 
-    /// Resize internal targets (window resize).
+    /// Resize for a window of `size` px.
     pub fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) {
+        self.out_size = size;
+        self.fit_targets(gpu);
+    }
+
+    /// The quality tier (#587).
+    pub fn quality(&self) -> Quality {
+        self.quality
+    }
+
+    /// Set the quality tier (#587); takes effect next frame.
+    pub fn set_quality(&mut self, gpu: &Gpu, quality: Quality) {
+        self.quality = quality;
+        self.fit_targets(gpu);
+    }
+
+    /// The scene's size: the window's, scaled at [`Quality::Low`] (never in pixel8, which is
+    /// already blocky).
+    fn scene_size(&self) -> (u32, u32) {
+        let pixel8 = matches!(self.style, crate::style::GraphicsStyle::Pixel8);
+        if self.quality == Quality::Low && !pixel8 {
+            let k = Quality::LOW_SCALE;
+            (
+                ((self.out_size.0 as f32 * k).round() as u32).max(1),
+                ((self.out_size.1 as f32 * k).round() as u32).max(1),
+            )
+        } else {
+            self.out_size
+        }
+    }
+
+    /// Make the scene targets the size the window and quality call for.
+    fn fit_targets(&mut self, gpu: &Gpu) {
+        let size = self.scene_size();
         if size != self.targets.size {
             self.targets = Self::make_targets(
                 &gpu.device,
@@ -488,9 +643,9 @@ impl Renderer {
         }
     }
 
-    /// Current target size.
+    /// The window's size (what [`Renderer::render`] draws into).
     pub fn size(&self) -> (u32, u32) {
-        self.targets.size
+        self.out_size
     }
 
     /// Output format this renderer was built for.
@@ -535,7 +690,13 @@ impl Renderer {
         ));
         self.scene.state.material_colors = crate::debris::MatColors::table(palette);
         self.scene.state.decor.dirty = true;
-        let mut tr = TerrainRenderer::new(gpu, &self.terrain_layout, terrain, palette);
+        let mut tr = TerrainRenderer::new(
+            gpu,
+            &self.terrain_layout,
+            &self.bake_layout,
+            terrain,
+            palette,
+        );
         let stats = tr.sync(gpu, terrain);
         self.lights.set_terrain_sdf(&gpu.device, tr.sdf_view());
         self.terrain = Some(tr);
@@ -659,6 +820,8 @@ impl Renderer {
     /// Render one frame into `output` (a swapchain view or an offscreen texture of the
     /// renderer's size and output format).
     pub fn render(&mut self, gpu: &Gpu, output: &wgpu::TextureView, frame: &FrameParams) {
+        // A style change in or out of pixel8 can change the scene's size.
+        self.fit_targets(gpu);
         if let Some(t) = &mut self.timer {
             t.collect(&gpu.device);
             t.begin_frame();
@@ -686,6 +849,10 @@ impl Renderer {
         let bloom_on = post.bloom_intensity > 0.0;
         let pixel8 = matches!(self.style, crate::style::GraphicsStyle::Pixel8);
         let mut camera = frame.camera;
+        // At a reduced scene resolution (#587), the same view in fewer pixels.
+        let scale = self.targets.size.1 as f32 / self.out_size.1.max(1) as f32;
+        camera.zoom *= scale;
+        camera.viewport = glam::Vec2::new(self.targets.size.0 as f32, self.targets.size.1 as f32);
         if pixel8 {
             // Snap the view to whole 8-bit pixels so the scene doesn't crawl as it pans (#122).
             let world = crate::pixel8::block_px(self.targets.size.1 as f32) / camera.zoom;
@@ -699,7 +866,13 @@ impl Renderer {
             sky_top: [sky_top[0], sky_top[1], sky_top[2], 1.0],
             sky_bottom: [sky_bottom[0], sky_bottom[1], sky_bottom[2], 1.0],
             cam: [camera.center.x, camera.center.y, camera.zoom, 0.0],
-            flags: [needs_srgb_encode as u32, 0, 0, 0],
+            // y: the quality tier (0 high, 1 medium, 2 low); z: the scene is scaled.
+            flags: [
+                needs_srgb_encode as u32,
+                self.quality as u32,
+                u32::from(self.targets.size != self.out_size),
+                0,
+            ],
             post: [
                 if bloom_on { post.bloom_intensity } else { 0.0 },
                 post.bloom_threshold,
@@ -715,6 +888,12 @@ impl Renderer {
         };
         gpu.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        let hud_globals = Globals {
+            viewport: [self.out_size.0 as f32, self.out_size.1 as f32],
+            ..globals
+        };
+        gpu.queue
+            .write_buffer(&self.hud_globals, 0, bytemuck::bytes_of(&hud_globals));
         self.uniforms.flush(&gpu.queue);
         self.uniforms.begin_frame();
         self.scene.upload(gpu);
@@ -732,6 +911,52 @@ impl Renderer {
         if particles {
             self.scene.simulate(&mut encoder);
         }
+        // --- Background columns (#587): each layer's silhouette once per screen column ---
+        // Always made: the sky reads it too.
+        let n_layers = self.bg_theme.layer_count();
+        {
+            let width = self.targets.size.0;
+            if self.cols.as_ref().map(|c| c.0) != Some(width) {
+                let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("background columns"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height: crate::background::MAX_LAYERS as u32,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: COLS_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                let view = tex.create_view(&Default::default());
+                let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("background columns"),
+                    layout: &self.cols_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    }],
+                });
+                self.cols = Some((width, view, bind));
+            }
+            if let Some((_, view, _)) = &self.cols {
+                let mut pass = crate::gpu::color_pass(
+                    &mut encoder,
+                    "background columns",
+                    view,
+                    wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    None,
+                );
+                pass.set_pipeline(&self.columns);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.bg_bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
         // --- Background (clears the HDR target) ---
         {
             let ts = self
@@ -742,21 +967,60 @@ impl Renderer {
                 &mut encoder,
                 PassId::Background.name(),
                 &self.targets.hdr_view,
-                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                // Alpha 0 (not foreground, #162): the sky skips pixels hidden behind the
+                // layers (#587), and they keep this.
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                 ts,
             );
             pass.set_pipeline(&self.sky);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &self.bg_bind, &[]);
+            if let Some((_, _, cols)) = &self.cols {
+                pass.set_bind_group(2, cols, &[]);
+            }
             pass.draw(0..3, 0..1);
-            let n = self.bg_theme.layer_count();
-            if n > 0 {
+            if let (true, Some((_, _, cols))) = (n_layers > 0, &self.cols) {
                 // All parallax layers in one instanced draw (§10.3).
                 pass.set_pipeline(&self.layers);
-                pass.draw(0..6, 0..n);
+                pass.set_bind_group(2, cols, &[]);
+                pass.draw(0..6, 0..n_layers);
             }
             if motes_on {
                 self.motes.draw_back(&mut pass, &self.globals_bind);
+            }
+        }
+        // --- Terrain bake (#587): cave shade where the terrain changed ---
+        if let Some(terrain) = &mut self.terrain {
+            let relief = terrain.take_relief();
+            if !relief.is_empty() {
+                let mut pass = crate::gpu::color_pass(
+                    &mut encoder,
+                    "terrain relief",
+                    &terrain.relief_view,
+                    wgpu::LoadOp::Load,
+                    None,
+                );
+                pass.set_pipeline(&self.relief_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &terrain.bind, &[]);
+                for [x, y, w, h] in relief {
+                    pass.set_scissor_rect(x, y, w, h);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            if let Some([x0, y0, x1, y1]) = terrain.take_bake() {
+                let mut pass = crate::gpu::color_pass(
+                    &mut encoder,
+                    "terrain bake",
+                    &terrain.bake_view,
+                    wgpu::LoadOp::Load,
+                    None,
+                );
+                pass.set_pipeline(&self.bake_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &terrain.bind, &[]);
+                pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                pass.draw(0..3, 0..1);
             }
         }
         // --- Terrain ---
@@ -775,6 +1039,7 @@ impl Renderer {
             pass.set_pipeline(&self.terrain_pipeline);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &terrain.bind, &[]);
+            pass.set_bind_group(2, &terrain.bake_bind, &[]);
             pass.draw(0..3, 0..1);
         }
         // --- Water: refract a copy of the scene below the waving surface ---
@@ -933,7 +1198,7 @@ impl Renderer {
                 wgpu::LoadOp::Load,
                 ts,
             );
-            self.hud.draw(&mut pass, &self.globals_bind);
+            self.hud.draw(&mut pass, &self.hud_globals_bind);
         }
         let used = self.timer.as_mut().and_then(|t| t.resolve(&mut encoder));
         gpu.queue.submit([encoder.finish()]);
