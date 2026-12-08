@@ -2068,7 +2068,29 @@ and Retreat. The AI crafts too (§9.4).
   The menus pass an empty list; nothing plays while paused.
 - **Mix** (#514): sounds more than `MUFFLE_AT` (1.6) half-screens away play through a
   900 Hz low-pass sub-track of the SFX bus; large blasts on screen duck the music 7 dB for
-  0.9 s; a limiter sits on the master. `cargo run -p tt-audio --example sound_check -- wav
+  0.9 s; a limiter sits on the master.
+- **Mastered effects** (#651):
+  - Every one-shot is finished in `takes()`: DC blocked, a 0.6 ms fade in and a 6 ms fade
+    out, so nothing clicks.
+  - Every cue is brought to its level on the mix sheet (`engine::level_of`, the loudness
+    of its loudest 400 ms, `master::loudest_400ms`). Explosions step up with size, guns
+    sit by weight, and impacts, foley and the interface sit under the action.
+    `every_cue_is_clean_and_on_its_level` checks all three voicings.
+  - The SFX bus cuts rumble under 30 Hz and runs a gentle 2.5:1 compressor.
+  - World sounds never play the same take twice running and vary ±3% in pitch and
+    ±1.5 dB (`AudioEngine::take`, `variation`).
+  - Sounds from off screen arrive late by their distance past the edge at `SOUND_PX_S`,
+    at most `MAX_DELAY_S` (0.12 s, `plan::delay_for`).
+  - **Impacts by surface** (`plan::Surface`): a bullet stopping on the ground or an
+    object (`SimEvent::Ray`, weapons that fire bullets) and a bounce (`SimEvent::Bounced`
+    now carries `on`, what it hit) play `impact/<dirt|rock|sand|snow|ice|metal|wood|
+    liquid|flesh>`. `Context::surfaces` maps each material (`game::surface_of`).
+  - **Caves ring**: `Game::enclosure` casts 16 rays 300 px from the listener (upward ones
+    count double), and `AudioEngine::set_enclosure` sends the SFX and voice buses into a
+    reverb (`room_send_db`, up to −9 dB).
+  - The chip and the synth voicings have their own explosions and guns
+    (`sfx::chip_explosion`, `chip_gun` on an LFSR noise channel; `synth_explosion`,
+    `synth_gun`), not crushed orchestral takes. `cargo run -p tt-audio --example sound_check -- wav
   DIR` writes every cue's takes, orchestral and chip, as WAVs for review.
   `tt-app` supplies the `Context` (fire cue per weapon, worm → team), since `tt-audio` sees
   only `tt-proto`.

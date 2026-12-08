@@ -147,6 +147,32 @@ pub fn loudness(buf: &[Stereo]) -> f32 {
     lufs(mean(&kept)) as f32
 }
 
+/// The loudness of the loudest 400 ms of a mono sound as heard centred in stereo, LUFS
+/// (BS.1770's momentary loudness, its maximum; a sound shorter than the window is
+/// measured over the window). How one-shot effects are matched (#651).
+pub fn loudest_400ms(mono: &[f32]) -> f32 {
+    let (mut shelf, mut hp) = (Biquad::k_shelf(), Biquad::k_highpass());
+    let block = (RATE as usize * 4) / 10;
+    let hop = RATE as usize / 20;
+    let mut prefix = Vec::with_capacity(mono.len().max(block) + 1);
+    prefix.push(0.0f64);
+    let mut sum = 0.0f64;
+    for i in 0..mono.len().max(block) {
+        let x = mono.get(i).copied().unwrap_or(0.0);
+        let k = f64::from(hp.run(shelf.run(x)));
+        sum += 2.0 * k * k;
+        prefix.push(sum);
+    }
+    let n = prefix.len() - 1;
+    let mut best = 0.0f64;
+    let mut at = 0;
+    while at + block <= n {
+        best = best.max((prefix[at + block] - prefix[at]) / block as f64);
+        at += hop;
+    }
+    (-0.691 + 10.0 * best.max(1e-20).log10()) as f32
+}
+
 /// The highest sample of either channel.
 pub fn peak(buf: &[Stereo]) -> f32 {
     buf.iter()

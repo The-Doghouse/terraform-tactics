@@ -109,15 +109,12 @@ fn bank(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<StaticSoundData>>
 pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     let mut b: BTreeMap<&'static str, Vec<Vec<f32>>> = BTreeMap::new();
     let chip = voicing == music::Voicing::Chip;
+    let synth_kit = voicing == music::Voicing::Synth;
     let mut add = |cue, v: Vec<Vec<f32>>| {
-        b.insert(
-            cue,
-            v.into_iter()
-                .map(|s| if chip { crush(s) } else { s })
-                .collect(),
-        );
+        b.insert(cue, v);
     };
-    // Explosions in layers (#514): four sizes, three takes each, and element layers on top.
+    // Explosions in layers (#514): four sizes, four takes each, and element layers on top.
+    // The chip and the synth have their own (#651).
     for (i, cue) in [
         "explode/small",
         "explode/medium",
@@ -127,11 +124,28 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     .into_iter()
     .enumerate()
     {
+        let size = i as u8;
         add(
             cue,
-            (0..3)
-                .map(|k| sfx::explosion(i as u8, 11 + k + 7 * i as u32))
+            (0..4)
+                .map(|k| {
+                    let seed = 11 + k + 7 * i as u32;
+                    if chip {
+                        sfx::chip_explosion(size, seed)
+                    } else if synth_kit {
+                        sfx::synth_explosion(size, seed)
+                    } else {
+                        sfx::explosion(size, seed)
+                    }
+                })
                 .collect(),
+        );
+    }
+    // Impacts by surface (#651): bullets stopping on it, rounds bouncing off it.
+    for surface in crate::plan::Surface::ALL {
+        add(
+            surface.cue(),
+            (0..4).map(|k| sfx::impact(surface, 300 + k)).collect(),
         );
     }
     for (layer, cue) in sfx::BLAST_LAYERS.iter().zip(BLAST_CUES) {
@@ -153,12 +167,26 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     }
     // Weapons, a sound per family (#514).
     let takes = |f: fn(u32) -> Vec<f32>, n: u32, seed: u32| (0..n).map(|k| f(seed + k)).collect();
-    add("fire/generic", takes(sfx::handgun, 2, 3));
-    add("fire/handgun", takes(sfx::handgun, 3, 60));
-    add("fire/shotgun", takes(sfx::shotgun, 2, 63));
-    add("fire/smg", takes(sfx::burst_round, 4, 65));
-    add("fire/minigun", takes(sfx::burst_round, 4, 69));
-    add("fire/railgun", takes(sfx::railgun, 2, 73));
+    // Guns in the chip's and the synth's own sound (#651), by weight.
+    let gun = |orchestral: fn(u32) -> Vec<f32>, weight: u8, n: u32, seed: u32| -> Vec<Vec<f32>> {
+        (0..n)
+            .map(|k| {
+                if chip {
+                    sfx::chip_gun(weight, seed + k)
+                } else if synth_kit {
+                    sfx::synth_gun(weight, seed + k)
+                } else {
+                    orchestral(seed + k)
+                }
+            })
+            .collect()
+    };
+    add("fire/generic", gun(sfx::handgun, 0, 3, 3));
+    add("fire/handgun", gun(sfx::handgun, 0, 4, 60));
+    add("fire/shotgun", gun(sfx::shotgun, 2, 3, 63));
+    add("fire/smg", gun(sfx::burst_round, 0, 5, 65));
+    add("fire/minigun", gun(sfx::burst_round, 1, 5, 69));
+    add("fire/railgun", gun(sfx::railgun, 2, 3, 73));
     add("fire/bow", takes(sfx::bow, 2, 75));
     add("fire/mortar", takes(sfx::mortar, 2, 77));
     add("fire/rocket", takes(sfx::rocket, 3, 79));
@@ -186,10 +214,10 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     // Impacts.
     add("hit/punch", takes(sfx::punch, 3, 112));
     add("hit/bat", takes(sfx::bat_hit, 2, 115));
-    add("hit/bullet", takes(sfx::ricochet, 3, 117));
+    add("hit/bullet", takes(sfx::ricochet, 5, 117));
     add("hit/pellet", takes(sfx::pellets, 2, 120));
     add("hit/arrow", takes(sfx::arrow_hit, 2, 122));
-    add("bounce", takes(sfx::bounce, 4, 124));
+    add("bounce", takes(sfx::bounce, 6, 124));
     add("splash", takes(sfx::splash, 3, 128));
     // Interface and the rest.
     add("pickup", vec![synth::chime()]);
@@ -262,7 +290,171 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     add("fire/charge", vec![synth::charge()]);
     add("mine/fizzle", vec![synth::fizzle(10)]);
     add("teleport", vec![synth::zap()]);
+    // Mastered (#651): one-shots finished (no DC, no click in or out), every cue brought to
+    // its level in the mix sheet, then the chip's crush.
+    for (cue, v) in b.iter_mut() {
+        let looped = cue.starts_with("loop/");
+        for take in v.iter_mut() {
+            let mut t = std::mem::take(take);
+            if !looped {
+                finish_one_shot(&mut t);
+            }
+            if let Some(target) = level_of(cue) {
+                set_level(&mut t, target);
+            }
+            *take = if chip { crush(t) } else { t };
+        }
+    }
     b
+}
+
+/// The mix sheet (#651): each cue's level, as the loudness of its loudest 400 ms
+/// ([`crate::master::loudest_400ms`], LUFS), before the planner's distance and the bus.
+/// Explosions step up with size; guns sit by weight (a shotgun over a pistol, a burst's
+/// rounds under both); impacts and foley sit under the action; the interface is soft and
+/// even. Ambience spots keep their own variety (`None`).
+pub fn level_of(cue: &str) -> Option<f32> {
+    let exact = [
+        ("explode/small", -15.0),
+        ("explode/medium", -13.0),
+        ("explode/large", -11.5),
+        ("explode/huge", -10.0),
+        ("fire/shotgun", -12.0),
+        ("fire/railgun", -12.0),
+        ("fire/handgun", -15.0),
+        ("fire/generic", -15.0),
+        ("fire/smg", -16.5),
+        ("fire/minigun", -17.0),
+        ("fire/bow", -17.0),
+        ("fire/mortar", -13.0),
+        ("fire/rocket", -13.0),
+        ("fire/super", -13.0),
+        ("fire/throw", -18.0),
+        ("fire/flame", -15.0),
+        ("fire/zap", -13.0),
+        ("fire/rope", -19.0),
+        ("fire/jet", -15.0),
+        ("fire/fuse", -18.0),
+        ("fire/charge", -20.0),
+        ("fire/release", -22.0),
+        ("air/plane", -14.0),
+        ("melee/self_destruct", -12.0),
+        ("melee/flame_fist", -15.0),
+        ("melee/swing", -18.0),
+        ("melee/uppercut", -16.0),
+        ("melee/nudge", -19.0),
+        ("place/girder", -16.0),
+        ("place/drill", -15.0),
+        ("place/mine", -19.0),
+        ("place/mole", -17.0),
+        ("place/heal", -17.0),
+        ("place/chute", -20.0),
+        ("place/bungee", -19.0),
+        ("move/whoosh", -17.0),
+        ("hit/punch", -15.0),
+        ("hit/bat", -14.0),
+        ("hit/bullet", -18.0),
+        ("hit/pellet", -21.0),
+        ("hit/arrow", -16.0),
+        ("impact/metal", -18.0),
+        ("impact/flesh", -18.0),
+        ("impact/sand", -22.0),
+        ("impact/snow", -22.0),
+        ("bounce", -21.0),
+        ("splash", -14.0),
+        ("teleport", -16.0),
+        ("mine/beep", -20.0),
+        ("mine/fizzle", -20.0),
+        ("debris/thud", -14.0),
+        ("debris/shatter", -13.0),
+        ("pickup", -18.0),
+        ("pickup/crate", -18.0),
+        ("foley/land", -22.0),
+        ("foley/jump", -33.0),
+        ("ui/turn", -20.0),
+        ("ui/crate", -20.0),
+        ("ui/deny", -21.0),
+        ("ui/tick", -26.0),
+        ("ui/select", -26.0),
+        ("ui/click", -27.0),
+        ("ui/open", -26.0),
+        ("ui/close", -26.0),
+        ("ui/setting", -28.0),
+        ("ui/hover", -37.0),
+        ("ui/aim", -40.0),
+        ("ui/tally", -36.0),
+        ("loop/whistle", -14.0),
+        ("loop/fuse", -18.0),
+        ("loop/walker", -20.0),
+    ];
+    if let Some((_, l)) = exact.iter().find(|(c, _)| *c == cue) {
+        return Some(*l);
+    }
+    let family = [
+        ("blast/", -15.0),
+        ("impact/", -19.0),
+        ("foley/step/", -32.0),
+        ("equip/", -21.0),
+        ("loop/", -16.0),
+    ];
+    if let Some((_, l)) = family.iter().find(|(f, _)| cue.starts_with(f)) {
+        return Some(*l);
+    }
+    // The stings, matched to the music's loudness.
+    matches!(
+        cue,
+        "ui/intro" | "ui/fanfare" | "ui/defeat" | "ui/warning" | "ui/sudden"
+    )
+    .then_some(-13.0)
+}
+
+/// The peak no effect goes over (−0.4 dBFS), before the buses.
+pub const SFX_CEILING: f32 = 0.95;
+
+/// Finish a one-shot (#651): DC blocked (a 10 Hz high-pass), a 0.6 ms fade in and a 6 ms
+/// fade out (raised cosine), so it starts and ends at rest without a click.
+fn finish_one_shot(v: &mut [f32]) {
+    let k = (-std::f32::consts::TAU * 10.0 / synth::RATE as f32).exp();
+    let (mut x1, mut y1) = (0.0f32, 0.0f32);
+    for s in v.iter_mut() {
+        let y = *s - x1 + k * y1;
+        x1 = *s;
+        y1 = y;
+        *s = y;
+    }
+    let ramp =
+        |n: usize| move |i: usize| 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / n as f32).cos();
+    let fin = (synth::RATE as usize * 6 / 10_000).min(v.len());
+    let r = ramp(fin);
+    for (i, s) in v.iter_mut().take(fin).enumerate() {
+        *s *= r(i);
+    }
+    let fout = (synth::RATE as usize * 6 / 1000).min(v.len());
+    let r = ramp(fout);
+    let n = v.len();
+    for (i, s) in v[n - fout..].iter_mut().enumerate() {
+        *s *= r(fout - i - 1);
+    }
+}
+
+/// Bring a take to `target` ([`level_of`]), limited at [`SFX_CEILING`] if that would
+/// clip.
+fn set_level(v: &mut Vec<f32>, target: f32) {
+    // Limiting takes some level back, so set it again (a few rounds; a transient's
+    // peak is what a shot's loudness is made of).
+    for _ in 0..4 {
+        let now = crate::master::loudest_400ms(v);
+        if now <= -69.0 || (now - target).abs() < 0.2 {
+            return;
+        }
+        let g = 10f32.powf((target - now) / 20.0);
+        v.iter_mut().for_each(|s| *s *= g);
+        if v.iter().any(|s| s.abs() > SFX_CEILING) {
+            let mut st: Vec<music::Stereo> = v.iter().map(|&s| [s, s]).collect();
+            crate::master::limit(&mut st, SFX_CEILING, 0.0015, 0.04);
+            *v = st.into_iter().map(|s| s[0]).collect();
+        }
+    }
 }
 
 /// Every key [`bank`] fills, so cue resolution can be checked without synthesizing.
@@ -363,6 +555,15 @@ const KEYS: &[&str] = &[
     "ui/intro",
     "ui/fanfare",
     "ui/defeat",
+    "impact/dirt",
+    "impact/rock",
+    "impact/sand",
+    "impact/snow",
+    "impact/ice",
+    "impact/metal",
+    "impact/wood",
+    "impact/liquid",
+    "impact/flesh",
     "ui/crate",
     "ui/warning",
     "ui/sudden",
@@ -439,6 +640,9 @@ struct Live {
     far: TrackHandle,
     /// Starts the music and its layers on the same sample (#650).
     clock: kira::clock::ClockHandle,
+    /// A cave's reverb (#651): the SFX and voice buses send to it by how enclosed the
+    /// camera is ([`AudioEngine::set_enclosure`]).
+    room: kira::track::SendTrackHandle,
 }
 
 /// A rendered track and what plays over it (#650).
@@ -511,6 +715,10 @@ pub struct AudioEngine {
     /// Lines spoken so far per (bank, cue, line), in the current voicing (#517). Each takes a
     /// couple of milliseconds, so they're rendered on first use rather than at startup.
     voice: BTreeMap<(usize, SpeechCue, usize), StaticSoundData>,
+    /// The take each cue played last, so it never plays twice running (#651).
+    last_take: BTreeMap<&'static str, usize>,
+    /// How enclosed the camera is (#651), 0–1.
+    enclosure: f32,
     rng: u64,
     volumes: Volumes,
     /// Voice and rumble rate limits, on the engine's own (wall) clock.
@@ -668,6 +876,22 @@ pub fn ambience_bed(cue: &str) -> Option<&'static str> {
     synth::AMBIENCE_BEDS.iter().copied().find(|b| *b == bed)
 }
 
+/// A world sound's pitch and level for two uniform draws in `[0, 1)` (#651): ±3% (about
+/// half a semitone) and ±1.5 dB.
+pub fn variation(a: f32, b: f32) -> (f32, f32) {
+    (1.0 + (a * 2.0 - 1.0) * 0.03, (b * 2.0 - 1.0) * 1.5)
+}
+
+/// The cave reverb's send for an enclosure (#651): silent in the open, −9 dB deep in a
+/// cave, so a blast underground booms and rings.
+pub fn room_send_db(enclosed: f32) -> f32 {
+    if enclosed < 0.05 {
+        Decibels::SILENCE.0
+    } else {
+        -24.0 + 15.0 * enclosed.clamp(0.0, 1.0)
+    }
+}
+
 fn bus_index(b: Bus) -> usize {
     match b {
         Bus::Sfx => 0,
@@ -696,6 +920,8 @@ impl AudioEngine {
             speech,
             voice,
             rng: 0x2545_F491_4F6C_DD1D,
+            last_take: BTreeMap::new(),
+            enclosure: 0.0,
             volumes,
             throttle: Throttle::default(),
             started: web_time::Instant::now(),
@@ -1074,8 +1300,43 @@ impl AudioEngine {
         self.live = AudioManager::<DefaultBackend>::new(settings)
             .ok()
             .and_then(|mut manager| {
+                // A cave's reverb (#651), fed by the SFX and voice buses.
+                let room = manager
+                    .add_send_track(
+                        kira::track::SendTrackBuilder::new().with_effect(
+                            kira::effect::reverb::ReverbBuilder::new()
+                                .feedback(0.86)
+                                .damping(0.55)
+                                .stereo_width(1.0)
+                                .mix(kira::Mix::WET),
+                        ),
+                    )
+                    .ok()?;
+                let room_id = room.id();
+                // The SFX bus (#651): rumble under 30 Hz cut (it only eats headroom), then a
+                // gentle bus compressor gluing pile-ups together.
+                let sfx = manager
+                    .add_sub_track(
+                        TrackBuilder::new()
+                            .with_send(room_id, Decibels::SILENCE)
+                            .with_effect(
+                                FilterBuilder::new().mode(FilterMode::HighPass).cutoff(30.0),
+                            )
+                            .with_effect(
+                                CompressorBuilder::new()
+                                    .threshold(-14.0)
+                                    .ratio(2.5)
+                                    .attack_duration(std::time::Duration::from_millis(8))
+                                    .release_duration(std::time::Duration::from_millis(180))
+                                    .makeup_gain(Decibels(1.5)),
+                            ),
+                    )
+                    .ok()?;
+                let voice = manager
+                    .add_sub_track(TrackBuilder::new().with_send(room_id, Decibels::SILENCE))
+                    .ok()?;
                 let mut mk = || manager.add_sub_track(TrackBuilder::new()).ok();
-                let mut buses = [mk()?, mk()?, mk()?, mk()?];
+                let mut buses = [sfx, voice, mk()?, mk()?];
                 let far = buses[bus_index(Bus::Sfx)]
                     .add_sub_track(
                         TrackBuilder::new().with_effect(
@@ -1094,6 +1355,7 @@ impl AudioEngine {
                     buses,
                     far,
                     clock,
+                    room,
                 })
             });
         self.set_volumes(self.volumes);
@@ -1121,6 +1383,56 @@ impl AudioEngine {
                 .enumerate()
             {
                 l.buses[i].set_volume(Decibels(to_db(bus * v.master)), Tween::default());
+            }
+        }
+    }
+
+    /// One take of `cue` (#651): never the one it played last (with two or more), and a
+    /// world sound (not the interface or a sting) at a slightly different pitch and level
+    /// each time, so a burst of fire or a walk never sounds like a loop.
+    fn take(&mut self, cue: &str) -> Option<StaticSoundData> {
+        let key = resolve_cue(cue);
+        let n = self.bank.get(key).map_or(0, Vec::len);
+        if n == 0 {
+            return None;
+        }
+        let last = self.last_take.get(key).copied();
+        let mut k = self.rand(n);
+        if n > 1 && Some(k) == last {
+            k = (k + 1 + self.rand(n - 1)) % n;
+        }
+        self.last_take.insert(key, k);
+        let sound = self.bank.get(key)?.get(k)?.clone();
+        if key.starts_with("ui/") {
+            return Some(sound);
+        }
+        let (rate, db) = variation(
+            self.rand(1 << 16) as f32 / 65536.0,
+            self.rand(1 << 16) as f32 / 65536.0,
+        );
+        Some(
+            sound
+                .playback_rate(kira::PlaybackRate(f64::from(rate)))
+                .volume(Decibels(db)),
+        )
+    }
+
+    /// How enclosed the camera is, 0 (open sky) to 1 (deep in a cave) (#651): the SFX and
+    /// voices send that much into the cave's reverb, eased over a quarter second.
+    pub fn set_enclosure(&mut self, enclosed: f32) {
+        let e = enclosed.clamp(0.0, 1.0);
+        if (e - self.enclosure).abs() < 0.02 {
+            return;
+        }
+        self.enclosure = e;
+        if let Some(l) = &mut self.live {
+            let db = room_send_db(e);
+            let tween = Tween {
+                duration: std::time::Duration::from_millis(250),
+                ..Tween::default()
+            };
+            for bus in [Bus::Sfx, Bus::Voice] {
+                let _ = l.buses[bus_index(bus)].set_send(l.room.id(), Decibels(db), tween);
             }
         }
     }
@@ -1153,15 +1465,17 @@ impl AudioEngine {
             let sound = if let Some(rest) = r.cue.strip_prefix("speech:") {
                 self.speech_line(rest)
             } else {
-                let key = resolve_cue(&r.cue);
-                let n = self.bank.get(key).map_or(0, Vec::len);
-                let k = self.rand(n);
-                self.bank.get(key).and_then(|v| v.get(k)).cloned()
+                self.take(&r.cue)
             };
             let (Some(sound), Some(l)) = (sound, &mut self.live) else {
                 continue;
             };
-            let s = sound.volume(Decibels(r.gain_db)).panning(Panning(r.pan));
+            let mut s = sound.volume(Decibels(r.gain_db)).panning(Panning(r.pan));
+            if r.delay_s > 0.001 {
+                s = s.start_time(kira::StartTime::Delayed(
+                    std::time::Duration::from_secs_f32(r.delay_s),
+                ));
+            }
             let _ = if r.muffled && r.bus == Bus::Sfx {
                 l.far.play(s)
             } else {
@@ -1177,10 +1491,7 @@ impl AudioEngine {
         let Some((pan, gain, muffled)) = crate::plan::spatial(listener, pos) else {
             return;
         };
-        let key = resolve_cue(cue);
-        let n = self.bank.get(key).map_or(0, Vec::len);
-        let k = self.rand(n);
-        let sound = self.bank.get(key).and_then(|v| v.get(k)).cloned();
+        let sound = self.take(cue);
         let (Some(sound), Some(l)) = (sound, &mut self.live) else {
             return;
         };
@@ -1276,6 +1587,72 @@ impl AudioEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_cue_is_clean_and_on_its_level() {
+        // #651: the listen-through, as measurements. Every one-shot starts and ends at
+        // rest (no click), carries no DC and stays under the ceiling; every loop's seam is
+        // no bigger a step than its own; every cue on the mix sheet sits at its level
+        // (a limited take may sit a little under).
+        for v in [
+            music::Voicing::Orchestral,
+            music::Voicing::Chip,
+            music::Voicing::Synth,
+        ] {
+            for (cue, takes) in takes(v) {
+                assert!(!takes.is_empty(), "{cue}");
+                for (k, t) in takes.iter().enumerate() {
+                    let id = format!("{v:?} {cue} take {k}");
+                    assert!(t.iter().all(|s| s.is_finite()), "{id}: not finite");
+                    let peak = t.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                    assert!(peak <= SFX_CEILING + 1e-4, "{id}: peak {peak}");
+                    if cue.starts_with("loop/") {
+                        let max_step = t
+                            .windows(2)
+                            .map(|w| (w[1] - w[0]).abs())
+                            .fold(0.0f32, f32::max);
+                        let seam = (t[0] - t[t.len() - 1]).abs();
+                        assert!(seam <= max_step * 1.5 + 1e-3, "{id}: seam {seam}");
+                    } else if v != music::Voicing::Chip {
+                        // (The chip's crush holds samples in steps, by design.)
+                        assert!(t[0].abs() < 0.02, "{id}: starts at {}", t[0]);
+                        let tail = t.iter().rev().take(10).fold(0.0f32, |m, s| m.max(s.abs()));
+                        assert!(tail < 0.01, "{id}: ends at {tail}");
+                        let mean = t.iter().sum::<f32>() / t.len() as f32;
+                        let rms = (t.iter().map(|s| s * s).sum::<f32>() / t.len() as f32).sqrt();
+                        assert!(mean.abs() <= 0.05 * rms + 1e-4, "{id}: DC {mean} vs {rms}");
+                    }
+                    if let (Some(target), false) = (level_of(cue), v == music::Voicing::Chip) {
+                        let l = crate::master::loudest_400ms(t);
+                        assert!(
+                            (target - 3.0..=target + 0.5).contains(&l),
+                            "{id}: {l:.1} LUFS, wants {target}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn takes_vary_and_never_repeat() {
+        // #651: world sounds shift a little in pitch and level, never twice the same take.
+        for k in 0..100 {
+            let (a, b) = (k as f32 / 100.0, (k * 37 % 100) as f32 / 100.0);
+            let (rate, db) = variation(a, b);
+            assert!((0.97..=1.03).contains(&rate) && (-1.5..=1.5).contains(&db));
+        }
+        let mut e = AudioEngine::without_output(Vec::new(), Volumes::default());
+        let mut last = None;
+        for _ in 0..200 {
+            e.take("explode/medium").expect("a take");
+            let now = e.last_take.get("explode/medium").copied();
+            assert_ne!(now, last, "the same take twice running");
+            last = now;
+        }
+        assert_eq!(room_send_db(0.0), Decibels::SILENCE.0);
+        assert!(room_send_db(1.0) > room_send_db(0.5));
+    }
 
     #[test]
     fn keys_list_exactly_the_bank() {

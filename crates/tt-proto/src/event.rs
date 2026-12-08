@@ -201,6 +201,9 @@ pub enum SimEvent {
         pos: Vec2Fx,
         /// Impact speed (for sound volume).
         speed: Fx,
+        /// What it bounced off (#651): the terrain's material, a mole, an object, or
+        /// `Nothing` (a vehicle). Presentation only, like `Ray::end`.
+        on: RayEnd,
     },
     /// An explosion (drives particles, light, shake, sound).
     Explosion {
