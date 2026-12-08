@@ -590,7 +590,7 @@ pub fn safe_walk(world: &World, pos: Vec2Fx, to_x: i32) -> bool {
     let t = &world.terrain;
     let m = &world.rules.movement;
     let step = m.max_step_px as i32;
-    let fall_ok = m.fall_threshold_px.floor_int() as i32;
+    let fall_ok = m.safe_drop_px().floor_int() as i32;
     let water = t.water_level.floor_int() as i32 - 2;
     let ground_at = |x: i32, y: i32, span: i32| {
         (y - span..=y + span).find(|&g| t.is_solid(x, g + 1) && !t.is_solid(x, g))

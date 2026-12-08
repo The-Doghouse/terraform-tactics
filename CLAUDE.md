@@ -291,10 +291,13 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
   while crouching leaps straight up instead (~70 px), and ←/→ steer that leap a little
   (`air_steer`, capped at `air_steer_max`). A Jump pressed up to 8 ticks before landing
   crouches on touchdown (`JUMP_BUFFER_TICKS`, #481). Back-jump is immediate. All are fixed impulses;
-  the rig squats through the crouch (`PoseKind::Crouch`). Fall damage is
-  `(fall − threshold) × scale`, capped, measured from the fall's highest point; the threshold
-  (`FALL_THRESHOLD_PX`, 150 px, #561) is about twice the high jump, so jumps and hops down a
-  step never hurt. Entering water drowns, wherever it is: the sea runs on past the map's
+  the rig squats through the crouch (`PoseKind::Crouch`). Fall damage goes by the speed
+  into the ground at touchdown, not the height (#574, `MovementParams::fall_damage`):
+  free up to `FALL_SAFE_SPEED` (6 px/tick, what a 150 px drop reaches, about six mole
+  heights and twice the high jump, #561, so jumps and hops down a step never hurt), then
+  12 HP per px/tick beyond (× `physics.fallDamageScale`), capped at 30: a 200 px drop costs
+  about 11 HP, 300 px the cap. Under low gravity the same drop is gentler; a slam off a fast
+  rope swing hurts. `safe_drop_px` turns the speed back into a height for the AI. Entering water drowns, wherever it is: the sea runs on past the map's
   sides, so a mole thrown past an edge keeps flying and drowns where it lands in it, the
   camera's bounds stretching to follow (#584). Out of the bottom with no sea under it, or
   `OFF_MAP_MARGIN_PX` (1024) past a side, it is lost (`DamageSource::OffMap`: "flew off the
@@ -346,10 +349,13 @@ count ticks. `explode()` carves the crater, detaches islands, then applies fallo
 Armageddon: a hit throws a worm in proportion to the damage it deals there
 (`KNOCKBACK_PER_HP` = 1/12 px/tick per HP up to `KNOCKBACK_KNEE` = 45 HP, then with the
 square root, so range grows with damage, not its square), times the weapon's `knockback`
-(1.0 for most; pure pushes like the bat use `force` × 5 px/tick). So bursts of small hits
+(1.0 for most; pure pushes like the bat use `force` × 5 px/tick), times the scheme's
+`physics.knockbackScale` (#574, `MovementParams::knockback_scale`, 0–5). So bursts of small hits
 nudge and big blasts throw, in proportion (point blank on flat ground: cluster bomblet
 ~30 px, shotgun ~100, bazooka ~165, grenade ~195, dynamite ~285, thunder grenade ~380;
-`knockback_table` prints them). The throw points away from the blast, tilted up, and at
+`knockback_table` prints them). At play zoom a mole stands about 24 px, so that's 1.4,
+4, 7, 8, 12 and 16 mole heights; dynamite throws about 40% of the screen's width (#574
+measured these against the classic's proportions and kept them). The throw points away from the blast, tilted up, and at
 least 35° up for a standing worm. A thrown worm is `Fling::Fresh` until it touches down:
 that first touch costs no fall damage (as in WA), later ones do. It then bounces (hits
 faster than 1 px/tick keep 0.3 of it) and slides with 10% friction a contact, pulled down
@@ -1632,7 +1638,8 @@ tests, benches and tools.
 match:    teams(2..8), moles_per_team(1..8), mole_health, team_health_pool, turn_time_s,
           retreat_time_s, ready_time_s, turn_gap_s, round_time_limit_min, hot_seat
 sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Doomsday|None), water_rise_px_per_turn
-physics:  gravity, wind_range, wind_drift, fall_damage_scale, max_step_px, friction_scale
+physics:  gravity, wind_range, wind_drift, fall_damage_scale, knockback_scale, max_step_px,
+          friction_scale
 crates:   rate, health_amount, trap_chance, vehicle_crate_chance, utility_chance,
           fuel_chance, exclusions
 mines:    fuse_seconds, dud_chance, trigger_radius_px

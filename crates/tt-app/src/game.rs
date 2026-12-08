@@ -6328,17 +6328,31 @@ pub(crate) mod tests {
             g.update(STEP_S);
         }
         let mut heard = Vec::new();
-        g.input.key_down(KeyName::from("KeyD"));
-        for _ in 0..120 {
-            g.update(STEP_S);
-            heard.extend(g.foley.iter().map(|(c, ..)| *c));
+        let me = g.world.active.expect("active").worm;
+        let x = |g: &Game| tt_render::scene::to_f32(g.world.worms.get(me).expect("me").pos.x);
+        let mut walked = 0.0;
+        // Both ways, so a wall or a mole on one side (whatever the map) can't stop it.
+        for key in ["KeyD", "KeyA"] {
+            g.input.key_down(KeyName::from(key));
+            for _ in 0..90 {
+                let x0 = x(&g);
+                g.update(STEP_S);
+                walked += (x(&g) - x0).abs();
+                heard.extend(g.foley.iter().map(|(c, ..)| *c));
+            }
+            g.input.key_up(&KeyName::from(key));
         }
-        g.input.key_up(&KeyName::from("KeyD"));
         let steps = heard
             .iter()
             .filter(|c| c.starts_with("foley/step/"))
             .count();
-        assert!(steps >= 3, "{heard:?}");
+        assert!(walked > 3.0 * STEP_PX, "it walked: {walked} px");
+        // A step every half stride, give or take the one in progress at each turn.
+        let want = (walked / STEP_PX) as usize;
+        assert!(
+            steps + 2 >= want && steps >= 2,
+            "{steps} steps over {walked} px: {heard:?}"
+        );
         for c in &heard {
             assert!(tt_audio::engine::has_cue(c), "{c}");
         }

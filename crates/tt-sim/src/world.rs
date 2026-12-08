@@ -87,6 +87,7 @@ impl Rules {
             r.turn.interlude_ticks = s.interlude_ticks;
             r.movement.gravity *= s.gravity;
             r.movement.fall_damage_scale *= s.fall_damage_scale;
+            r.movement.knockback_scale = s.knockback_scale;
             r.movement.max_step_px = s.max_step_px;
             r.wind.range = s.wind_range;
             r.wind.drift = s.wind_drift;
@@ -888,5 +889,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xbea3_2a08_25f9_c935_c802_1f59_3e7e_ebdf;
+    const GOLDEN: u128 = 0xd9ba_0681_b67e_ee1d_39f4_2e46_fb02_4f75;
 }
