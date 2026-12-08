@@ -77,6 +77,62 @@ pub struct GridEntry {
     pub icon: String,
     /// The quick-slot key it's pinned to, if any ("F2", #501): a badge on its cell.
     pub slot: Option<String>,
+    /// How to use it, quoting the player's keys (#575): "Aim, hold Enter to power up,
+    /// release to throw  -  1-5 fuse  -  R bounce". Empty if there's nothing to say.
+    pub how: String,
+}
+
+/// How to use `w`, in one line quoting the player's keys `k` (#575).
+pub fn how_to<N>(w: &tt_content::weapon::Weapon<N>, k: &crate::hud::KeyHints) -> String {
+    use tt_content::weapon::{AimMode, EffectSpec, ImpactBehaviour, LaunchKind, PaintShape};
+    let fire = if k.mouse {
+        format!("{} or click", k.fire)
+    } else {
+        k.fire.clone()
+    };
+    let mut parts = vec![match (&w.launch, &w.aim) {
+        (LaunchKind::Movement(_), _) => format!("Press {fire} to use it"),
+        (LaunchKind::VehicleEntry(_), _) => format!("Press {fire} to call it in"),
+        (LaunchKind::Utility, _) if !w.ends_turn => format!("Press {fire} to use it now"),
+        (_, AimMode::FreeCursor) if k.mouse => "Click where it goes".to_string(),
+        (_, AimMode::FreeCursor) => {
+            format!("Move the cursor ({} + arrows), then {}", k.cursor, k.fire)
+        }
+        (_, AimMode::Trajectory) => format!(
+            "Pick the target ({} + arrows{}), then hold {}",
+            k.cursor,
+            if k.mouse { " or click" } else { "" },
+            k.fire
+        ),
+        _ if w.charge.is_some() => {
+            format!("Aim, hold {fire} to power up, release to fire")
+        }
+        _ => format!("Aim, then press {fire}"),
+    }];
+    if w.fuse.as_ref().is_some_and(|f| f.adjustable) {
+        parts.push(format!("{} sets the fuse", k.fuse));
+    }
+    if let LaunchKind::Projectile(p) = &w.launch {
+        if matches!(p.impact, ImpactBehaviour::Bounce { .. }) {
+            parts.push(format!("{} bounce", k.variant));
+        }
+    }
+    let bar = w.effects.iter().any(|e| {
+        matches!(
+            e,
+            EffectSpec::TerrainPaint(p) if matches!(p.shape, PaintShape::Bar { .. })
+        )
+    });
+    if bar {
+        parts.push(format!("{} turns it", k.variant));
+    }
+    if w.uses_per_turn > 1 {
+        parts.push(format!("{} shots a turn", w.uses_per_turn));
+    }
+    if !w.ends_turn && !matches!(w.launch, LaunchKind::Movement(_)) {
+        parts.push("doesn't end the turn".to_string());
+    }
+    parts.join("  -  ")
 }
 
 /// The weapon `id`'s one-line description in `strings` (`weapon-desc-<id>`, #359), or
@@ -278,13 +334,23 @@ fn layout_at(entries: &[GridEntry], viewport: Vec2, u: f32) -> Layout {
     // Icon cells (#421): the header names the highlighted one.
     let (cw, ch, gap) = (66.0 * u, 58.0 * u, 5.0 * u);
     // The highlighted weapon's icon, name and description.
-    let head = 14.0 * u + (64.0 * u).max(text * 1.3 + small + 14.0 * u) + 10.0 * u;
+    let head = 14.0 * u + (64.0 * u).max(text * 1.3 + 2.0 * small + 18.0 * u) + 10.0 * u;
     let label_w = shown
         .iter()
         .map(|&r| HudBatch::text_width(&label(r), text))
         .fold(0.0, f32::max)
         + 6.0 * gap;
     let w = label_w + cols as f32 * (cw + gap) + gap;
+    // Wide enough for the header's longest line (#575): its description or how-to, beside
+    // the icon (14 px padding, a 56 px icon, 16 px gap), but never wider than the window.
+    let head_w = entries
+        .iter()
+        .map(|e| {
+            HudBatch::text_width(&e.how, small).max(HudBatch::text_width(&e.description, small))
+        })
+        .fold(0.0, f32::max)
+        + (14.0 + 56.0 + 16.0 + 14.0) * u;
+    let w = w.max(head_w.min(viewport.x - 24.0 * u));
     // The key help goes in a footer.
     let h = shown.len() as f32 * (ch + gap) + gap + head + small + 14.0 * u;
     let origin = (viewport - Vec2::new(w, h)) * 0.5;
@@ -537,6 +603,19 @@ impl WeaponGrid {
         self.cursor = (r, c);
     }
 
+    /// The cell `(row, column)` holding `weapon`, if it's listed.
+    pub fn position_of(
+        &self,
+        entries: &[GridEntry],
+        weapon: Option<WeaponId>,
+    ) -> Option<(usize, usize)> {
+        let weapon = weapon?;
+        rows(entries)
+            .iter()
+            .enumerate()
+            .find_map(|(r, row)| row.iter().position(|e| e.weapon == weapon).map(|c| (r, c)))
+    }
+
     /// The highlighted weapon.
     pub fn highlighted<'a>(&self, entries: &'a [GridEntry]) -> Option<&'a GridEntry> {
         rows(entries)
@@ -701,6 +780,15 @@ impl WeaponGrid {
                     Vec2::new(tx, origin.y + pad + big + 8.0 * u),
                     small,
                     [0.92, 0.9, 0.8, 1.0],
+                );
+            }
+            // How to use it (#575), in the accent colour.
+            if !e.how.is_empty() {
+                batch.text(
+                    &e.how,
+                    Vec2::new(tx, origin.y + pad + big + small + 12.0 * u),
+                    small,
+                    [1.0, 0.8, 0.42, 1.0],
                 );
             }
         }
@@ -1122,6 +1210,7 @@ mod tests {
             ammo,
             locked_rounds: locked,
             description: String::new(),
+            how: String::new(),
             slot: None,
         }
     }
@@ -1354,5 +1443,38 @@ mod tests {
             .filter(|i| matches!(i, tt_render::hud::HudItem::Icon { .. }))
             .count();
         assert_eq!(icons, entries.len() + 1, "one per cell, and the header's");
+    }
+
+    #[test]
+    fn how_to_quotes_the_keys_for_each_kind_of_weapon() {
+        // #575.
+        let c = tt_content::load::workspace_content();
+        let k = crate::hud::KeyHints::default();
+        let how = |id: &str| how_to(c.weapons.get(c.weapons.id_of(id).unwrap()).unwrap(), &k);
+        assert!(
+            how("bazooka").contains("hold Enter to power up"),
+            "{}",
+            how("bazooka")
+        );
+        let g = how("grenade");
+        assert!(
+            g.contains("1-5 sets the fuse") && g.contains("R bounce"),
+            "{g}"
+        );
+        assert!(how("girder").contains("R turns it"), "{}", how("girder"));
+        assert!(
+            how("teleport").contains("Ctrl + arrows"),
+            "{}",
+            how("teleport")
+        );
+        let mouse = crate::hud::KeyHints {
+            mouse: true,
+            ..Default::default()
+        };
+        let t = how_to(
+            c.weapons.get(c.weapons.id_of("teleport").unwrap()).unwrap(),
+            &mouse,
+        );
+        assert_eq!(t, "Click where it goes");
     }
 }

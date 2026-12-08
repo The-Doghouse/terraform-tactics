@@ -955,6 +955,8 @@ pub struct Game {
     prev_weapon: Vec<(tt_proto::TeamId, tt_proto::WeaponId)>,
     /// Why the last input did nothing, and when it was said (#253).
     pub toast: Option<(String, f64)>,
+    /// The toast is a refusal (#575): it shows over the mole.
+    pub refused: bool,
     /// The end-of-match confetti (#423), fired once when the result is in.
     pub confetti: crate::confetti::Confetti,
     pub celebrated: bool,
@@ -1427,6 +1429,7 @@ impl Game {
             last_weapon: Vec::new(),
             prev_weapon: Vec::new(),
             toast: None,
+            refused: false,
             confetti: Default::default(),
             celebrated: false,
             veil: 0.0,
@@ -1840,7 +1843,29 @@ impl Game {
     /// Say why an input did nothing, with a buzz (#253). Shown for 2 s.
     pub fn refuse(&mut self, why: impl Into<String>) {
         self.toast = Some((why.into(), self.time));
+        self.refused = true;
         self.ui_sounds.push("ui/deny");
+    }
+
+    /// Where a refusal shows (#575): over the turn's mole, in screen px, while it's on
+    /// screen and the toast is a refusal; else `None` (the bottom of the screen).
+    pub fn refusal_at(&self) -> Option<Vec2> {
+        if !self.refused || self.toast().is_none() {
+            return None;
+        }
+        let w = self.world.worms.get(self.world.turn.worm?)?;
+        let f = tt_render::scene::to_f32;
+        let cam = self.camera.render_camera();
+        let at = cam.world_to_screen(Vec2::new(f(w.pos.x), f(w.pos.y)));
+        let vp = cam.viewport;
+        (at.x > 0.0 && at.x < vp.x && at.y > 120.0 && at.y < vp.y).then_some(at)
+    }
+
+    /// How long the toast has shown, s.
+    pub fn toast_age(&self) -> f32 {
+        self.toast
+            .as_ref()
+            .map_or(0.0, |(_, t)| (self.time - *t) as f32)
     }
 
     /// The toast's text while it shows.
@@ -1886,6 +1911,7 @@ impl Game {
             description: String::new(),
             icon: String::new(),
             slot: None,
+            how: String::new(),
         })
     }
 
@@ -2172,6 +2198,7 @@ impl Game {
                 tt_proto::SimEvent::CrateDropped { .. } => {
                     self.ui_sounds.push("ui/crate");
                     self.toast = Some((String::from("Crate incoming!"), self.time));
+                    self.refused = false;
                 }
                 _ => {}
             }
@@ -2999,6 +3026,17 @@ impl Game {
             .and_then(|a| self.world.worms.get(a.worm))
             .map_or([0.0, 0.0], |w| [f(w.pos.x), f(w.pos.y)]);
         let ctx = Self::map_context(&self.world, &self.content);
+        // A cursor weapon just picked with the mouse in play: the cursor starts under the
+        // pointer, not on the mole (#575).
+        if self.input.cursor().is_none() && self.point.by == Pointer::Mouse {
+            if let Some(m) = self.point.mouse {
+                let vp = self.camera.camera.viewport;
+                if m.cmpge(Vec2::ZERO).all() && m.cmple(vp).all() {
+                    let w = self.camera.render_camera().screen_to_world(m);
+                    self.input.place_cursor([w.x, w.y], &ctx, false);
+                }
+            }
+        }
         self.input.update_cursor(dt, &ctx, anchor);
     }
 
@@ -3119,6 +3157,8 @@ impl Game {
     pub fn toggle_wheel(&mut self, at: Vec2) {
         if self.wheel.is_open() {
             self.wheel.close();
+        } else if self.cancel_targeting() {
+            // A right-click while choosing a target cancels it (#575).
         } else if self.local_human_active()
             && self.world.turn.phase == TurnPhase::Aim
             && self.world.turn.shots == 0
@@ -3373,6 +3413,48 @@ impl Game {
                 }
             }
         }
+        // Teleport (#575): a ghost of the mole where it'll appear, green if there's room,
+        // with a dashed line down to where it will land.
+        if w.effects.iter().any(|e| matches!(e, EffectSpec::Teleport)) {
+            let r = f(self.world.rules.movement.radius);
+            let blocked = (-1..=1).any(|i| {
+                (-1..=1).any(|j| {
+                    terrain.is_solid((cx + i as f32 * r) as i32, (cy + j as f32 * r) as i32)
+                })
+            });
+            let c = if blocked {
+                [1.0, 0.3, 0.25, 0.8]
+            } else {
+                [0.45, 1.0, 0.6, 0.8]
+            };
+            for k in 0..20 {
+                let a = k as f32 / 20.0 * std::f32::consts::TAU;
+                let p = Vec2::new(cx, cy) + Vec2::new(a.cos(), a.sin()) * (r + 4.0);
+                out.push((p - Vec2::splat(1.0), Vec2::splat(2.0), c));
+            }
+            out.push((
+                Vec2::new(cx, cy) - Vec2::splat(r * 0.7),
+                Vec2::splat(r * 1.4),
+                [c[0], c[1], c[2], 0.25],
+            ));
+            if !blocked {
+                let ground = terrain
+                    .first_solid_along(
+                        tt_proto::IVec2::new(cx as i32, cy as i32),
+                        tt_proto::IVec2::new(cx as i32, terrain.height() as i32),
+                    )
+                    .map_or(terrain.height() as f32, |h| h.before.y as f32);
+                let mut y = cy + r + 6.0;
+                while y < ground - 4.0 {
+                    out.push((
+                        Vec2::new(cx - 0.75, y),
+                        Vec2::new(1.5, 4.0),
+                        [c[0], c[1], c[2], 0.5],
+                    ));
+                    y += 9.0;
+                }
+            }
+        }
         if let LaunchKind::AirStrike(a) = &w.launch {
             let n = a.count.max(1) as i32;
             for i in 0..n {
@@ -3401,6 +3483,46 @@ impl Game {
             }
         }
         out
+    }
+
+    /// Drop a cursor weapon before it's used (#575): the team goes back to the weapon it
+    /// held before, or the bazooka. `false` if there's no target being chosen.
+    pub fn cancel_targeting(&mut self) -> bool {
+        if self.input.cursor().is_none()
+            || !self.local_human_active()
+            || self.world.turn.phase != TurnPhase::Aim
+            || self.world.turn.shots > 0
+        {
+            return false;
+        }
+        let Some(team) = self.world.turn.team else {
+            return false;
+        };
+        let usable = |w: tt_proto::WeaponId| {
+            self.world
+                .weapon_status(&self.content, team, w)
+                .is_some_and(|s| s.usable())
+        };
+        let cursor_weapon = |w: tt_proto::WeaponId| {
+            self.content.weapons.get(w).is_some_and(|wp| {
+                tt_ui::input::CursorMode::of(&wp.aim) != tt_ui::input::CursorMode::None
+            })
+        };
+        let back = self
+            .prev_weapon
+            .iter()
+            .find(|(t, _)| *t == team)
+            .map(|(_, w)| *w)
+            .filter(|w| usable(*w) && !cursor_weapon(*w))
+            .or_else(|| self.content.weapons.id_of("bazooka").filter(|w| usable(*w)));
+        match back {
+            Some(weapon) => {
+                self.input.push_command(Command::SelectWeapon { weapon });
+                self.ui_sounds.push("ui/close");
+                true
+            }
+            None => false,
+        }
     }
 
     /// Left click at screen `pos`: confirm the targeting cursor there if the selected weapon
@@ -3690,6 +3812,7 @@ impl Game {
             if *a == UiAction::Bookmark {
                 self.bookmarks.push(self.world.tick);
                 self.toast = Some((format!("Bookmark at tick {}", self.world.tick), self.time));
+                self.refused = false;
             }
             if *a == UiAction::CenterCamera {
                 self.camera.release();
@@ -3758,6 +3881,7 @@ impl Game {
         save_settings(&self.input.settings);
         let key = self.slot_key(&id).unwrap_or_default();
         self.toast = Some((format!("{key}: {}", e.name), self.time));
+        self.refused = false;
         self.ui_sounds.push("ui/select");
     }
 
@@ -3765,6 +3889,8 @@ impl Game {
         let Some(team) = self.world.turn.team else {
             return Vec::new();
         };
+        let mut keys = tt_ui::hud::KeyHints::from_bindings(&self.input.settings.bindings);
+        keys.mouse = self.input.settings.pointer_aim;
         self.content
             .weapons
             .iter()
@@ -3787,6 +3913,7 @@ impl Game {
                     description: tt_ui::weapon_grid::description(&self.strings, &w.id),
                     icon: w.icon.clone(),
                     slot: self.slot_key(&w.id),
+                    how: tt_ui::weapon_grid::how_to(w, &keys),
                 })
             })
             .collect()
@@ -4758,6 +4885,67 @@ pub(crate) mod tests {
             }
         }
         assert!(seen > 10, "the shot flew for {seen} frames");
+    }
+
+    #[test]
+    fn cursor_weapons_start_at_the_mouse_and_a_right_click_cancels() {
+        // #575.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none()
+            || g.world.turn.phase != TurnPhase::Aim
+            || g.world.turn.weapon.is_none()
+        {
+            g.update(STEP_S);
+        }
+        let held = g.world.turn.weapon;
+        let teleport = g.content.weapons.id_of("teleport").unwrap();
+        g.mouse_moved(Vec2::new(900.0, 200.0));
+        g.input
+            .push_command(Command::SelectWeapon { weapon: teleport });
+        for _ in 0..8 {
+            g.update_cursor(STEP_S as f32);
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.weapon, Some(teleport));
+        let at = g
+            .camera
+            .render_camera()
+            .screen_to_world(Vec2::new(900.0, 200.0));
+        let [cx, cy] = g.input.cursor().expect("a cursor");
+        assert!(
+            (Vec2::new(cx, cy) - at).length() < 40.0,
+            "under the mouse: {cx},{cy} vs {at}"
+        );
+        // The ghost shows where the mole would appear.
+        assert!(!g.cursor_preview().is_empty(), "a teleport ghost");
+        // The how-to line says to click.
+        let e = g
+            .grid_entries()
+            .into_iter()
+            .find(|e| e.weapon == teleport)
+            .unwrap();
+        assert!(e.how.contains("Click"), "{}", e.how);
+        // Right-click: back to the weapon held before, and no wheel.
+        g.toggle_wheel(Vec2::new(900.0, 200.0));
+        assert!(!g.wheel.is_open());
+        for _ in 0..8 {
+            g.update_cursor(STEP_S as f32);
+            g.update(STEP_S);
+        }
+        assert_eq!(g.world.turn.weapon, held, "cancelled back");
+        // A refusal shows over the mole.
+        g.refuse("No");
+        let at = g.refusal_at().expect("over the mole");
+        let w = g.world.worms.get(g.world.turn.worm.unwrap()).unwrap();
+        let f = tt_render::scene::to_f32;
+        let mole = g
+            .camera
+            .render_camera()
+            .world_to_screen(Vec2::new(f(w.pos.x), f(w.pos.y)));
+        assert!((at - mole).length() < 1.0);
+        g.toast = Some(("Crate incoming!".into(), g.time));
+        g.refused = false;
+        assert!(g.refusal_at().is_none(), "other toasts stay at the bottom");
     }
 
     #[test]

@@ -624,10 +624,12 @@ impl HudState {
             AimHint::Charge => (fire, "hold to charge"),
             AimHint::Tap => (fire, "fire"),
             AimHint::Cursor | AimHint::Homing => {
-                let pick = if turn.hint == AimHint::Homing {
-                    "pick a target"
-                } else {
-                    "choose where"
+                // With the mouse, a right-click cancels (#575).
+                let pick = match (turn.hint == AimHint::Homing, k.mouse) {
+                    (true, false) => "pick a target",
+                    (true, true) => "pick a target  -  right-click cancels",
+                    (false, false) => "choose where",
+                    (false, true) => "choose where  -  right-click cancels",
                 };
                 let key = if k.mouse {
                     "Click".to_string()
@@ -2112,7 +2114,10 @@ mod tests {
             ..KeyHints::default()
         });
         let p = mouse.action_prompt(&turn(AimHint::Cursor), true);
-        assert_eq!(p, Some(("Click".to_string(), "choose where")));
+        assert_eq!(
+            p,
+            Some(("Click".to_string(), "choose where  -  right-click cancels"))
+        );
     }
 
     #[test]
