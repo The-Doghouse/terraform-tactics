@@ -365,6 +365,9 @@ struct State {
     entered: Instant,
     leaving: Option<(game::Request, Instant)>,
     menu_from: Option<Instant>,
+    /// Stale atlases being rebuilt off the window thread (#570).
+    #[cfg(not(target_arch = "wasm32"))]
+    art_job: Option<std::sync::mpsc::Receiver<std::result::Result<(), String>>>,
 }
 
 /// How long the fades to and from black take, s (#424).
@@ -800,7 +803,30 @@ impl App {
             entered: Instant::now(),
             leaving: None,
             menu_from: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            art_job: None,
         };
+        // Atlases older than this build's art generator draw old or placeholder art (#570):
+        // rebuild them in the background from the workspace, else say so.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (dir, jobs) = files::stale_art();
+            if !jobs.is_empty() {
+                match files::workspace_root() {
+                    Some(root) => {
+                        eprintln!("sprites: {} is stale, rebuilding it", dir.display());
+                        st.ui.menu.note = Some("Updating the art for this build...".into());
+                        st.art_job = Some(files::rebuild_art(root, jobs));
+                    }
+                    None => {
+                        st.ui.menu.note = Some(format!(
+                            "The art in {} is older than this build: run `cargo xtask assets`",
+                            dir.display()
+                        ))
+                    }
+                }
+            }
+        }
         // Fullscreen as last left (#425). A browser allows it only from a key or click.
         #[cfg(not(target_arch = "wasm32"))]
         set_fullscreen(&st, settings.fullscreen);
@@ -1596,6 +1622,27 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
         #[cfg(target_arch = "wasm32")]
         self.poll_gpu();
+        // Rebuilt atlases (#570) load as soon as they're written.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(st) = &mut self.state {
+            let done = st.art_job.as_ref().and_then(|rx| match rx.try_recv() {
+                Ok(r) => Some(r),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("the art rebuild stopped".into()))
+                }
+            });
+            if let Some(result) = done {
+                st.art_job = None;
+                st.ui.menu.note = Some(match result {
+                    Ok(()) => {
+                        files::load_sprites(&mut st.renderer, &st.gpu);
+                        "Art updated.".into()
+                    }
+                    Err(e) => format!("Couldn't update the art ({e}): run `cargo xtask assets`"),
+                });
+            }
+        }
         if let Some(st) = &self.state {
             st.window.request_redraw();
         }

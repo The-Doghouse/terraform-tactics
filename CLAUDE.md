@@ -937,6 +937,11 @@ through `gpu::color_pass`.
   from `SimEvent`s through the presentation RNG.
 - **Sprites** come from the generated atlas `assets/generated/sprites.*`
   (`xtask/src/assets/art.rs`; a built-in fallback draws tinted boxes):
+  - The atlases are stamped (#570): `cargo xtask assets` writes `stamp`, a hash of the
+    generator's sources (`xtask/src/assets/stamp.rs`), beside each atlas; `tt-app`'s build
+    script compiles the same hash in, and a windowed start with stale or missing atlases
+    rebuilds them in the background from the workspace (`files::stale_art`,
+    `files::rebuild_art`), saying so in the menu, then reloads them.
   - Art is drawn at `art::SPRITE_SCALE` (3) texels per world px (#438; effects and the HUD's
     art at 2, pixel8 at 1), recorded as `AtlasRegion::scale`, so a sprite's world size is its
     pixel size over that. Solid things are lit as rounded solids (`Canvas::relight`), the

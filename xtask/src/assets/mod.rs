@@ -18,6 +18,7 @@ mod canvas;
 mod font;
 mod icons;
 mod pack;
+pub mod stamp;
 
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
@@ -206,6 +207,19 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             o.atlas.animations.len(),
             if check { "  (up to date)" } else { "" }
         );
+    }
+    // The generator's fingerprint (#570): the game rebuilds atlases whose stamp differs.
+    let stamp_path = out.join(stamp::STAMP_FILE);
+    let stamp = stamp::art_hash(root) + "\n";
+    if check {
+        if std::fs::read_to_string(&stamp_path).unwrap_or_default() != stamp {
+            bail!(
+                "{} is stale: run `cargo xtask assets`",
+                stamp_path.display()
+            );
+        }
+    } else {
+        std::fs::write(&stamp_path, &stamp).with_context(|| stamp_path.display().to_string())?;
     }
     if style.is_none() {
         // The HUD font's metrics are source, so text layout stays a pure function (#410).
