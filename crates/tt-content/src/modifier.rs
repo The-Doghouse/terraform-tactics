@@ -110,7 +110,27 @@ pub struct Patch {
     pub weapons: BTreeMap<String, WeaponOverride>,
 }
 
-fn category_name(c: Category) -> &'static str {
+/// The category a crate-tier or modifier key names, if it names one.
+pub fn category_of(name: &str) -> Option<Category> {
+    use Category::*;
+    [
+        Projectile,
+        Hitscan,
+        Melee,
+        Placed,
+        Air,
+        TerrainTool,
+        Movement,
+        Utility,
+        Elemental,
+        Super,
+    ]
+    .into_iter()
+    .find(|c| category_name(*c) == name)
+}
+
+/// A category's key in crate tiers and modifiers (`super`, `terrainTool`, …).
+pub fn category_name(c: Category) -> &'static str {
     match c {
         Category::Projectile => "projectile",
         Category::Hitscan => "hitscan",

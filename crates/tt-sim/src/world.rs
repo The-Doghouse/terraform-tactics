@@ -108,6 +108,7 @@ impl Rules {
             r.env.enabled = e.enabled;
             r.env.per_match = e.events_per_match;
             r.env.earliest_turn = e.earliest_turn;
+            r.env.ramp = tt_content::fixed::decimal_to_fx(e.ramp).unwrap_or(Fx::ZERO);
             r.env.announce = e.announce_turns_ahead;
             r.env.weights = m
                 .rules
@@ -128,6 +129,10 @@ impl Rules {
             r.crates.fuel_chance =
                 tt_content::fixed::decimal_to_fx(m.def.crates.fuel_chance).unwrap_or(Fx::ZERO);
             r.crates.jetpack = crate::crates::CrateRules::jetpack(content);
+            r.crates.underdog =
+                tt_content::fixed::decimal_to_fx(m.def.crates.underdog).unwrap_or(Fx::ZERO);
+            r.crates.tiers =
+                crate::crates::CrateRules::tiers(content, &r.crates.weights, &m.def.crates.tiers);
             let v = &m.def.vehicles;
             r.vehicles.enabled = v.enabled;
             r.vehicles.persist = v.persist_between_turns;
@@ -160,6 +165,7 @@ impl Rules {
                     M::WaterRise => Some(K::WaterRise),
                     M::HealthTo1 => Some(K::HealthTo1),
                     M::Doomsday => Some(K::Doomsday),
+                    M::Storm => Some(K::Storm),
                     M::None => None,
                 },
                 trigger_turn: sd.trigger_turn,
@@ -173,6 +179,7 @@ impl Rules {
                 rise: tt_content::fixed::decimal_to_fx(sd.water_rise_px_per_turn)
                     .unwrap_or(Fx::ZERO),
                 doomsday: content.effect_id("doomsday"),
+                storm: tt_content::fixed::decimal_to_fx(sd.storm_px_per_turn).unwrap_or(Fx::ZERO),
             };
         }
         r
@@ -943,5 +950,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x42a2_2e9c_43f7_d8be_c10f_4c64_6ad3_66c6;
+    const GOLDEN: u128 = 0x73b7_3722_80b7_4b51_10ea_db00_3576_fe2f;
 }

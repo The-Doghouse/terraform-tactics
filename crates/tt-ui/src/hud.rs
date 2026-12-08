@@ -119,6 +119,8 @@ pub struct HudState {
     round_banner: Option<(String, f32, bool)>,
     /// The sting to play for it, until the app takes it.
     round_cue: Option<&'static str>,
+    /// The act last seen (#695); `None` before the first frame of a match.
+    act_seen: Option<u8>,
     /// World-anchored floating text (damage numbers, #249; event text, #252).
     floaters: Vec<Floater>,
     /// When each worm was last hurt: its plate stays up during flight for a while.
@@ -900,6 +902,22 @@ impl HudState {
     /// `ui/sudden` when it starts. Taken once.
     pub fn take_round_cue(&mut self) -> Option<&'static str> {
         self.round_cue.take()
+    }
+
+    /// Announce a new act (#695) with a banner and the warning sting. Nothing on the first
+    /// sight of a match, and sudden death has its own banner.
+    fn watch_act(&mut self, act: u8, time: f32) {
+        let was = self.act_seen.replace(act);
+        if was.is_none_or(|w| w == act || w == 0) {
+            return;
+        }
+        let text = match act {
+            2 => "ACT II - THE FIGHT",
+            3 => "ACT III - ENDGAME",
+            _ => return,
+        };
+        self.round_banner = Some((text.to_string(), time + 3.5, false));
+        self.round_cue = Some("ui/warning");
     }
 
     /// Notice the round clock crossing a warning (#647): 5 minutes and 1 minute left, the
@@ -1721,6 +1739,7 @@ impl HudState {
 
         // --- Round clock (#647): the match counting down to sudden death, under the dial ---
         self.watch_round(cur.turn.round, time);
+        self.watch_act(cur.turn.act, time);
         if let Some(round) = cur.turn.round {
             let retreating = counting.is_some_and(|c| c.1);
             let y = dc.y + dial_r + 10.0 * u + if retreating { small + 6.0 * u } else { 0.0 };
@@ -1746,6 +1765,13 @@ impl HudState {
                 0.5 + 0.5 * (time * 5.0).sin().abs()
             } else {
                 0.0
+            };
+            // The act (#695) leads the label: "II  9:41".
+            let label = match cur.turn.act {
+                1 => format!("I   {label}"),
+                2 => format!("II  {label}"),
+                3 => format!("III  {label}"),
+                _ => label,
             };
             let icon = small * 1.1;
             let w = icon + 6.0 * u + HudBatch::text_width(&label, small);

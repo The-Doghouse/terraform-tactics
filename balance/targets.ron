@@ -10,4 +10,5 @@
     minEventShare: 0.9,
     minVehicleShare: 0.4,
     maxFirstPlayerEdge: 0.1,
+    maxLeaderWins: 0.75,
 )

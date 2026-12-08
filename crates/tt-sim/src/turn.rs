@@ -175,6 +175,10 @@ pub struct TurnState {
     pub instant_uses: alloc::vec::Vec<tt_proto::WeaponId>,
     /// Sudden death has started (`crate::sudden_death`).
     pub sudden_death: bool,
+    /// How far the sudden-death storm has closed in from each side, px (#695).
+    pub storm: i32,
+    /// Turns the storm has blown (#695): its damage grows with them.
+    pub storm_turns: u8,
     /// Ticks spent in the current Flight (capped at [`FLIGHT_CAP_TICKS`]).
     pub flight_ticks: u32,
     /// The turn's worm has moved or fired: `Command::SelectWorm` no longer switches.

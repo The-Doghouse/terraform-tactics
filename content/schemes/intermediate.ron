@@ -3,14 +3,30 @@
 Scheme(
     id: "intermediate",
     name: "Intermediate",
-    description: "Standard rules: 45 s turns, full wind, 100 HP moles. Weather and hazards strike now and then. A tank call-in from round 4, a helicopter from round 7; crates often bring vehicles.",
-    crates: (vehicle_crate_chance: 0.25, utility_chance: 0.1, fuel_chance: 0.05),
+    description: "Standard rules: 45 s turns, full wind, 100 HP moles. Weather and hazards strike more often as the match goes on, heavy weapons come late, crates favour the team behind, and a storm closes in at the end. A tank call-in from round 4, a helicopter from round 7; crates often bring vehicles.",
+    // A match in three acts (#695): light arms in the opening, the heavy stuff late, and
+    // a third of crates land by the team that's behind.
+    crates: (
+        vehicle_crate_chance: 0.25,
+        utility_chance: 0.1,
+        fuel_chance: 0.05,
+        underdog: 0.35,
+        tiers: [
+            (from_turn: 0, scale: { "super": 0.0, "air": 0.5 }),
+            (from_turn: 8, scale: { "super": 0.6 }),
+            (from_turn: 16, scale: { "super": 2.0, "air": 1.5, "elemental": 1.5 }),
+        ],
+    ),
+    // The finale: a storm closes in from both sides as the sea rises.
+    sudden_death: (mode: Storm),
     // A living battlefield (#687): weather and hazards, telegraphed, shaped by the theme.
     environment: (
         enabled: true,
         theme_bias: true,
         events_per_match: (2, 4),
         earliest_turn: 3,
+        // The battlefield grows wilder as the match goes on (#695).
+        ramp: 0.03,
         weights: { "rain": 1.0, "fog": 0.6, "snow": 0.5, "thaw": 0.3, "sandstorm": 0.4, "tide": 0.6, "low_gravity": 0.5, "earthquake": 0.6, "eruption": 0.3, "meteor_shower": 0.3, "acid_rain": 0.4 },
     ),
     // More mines and barrels on the field (#687; gadgets are drawn at their size since #600).

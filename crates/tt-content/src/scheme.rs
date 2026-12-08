@@ -167,6 +167,9 @@ pub enum SuddenDeathMode {
     /// Meteors fall every turn. Schemes saved before the rename say `Armageddon`.
     #[serde(alias = "Armageddon")]
     Doomsday,
+    /// A storm closes in from both sides of the map, `stormPxPerTurn` a turn; moles caught
+    /// in it are hurt at every turn's end (#695).
+    Storm,
     /// No sudden death.
     None,
 }
@@ -184,6 +187,9 @@ pub struct SuddenDeath {
     /// Water rise per turn in `WaterRise`, px.
     #[serde(alias = "water_rise_px_per_turn")]
     pub water_rise_px_per_turn: f64,
+    /// How far the `Storm` closes in from each side per turn, px (#695).
+    #[serde(alias = "storm_px_per_turn")]
+    pub storm_px_per_turn: f64,
 }
 
 impl Default for SuddenDeath {
@@ -192,6 +198,7 @@ impl Default for SuddenDeath {
             trigger_turn: 40,
             mode: SuddenDeathMode::WaterRise,
             water_rise_px_per_turn: 20.0,
+            storm_px_per_turn: 64.0,
         }
     }
 }
@@ -262,6 +269,25 @@ pub struct Crates {
     pub fuel_chance: f64,
     /// Weapon ids never found in crates.
     pub exclusions: Vec<String>,
+    /// Chance a crate drops near the team with the least total health instead of anywhere
+    /// (#695: a way back for the team behind), `0..=1`.
+    pub underdog: f64,
+    /// Crate weapon weights by turn band (#695): from each tier's `fromTurn` on (the last
+    /// one reached applies), weights are multiplied by its `scale`, keyed by weapon id or
+    /// category (`super`, `air`, …). The opening, midgame and endgame drop different arms.
+    pub tiers: Vec<CrateTier>,
+}
+
+/// One band of [`Crates::tiers`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase", default)]
+pub struct CrateTier {
+    /// First turn the tier applies.
+    #[serde(alias = "from_turn")]
+    pub from_turn: u32,
+    /// Weight multipliers by weapon id or category name, `0..=20`.
+    pub scale: BTreeMap<String, f64>,
 }
 
 impl Default for Crates {
@@ -274,6 +300,8 @@ impl Default for Crates {
             utility_chance: 0.0,
             fuel_chance: 0.0,
             exclusions: Vec::new(),
+            underdog: 0.0,
+            tiers: Vec::new(),
         }
     }
 }
@@ -357,6 +385,10 @@ pub struct Environment {
     /// Turns of warning before an event lands.
     #[serde(alias = "announce_turns_ahead")]
     pub announce_turns_ahead: u32,
+    /// How much the chance of an event rises with each turn past `earliestTurn` (#695:
+    /// the battlefield grows wilder as the match goes on). At 0 every turn has a 1-in-3
+    /// chance; at 0.05 the chance reaches 1 twenty turns in.
+    pub ramp: f64,
 }
 
 impl Default for Environment {
@@ -368,6 +400,7 @@ impl Default for Environment {
             weights: BTreeMap::new(),
             theme_bias: true,
             announce_turns_ahead: 1,
+            ramp: 0.0,
         }
     }
 }
@@ -1148,6 +1181,23 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
     );
     e.range("crates.utilityChance", c.utility_chance, 0.0, 1.0);
     e.range("crates.fuelChance", c.fuel_chance, 0.0, 1.0);
+    e.range("crates.underdog", c.underdog, 0.0, 1.0);
+    for (i, t) in c.tiers.iter().enumerate() {
+        for (k, v) in &t.scale {
+            let at = format!("crates.tiers[{i}].scale.{k}");
+            e.range(&at, *v, 0.0, 20.0);
+            if crate::modifier::category_of(k).is_none() && !base.iter().any(|w| w.id == *k) {
+                e.err(&at, format!("{k:?} is neither a weapon nor a category"));
+            }
+        }
+    }
+    e.range(
+        "suddenDeath.stormPxPerTurn",
+        s.sudden_death.storm_px_per_turn,
+        0.0,
+        1024.0,
+    );
+    e.range("environment.ramp", s.environment.ramp, 0.0, 1.0);
     e.range("map.objectDensity", s.map.object_density, 0.0, 1.0);
     e.range("mines.fuseSeconds", s.mines.fuse_seconds, 0.0, 5.0);
     e.range("mines.dudChance", s.mines.dud_chance, 0.0, 1.0);

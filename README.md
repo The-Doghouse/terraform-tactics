@@ -103,9 +103,14 @@ sometimes a trap. **Mines** and **oil barrels** go off when disturbed. **Environ
 events** are announced on the banner at the top a turn or more before they arrive: rain,
 earthquakes, acid rain, snow, fog, sandstorms, tides and eruptions.
 
-**Winning:** the last team with living moles wins. Long matches go into **sudden death**,
-announced on the banner. The sea then rises every turn (in some schemes every mole also drops
-to 1 HP, or meteors fall) until someone wins.
+**Winning:** the last team with living moles wins. A match plays in three acts, shown on the
+round clock under the turn timer (I, II, III) and announced on a banner: in the standard
+rules the big weapons only turn up in crates from the second act, weather strikes more often
+as the match goes on, and a third of crates land near the team that's behind. Long matches
+go into **sudden death**, announced on the banner. The sea then rises every turn until
+someone wins; in the standard rules a storm also closes in from both sides of the map, hurting
+every mole caught in it more each turn (in other schemes every mole drops to 1 HP, or meteors
+fall).
 
 When a match ends you see each team's damage, kills, turns and best shot. Enter starts a new match (a fresh press, a second after the result shows), R replays the same seed, and Esc goes to the main menu. The replay is saved either way.
 
@@ -311,7 +316,7 @@ sudden death, mole selection, vehicles, and per-weapon ammo and damage. The pres
 | Scheme | In short |
 | --- | --- |
 | `beginner` | Long turns, gentle wind, tough moles and plenty of health crates. |
-| `intermediate` | Standard rules: 45 s turns, full wind, 100 HP moles, one tank call-in from round 4. (Default.) |
+| `intermediate` | Standard rules: 45 s turns, full wind, 100 HP moles, one tank call-in from round 4; three acts and a storm at the end. (Default.) |
 | `pro` | 30 s turns, drifting wind, scarce power weapons, few crates; you pick your mole (X). |
 | `shopper` | Start with the basics; every other weapon comes from a crate every turn. |
 | `crazy_crates` | A crate every turn, lots of traps, and the big weapons are common. |

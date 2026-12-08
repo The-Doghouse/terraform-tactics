@@ -62,7 +62,7 @@ pub fn choices(path: &str, content: &Content) -> Option<Vec<String>> {
     let leaf = path.rsplit('.').next().unwrap_or(path);
     let s = |v: &[&str]| Some(v.iter().map(|x| (*x).to_owned()).collect());
     match (path, leaf) {
-        ("suddenDeath.mode", _) => s(&["WaterRise", "HealthTo1", "Doomsday", "None"]),
+        ("suddenDeath.mode", _) => s(&["WaterRise", "HealthTo1", "Doomsday", "Storm", "None"]),
         ("misc.moleSelect", _) => s(&["Sequential", "Random", "Manual"]),
         ("map.size", _) => s(&["small", "medium", "large", "huge"]),
         ("map.theme", _) => Some(content.themes.keys().cloned().collect()),
@@ -855,7 +855,7 @@ mod tests {
         });
         full.textures_delta.clear();
         let c = content();
-        assert_eq!(choices("suddenDeath.mode", &c).expect("mode").len(), 4);
+        assert_eq!(choices("suddenDeath.mode", &c).expect("mode").len(), 5);
         assert!(choices("map.mapType", &c)
             .expect("maps")
             .contains(&"twin_peaks".to_owned()));
