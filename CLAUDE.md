@@ -300,7 +300,14 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
   `OFF_MAP_MARGIN_PX` (1024) past a side, it is lost (`DamageSource::OffMap`: "flew off the
   map", no splash, no gravestone).
 - A buried worm is pushed out (up, else sideways or down); a worm pinned on a wall it can't
-  slide down steps ½ px off and falls. `World::active` is the one worm receiving input.
+  slide down steps ½ px off and falls.
+- **Moles bump into each other** (#573, `worm::collide`, `misc.moleCollision`, default on),
+  after every mole has moved, pairs in index order, only when an overlap deepens this tick:
+  two on the ground, whichever moved goes back (no walking through or shoving); airborne
+  ones are pushed apart along the line between them, tilted at least 30° off vertical so one
+  landing on another's head slides off (turns always settle), bouncing at 0.3; one coming in
+  at 2.5 px/tick or more knocks a grounded one with half its velocity (`SimEvent::Bumped`).
+  Ropes, riders and the dead take no part. `World::active` is the one worm receiving input.
 - **Movement tools** (#112) are `LaunchKind::Movement` weapons calling `worm::enter_tool`.
   Using one is not a shot (the turn stays in Aim). None take fall damage while active, and
   losing control drops a rope or jetpack.
@@ -1635,7 +1642,7 @@ ai:       difficulty, think_ms, takeover_on_drop
 weapons:  per-weapon overrides (§7.4)
 vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns, overrides
 misc:     artillery_mode, mole_select(Random|Sequential|Manual), place_moles_manually,
-          friendly_fire, donor_cards, anti_sink, blood, deferred_death, replay_auto_save,
+          friendly_fire, donor_cards, anti_sink, mole_collision, blood, deferred_death, replay_auto_save,
           trajectory_hint
 ```
 
@@ -1652,6 +1659,7 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
 - `moleSelect: Manual`: `Command::SelectWorm` (X) switches to a living teammate until the worm
   moves or fires. `Random` uses the `WORM_SELECT` stream.
 - `teamHealthPool`: split evenly over the team's worms, replacing `moleHealth`.
+- `moleCollision` (#573, default on): moles bump into each other (§4.4).
 - `antiSink` (#523): a mole that falls into the sea is put back, unhurt, on the nearest land
   above it within `worm::ANTI_SINK_REACH` (1024 px; a column scan, nearest first, ties to
   −x), else it drowns; leaving the map still kills.

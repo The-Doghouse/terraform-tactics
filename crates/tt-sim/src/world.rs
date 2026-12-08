@@ -136,6 +136,7 @@ impl Rules {
             r.artillery = misc.artillery_mode;
             r.no_friendly_fire = !misc.friendly_fire;
             r.movement.anti_sink = misc.anti_sink;
+            r.movement.collide = misc.mole_collision;
             r.deferred_death = misc.deferred_death;
             r.death_blast = content.weapons.id_of("death_blast");
             r.worm_select = match misc.mole_select {
@@ -503,6 +504,8 @@ impl World {
             _ => None,
         };
         let idle = Intent::default();
+        let before: Vec<(WormId, tt_fixed::Vec2Fx)> =
+            self.worms.iter().map(|(id, w)| (id, w.pos)).collect();
         for (id, worm) in self.worms.iter_mut() {
             let i = intent
                 .as_ref()
@@ -515,6 +518,7 @@ impl World {
             };
             crate::worm::step(worm, id, &self.terrain, i, params, &mut self.events);
         }
+        crate::worm::collide(self, &before);
         crate::worm::rope_knock(self);
 
         // Vehicles: the active rider drives (not while charging), then riders follow.
@@ -884,5 +888,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x9640_e5ec_fef1_802e_fc85_35aa_e922_b429;
+    const GOLDEN: u128 = 0xbea3_2a08_25f9_c935_c802_1f59_3e7e_ebdf;
 }

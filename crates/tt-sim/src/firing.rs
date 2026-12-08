@@ -1221,6 +1221,105 @@ mod tests {
         );
     }
 
+    /// The duel's turn mole and the other, standing `gap` px to its right (#573).
+    fn side_by_side(p: &mut Pad, gap: i32) -> (WormId, WormId) {
+        p.idle(30);
+        let me = p.w.active.expect("active").worm;
+        let other = p.w.worms.iter().map(|(id, _)| id).find(|&id| id != me);
+        let other = other.expect("other");
+        let my = p.w.worms.get(me).expect("me").pos;
+        let o = p.w.worms.get_mut(other).expect("o");
+        o.pos = my + Vec2Fx::from_ints(gap, 0);
+        p.idle(5);
+        (me, other)
+    }
+
+    #[test]
+    fn a_mole_cannot_walk_through_another() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        let (me, other) = side_by_side(&mut p, 30);
+        let o0 = p.w.worms.get(other).expect("o").pos;
+        for _ in 0..180 {
+            p.tick(Buttons::RIGHT, None);
+        }
+        let my = p.w.worms.get(me).expect("me").pos;
+        let o = p.w.worms.get(other).expect("o").pos;
+        assert_eq!(o, o0, "not shoved");
+        let r2 = p.w.rules.movement.radius * 2;
+        assert!(my.x < o.x, "never past it: {my:?} {o:?}");
+        assert!(
+            (o - my).length() >= r2 - Fx::ONE,
+            "stopped against it: {my:?} {o:?}"
+        );
+        assert!(o.x - my.x <= r2 + Fx::from_int(2), "walked right up to it");
+    }
+
+    #[test]
+    fn without_mole_collision_moles_walk_through_each_other() {
+        let c = content();
+        let mut w = duel(&c);
+        w.rules.movement.collide = false;
+        let mut p = pad(&mut w, &c);
+        let (me, other) = side_by_side(&mut p, 30);
+        for _ in 0..180 {
+            p.tick(Buttons::RIGHT, None);
+        }
+        let my = p.w.worms.get(me).expect("me").pos;
+        let o = p.w.worms.get(other).expect("o").pos;
+        assert!(my.x > o.x, "walked through: {my:?} {o:?}");
+    }
+
+    #[test]
+    fn a_mole_dropped_on_another_slides_off_its_head_and_lands() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        let (me, other) = side_by_side(&mut p, 0);
+        // Lift it straight above the other.
+        let o = p.w.worms.get(other).expect("o").pos;
+        let w = p.w.worms.get_mut(me).expect("me");
+        w.pos = o - Vec2Fx::from_ints(0, 40);
+        w.motion.mode = MovementMode::Air;
+        w.motion.peak_y = w.pos.y;
+        p.idle(240);
+        let a = p.w.worms.get(me).expect("me");
+        let b = p.w.worms.get(other).expect("o");
+        assert_eq!(a.motion.mode, MovementMode::Walk, "landed: {:?}", a.pos);
+        assert_eq!(b.motion.mode, MovementMode::Walk);
+        let r2 = p.w.rules.movement.radius * 2;
+        assert!(
+            (b.pos - a.pos).length() >= r2 - Fx::ONE,
+            "side by side: {:?} {:?}",
+            a.pos,
+            b.pos
+        );
+        assert!((a.pos.y - b.pos.y).abs() < Fx::ONE, "both on the ground");
+    }
+
+    #[test]
+    fn a_mole_thrown_into_another_knocks_it() {
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = pad(&mut w, &c);
+        let (me, other) = side_by_side(&mut p, 14);
+        let w = p.w.worms.get_mut(me).expect("me");
+        w.pos.y -= Fx::from_int(2);
+        w.motion.mode = MovementMode::Air;
+        w.vel = Vec2Fx::from_ints(4, 0);
+        p.events.clear();
+        p.idle(2);
+        let o = p.w.worms.get(other).expect("o");
+        assert_eq!(o.motion.mode, MovementMode::Air, "knocked off its feet");
+        assert!(o.vel.x > Fx::ONE, "along the throw: {:?}", o.vel);
+        assert_eq!(p.count(|e| matches!(e, SimEvent::Bumped { .. })), 1);
+        assert!(
+            p.w.worms.get(me).expect("me").vel.x < Fx::from_int(4),
+            "the thrown one slows"
+        );
+    }
+
     fn pad<'a>(w: &'a mut World, c: &'a Content) -> Pad<'a> {
         Pad {
             w,
