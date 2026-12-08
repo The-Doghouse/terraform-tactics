@@ -51,6 +51,9 @@ struct Scars {
 // precision in 8 bits.
 @group(2) @binding(1) var relief_tex: texture_2d<f32>;
 const RELIEF_RANGE: f32 = 8.0;
+// The painted ground colour (#587) at world resolution, baked by `fs_albedo` where the
+// ground changes, for Medium and Low; alpha 0 where it animates (lava, water).
+@group(2) @binding(2) var albedo_tex: texture_2d<f32>;
 const BAKE_CELL: f32 = 4.0;
 
 fn scar_at(w: vec2<f32>) -> vec4<f32> {
@@ -358,6 +361,84 @@ fn blended_pattern(w: vec2<f32>, fallback: u32, t: f32) -> Blended {
     return out;
 }
 
+// The material with the most weight among the 2x2 texels round `w`, as `blended_pattern`
+// picks it, without painting anything.
+fn dominant_at(w: vec2<f32>, fallback: u32) -> u32 {
+    let p = w - 0.5;
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    var ms = array<u32, 4>(mat_at(i), mat_at(i + vec2<i32>(1, 0)), mat_at(i + vec2<i32>(0, 1)), mat_at(i + vec2<i32>(1, 1)));
+    let ws = array<f32, 4>((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    for (var k = 0; k < 4; k = k + 1) {
+        if (ms[k] == 0u) { ms[k] = fallback; }
+    }
+    var best = -1.0;
+    var dom = ms[0];
+    for (var k = 0; k < 4; k = k + 1) {
+        var wk = 0.0;
+        var first = true;
+        for (var j = 0; j < 4; j = j + 1) {
+            if (ms[j] == ms[k]) {
+                wk = wk + ws[j];
+                if (j < k) { first = false; }
+            }
+        }
+        if (first && wk > best) { best = wk; dom = ms[k]; }
+    }
+    return dom;
+}
+
+// The ground's painted colour at `w` (depth `d` px in), before its crust, scars and
+// light: the blended patterns, brush strokes and roots. Static but for lava and water, so
+// Medium and Low read it baked (#587).
+fn ground_albedo(w: vec2<f32>, m_near: u32, d: f32) -> Blended {
+    var bl = blended_pattern(w, m_near, g.time);
+    let look = pal.looks[min(bl.dominant, 15u)];
+    let kind = i32(look.params.x + 0.5);
+    let depth = max(d, 0.0);
+    // Hand-painted variation (#332) on natural materials: soil, rock, bedrock, ice, snow.
+    if (kind >= 1 && kind <= 5) {
+        bl.color = bl.color * brush(w);
+    }
+    // Roots threading through the soil under grassy surfaces (#332).
+    if (kind == 1 && look.params.w > 0.0) {
+        let rd = depth - look.params.z;
+        if (rd > 0.0 && rd < 30.0) {
+            let line = abs(fbm(vec2<f32>(w.x * 0.035, w.y * 0.08)) - 0.5);
+            let root = 1.0 - smoothstep(0.012, 0.035, line);
+            let gate = smoothstep(0.5, 0.65, vnoise(w * 0.025));
+            let fade = 1.0 - smoothstep(10.0, 30.0, rd);
+            bl.color = mix(bl.color, look.dark.rgb * 0.55, root * gate * fade * 0.75);
+        }
+    }
+    return bl;
+}
+
+fn animated(m: u32) -> bool {
+    let k = i32(pal.looks[min(m, 15u)].params.x + 0.5);
+    return k == 6 || k == 7;
+}
+
+// Albedo bake (#587): one texel per world px. Alpha 0 where lava or water is within a
+// pixel, so the terrain pass paints those live.
+@fragment
+fn fs_albedo(in: FullscreenOut) -> @location(0) vec4<f32> {
+    let w = in.pos.xy;
+    let p = vec2<i32>(floor(w));
+    var live = false;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let m = mat_at(p + vec2<i32>(x, y));
+            if (m != 0u && animated(m)) { live = true; }
+        }
+    }
+    let m_near = material_near(w);
+    if (m_near == 0u) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+    if (live) { return vec4<f32>(0.0); }
+    let bl = ground_albedo(w, m_near, sd_at(w));
+    return vec4<f32>(min(bl.color, vec3<f32>(1.0)), 1.0);
+}
+
 // The back wall of a cave (#472): the rock look, dimmed and cooled toward the sky's shade,
 // in broad strokes with faint strata, so it reads as rock farther back than the playfield.
 // Solid samples (soft, 0..20) in the 320 px straight up from `w`, 16 px apart.
@@ -457,14 +538,47 @@ fn fs_relief(in: FullscreenOut) -> @location(0) vec4<f32> {
     return vec4<f32>(e * 0.5 + 0.5, 0.0, 0.0);
 }
 
-// Bake pass (#587): one texel per BAKE_CELL world px.
+// The SDF's average on a ring of radius 8 px round `w`, for the cavity term.
+fn ring_avg(w: vec2<f32>) -> f32 {
+    var ring = 0.0;
+    for (var k = 0; k < 6; k = k + 1) {
+        let a = f32(k) * 1.0472 + 0.3;
+        ring = ring + sd_at(w + vec2<f32>(cos(a), sin(a)) * 8.0);
+    }
+    return ring / 6.0;
+}
+
+// The land's soft shadow on what's behind it, past the crisp near one: two offset taps
+// toward the light, wide and faint.
+fn far_drop(w: vec2<f32>) -> f32 {
+    let ldir = normalize(pal.light.xy);
+    return max(smoothstep(-8.0, 2.0, sd_at(w + ldir * 12.0)) * 0.75,
+               smoothstep(-10.0, 2.0, sd_at(w + ldir * 22.0)) * 0.5);
+}
+
+// Bake pass (#587): one texel per BAKE_CELL world px. R cave occlusion, G back wall, B the
+// cavity ring's average (encoded over the SDF's range), A the far drop shadow: all smooth,
+// so a quarter resolution reads the same, and the full-screen pass takes one texel for
+// what was ~160 distance samples.
 @fragment
 fn fs_bake(in: FullscreenOut) -> @location(0) vec4<f32> {
     let w = in.pos.xy * BAKE_CELL;
-    return vec4<f32>(cave_occ(w), wall_factor(w), 0.0, 1.0);
+    let ring = ring_avg(w) / (2.0 * info.sdf_range) + 0.5;
+    return vec4<f32>(cave_occ(w), wall_factor(w), ring, far_drop(w));
 }
 
 // ---------------------------------------------------------------- main
+
+// The stencil mark (#587): survives only where the terrain pass will paint opaque ground
+// (well inside its anti-aliased edge), so the background isn't shaded under it.
+@fragment
+fn fs_mask(in: FullscreenOut) -> @location(0) vec4<f32> {
+    let w = screen_to_world(in.pos.xy);
+    if (any(w < vec2<f32>(0.0)) || any(w > info.size)) { discard; }
+    let aa = max(1.0 / g.cam.z, 0.6) * 0.75;
+    if (sd_at(w) < aa + 0.5) { discard; }
+    return vec4<f32>(0.0);
+}
 
 @fragment
 fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
@@ -481,19 +595,29 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     // softer, and the backdrop darkens inside caves and under overhangs (occlusion: how much
     // of the surrounding ring is solid, the ring above counting most).
     let ldir = normalize(pal.light.xy);
-    var drop = smoothstep(-6.0, 1.5, sd_at(w + ldir * 5.0));
-    var cave = 0.0;
-    if (coverage < 0.999 && !is_flat() && !is_vector()) {
-        drop = max(drop, smoothstep(-8.0, 2.0, sd_at(w + ldir * 12.0)) * 0.75);
-        drop = max(drop, smoothstep(-10.0, 2.0, sd_at(w + ldir * 22.0)) * 0.5);
-        cave = baked_at(w).r * 0.5;
+    // The bake (#587): cave occlusion, back wall, cavity ring and far drop shadow.
+    let classic = !is_flat() && !is_vector();
+    var bk = vec4<f32>(0.0, 0.0, 0.5, 0.0);
+    if (classic) {
+        bk = baked_at(w);
     }
-    let shadow = max(drop * pal.light.z, cave) * (1.0 - coverage);
+    var shadow = 0.0;
     // Cave back walls (#472): air with ground over it and around it is the inside of the
     // land, so it shows dim rock rather than the sky and hills behind the map.
     var wall = 0.0;
-    if (coverage < 0.999 && !is_flat() && !is_vector()) {
-        wall = baked_at(w).g;
+    if (coverage < 0.999) {
+        // The near shadow's tap is 5 px off, so it can't reach ground from 11 px out.
+        var drop = 0.0;
+        if (d > -11.0) {
+            drop = smoothstep(-6.0, 1.5, sd_at(w + ldir * 5.0));
+        }
+        var cave = 0.0;
+        if (classic) {
+            drop = max(drop, bk.a);
+            cave = bk.r * 0.5;
+            wall = bk.g;
+        }
+        shadow = max(drop * pal.light.z, cave) * (1.0 - coverage);
     }
 
     if (coverage <= 0.001 && !is_vector()) {
@@ -564,12 +688,17 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, shadow);
     }
 
-    // Outward normal from the SDF gradient (positive inside, so it points into air).
-    let e = 1.5;
-    let grad = vec2<f32>(sd_at(w + vec2<f32>(e, 0.0)) - sd_at(w - vec2<f32>(e, 0.0)),
-                         sd_at(w + vec2<f32>(0.0, e)) - sd_at(w - vec2<f32>(0.0, e)));
-    let gl = length(grad);
-    let n = select(vec2<f32>(0.0, -1.0), -grad / gl, gl > 1e-4);
+    // Outward normal from the SDF gradient (positive inside, so it points into air). Deep
+    // in the ground (past the bevel and the crust) nothing reads it, so it isn't sampled.
+    var n = vec2<f32>(0.0, -1.0);
+    let edge_reach = max(16.0, pal.looks[min(m_near, 15u)].params.z + 3.0);
+    if (d < edge_reach) {
+        let e = 1.5;
+        let grad = vec2<f32>(sd_at(w + vec2<f32>(e, 0.0)) - sd_at(w - vec2<f32>(e, 0.0)),
+                             sd_at(w + vec2<f32>(0.0, e)) - sd_at(w - vec2<f32>(0.0, e)));
+        let gl = length(grad);
+        n = select(vec2<f32>(0.0, -1.0), -grad / gl, gl > 1e-4);
+    }
 
     // Vector (#123): a smooth gradient fill per material (lighter near the surface, deeper
     // further in), a smooth grass band on surfaces facing up, and the edge stroke on top. No
@@ -603,31 +732,29 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         return vec4<f32>(fc * coverage, fa);
     }
 
-    let bl = blended_pattern(w, m_near, g.time);
-    let look = pal.looks[min(bl.dominant, 15u)];
-    var c = bl.color;
+    // The painted colour: per pixel at High, else baked (#587) but where it animates.
+    var c: vec3<f32>;
+    var dominant: u32;
+    var baked = vec4<f32>(0.0);
+    if (g.flags.y != 0u) {
+        baked = textureSampleLevel(albedo_tex, lin, w / vec2<f32>(textureDimensions(albedo_tex)), 0.0);
+    }
+    if (baked.a > 0.99) {
+        c = baked.rgb;
+        dominant = dominant_at(w, m_near);
+    } else {
+        let bl = ground_albedo(w, m_near, d);
+        c = bl.color;
+        dominant = bl.dominant;
+    }
+    let look = pal.looks[min(dominant, 15u)];
     let depth = max(d, 0.0);
-    // Hand-painted variation (#332) on natural materials: soil, rock, bedrock, ice, snow.
     let kind = i32(look.params.x + 0.5);
-    if (kind >= 1 && kind <= 5) {
-        c = c * brush(w);
-    }
-    // Roots threading through the soil under grassy surfaces (#332).
-    if (kind == 1 && look.params.w > 0.0) {
-        let rd = depth - look.params.z;
-        if (rd > 0.0 && rd < 30.0) {
-            let line = abs(fbm(vec2<f32>(w.x * 0.035, w.y * 0.08)) - 0.5);
-            let root = 1.0 - smoothstep(0.012, 0.035, line);
-            let gate = smoothstep(0.5, 0.65, vnoise(w * 0.025));
-            let fade = 1.0 - smoothstep(10.0, 30.0, rd);
-            c = mix(c, look.dark.rgb * 0.55, root * gate * fade * 0.75);
-        }
-    }
 
     // Crust: grass on upward-facing surfaces, dark rim on carved/vertical faces.
     let up = clamp(-n.y, 0.0, 1.0);
     let crust_px = look.params.z;
-    if (crust_px > 0.0 && depth < info.sdf_range - 1.0) {
+    if (crust_px > 0.0 && depth < min(info.sdf_range - 1.0, crust_px + 3.0)) {
         // Blade noise runs along the surface tangent, so slopes don't hatch into stripes.
         let along = dot(w, vec2<f32>(-n.y, n.x));
         let jag = (vnoise(vec2<f32>(along * 0.35, 0.0)) - 0.5) * 3.0 + (vnoise(vec2<f32>(along * 1.7, 5.0)) - 0.5) * 1.6;
@@ -701,12 +828,8 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
         let lit = (amb + kd * max(dot(nrm, l3), 0.0)) / (amb + kd * l3.z);
         // Cavity: the SDF's local average against its own value is positive in crevices
         // and under overhangs, negative on exposed lips.
-        var ring = 0.0;
-        for (var k = 0; k < 6; k = k + 1) {
-            let a = f32(k) * 1.0472 + 0.3;
-            ring = ring + sd_at(w + vec2<f32>(cos(a), sin(a)) * 8.0);
-        }
-        let cavity = ring / 6.0 - d;
+        // (The ring's average is baked, #587.)
+        let cavity = (bk.b - 0.5) * 2.0 * info.sdf_range - d;
         let ao = clamp(1.0 - cavity * 0.05, 0.6, 1.1);
         c = c * lit * ao;
         // Painted light (#459): edges turned to the sun catch a warm rim of its colour, and

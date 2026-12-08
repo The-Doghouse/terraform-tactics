@@ -2538,6 +2538,102 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "a profile, not a check: cargo test --release -p tt-app --bin terraform-tactics frame_profile -- --ignored --nocapture"]
+    fn frame_profile() {
+        // Where an app frame's time goes: an all-AI match on a large map at 1080p, driven
+        // frame by frame through the window loop's path (update, terrain upload, scene and
+        // HUD, render), each phase timed on the CPU. The GPU is waited on every 30 frames.
+        let Ok(gpu) = Gpu::new_headless() else {
+            eprintln!("skipped: no GPU adapter");
+            return;
+        };
+        let frames: usize = std::env::var("FRAMES")
+            .ok()
+            .and_then(|f| f.parse().ok())
+            .unwrap_or(3600);
+        let size = (1920u32, 1080u32);
+        let vp = Vec2::new(size.0 as f32, size.1 as f32);
+        let mut renderer = Renderer::new(&gpu, tt_render::capture::CAPTURE_FORMAT, size);
+        let flags = std::env::var("ARGS").unwrap_or_else(|_| {
+            "--headless --seed 7 --teams 4 --ai 4 --ai-level 5 --size large".into()
+        });
+        let args = parse_args_from(flags.split_whitespace().map(String::from)).expect("args");
+        let mut game = Game::new(&args.match_config(), vp).expect("game");
+        renderer.set_background(&game.background());
+        renderer.set_terrain(&gpu, &game.world.terrain, &game.palette());
+        renderer.set_weapons(&game.content);
+        files::load_sprites(&mut renderer, &gpu);
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("profile target"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: tt_render::capture::CAPTURE_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        const PHASES: [&str; 6] = ["update", "audio", "sync", "scene+hud", "render", "frame"];
+        let mut t: Vec<[f64; 6]> = Vec::with_capacity(frames);
+        let ms = |a: std::time::Instant| a.elapsed().as_secs_f64() * 1e3;
+        for i in 0..frames {
+            let f0 = std::time::Instant::now();
+            let a = std::time::Instant::now();
+            game.update(1.0 / 60.0);
+            let update = ms(a);
+            let a = std::time::Instant::now();
+            std::hint::black_box((game.loop_sources(), game.listener()));
+            let audio = ms(a);
+            let a = std::time::Instant::now();
+            renderer.sync_terrain(&gpu, &game.world.terrain);
+            let sync = ms(a);
+            let a = std::time::Instant::now();
+            prepare_scene(&mut renderer, &mut game);
+            let scene = ms(a);
+            let a = std::time::Instant::now();
+            renderer.render(&gpu, &view, &game.frame_params());
+            if i % 30 == 29 {
+                let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            }
+            let render = ms(a);
+            t.push([update, audio, sync, scene, render, ms(f0)]);
+        }
+        let mut report = String::new();
+        for (k, name) in PHASES.iter().enumerate() {
+            let mut v: Vec<f64> = t.iter().map(|r| r[k]).collect();
+            v.sort_by(f64::total_cmp);
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            let pct = |p: f64| v[((v.len() - 1) as f64 * p) as usize];
+            report += &format!(
+                "{name:<10} mean {mean:7.3}  p50 {:7.3}  p95 {:7.3}  p99 {:7.3}  max {:7.3} ms\n",
+                pct(0.5),
+                pct(0.95),
+                pct(0.99),
+                pct(1.0)
+            );
+        }
+        let mut worst: Vec<(usize, [f64; 6])> = t.iter().copied().enumerate().collect();
+        worst.sort_by(|a, b| b.1[5].total_cmp(&a.1[5]));
+        report += "worst frames (update audio sync scene render):\n";
+        for (i, r) in worst.iter().take(8) {
+            report += &format!(
+                "  #{i:<5} {:7.2} = {:6.2} {:5.2} {:6.2} {:6.2} {:6.2}\n",
+                r[5], r[0], r[1], r[2], r[3], r[4]
+            );
+        }
+        report += &format!(
+            "ticks {} turns {}\n",
+            game.world.tick, game.world.turn.turn_number
+        );
+        eprintln!("{report}");
+    }
+
+    #[test]
     fn pause_card_and_end_screen_render_offscreen() {
         // #423: the pause card mid-surrender, then the end screen with its confetti, for
         // review (target/screenshots/play.png, pause.png, end.png). Skipped without a GPU adapter.

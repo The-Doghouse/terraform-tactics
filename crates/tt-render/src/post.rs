@@ -71,6 +71,8 @@ pub(crate) struct Bloom {
     prefilter: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
+    /// The levels' format.
+    pub format: wgpu::TextureFormat,
 }
 
 impl Bloom {
@@ -144,6 +146,7 @@ impl Bloom {
             up: mk("bloom up", "fs_up", Some(additive)),
             layout,
             sampler,
+            format,
         }
     }
 
