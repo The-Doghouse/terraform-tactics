@@ -24,8 +24,8 @@ Weapon(
     effects: [
         Homing(HomingSpec(strength: 0.1, delay_ticks: 30, cruise: Some(5.0), lock_ticks: 150)),
         Explosion(ExplosionSpec(
-            damage: 50, radius_px: 46, falloff: Linear, knockback: 1.0,
-            terrain_radius_px: 44, shake: 0.6,
+            damage: 38, radius_px: 40, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 38, shake: 0.6,
         )),
     ],
     sounds: (fire: "fire/rocket", impact: "explode/medium"),

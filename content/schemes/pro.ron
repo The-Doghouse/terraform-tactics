@@ -17,6 +17,7 @@ Scheme(
     sudden_death: (trigger_turn: 30),
     misc: (mole_select: Manual, donor_cards: true),
     weapons: {
+        "grapple_rope": (ammo: Limited(3)),
         "bazooka": (ammo: Infinite, damage_scale: 1.0, radius_scale: 1.0),
         "thunder_grenade": (ammo: Limited(1), delay_turns: 5, crate_probability: 0.02),
         "turnip_bomb": (ammo: Limited(2), damage: 50.0, cluster_count: 5),

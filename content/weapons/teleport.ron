@@ -4,7 +4,7 @@ Weapon(
     name: "Teleport",
     category: Movement,
     icon: "weapons/teleport",
-    ammo: Limited(2),
+    ammo: Limited(1),
     uses_per_turn: 1,
     ends_turn: true,
     crate_probability: 0.4,

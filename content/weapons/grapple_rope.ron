@@ -5,7 +5,9 @@ Weapon(
     name: "Grappling Rope",
     category: Movement,
     icon: "weapons/grapple_rope",
-    ammo: Infinite,
+    // Five swings a match (#688): moving costs, so where a mole stands matters.
+    ammo: Limited(5),
+    crate_probability: 0.5,
     uses_per_turn: 1,
     ends_turn: false,
     aim: Angular(min_deg: -45.0, max_deg: 90.0),

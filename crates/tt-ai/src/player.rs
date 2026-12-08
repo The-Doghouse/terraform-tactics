@@ -649,7 +649,8 @@ impl AiPlayer {
                 break;
             }
             scored.push(Scored {
-                score: search::estimate(world, content, me, &shot, self.profile.wind_aware),
+                score: search::estimate(world, content, me, &shot, self.profile.wind_aware)
+                    - search::ammo_cost(world, content, team, shot.weapon),
                 shot,
             });
         }
@@ -675,7 +676,7 @@ impl AiPlayer {
                 }
                 let (score, used, fired) =
                     search::simulate(world, content, player, players, me, &s.shot);
-                s.score = score;
+                s.score = score - search::ammo_cost(world, content, team, s.shot.weapon);
                 ticks += used;
                 simulated += 1;
                 any_fired |= fired;
@@ -695,6 +696,7 @@ impl AiPlayer {
                     };
                     let (score, used, _) =
                         search::simulate(world, content, player, players, me, &alt);
+                    let score = score - search::ammo_cost(world, content, team, alt.weapon);
                     ticks += used;
                     if score > s.score {
                         s.shot = alt;

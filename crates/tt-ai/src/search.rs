@@ -107,6 +107,12 @@ pub fn candidates_with(
         .filter(|(_, w)| w.is_alive() && w.team != team)
         .map(|(_, w)| w.pos)
         .collect();
+    // The team's mole on turn, where shots start from.
+    let shooter = world
+        .active
+        .and_then(|a| world.worms.get(a.worm))
+        .filter(|w| w.team == team)
+        .map(|w| w.pos);
     let mut out = Vec::new();
     for (id, w) in content.weapons.iter() {
         if !usable_with(world, content, team, id, arms) {
@@ -116,8 +122,62 @@ pub fn candidates_with(
             AimMode::Angular { min_deg, max_deg } => (min_deg, max_deg),
             // Level shots only: the angle is ignored, so one is enough.
             AimMode::FreeCursor | AimMode::DirectionOnly | AimMode::None => (Fx::ZERO, Fx::ZERO),
-            _ => continue,
+            // Homing (#688): lock on to each enemy and loft the shot its way; the forward
+            // model plays the homing.
+            AimMode::Trajectory => {
+                if let LaunchKind::Projectile(_) = &w.launch {
+                    let holds: Vec<u32> = match &w.charge {
+                        Some(c) => [50i64, 80]
+                            .iter()
+                            .map(|p| ((c.charge_ticks as i64 * p + 99) / 100).max(1) as u32)
+                            .collect(),
+                        None => vec![1],
+                    };
+                    for e in &enemies {
+                        let facing = match shooter {
+                            Some(at) if e.x < at.x => -1,
+                            _ => 1,
+                        };
+                        for &a in &[30i32, 60] {
+                            for &hold in &holds {
+                                out.push(Shot {
+                                    weapon: id,
+                                    facing,
+                                    aim_cdeg: (a * 100) as i16,
+                                    hold,
+                                    target: Some(IVec2::new(
+                                        e.x.floor_int() as i32,
+                                        e.y.floor_int() as i32,
+                                    )),
+                                    fuse: None,
+                                    bounce: None,
+                                });
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
         };
+        // Hitscan (#688): besides the fixed angles, a ray straight at each enemy, which
+        // the fixed angles rarely line up on at range.
+        if let (LaunchKind::Hitscan(_), Some(at)) = (&w.launch, shooter) {
+            for e in &enemies {
+                let rel = *e - at;
+                let facing = if rel.x < Fx::ZERO { -1 } else { 1 };
+                let rad = Fx::atan2(-rel.y, rel.x.abs());
+                let deg = (rad * 180 / Fx::PI).clamp(lo, hi);
+                out.push(Shot {
+                    weapon: id,
+                    facing,
+                    aim_cdeg: (deg * 100).floor_int() as i16,
+                    hold: 1,
+                    target: None,
+                    fuse: None,
+                    bounce: None,
+                });
+            }
+        }
         match &w.launch {
             LaunchKind::Projectile(_) | LaunchKind::Hitscan(_) | LaunchKind::Dash(_) => {
                 let holds: Vec<u32> = match &w.charge {
@@ -246,6 +306,21 @@ pub fn estimate_from(
     let team = worm.team;
     let (damage, radius) =
         blast(content, shot.weapon).unwrap_or((Fx::from_int(20), Fx::from_int(12)));
+    if let (Some(t), LaunchKind::Projectile(p)) = (shot.target, &w.launch) {
+        // A homing shot (#688): it has to get out first. Flown without homing, a shot that
+        // goes off near the shooter (walled in) is valued there; one that gets clear is
+        // valued at the target, discounted, since homing can still miss.
+        let aim = Fx::from_ratio(shot.aim_cdeg as i64, 100);
+        let dir = tt_sim::firing::aim_dir(aim, shot.facing);
+        let start = from + dir * (world.rules.movement.radius + Fx::from_int(4));
+        let target = Vec2Fx::new(Fx::from_int(t.x), Fx::from_int(t.y));
+        return match fly(world, w, p, start, dir, shot, wind_aware, 40, None) {
+            Flight::Blast(at) if (at - from).length() < Fx::from_int(80) => {
+                blast_value(world, team, at, damage, radius)
+            }
+            _ => blast_value(world, team, target, damage, radius) * 3 / 4,
+        };
+    }
     if let Some(t) = shot.target {
         let mut at = Vec2Fx::new(Fx::from_int(t.x), Fx::from_int(t.y));
         if matches!(w.launch, LaunchKind::AirStrike(_)) {
@@ -286,7 +361,9 @@ pub fn estimate_from(
                     best = Some((along, o.team == team));
                 }
             }
-            let per_ray = Fx::from_int(15) * Fx::from_int(h.rays.clamp(1, 64) as i32);
+            // Each ray deals the weapon's own blast (#688): a flat 15 a ray made a 20-round
+            // burst of 2 HP look like 300 HP, and a 25 HP slug like 15.
+            let per_ray = damage * Fx::from_int(h.rays.clamp(1, 64) as i32);
             match best {
                 Some((_, false)) => per_ray,
                 Some((_, true)) => -per_ray * 2,
@@ -500,6 +577,30 @@ pub fn arc(world: &World, content: &Content, me: WormId, shot: &Shot, ticks: u32
     let mut path = Vec::new();
     fly(world, w, p, start, dir, shot, false, ticks, Some(&mut path));
     path
+}
+
+/// What spending a round of `weapon` costs, in HP of damage (#688): nothing for infinite
+/// weapons; for limited ones 6 plus 12 shared over the rounds left (18 for the last round,
+/// 10 with three). Players save scarce weapons for the shot that needs them; without this
+/// the AI fired its strongest weapon every turn and never touched the free ones.
+pub fn ammo_cost(world: &World, content: &Content, team: TeamId, weapon: WeaponId) -> Fx {
+    let Some(w) = content.weapons.get(weapon) else {
+        return Fx::ZERO;
+    };
+    // Movement tools and vehicles are valued elsewhere.
+    if matches!(
+        w.launch,
+        LaunchKind::Movement(_) | LaunchKind::VehicleEntry(_)
+    ) {
+        return Fx::ZERO;
+    }
+    match world
+        .weapon_status(content, team, weapon)
+        .and_then(|s| s.ammo)
+    {
+        Some(n) => Fx::from_int(6) + Fx::from_int(12) / Fx::from_int(n.max(1) as i32),
+        None => Fx::ZERO,
+    }
 }
 
 /// Health of each living worm, for scoring.
