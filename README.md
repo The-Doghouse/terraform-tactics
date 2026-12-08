@@ -19,13 +19,19 @@ cargo xtask assets           # generate sprites and the font (once, and after ar
 cargo run --release -p tt-app
 ```
 
-This opens the main menu. **Play** sets up a match on this machine: choose teams, AI
-players and their level, the scheme, map, theme, size and seed. **Host online** and **Join
-online** play over the network. **Map editor** generates a map of any type, lets you paint terrain (mouse, or Tab to the
-map then arrows and Space), checks that the game would accept it, and saves it as a
-hand-drawn map you can then pick under Map. **Scheme editor** edits a copy of a preset, checks it as you go, compares it with any
-preset, and saves it as a new preset. **Settings** has the volumes and lists the controls. The
-menus work from the keyboard: Tab moves between controls, Enter or Space picks one, and
+This opens the main menu. **Quick Match** (focused at the start, so just press Enter)
+starts a one-on-one against the AI on a fresh landscape with a random theme; pick the
+opponent's level (Beginner to Expert) on the row under it. It uses the scheme, AI level and
+map size of your last match, so set them once under **Custom match** and Quick Match keeps
+them. **Custom match** sets up a match on this machine: choose teams, AI players and their
+level, the scheme, map, theme, size and seed. **Multiplayer** has **Same screen** (take
+turns on one computer), **Host online** and **Join online**. The **Workshop** has the
+editors: the **Map editor** generates a map of any type, lets you paint terrain (mouse, or
+Tab to the map then arrows and Space), checks that the game would accept it, and saves it as
+a hand-drawn map you can then pick under Map; the **Scheme editor** edits a copy of a preset,
+checks it as you go, compares it with any preset, and saves it as a new preset. **Settings**
+has the volumes and lists the controls. The menus work from the keyboard: Tab or the arrows
+move between controls, Enter or Space picks one, and
 Esc goes back. Any match option on the command line (see below) skips the menu and starts
 that match straight away. Without `cargo xtask assets`
 the game still runs, but draws moles as coloured boxes.
@@ -443,7 +449,7 @@ Two players with nothing but a browser can play each other directly over WebRTC:
 runs but the web page, which can come from any static host (`cargo xtask web --serve
 0.0.0.0:8000` on your LAN works, and plain `http://` is fine).
 
-1. **The host** picks **Host online** on the menu, sets up the match and presses Host. The
+1. **The host** picks **Multiplayer**, then **Host online**, sets up the match and presses Host. The
    page shows an **invite link**. Press Copy and send it to your friend (chat, email,
    anything).
 2. **The friend** opens the link (or pastes it under **Join online**). Their page shows a

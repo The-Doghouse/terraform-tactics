@@ -1,6 +1,10 @@
 //! Main menu, match setup, lobby and settings (§11.1, #63), in egui with the game's own
 //! style ([`apply_style`]).
 //!
+//! The main screen is a hub of large tiles (#534): Quick Match starts a match against the AI
+//! in one press, from the last match's choices; the rest open Custom match, Multiplayer
+//! (same screen, host, join), Replays, the Workshop (the editors) and Settings.
+//!
 //! The menu is pure UI: [`Menu::show`] draws the current [`Screen`] and returns a
 //! [`MenuAction`] when the player commits to something. The app performs it: it starts a
 //! match from a [`MatchSetup`], saves settings, or quits. While a match is being set up,
@@ -10,7 +14,7 @@
 //! Everything is keyboard-reachable (§11.4): Tab and Shift+Tab move between widgets, and
 //! Enter or Space activate them. Esc goes back a screen. Text is at least 18 px.
 
-use crate::input::{Action, AudioSettings, Bindings, KeyName, Settings};
+use crate::input::{Action, AudioSettings, Bindings, KeyName, LastMatch, Settings};
 use egui::{Color32, FontId, RichText, TextStyle};
 
 /// The browser build, which hosts and joins other browsers over WebRTC (#401): hosting needs no address, and codes are pasted into the page's
@@ -95,10 +99,14 @@ impl Default for MatchSetup {
 /// Which screen is up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Screen {
-    /// Title and the main choices.
+    /// The hub: Quick Match and a tile per mode (#534).
     Main,
-    /// Match setup for local play.
+    /// Custom match setup for local play.
     Play,
+    /// Same screen, host or join (#534).
+    Multiplayer,
+    /// The scheme and map editors (#534).
+    Workshop,
     /// Match setup for hosting.
     Host,
     /// Enter a lobby code.
@@ -177,6 +185,9 @@ pub struct Menu {
     pub backdrop: bool,
     /// Which loading tip the lobby screen shows (#424); the app seeds it from the clock.
     pub tip: usize,
+    /// Where Quick Match's seed and theme come from (#534); the app seeds it from the clock,
+    /// and each Quick Match moves it on.
+    pub entropy: u64,
 }
 
 /// The menus' card over the backdrop (#412): the window colour, mostly opaque so text keeps
@@ -197,16 +208,16 @@ impl Menu {
     pub fn new(catalog: Catalog, settings: Settings) -> Menu {
         Menu {
             screen: Screen::Main,
-            setup: MatchSetup::default(),
-            catalog,
             host_bind: "0.0.0.0:7777".into(),
             host_remote: 1,
             host_relay: false,
             join_code: String::new(),
             seed_text: "1".into(),
+            setup: setup_from(&settings.last_match, &catalog),
             strings: crate::i18n::Strings::new(&settings.language),
             capture: None,
             settings,
+            catalog,
             content: None,
             editor: None,
             map_editor: None,
@@ -214,6 +225,51 @@ impl Menu {
             replays: Vec::new(),
             backdrop: false,
             tip: 0,
+            entropy: 0,
+        }
+    }
+
+    /// The match Quick Match starts (#534): you against one AI at the remembered level,
+    /// with the remembered scheme and size, on `wildlands` with a random theme and seed.
+    pub fn quick_setup(&self) -> MatchSetup {
+        let mix = splitmix(self.entropy);
+        let themes = &self.catalog.themes;
+        let theme =
+            (!themes.is_empty()).then(|| themes[(mix % themes.len() as u64) as usize].clone());
+        let map = self.catalog.maps.iter().find(|m| *m == QUICK_MAP).cloned();
+        MatchSetup {
+            teams: 2,
+            ai_teams: 1,
+            ai_level: self.setup.ai_level,
+            scheme: self.setup.scheme.clone(),
+            map,
+            theme,
+            size: self.setup.size.clone(),
+            seed: (mix >> 40) + 1,
+            net: Net::Local,
+        }
+    }
+
+    /// The settings with the current choices remembered (#534), as the app saves them when
+    /// a local match starts.
+    fn remember(&mut self) {
+        let s = &self.setup;
+        self.settings.last_match = LastMatch {
+            scheme: s.scheme.clone(),
+            ai_level: s.ai_level,
+            teams: s.teams,
+            ai_teams: s.ai_teams,
+            map: s.map.clone(),
+            theme: s.theme.clone(),
+            size: s.size.clone(),
+        };
+    }
+
+    /// The game wrote `settings.ron` during a match (the controls card, quick slots, the
+    /// tutorial): take its copy so saving from the Settings screen doesn't undo it.
+    pub fn refresh_settings(&mut self, settings: Settings) {
+        if self.capture.is_none() {
+            self.settings = settings;
         }
     }
 
@@ -378,7 +434,7 @@ impl Menu {
         panel.show(root, |ui| {
             title(ui, self.screen == Screen::Main);
             if self.screen == Screen::Main {
-                card(ui, backdrop, 300.0, |ui| self.main(ui, &mut action));
+                card(ui, backdrop, HUB_WIDTH, |ui| self.main(ui, &mut action));
                 return;
             }
             if self.screen == Screen::MapEditor {
@@ -387,7 +443,9 @@ impl Menu {
                     Some(crate::map_editor::MapEditorAction::Save { def, mask }) => {
                         action = Some(MenuAction::SaveMap { def, mask });
                     }
-                    Some(crate::map_editor::MapEditorAction::Back) => self.screen = Screen::Main,
+                    Some(crate::map_editor::MapEditorAction::Back) => {
+                        self.screen = Screen::Workshop
+                    }
                     None => {}
                 }
                 return;
@@ -395,12 +453,16 @@ impl Menu {
             // Forms sit in a centred column, not against the window's edge.
             card(ui, backdrop, 760.0, |ui| match self.screen.clone() {
                 Screen::Main | Screen::MapEditor => {}
+                Screen::Multiplayer => self.multiplayer(ui),
+                Screen::Workshop => self.workshop(ui),
                 Screen::SchemeEditor => match self.editor.as_mut().and_then(|e| e.show(ui)) {
                     Some(crate::scheme_editor::EditorAction::Save(s)) => {
                         action = Some(MenuAction::SaveScheme(s));
                         self.screen = Screen::Main;
                     }
-                    Some(crate::scheme_editor::EditorAction::Back) => self.screen = Screen::Main,
+                    Some(crate::scheme_editor::EditorAction::Back) => {
+                        self.screen = Screen::Workshop
+                    }
                     None => {}
                 },
                 Screen::Play | Screen::Host => self.setup_screen(ui, &mut action),
@@ -428,8 +490,11 @@ impl Menu {
             match self.screen {
                 Screen::Main => {}
                 Screen::Lobby { .. } => action = Some(MenuAction::CancelLobby),
-                _ => self.screen = Screen::Main,
+                _ => self.screen = self.screen.parent(),
             }
+        }
+        if matches!(&action, Some(MenuAction::Start(s)) if s.net == Net::Local) {
+            self.remember();
         }
         if matches!(action, Some(MenuAction::CancelLobby)) {
             self.screen = Screen::Main;
@@ -437,61 +502,186 @@ impl Menu {
         action
     }
 
+    /// The hub (#534): Quick Match across the top, the opponent's level under it, then a
+    /// tile per mode. Arrows, Tab and the pad move between tiles; Enter or Space opens one.
     fn main(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
-        ui.vertical_centered(|ui| {
-            let w = egui::vec2(280.0, 44.0);
-            let t = |k: &str| self.strings.get(k);
-            let play = ui.add_sized(w, egui::Button::new(t("menu-play")));
-            if ui.memory(|m| m.focused().is_none()) {
-                play.request_focus();
-            }
-            if play.clicked() {
-                self.setup.net = Net::Local;
-                self.screen = Screen::Play;
-            }
-            let (host, join, schemes, maps, replays, settings, quit) = (
-                t("menu-host"),
-                t("menu-join"),
-                t("menu-scheme-editor"),
-                t("menu-map-editor"),
-                t("menu-replays"),
-                t("menu-settings"),
-                t("menu-quit"),
-            );
-            if ui.add_sized(w, egui::Button::new(host)).clicked() {
-                self.screen = Screen::Host;
-            }
-            if ui.add_sized(w, egui::Button::new(join)).clicked() {
-                self.screen = Screen::Join;
-            }
-            let editable = self.content.is_some();
-            if ui
-                .add_enabled(editable, egui::Button::new(schemes).min_size(w))
-                .clicked()
-            {
-                self.open_editor();
-            }
-            if ui
-                .add_enabled(editable, egui::Button::new(maps).min_size(w))
-                .clicked()
-            {
-                self.open_map_editor();
-            }
-            if ui.add_sized(w, egui::Button::new(replays)).clicked() {
-                self.screen = Screen::Replays;
-            }
-            if ui.add_sized(w, egui::Button::new(settings)).clicked() {
-                self.screen = Screen::Settings;
-            }
-            // A browser tab is closed, not quit.
-            if !cfg!(target_arch = "wasm32") && ui.add_sized(w, egui::Button::new(quit)).clicked() {
-                *action = Some(MenuAction::Quit);
-            }
-            if let Some(n) = &self.note {
-                ui.add_space(8.0);
-                ui.weak(n);
+        let st = self.strings.clone();
+        let t = |k: &str| st.get(k);
+        let w = ui.available_width();
+        let quick = self.quick_setup();
+        let level = t(&format!("menu-ai-{}", quick.ai_level));
+        let scheme = self.scheme_name(&quick.scheme);
+        let map = quick
+            .map
+            .as_deref()
+            .map_or_else(|| t("menu-random-land"), pretty);
+        let vs = st.fmt(
+            "menu-quick-vs",
+            &[("level", &level), ("scheme", &scheme), ("map", &map)],
+        );
+        let hero = tile(
+            ui,
+            egui::vec2(w, 128.0),
+            Icon::Play,
+            &t("menu-quick-match"),
+            &t("menu-quick-sub"),
+            Some(&vs),
+            Tone::Hero,
+        );
+        if ui.memory(|m| m.focused().is_none()) {
+            hero.request_focus();
+        }
+        if hero.clicked() {
+            *action = Some(MenuAction::Start(quick));
+            self.entropy = splitmix(self.entropy);
+        }
+        // The opponent's level, remembered for next time.
+        let row = egui::vec2(w, 36.0);
+        let mid = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, mid, |ui| {
+            ui.label(RichText::new(t("menu-opponent")).color(Color32::from_gray(0xd0)));
+            for lvl in 1..=5u8 {
+                let on = self.setup.ai_level == lvl;
+                let mut text = RichText::new(t(&format!("menu-ai-{lvl}")));
+                if on {
+                    text = text.color(Color32::WHITE).strong();
+                }
+                if ui.selectable_label(on, text).clicked() {
+                    self.setup.ai_level = lvl;
+                }
             }
         });
+        ui.add_space(4.0);
+        let mut tiles = vec![
+            (
+                Icon::Sliders,
+                "menu-custom",
+                "menu-custom-sub",
+                Go::Screen(Screen::Play),
+            ),
+            (
+                Icon::People,
+                "menu-multiplayer",
+                "menu-multiplayer-sub",
+                Go::Screen(Screen::Multiplayer),
+            ),
+            (
+                Icon::Replay,
+                "menu-replays",
+                "menu-replays-sub",
+                Go::Screen(Screen::Replays),
+            ),
+            (
+                Icon::Hammer,
+                "menu-workshop",
+                "menu-workshop-sub",
+                Go::Screen(Screen::Workshop),
+            ),
+            (
+                Icon::Gear,
+                "menu-settings",
+                "menu-settings-sub",
+                Go::Screen(Screen::Settings),
+            ),
+        ];
+        // A browser tab is closed, not quit.
+        if !BROWSER {
+            tiles.push((Icon::Door, "menu-quit", "menu-quit-sub", Go::Quit));
+        }
+        if let Some(go) = tile_rows(ui, &tiles, 3, 96.0, &st) {
+            match go {
+                Go::Screen(Screen::Play) => {
+                    self.setup.net = Net::Local;
+                    self.screen = Screen::Play;
+                }
+                Go::Screen(Screen::Workshop) if self.content.is_none() => {}
+                Go::Screen(s) => self.screen = s,
+                Go::Quit => *action = Some(MenuAction::Quit),
+            }
+        }
+        if let Some(n) = &self.note {
+            ui.add_space(4.0);
+            ui.vertical_centered(|ui| ui.weak(n));
+        }
+    }
+
+    /// Same screen, host or join (#534).
+    fn multiplayer(&mut self, ui: &mut egui::Ui) {
+        let st = self.strings.clone();
+        heading(ui, &st.get("menu-multiplayer"));
+        let tiles = [
+            (
+                Icon::Monitor,
+                "menu-local",
+                "menu-local-sub",
+                Go::Screen(Screen::Play),
+            ),
+            (
+                Icon::Globe,
+                "menu-host",
+                "menu-host-sub",
+                Go::Screen(Screen::Host),
+            ),
+            (
+                Icon::Link,
+                "menu-join",
+                "menu-join-sub",
+                Go::Screen(Screen::Join),
+            ),
+        ];
+        let go = tile_rows(ui, &tiles, 3, 104.0, &st);
+        if let Some(Go::Screen(s)) = go {
+            if s == Screen::Play {
+                // Everyone on this machine: no AI unless asked for.
+                self.setup.net = Net::Local;
+                self.setup.ai_teams = 0;
+            }
+            self.screen = s;
+        }
+        self.back_button(ui);
+    }
+
+    /// The scheme and map editors (#534).
+    fn workshop(&mut self, ui: &mut egui::Ui) {
+        let st = self.strings.clone();
+        heading(ui, &st.get("menu-workshop"));
+        let tiles = [
+            (
+                Icon::Scroll,
+                "menu-scheme-editor",
+                "menu-scheme-editor-sub",
+                Go::Screen(Screen::SchemeEditor),
+            ),
+            (
+                Icon::Map,
+                "menu-map-editor",
+                "menu-map-editor-sub",
+                Go::Screen(Screen::MapEditor),
+            ),
+        ];
+        match tile_rows(ui, &tiles, 2, 104.0, &st) {
+            Some(Go::Screen(Screen::SchemeEditor)) => self.open_editor(),
+            Some(Go::Screen(Screen::MapEditor)) => self.open_map_editor(),
+            _ => {}
+        }
+        self.back_button(ui);
+    }
+
+    /// A Back button to the parent screen; it takes the focus when nothing has it.
+    fn back_button(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
+        if ui.button(self.strings.get("menu-back")).clicked() {
+            self.screen = self.screen.parent();
+        }
+    }
+
+    /// A scheme's display name.
+    fn scheme_name(&self, id: &str) -> String {
+        self.catalog
+            .schemes
+            .iter()
+            .find(|(i, _)| i == id)
+            .map_or_else(|| pretty(id), |(_, n)| n.clone())
     }
 
     /// Saved replays (#362): one button each, newest first.
@@ -551,7 +741,14 @@ impl Menu {
     fn setup_screen(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
         let hosting = self.screen == Screen::Host;
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new(if hosting { "Host a match" } else { "Play" }).strong());
+            ui.label(
+                RichText::new(if hosting {
+                    "Host a match"
+                } else {
+                    "Custom match"
+                })
+                .strong(),
+            );
         });
         ui.add_space(8.0);
         egui::Grid::new("setup")
@@ -647,7 +844,7 @@ impl Menu {
         ui.add_space(16.0);
         ui.horizontal(|ui| {
             if ui.button("Back").clicked() {
-                self.screen = Screen::Main;
+                self.screen = self.screen.parent();
             }
             let go = if hosting { "Host" } else { "Start" };
             if ui.button(RichText::new(go).strong()).clicked() {
@@ -685,7 +882,7 @@ impl Menu {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 if ui.button("Back").clicked() {
-                    self.screen = Screen::Main;
+                    self.screen = self.screen.parent();
                 }
                 let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.button(RichText::new("Join").strong()).clicked() || enter)
@@ -917,6 +1114,470 @@ impl Menu {
                 *action = Some(MenuAction::CancelLobby);
             }
         });
+    }
+}
+
+impl Screen {
+    /// The screen Esc and Back go to.
+    pub fn parent(&self) -> Screen {
+        match self {
+            Screen::Host | Screen::Join => Screen::Multiplayer,
+            Screen::SchemeEditor | Screen::MapEditor => Screen::Workshop,
+            _ => Screen::Main,
+        }
+    }
+}
+
+/// Quick Match's map type (#534).
+pub const QUICK_MAP: &str = "wildlands";
+
+/// The hub's width (#534).
+const HUB_WIDTH: f32 = 760.0;
+
+/// The setup a menu starts with: the last local match's choices, where they still exist.
+fn setup_from(last: &LastMatch, catalog: &Catalog) -> MatchSetup {
+    let known = |list: &[String], v: &Option<String>| {
+        v.clone()
+            .filter(|v| list.is_empty() || list.iter().any(|x| x == v))
+    };
+    let scheme =
+        if catalog.schemes.is_empty() || catalog.schemes.iter().any(|(i, _)| *i == last.scheme) {
+            last.scheme.clone()
+        } else {
+            MatchSetup::default().scheme
+        };
+    let teams = last.teams.clamp(2, 8);
+    MatchSetup {
+        teams,
+        ai_teams: last.ai_teams.min(teams - 1),
+        ai_level: last.ai_level.clamp(1, 5),
+        scheme,
+        map: known(&catalog.maps, &last.map),
+        theme: known(&catalog.themes, &last.theme),
+        size: if SIZES.contains(&last.size.as_str()) {
+            last.size.clone()
+        } else {
+            MatchSetup::default().size
+        },
+        ..MatchSetup::default()
+    }
+}
+
+/// SplitMix64: one step of a well-mixed sequence (presentation only, never the sim's RNG).
+fn splitmix(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// An id as a name: `classic_hills` reads "Classic hills".
+fn pretty(id: &str) -> String {
+    let mut s = id.replace('_', " ");
+    if let Some(c) = s.get(0..1) {
+        let up = c.to_uppercase();
+        s.replace_range(0..1, &up);
+    }
+    s
+}
+
+/// A screen's heading.
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(text).size(26.0).strong().color(ACCENT));
+    });
+    ui.add_space(6.0);
+}
+
+/// Where a tile leads.
+#[derive(Clone, Debug, PartialEq)]
+enum Go {
+    Screen(Screen),
+    Quit,
+}
+
+/// The pictures on the tiles, drawn as simple shapes so they follow the palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Icon {
+    Play,
+    Sliders,
+    People,
+    Replay,
+    Hammer,
+    Gear,
+    Door,
+    Monitor,
+    Globe,
+    Link,
+    Scroll,
+    Map,
+}
+
+/// A tile's colouring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    /// The one big call to action, in the accent.
+    Hero,
+    /// Everything else.
+    Normal,
+}
+
+/// Rows of `cols` tiles `h` high filling the width, the last row centred; the tile picked
+/// this frame, if any. The first takes the focus when nothing has it.
+fn tile_rows(
+    ui: &mut egui::Ui,
+    tiles: &[(Icon, &str, &str, Go)],
+    cols: usize,
+    h: f32,
+    st: &crate::i18n::Strings,
+) -> Option<Go> {
+    let gap = 14.0;
+    let w = ui.available_width();
+    let tw = ((w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    let mut picked = None;
+    for (r, row) in tiles.chunks(cols).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let used = row.len() as f32 * tw + gap * (row.len() as f32 - 1.0);
+            if used < w {
+                ui.add_space((w - used) / 2.0 - gap.min((w - used) / 2.0));
+            }
+            for (i, (icon, title, sub, go)) in row.iter().enumerate() {
+                let resp = tile(
+                    ui,
+                    egui::vec2(tw, h),
+                    *icon,
+                    &st.get(title),
+                    &st.get(sub),
+                    None,
+                    Tone::Normal,
+                );
+                if r == 0 && i == 0 && ui.memory(|m| m.focused().is_none()) {
+                    resp.request_focus();
+                }
+                if resp.clicked() {
+                    picked = Some(go.clone());
+                }
+            }
+        });
+        ui.add_space(gap - ui.spacing().item_spacing.y);
+    }
+    picked
+}
+
+/// A large clickable tile (#534): an icon, a title, a line or two under it, and an optional
+/// highlighted line. It lifts and lights up under the pointer or the keyboard focus, and
+/// Enter or Space activates it like a button.
+fn tile(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    icon: Icon,
+    title: &str,
+    sub: &str,
+    extra: Option<&str>,
+    tone: Tone,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let lit = resp.hovered() || resp.has_focus();
+    let k = ui.ctx().animate_bool_with_time(resp.id, lit, 0.12);
+    let down = if resp.is_pointer_button_down_on() {
+        1.0
+    } else {
+        0.0
+    };
+    let r = rect.translate(egui::vec2(0.0, down - 3.0 * k));
+    let radius = 12.0;
+    let p = ui.painter();
+    // A soft drop shadow that deepens as the tile lifts.
+    for (grow, a) in [(6.0, 18.0), (3.0, 34.0), (0.0, 60.0)] {
+        p.rect_filled(
+            rect.translate(egui::vec2(0.0, 5.0)).expand(grow),
+            radius + grow,
+            Color32::from_black_alpha((a * (1.0 + 0.6 * k)) as u8),
+        );
+    }
+    let mix = |a: Color32, b: Color32| a.lerp_to_gamma(b, k);
+    let (fill, ink, weak, glyph) = match tone {
+        Tone::Hero => (
+            mix(
+                Color32::from_rgb(0x9c, 0x4c, 0x16),
+                Color32::from_rgb(0xb8, 0x5c, 0x1a),
+            ),
+            Color32::from_rgb(0xff, 0xf6, 0xea),
+            Color32::from_rgb(0xff, 0xe4, 0xc8),
+            Color32::from_rgb(0xff, 0xf6, 0xea),
+        ),
+        Tone::Normal => (
+            mix(
+                Color32::from_rgba_unmultiplied(0x2c, 0x25, 0x1f, 0xf0),
+                Color32::from_rgba_unmultiplied(0x3c, 0x32, 0x29, 0xf8),
+            ),
+            Color32::from_rgb(0xf4, 0xea, 0xdc),
+            Color32::from_rgb(0xbd, 0xae, 0x9c),
+            mix(ACCENT.gamma_multiply(0.85), ACCENT),
+        ),
+    };
+    p.rect_filled(r, radius, fill);
+    // A sheen across the upper half, as on the HUD panels' bevel (#333).
+    let top = egui::Rect::from_min_max(r.min, egui::pos2(r.max.x, r.center().y));
+    let cr = radius as u8;
+    p.rect_filled(
+        top,
+        egui::CornerRadius {
+            nw: cr,
+            ne: cr,
+            sw: 0,
+            se: 0,
+        },
+        Color32::from_white_alpha(8 + (6.0 * k) as u8),
+    );
+    let stroke = if lit {
+        egui::Stroke::new(2.0, mix(ACCENT.gamma_multiply(0.6), ACCENT))
+    } else {
+        egui::Stroke::new(1.0, Color32::from_rgb(0x55, 0x47, 0x3a))
+    };
+    p.rect_stroke(r, radius, stroke, egui::StrokeKind::Inside);
+    let title_font = FontId::proportional(if tone == Tone::Hero { 34.0 } else { 23.0 });
+    let sub_font = FontId::proportional(15.0);
+    if tone == Tone::Hero {
+        // Icon in a disc on the left, the text beside it.
+        let d = r.height() - 40.0;
+        let c = egui::pos2(r.left() + 20.0 + d / 2.0, r.center().y);
+        p.circle_filled(c, d / 2.0, Color32::from_black_alpha(46));
+        p.circle_stroke(
+            c,
+            d / 2.0,
+            egui::Stroke::new(1.5, glyph.gamma_multiply(0.5)),
+        );
+        draw_icon(
+            p,
+            icon,
+            egui::Rect::from_center_size(c, egui::vec2(d * 0.5, d * 0.5)),
+            glyph,
+            fill,
+        );
+        let x = c.x + d / 2.0 + 22.0;
+        let wrap = r.right() - x - 20.0;
+        let g1 = p.layout(title.to_owned(), title_font, ink, wrap);
+        let g2 = p.layout(sub.to_owned(), sub_font.clone(), weak, wrap);
+        let g3 = extra.map(|e| p.layout(e.to_owned(), FontId::proportional(17.0), ink, wrap));
+        let total = g1.size().y + 4.0 + g2.size().y + g3.as_ref().map_or(0.0, |g| 8.0 + g.size().y);
+        let mut y = r.center().y - total / 2.0;
+        p.galley(egui::pos2(x, y), g1.clone(), ink);
+        y += g1.size().y + 4.0;
+        p.galley(egui::pos2(x, y), g2.clone(), weak);
+        y += g2.size().y + 8.0;
+        if let Some(g3) = g3 {
+            p.galley(egui::pos2(x, y), g3, ink);
+        }
+        // "Press Enter" when it has the focus, so the one press is obvious.
+        if resp.has_focus() {
+            let g = p.layout_no_wrap("Enter".into(), FontId::proportional(15.0), ink);
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(r.right() - g.size().x - 40.0, r.top() + 14.0),
+                g.size() + egui::vec2(20.0, 6.0),
+            );
+            p.rect_stroke(
+                pill,
+                6.0,
+                egui::Stroke::new(1.0, ink.gamma_multiply(0.7)),
+                egui::StrokeKind::Inside,
+            );
+            p.galley(pill.min + egui::vec2(10.0, 3.0), g, ink);
+        }
+    } else {
+        let s = 30.0;
+        let ir = egui::Rect::from_min_size(r.min + egui::vec2(18.0, 16.0), egui::vec2(s, s));
+        draw_icon(p, icon, ir, glyph, fill);
+        let x = ir.right() + 14.0;
+        let wrap = r.right() - x - 14.0;
+        let g1 = p.layout(title.to_owned(), title_font, ink, wrap);
+        p.galley(egui::pos2(x, ir.center().y - g1.size().y / 2.0), g1, ink);
+        let g2 = p.layout(sub.to_owned(), sub_font, weak, r.width() - 36.0);
+        p.galley(egui::pos2(r.left() + 18.0, ir.bottom() + 12.0), g2, weak);
+    }
+    resp
+}
+
+/// Draw `icon` in `r` in `c`; `bg` is the tile's colour, for cut-outs.
+fn draw_icon(p: &egui::Painter, icon: Icon, r: egui::Rect, c: Color32, bg: Color32) {
+    use egui::{pos2, vec2, Shape, Stroke};
+    let w = r.width();
+    let at = |x: f32, y: f32| pos2(r.left() + x * w, r.top() + y * r.height());
+    let line = Stroke::new((w / 12.0).max(2.0), c);
+    match icon {
+        Icon::Play => {
+            p.add(Shape::convex_polygon(
+                vec![at(0.22, 0.1), at(0.92, 0.5), at(0.22, 0.9)],
+                c,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Sliders => {
+            for (y, k) in [(0.18, 0.3), (0.5, 0.72), (0.82, 0.45)] {
+                p.line_segment([at(0.0, y), at(1.0, y)], line);
+                p.circle_filled(at(k, y), w * 0.13, c);
+            }
+        }
+        Icon::People => {
+            let person = |cx: f32, s: f32, col: Color32| {
+                p.circle_filled(at(cx, 0.3), w * 0.16 * s, col);
+                let body =
+                    egui::Rect::from_center_size(at(cx, 0.82), vec2(w * 0.5 * s, w * 0.42 * s));
+                p.rect_filled(
+                    body,
+                    egui::CornerRadius {
+                        nw: 40,
+                        ne: 40,
+                        sw: 3,
+                        se: 3,
+                    },
+                    col,
+                );
+            };
+            person(0.66, 0.85, c.gamma_multiply(0.6));
+            person(0.36, 1.0, c);
+        }
+        Icon::Replay => {
+            let ctr = r.center();
+            let rad = w * 0.42;
+            let pts: Vec<egui::Pos2> = (0..=24)
+                .map(|i| {
+                    let a = (40.0 + 290.0 * i as f32 / 24.0).to_radians();
+                    ctr + vec2(a.cos(), -a.sin()) * rad
+                })
+                .collect();
+            let tip = pts[0];
+            p.add(Shape::line(pts, line));
+            p.add(Shape::convex_polygon(
+                vec![
+                    tip + vec2(-w * 0.2, -w * 0.02),
+                    tip + vec2(w * 0.08, -w * 0.2),
+                    tip + vec2(w * 0.08, w * 0.12),
+                ],
+                c,
+                Stroke::NONE,
+            ));
+            p.line_segment([ctr, ctr + vec2(0.0, -rad * 0.55)], line);
+            p.line_segment([ctr, ctr + vec2(rad * 0.4, rad * 0.2)], line);
+        }
+        Icon::Hammer => {
+            let rot = |pts: [(f32, f32); 4]| -> Vec<egui::Pos2> {
+                let (s, co) = (-0.7f32).sin_cos();
+                pts.iter()
+                    .map(|&(x, y)| {
+                        let (dx, dy) = (x - 0.5, y - 0.5);
+                        at(0.5 + dx * co - dy * s, 0.5 + dx * s + dy * co)
+                    })
+                    .collect()
+            };
+            p.add(Shape::convex_polygon(
+                rot([(0.44, 0.3), (0.56, 0.3), (0.56, 1.05), (0.44, 1.05)]),
+                c,
+                Stroke::NONE,
+            ));
+            p.add(Shape::convex_polygon(
+                rot([(0.18, 0.0), (0.82, 0.0), (0.82, 0.3), (0.18, 0.3)]),
+                c,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Gear => {
+            let ctr = r.center();
+            for i in 0..8 {
+                let a = std::f32::consts::TAU * i as f32 / 8.0;
+                let (s, co) = a.sin_cos();
+                let tooth = [(-0.09, 0.3), (0.09, 0.3), (0.09, 0.5), (-0.09, 0.5)]
+                    .map(|(x, y)| ctr + vec2(x * co - y * s, x * s + y * co) * w);
+                p.add(Shape::convex_polygon(tooth.to_vec(), c, Stroke::NONE));
+            }
+            p.circle_filled(ctr, w * 0.34, c);
+            p.circle_filled(ctr, w * 0.14, bg);
+        }
+        Icon::Door => {
+            p.rect_stroke(
+                egui::Rect::from_min_max(at(0.08, 0.05), at(0.58, 0.95)),
+                2.0,
+                line,
+                egui::StrokeKind::Middle,
+            );
+            p.line_segment([at(0.38, 0.5), at(0.95, 0.5)], line);
+            p.add(Shape::convex_polygon(
+                vec![at(1.0, 0.5), at(0.76, 0.32), at(0.76, 0.68)],
+                c,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Monitor => {
+            p.rect_stroke(
+                egui::Rect::from_min_max(at(0.0, 0.08), at(1.0, 0.72)),
+                3.0,
+                line,
+                egui::StrokeKind::Middle,
+            );
+            p.line_segment([at(0.5, 0.72), at(0.5, 0.92)], line);
+            p.line_segment([at(0.25, 0.94), at(0.75, 0.94)], line);
+        }
+        Icon::Globe => {
+            let ctr = r.center();
+            let rad = w * 0.46;
+            p.circle_stroke(ctr, rad, line);
+            let ell: Vec<egui::Pos2> = (0..=32)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * i as f32 / 32.0;
+                    ctr + vec2(a.cos() * rad * 0.42, a.sin() * rad)
+                })
+                .collect();
+            p.add(Shape::line(ell, line));
+            p.line_segment([ctr - vec2(rad, 0.0), ctr + vec2(rad, 0.0)], line);
+        }
+        Icon::Link => {
+            p.add(Shape::line(
+                vec![
+                    at(0.55, 0.05),
+                    at(0.95, 0.05),
+                    at(0.95, 0.95),
+                    at(0.55, 0.95),
+                ],
+                line,
+            ));
+            p.line_segment([at(0.02, 0.5), at(0.62, 0.5)], line);
+            p.add(Shape::convex_polygon(
+                vec![at(0.74, 0.5), at(0.5, 0.3), at(0.5, 0.7)],
+                c,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Scroll => {
+            p.rect_stroke(
+                egui::Rect::from_min_max(at(0.12, 0.0), at(0.88, 1.0)),
+                3.0,
+                line,
+                egui::StrokeKind::Middle,
+            );
+            for y in [0.28, 0.5, 0.72] {
+                p.line_segment([at(0.3, y), at(0.7, y)], line);
+            }
+        }
+        Icon::Map => {
+            let pts = vec![
+                at(0.0, 0.12),
+                at(0.33, 0.0),
+                at(0.66, 0.12),
+                at(1.0, 0.0),
+                at(1.0, 0.88),
+                at(0.66, 1.0),
+                at(0.33, 0.88),
+                at(0.0, 1.0),
+            ];
+            p.add(Shape::closed_line(pts, line));
+            p.line_segment([at(0.33, 0.0), at(0.33, 0.88)], line);
+            p.line_segment([at(0.66, 0.12), at(0.66, 1.0)], line);
+        }
     }
 }
 
@@ -1304,6 +1965,8 @@ mod tests {
         for s in [
             Screen::Main,
             Screen::Play,
+            Screen::Multiplayer,
+            Screen::Workshop,
             Screen::Host,
             Screen::Join,
             Screen::Settings,
@@ -1320,16 +1983,127 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_only_reaches_a_local_match() {
-        // §11.4: Enter on the focused first button opens Play; Esc goes back.
+    fn one_press_starts_a_quick_match() {
+        // #534: the hub opens on Quick Match; Enter starts it against one AI on wildlands.
+        let ctx = egui::Context::default();
+        let mut cat = catalog();
+        cat.maps.push(QUICK_MAP.into());
+        cat.themes = vec!["grassland".into(), "arctic".into(), "desert".into()];
+        let mut m = Menu::new(cat, Settings::default());
+        m.entropy = 42;
+        frame(&ctx, &mut m, vec![]); // focus lands on Quick Match
+        let a = frame(&ctx, &mut m, key(egui::Key::Enter));
+        let a = a.or_else(|| frame(&ctx, &mut m, vec![]));
+        let Some(MenuAction::Start(s)) = a else {
+            panic!("no match started: {a:?}");
+        };
+        assert_eq!((s.teams, s.ai_teams, s.ai_level), (2, 1, 3));
+        assert_eq!(s.map.as_deref(), Some(QUICK_MAP));
+        assert_eq!(s.scheme, "intermediate");
+        assert_eq!(s.net, Net::Local);
+        assert!(s.theme.is_some());
+        // The next one is a different land.
+        let next = m.quick_setup();
+        assert_ne!((next.seed, next.theme.clone()), (s.seed, s.theme.clone()));
+        // Themes and seeds vary across presses.
+        let mut themes = std::collections::BTreeSet::new();
+        for e in 0..32 {
+            m.entropy = e;
+            themes.insert(m.quick_setup().theme);
+        }
+        assert_eq!(themes.len(), 3, "every theme comes up");
+    }
+
+    #[test]
+    fn the_last_choices_are_remembered() {
+        // #534: starting a local match records its choices; a new menu starts from them.
         let ctx = egui::Context::default();
         let mut m = Menu::new(catalog(), Settings::default());
-        frame(&ctx, &mut m, vec![]); // focus lands on Play
-        frame(&ctx, &mut m, key(egui::Key::Enter));
+        m.setup.scheme = "pro".into();
+        m.setup.ai_level = 5;
+        m.setup.teams = 4;
+        m.setup.ai_teams = 2;
+        m.setup.map = Some("cavern".into());
         frame(&ctx, &mut m, vec![]);
-        assert_eq!(m.screen, Screen::Play);
+        let started =
+            frame(&ctx, &mut m, key(egui::Key::Enter)).or_else(|| frame(&ctx, &mut m, vec![]));
+        assert!(matches!(started, Some(MenuAction::Start(_))), "{started:?}");
+        let last = m.settings().last_match.clone();
+        assert_eq!(last.scheme, "pro");
+        assert_eq!((last.ai_level, last.teams, last.ai_teams), (5, 4, 2));
+        assert_eq!(last.map.as_deref(), Some("cavern"));
+        let again = Menu::new(
+            catalog(),
+            Settings {
+                last_match: last,
+                ..Settings::default()
+            },
+        );
+        assert_eq!(again.setup.scheme, "pro");
+        assert_eq!(again.quick_setup().ai_level, 5);
+        assert_eq!(again.quick_setup().teams, 2, "Quick Match stays one on one");
+        // Choices that no longer exist fall back.
+        let gone = Menu::new(
+            catalog(),
+            Settings {
+                last_match: LastMatch {
+                    scheme: "deleted".into(),
+                    map: Some("deleted".into()),
+                    teams: 99,
+                    ai_teams: 99,
+                    ..LastMatch::default()
+                },
+                ..Settings::default()
+            },
+        );
+        assert_eq!(gone.setup.scheme, "intermediate");
+        assert_eq!(gone.setup.map, None);
+        assert_eq!((gone.setup.teams, gone.setup.ai_teams), (8, 7));
+    }
+
+    #[test]
+    fn keyboard_only_reaches_every_mode() {
+        // §11.4: Tab moves along the hub's tiles; Enter opens one; Esc goes back up.
+        let ctx = egui::Context::default();
+        let mut m = Menu::new(catalog(), Settings::default());
+        frame(&ctx, &mut m, vec![]);
+        let mut reached = std::collections::BTreeSet::new();
+        for n in 1..20 {
+            m.screen = Screen::Main;
+            ctx.memory_mut(|mem| mem.surrender_focus(mem.focused().unwrap_or(egui::Id::NULL)));
+            frame(&ctx, &mut m, vec![]);
+            for _ in 0..n {
+                frame(&ctx, &mut m, key(egui::Key::Tab));
+            }
+            let a = frame(&ctx, &mut m, key(egui::Key::Enter));
+            frame(&ctx, &mut m, vec![]);
+            if a == Some(MenuAction::Quit) {
+                reached.insert("quit".to_owned());
+            } else if m.screen != Screen::Main {
+                reached.insert(format!("{:?}", m.screen));
+            }
+        }
+        for s in ["Play", "Multiplayer", "Replays", "Settings", "quit"] {
+            assert!(reached.contains(s), "{s} not reached: {reached:?}");
+        }
+        // Down into Multiplayer, Host, and back up with Esc.
+        m.screen = Screen::Host;
+        frame(&ctx, &mut m, key(egui::Key::Escape));
+        assert_eq!(m.screen, Screen::Multiplayer);
         frame(&ctx, &mut m, key(egui::Key::Escape));
         assert_eq!(m.screen, Screen::Main);
+        m.screen = Screen::Play;
+        frame(&ctx, &mut m, key(egui::Key::Escape));
+        assert_eq!(m.screen, Screen::Main);
+        assert_eq!(Screen::MapEditor.parent(), Screen::Workshop);
+    }
+
+    #[test]
+    fn every_ai_level_has_a_name() {
+        let en = crate::i18n::Strings::keys(crate::i18n::FALLBACK);
+        for n in 1..=5 {
+            assert!(en.contains(&format!("menu-ai-{n}")), "menu-ai-{n}");
+        }
     }
 
     #[test]

@@ -318,6 +318,45 @@ pub struct Settings {
     pub pointer_aim: bool,
     /// Pad rumble strength (#522), `0` (off) to `1`.
     pub rumble: f32,
+    /// The last local match's choices (#534): Quick Match and the custom match screen start
+    /// from them.
+    pub last_match: LastMatch,
+}
+
+/// The choices of the last local match started from the menu (`settings.ron`
+/// `last_match`, #534). Quick Match uses the scheme, AI level and size; the custom match
+/// screen restores all of them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LastMatch {
+    /// Scheme preset id.
+    pub scheme: String,
+    /// AI tier, 1–5.
+    pub ai_level: u8,
+    /// Teams, 2–8.
+    pub teams: u8,
+    /// AI teams (the last ones).
+    pub ai_teams: u8,
+    /// Map type (`None`: the scheme's).
+    pub map: Option<String>,
+    /// Theme (`None`: the scheme's).
+    pub theme: Option<String>,
+    /// Map size (`small`, `medium`, `large`, `huge`).
+    pub size: String,
+}
+
+impl Default for LastMatch {
+    fn default() -> Self {
+        LastMatch {
+            scheme: "intermediate".into(),
+            ai_level: 3,
+            teams: 2,
+            ai_teams: 1,
+            map: None,
+            theme: None,
+            size: "small".into(),
+        }
+    }
 }
 
 /// Graphics settings (`settings.ron` `graphics`).
@@ -395,6 +434,7 @@ impl Default for Settings {
             fullscreen: false,
             pointer_aim: true,
             rumble: 1.0,
+            last_match: LastMatch::default(),
         }
     }
 }

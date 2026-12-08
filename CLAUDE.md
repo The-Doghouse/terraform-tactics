@@ -1133,9 +1133,20 @@ The menu experience (`tt-app`):
   new match fade to black first (`Game::veil`), and the menu fades back in. `MenuSounds` plays
   `ui/hover` on entering a clickable or moving focus and `ui/click` on activation. The Lobby
   card shows a spinner and one of `TIPS` loading tips (`tip-<n>`).
-- **Screens:** Main, Play (shows the scheme's description), Host, Join, Replays, Settings
-  (volumes, HUD size, language, fullscreen, intro, controls card, key bindings), the scheme
-  and map editors, and Lobby.
+- **Screens:** the hub (`Screen::Main`), Custom match (`Screen::Play`, shows the scheme's
+  description), Multiplayer, Workshop, Host, Join, Replays, Settings (volumes, HUD size,
+  language, fullscreen, intro, controls card, key bindings), the scheme and map editors, and
+  Lobby. Esc and Back go to `Screen::parent`: Host and Join to Multiplayer, the editors to
+  Workshop, the rest to the hub.
+- **Hub (#534):** large tiles (`menu::tile`, icons drawn as shapes) that lift and light
+  under the pointer or the focus; arrows, Tab and the pad move between them. **Quick Match**
+  has the focus at start, so one Enter plays: 1 vs AI on `wildlands` (`QUICK_MAP`) with a
+  random theme and seed from `Menu::entropy` (seeded from the clock), at the opponent level
+  picked on the row under it. A local start records its choices in `settings.ron`
+  `last_match` (`LastMatch`); Quick Match reuses the scheme, level and size, and Custom
+  match restores them all. Tiles for Campaign, Training, Daily and Teams join the hub as
+  those features land. After a match the menu takes back the game's `settings.ron`
+  (`Menu::refresh_settings`), so saving Settings doesn't undo what the match wrote.
 - **Modes:** Menu → Starting (`Game::new_with` on a worker thread; the Lobby screen shows the
   code from `on_code`) → Playing. Command-line match flags skip the menu (`Args::direct`)
   but still go through Starting, so `--host` shows its code (#265). Esc pauses; Q Q saves the
