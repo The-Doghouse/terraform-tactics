@@ -1706,7 +1706,7 @@ fn reverb(buf: &mut [Stereo], wet: f32) {
 
 /// The short stings (not loops) the music's instruments also play: `"intro"`, under the
 /// title card (#422), and `"fanfare"`, at a match's end (#423).
-pub const STINGS: &[&str] = &["intro", "fanfare"];
+pub const STINGS: &[&str] = &["intro", "fanfare", "warning", "sudden"];
 
 /// A sting's note: `(at s, instrument, midi, hold s, gain, pan)`.
 type StingNote = (f32, Inst, f32, f32, f32, f32);
@@ -1784,6 +1784,42 @@ pub fn sting(id: &str, voicing: Voicing) -> Option<Vec<f32>> {
                 (0.45, Drum::OpenHat, 0.3),
             ];
             (n, d, 2.6)
+        }
+        // The round running out (#647): two low horn calls a fourth apart over a soft
+        // timpani roll, unresolved, so it says "soon" without alarm.
+        "warning" => {
+            let mut n = Vec::new();
+            for (at, m) in [(0.0, 50.0), (0.42, 55.0)] {
+                n.push((at, Inst::Horn, m, 0.34, 0.32, -0.15));
+                n.push((at, Inst::Horn, m + 12.0, 0.34, 0.12, 0.15));
+            }
+            n.push((0.42, Inst::SubBass, 43.0, 0.8, 0.35, 0.0));
+            let mut d: Vec<_> = (0..10)
+                .map(|i| (0.05 * i as f32, Drum::Tom(70.0), 0.06 + 0.02 * i as f32))
+                .collect();
+            d.push((0.42, Drum::Taiko, 0.55));
+            (n, d, 2.2)
+        }
+        // Sudden death (#647): taiko hits into a dark held minor chord in low brass and
+        // strings, the top voice falling a semitone.
+        "sudden" => {
+            let mut n = Vec::new();
+            for (i, m) in [38.0, 45.0, 50.0, 53.0].into_iter().enumerate() {
+                n.push((0.5, Inst::Brass, m, 1.6, 0.24, -0.3 + 0.2 * i as f32));
+            }
+            for (i, m) in [62.0, 65.0].into_iter().enumerate() {
+                n.push((0.5, Inst::Strings, m, 1.6, 0.16, -0.4 + 0.8 * i as f32));
+            }
+            n.push((1.3, Inst::Strings, 61.0, 0.9, 0.14, 0.4));
+            n.push((0.5, Inst::SubBass, 26.0, 1.8, 0.5, 0.0));
+            let d = vec![
+                (0.0, Drum::Taiko, 0.7),
+                (0.25, Drum::Taiko, 0.8),
+                (0.5, Drum::Taiko, 1.0),
+                (0.5, Drum::OpenHat, 0.25),
+                (1.5, Drum::Taiko, 0.5),
+            ];
+            (n, d, 3.0)
         }
         _ => return None,
     };

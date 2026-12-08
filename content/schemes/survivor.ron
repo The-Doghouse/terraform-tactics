@@ -2,7 +2,7 @@ Scheme(
     id: "survivor",
     name: "Survivor",
     description: "One tough mole per team, four teams, no health crates, early sudden death.",
-    match: (teams: 4, moles_per_team: 1, mole_health: 200.0, turn_time_s: 40.0),
+    match: (teams: 4, moles_per_team: 1, mole_health: 200.0, turn_time_s: 40.0, round_time_limit_min: 8.0),
     crates: (rate: 0.3, health_amount: 0.0),
     sudden_death: (trigger_turn: 20, mode: HealthTo1),
 )

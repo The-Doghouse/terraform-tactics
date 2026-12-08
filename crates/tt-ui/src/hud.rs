@@ -22,7 +22,7 @@
 use glam::Vec2;
 use tt_render::camera::Camera;
 use tt_render::hud::{HudBatch, Rgba};
-use tt_render::scene::SceneSnapshot;
+use tt_render::scene::{RoundClock, SceneSnapshot};
 
 /// Global HUD sizing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +113,12 @@ pub struct HudState {
     max_health: Vec<f32>,
     /// The turn banner: `(palette, text, shown until)` (#250).
     turn_banner: Option<(u8, String, f32)>,
+    /// The round clock last frame (#647), to notice it crossing a warning.
+    round_seen: Option<RoundClock>,
+    /// A warning about the round: `(text, shown until, sudden death itself)` (#647).
+    round_banner: Option<(String, f32, bool)>,
+    /// The sting to play for it, until the app takes it.
+    round_cue: Option<&'static str>,
     /// World-anchored floating text (damage numbers, #249; event text, #252).
     floaters: Vec<Floater>,
     /// When each worm was last hurt: its plate stays up during flight for a while.
@@ -881,6 +887,44 @@ impl HudState {
         std::mem::take(&mut self.tally_ticks)
     }
 
+    /// The round's sting to play (#647): `ui/warning` as it nears sudden death,
+    /// `ui/sudden` when it starts. Taken once.
+    pub fn take_round_cue(&mut self) -> Option<&'static str> {
+        self.round_cue.take()
+    }
+
+    /// Notice the round clock crossing a warning (#647): 5 minutes and 1 minute left, the
+    /// time running out, and sudden death starting. Nothing on the first sight of a
+    /// match (a replay seek, a join), only on a change.
+    fn watch_round(&mut self, now: Option<RoundClock>, time: f32) {
+        let was = std::mem::replace(&mut self.round_seen, now);
+        let (Some(was), Some(now)) = (was, now) else {
+            return;
+        };
+        let crossed = |at: f32| matches!((was, now), (RoundClock::Seconds(a), RoundClock::Seconds(b)) if a > at && b <= at);
+        let warn = if crossed(300.0) {
+            Some("5 minutes to sudden death")
+        } else if crossed(60.0) {
+            Some("1 minute to sudden death")
+        } else if matches!(was, RoundClock::Seconds(_)) && now == RoundClock::Next {
+            Some("Time's up: sudden death after this turn")
+        } else if matches!(was, RoundClock::Turns(t) if t > 1)
+            && matches!(now, RoundClock::Turns(1))
+        {
+            Some("Sudden death after this turn")
+        } else {
+            None
+        };
+        if let Some(text) = warn {
+            self.round_banner = Some((text.to_string(), time + 3.5, false));
+            self.round_cue = Some("ui/warning");
+        }
+        if now == RoundClock::On && was != RoundClock::On {
+            self.round_banner = Some(("SUDDEN DEATH".to_string(), time + 4.0, true));
+            self.round_cue = Some("ui/sudden");
+        }
+    }
+
     /// React to this frame's sim events: damage numbers, hurt worms' plates (#249), event
     /// text and the kill feed (#252). `weapon_name` names a weapon for crate pickups.
     pub fn on_events(
@@ -1367,7 +1411,16 @@ impl HudState {
                 for _ in 0..6 {
                     let r = plate(head);
                     match placed.iter().find(|q| hits(r, q)) {
-                        Some(q) => head.y -= r.1.y - q.0.y + 2.0 * u,
+                        Some(q) => {
+                            let up = r.1.y - q.0.y + 2.0 * u;
+                            // No room above (the top of the screen): stack below instead,
+                            // so a plate never slides back off the edge it was kept in.
+                            if r.0.y - up < edge {
+                                head.y += q.1.y - r.0.y + 2.0 * u;
+                            } else {
+                                head.y -= up;
+                            }
+                        }
                         None => break,
                     }
                 }
@@ -1638,6 +1691,59 @@ impl HudState {
                 dc.y - text * 0.75,
                 text * 1.2,
                 [0.8, 0.8, 0.8, 1.0],
+            );
+        }
+
+        // --- Round clock (#647): the match counting down to sudden death, under the dial ---
+        self.watch_round(cur.turn.round, time);
+        if let Some(round) = cur.turn.round {
+            let retreating = counting.is_some_and(|c| c.1);
+            let y = dc.y + dial_r + 10.0 * u + if retreating { small + 6.0 * u } else { 0.0 };
+            let (label, col, pulse) = match round {
+                RoundClock::Seconds(s) => {
+                    let n = s.ceil() as u32;
+                    let label = format!("{}:{:02}", n / 60, n % 60);
+                    let col = if s <= 30.0 {
+                        [1.0, 0.38, 0.3, 1.0]
+                    } else if s <= 120.0 {
+                        [1.0, 0.72, 0.3, 1.0]
+                    } else {
+                        CREAM
+                    };
+                    (label, col, s <= 30.0)
+                }
+                RoundClock::Turns(1) => ("1 turn".to_string(), [1.0, 0.72, 0.3, 1.0], false),
+                RoundClock::Turns(n) => (format!("{n} turns"), CREAM, false),
+                RoundClock::Next => ("Next turn".to_string(), [1.0, 0.38, 0.3, 1.0], true),
+                RoundClock::On => ("Sudden death".to_string(), [1.0, 0.38, 0.3, 1.0], false),
+            };
+            let glow = if pulse {
+                0.5 + 0.5 * (time * 5.0).sin().abs()
+            } else {
+                0.0
+            };
+            let icon = small * 1.1;
+            let w = icon + 6.0 * u + HudBatch::text_width(&label, small);
+            let right = vp.x - 20.0 * u;
+            let left = (right - w - 16.0 * u).min(dc.x - w / 2.0 - 8.0 * u);
+            batch.panel(
+                Vec2::new(left, y),
+                Vec2::new(w + 16.0 * u, small + 10.0 * u),
+                [PLATE[0], PLATE[1], PLATE[2], 0.82],
+            );
+            let col = mix(col, [1.0, 0.85, 0.8, 1.0], glow * 0.5);
+            batch.icon(
+                "hud/skull",
+                Vec2::new(left + 8.0 * u + icon / 2.0, y + 5.0 * u + small / 2.0),
+                Vec2::splat(icon),
+                false,
+                col,
+            );
+            batch.text(
+                &label,
+                Vec2::new(left + 8.0 * u + icon + 6.0 * u, y + 5.0 * u),
+                small,
+                col,
             );
         }
 
@@ -2159,6 +2265,24 @@ impl HudState {
 
         // --- Environment banner (§8.3: always telegraphed), below the team bar ---
         let mut by = (70.0 * u).max(bar_bottom + 14.0 * u);
+        // The round's warnings first (#647): sudden death is the biggest news there is.
+        if let Some((label, until, dire)) = self.round_banner.clone().filter(|b| time < b.1) {
+            let fade = ((until - time) / 0.4).clamp(0.0, 1.0);
+            let size = if dire { (30.0 * u).max(MIN_TEXT) } else { text };
+            let w = HudBatch::text_width(&label, size);
+            batch.panel(
+                Vec2::new(vp.x / 2.0 - w / 2.0 - 14.0 * u, by - 7.0 * u),
+                Vec2::new(w + 28.0 * u, size + 14.0 * u),
+                [0.42, 0.06, 0.04, 0.85 * fade],
+            );
+            batch.text(
+                &label,
+                Vec2::new(vp.x / 2.0 - w / 2.0, by),
+                size,
+                [1.0, 0.92, 0.85, fade],
+            );
+            by += size + 20.0 * u;
+        }
         if let Some((name, turns)) = &cur.env_incoming {
             let when = match turns {
                 0 => "next turn".to_string(),
@@ -2371,6 +2495,36 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_round_counts_down_to_sudden_death_and_says_so() {
+        // #647: the clock shows under the dial; crossing 5 minutes warns once with a sting,
+        // and sudden death starting gets its own banner and sting. A match first seen
+        // already past a mark (a join, a seek) stays quiet.
+        let mut st = HudState::default();
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
+        let at = |r: RoundClock| {
+            let mut s = snap();
+            s.turn.round = Some(r);
+            s
+        };
+        let b = frame(&mut st, &at(RoundClock::Seconds(301.0)), &cam, None, 0.0);
+        assert!(texts(&b).contains(&"5:01".to_string()), "{:?}", texts(&b));
+        assert_eq!(st.take_round_cue(), None, "first sight is quiet");
+        let b = frame(&mut st, &at(RoundClock::Seconds(299.5)), &cam, None, 0.1);
+        assert!(texts(&b).contains(&"5 minutes to sudden death".to_string()));
+        assert_eq!(st.take_round_cue(), Some("ui/warning"));
+        frame(&mut st, &at(RoundClock::Seconds(299.0)), &cam, None, 0.2);
+        assert_eq!(st.take_round_cue(), None, "once");
+        frame(&mut st, &at(RoundClock::Next), &cam, None, 10.0);
+        assert_eq!(st.take_round_cue(), Some("ui/warning"));
+        let b = frame(&mut st, &at(RoundClock::On), &cam, None, 20.0);
+        assert!(texts(&b).contains(&"SUDDEN DEATH".to_string()));
+        assert_eq!(st.take_round_cue(), Some("ui/sudden"));
+        let mut late = HudState::default();
+        frame(&mut late, &at(RoundClock::On), &cam, None, 0.0);
+        assert_eq!(late.take_round_cue(), None);
     }
 
     #[test]
