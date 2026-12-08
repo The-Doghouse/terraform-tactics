@@ -1,0 +1,2 @@
+Modifier(id: "brittle_bones", name: "Brittle Bones", description: "Falls hurt three times as much. Mind the ledges.",
+  icon: "mod/bone", tags: ["falls"], excludes: ["gravity"], patch: (fallDamageScale: 3.0))

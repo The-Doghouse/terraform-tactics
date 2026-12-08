@@ -1,0 +1,2 @@
+Modifier(id: "glass_moles", name: "Glass Jaw", description: "Moles start with half health. Every hit counts.",
+  icon: "mod/glass", tags: ["health"], excludes: ["health"], patch: (moleHealthScale: 0.5))

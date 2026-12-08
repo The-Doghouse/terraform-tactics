@@ -60,6 +60,8 @@ struct Args {
     theme: Option<String>,
     ai_teams: u8,
     ai_level: u8,
+    /// `--modifiers` (#532).
+    modifiers: game::Modifiers,
     net: NetMode,
     /// A match flag was given: skip the menu and start that match.
     direct: bool,
@@ -72,6 +74,7 @@ struct Args {
 impl Args {
     fn match_config(&self) -> MatchConfig {
         MatchConfig {
+            modifiers: self.modifiers.clone(),
             seed: self.seed,
             size: self.size,
             teams: self.teams,
@@ -117,6 +120,7 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
         theme: None,
         ai_teams: 0,
         ai_level: 3,
+        modifiers: game::Modifiers::Off,
         net: NetMode::Local,
         direct: false,
         replay: None,
@@ -141,6 +145,10 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
             "--theme" => a.theme = Some(it.next().context("--theme ID")?),
             "--ai" => a.ai_teams = it.next().context("--ai N")?.parse()?,
             "--ai-level" => a.ai_level = it.next().context("--ai-level 1-5")?.parse()?,
+            "--modifiers" => {
+                a.modifiers =
+                    game::Modifiers::parse(&it.next().context("--modifiers off|1-3|ID,ID")?)
+            }
             "--host" => host_bind = Some(it.next().context("--host ADDR:PORT")?.parse()?),
             "--host-via-relay" => {
                 host_bind = Some(it.next().context("--host-via-relay ADDR:PORT")?.parse()?);
@@ -599,6 +607,10 @@ fn config_from(
     cfg.theme = setup.theme.clone();
     cfg.ai_teams = setup.ai_teams;
     cfg.ai_level = setup.ai_level;
+    cfg.modifiers = match setup.modifiers {
+        0 => game::Modifiers::Off,
+        n => game::Modifiers::Roll(n.min(3)),
+    };
     cfg.net = net;
     Ok(cfg)
 }
@@ -2073,6 +2085,19 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     let prompt = game.confirm_prompt();
     // The match's time, and how long until sudden death (#647).
     let clock = match_clock(game);
+    // The match's modifiers (#532), one line each.
+    let mods: Vec<String> = game
+        .reel
+        .active()
+        .iter()
+        .map(|m| {
+            if m.description.is_empty() {
+                m.name.clone()
+            } else {
+                format!("{} - {}", m.name, m.description)
+            }
+        })
+        .collect();
     let cap_w = rows
         .iter()
         .map(|(k, _)| keycap_width(k, size, u))
@@ -2086,13 +2111,20 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
         .chain(std::iter::once(tt_render::hud::HudBatch::text_width(
             &clock, small,
         )))
+        .chain(
+            mods.iter()
+                .map(|m| tt_render::hud::HudBatch::text_width(m, small)),
+        )
         .chain(prompt.map(|p| tt_render::hud::HudBatch::text_width(p, size)))
         .fold(
             tt_render::hud::HudBatch::text_width("PAUSED", big),
             f32::max,
         );
     let pad = 28.0 * u;
-    let extra = note.map_or(0.0, |_| small * 1.8) + prompt.map_or(0.0, |_| size * 2.0);
+    let extra = note.map_or(0.0, |_| small * 1.8)
+        + prompt.map_or(0.0, |_| size * 2.0)
+        + mods.len() as f32 * small * 1.5
+        + if mods.is_empty() { 0.0 } else { small * 0.5 };
     let card = Vec2::new(
         content_w + 2.0 * pad,
         pad + big * 1.6 + small * 1.8 + rows.len() as f32 * row_h + extra + pad * 0.6,
@@ -2113,6 +2145,13 @@ fn pause_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     y += big * 1.4;
     batch.text_centered(&clock, viewport.x / 2.0, y, small, [0.85, 0.78, 0.66, 1.0]);
     y += small * 2.0;
+    for m in &mods {
+        batch.text_centered(m, viewport.x / 2.0, y, small, [1.0, 0.8, 0.36, 1.0]);
+        y += small * 1.5;
+    }
+    if !mods.is_empty() {
+        y += small * 0.5;
+    }
     // Key caps right-aligned in their column, labels after them.
     let left = viewport.x / 2.0 - content_w / 2.0;
     for (key, label) in &rows {
@@ -3082,6 +3121,7 @@ mod tests {
     fn app_overlays_scale_with_hud_scale() {
         // #66: the chat, toasts, pause, end screen, card and tips follow §11.4 text scaling.
         let cfg = MatchConfig {
+            modifiers: Default::default(),
             seed: 3,
             size: MapSize::Small,
             teams: 2,

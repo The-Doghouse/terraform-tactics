@@ -213,6 +213,7 @@ cargo run --release -p tt-app -- [options]      # the binary is called terraform
 | `--theme ID` | Visual theme. Default: the scheme's, else `grassland`. |
 | `--ai N` | The AI plays the last N teams on this machine. |
 | `--ai-level 1-5` | AI difficulty. Default 3. |
+| `--modifiers off\|1-3\|ID,ID` | Match modifiers (see [Match modifiers](#match-modifiers)): none, 1–3 rolled from the seed, or these by id. Default off on the command line. |
 | `--host ADDR:PORT` | Host an online match (see [Online play](#online-play)). |
 | `--host-via-relay ADDR:PORT` | Host an online match through a relay, for when you can't open a port (see [Online play](#online-play)). |
 | `--remote N` | With `--host` or `--host-via-relay`: the last N teams join over the network. Default 1. |
@@ -284,6 +285,19 @@ Preview a map without playing:
 cargo run -p tt-mapgen --example preview -- map.png cavern 7 medium
 #                                            out    type  seed size  [key=value …]
 ```
+
+## Match modifiers
+
+Before a match, 1–3 random **modifiers** can change its rules: Moon Base (half gravity),
+Glass Jaw (half health), Supply Drop (a crate every turn), Rope Masters (the rope is the
+only way to travel), Tinderbox (fire burns the ground itself), Blitz (15-second turns) and
+over twenty more, never two that clash. They spin in on slot-machine reels as the match
+opens, stay listed in the bottom right, and the pause card says what each one does.
+
+Quick Match rolls one; Custom match has a **Modifiers** picker (Off, or 1–3 random). The
+roll comes from the seed, so the same seed gives the same modifiers, and a rematch on the
+next seed rolls new ones. Modifiers are files in `content/modifiers/` (a name, a line and a
+patch onto the scheme), and the API serves them at `/modifiers`.
 
 ## Schemes
 
@@ -526,7 +540,8 @@ testing).
 
 For balance work, `--balance N` plays N AI matches in parallel on the scheme's map and writes
 a report of which weapons get picked, their damage and kills, and how moles die, to
-`target/balance/report.md` (or `--out DIR`). `cargo xtask balance-report --games N` runs it:
+`target/balance/report.md` (or `--out DIR`); `--modifiers N` rolls N match modifiers per
+seed. `cargo xtask balance-report --games N` runs it:
 
 ```sh
 cargo xtask balance-report --games 64 --scheme intermediate --ai-level 4
@@ -541,7 +556,7 @@ the token (off by default). The interactive docs are at `/docs` and the spec at
 `/openapi.json`. Errors come back as `application/problem+json`.
 
 So far there are `/health`, `/version` and `/catalog`, plus weapons, vehicles, effects,
-themes, schemes and teams (each with a JSON Schema at `/weapons/schema` and so on):
+themes, schemes, teams, modifiers, salvage and recipes (each with a JSON Schema at `/weapons/schema` and so on):
 - List and fetch items, and check one with `POST /weapons/validate`.
 - Add one with `POST /weapons`, replace it with `PUT /weapons/{id}`, and delete it with
   `DELETE /weapons/{id}`.

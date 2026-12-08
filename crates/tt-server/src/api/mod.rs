@@ -365,6 +365,15 @@ kind_api!(
     "vehicles"
 );
 kind_api!(
+    modifiers,
+    tt_content::modifier::Modifier,
+    "/modifiers",
+    "/modifiers/{id}",
+    "/modifiers/validate",
+    "/modifiers/schema",
+    "modifiers"
+);
+kind_api!(
     salvage,
     tt_content::craft::Salvage,
     "/salvage",
@@ -728,6 +737,7 @@ impl utoipa::Modify for BearerAuth {
         weapons::list, weapons::get_one, weapons::create, weapons::replace, weapons::delete, weapons::validate, weapons::schema,
         vehicles::list, vehicles::get_one, vehicles::create, vehicles::replace, vehicles::delete, vehicles::validate, vehicles::schema,
         effects::list, effects::get_one, effects::create, effects::replace, effects::delete, effects::validate, effects::schema,
+        modifiers::list, modifiers::get_one, modifiers::create, modifiers::replace, modifiers::delete, modifiers::validate, modifiers::schema,
         salvage::list, salvage::get_one, salvage::create, salvage::replace, salvage::delete, salvage::validate, salvage::schema,
         recipes::list, recipes::get_one, recipes::create, recipes::replace, recipes::delete, recipes::validate, recipes::schema,
         themes::list, themes::get_one, themes::create, themes::replace, themes::delete, themes::validate, themes::schema,
@@ -789,6 +799,7 @@ impl utoipa::Modify for BearerAuth {
         (name = "weapons", description = "Weapons (§7): session-scoped unless ?persist=true"),
         (name = "vehicles", description = "Vehicle kinds (§9.2)"),
         (name = "effects", description = "Environmental events (§8.2)"),
+        (name = "modifiers", description = "Match modifiers (#532)"),
         (name = "salvage", description = "Crafting materials (ADR 0005)"),
         (name = "recipes", description = "Crafting recipes (ADR 0005)"),
         (name = "themes", description = "Themes (§6.4)"),
@@ -977,6 +988,15 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
                 .put(vehicles::replace)
                 .delete(vehicles::delete),
         )
+        .route("/modifiers", get(modifiers::list).post(modifiers::create))
+        .route("/modifiers/validate", post(modifiers::validate))
+        .route(
+            "/modifiers/{id}",
+            get(modifiers::get_one)
+                .put(modifiers::replace)
+                .delete(modifiers::delete),
+        )
+        .route("/modifiers/schema", get(modifiers::schema))
         .route("/salvage", get(salvage::list).post(salvage::create))
         .route("/salvage/validate", post(salvage::validate))
         .route(

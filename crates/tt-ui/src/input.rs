@@ -424,6 +424,8 @@ pub struct LastMatch {
     pub theme: Option<String>,
     /// Map size (`small`, `medium`, `large`, `huge`).
     pub size: String,
+    /// Match modifiers rolled per match (#532), 0–3.
+    pub modifiers: u8,
 }
 
 impl Default for LastMatch {
@@ -436,6 +438,7 @@ impl Default for LastMatch {
             map: None,
             theme: None,
             size: "small".into(),
+            modifiers: 1,
         }
     }
 }

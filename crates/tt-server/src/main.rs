@@ -34,6 +34,8 @@ struct Args {
     scheme: String,
     map: String,
     ai_level: u8,
+    /// `--modifiers N`: N match modifiers rolled per seed (#532).
+    modifiers: u8,
     ticks: u64,
     turns: Option<u32>,
     clients: Clients,
@@ -63,6 +65,7 @@ fn parse() -> Result<Args> {
         scheme: "intermediate".into(),
         map: "classic_hills".into(),
         ai_level: 3,
+        modifiers: 0,
         ticks: 60 * 60 * 10,
         turns: None,
         clients: Clients::PerPlayer,
@@ -100,6 +103,7 @@ fn parse() -> Result<Args> {
             }
             "--out" => a.out = Some(val("DIR")?.into()),
             "--ai-level" => a.ai_level = val("1-5")?.parse()?,
+            "--modifiers" => a.modifiers = val("0-3")?.parse::<u8>()?.min(3),
             "--ticks" => a.ticks = val("N")?.parse()?,
             "--turns" => a.turns = Some(val("N")?.parse()?),
             "--loss" => a.loss = val("PER_MILLE")?.parse()?,
@@ -261,7 +265,7 @@ fn main() -> Result<()> {
         header
     };
     if let Some(games) = a.balance {
-        return balance(&a, &content, games);
+        return balance(&a, &base, &content, games);
     }
     let header = make_header(a.seed);
     if let Some(relay) = a.via_relay {
@@ -466,7 +470,7 @@ fn listen(
 /// The balance report (#525): `games` AI-vs-AI matches on successive seeds, in parallel,
 /// each on the scheme's map (or `--map`) in a theme picked by the seed, replayed for its
 /// events. Writes `report.md` and `weapons.csv` to `--out` (default `target/balance`).
-fn balance(a: &Args, content: &tt_sim::Content, games: u32) -> Result<()> {
+fn balance(a: &Args, base: &tt_sim::Content, content: &tt_sim::Content, games: u32) -> Result<()> {
     use tt_server::balance::{observe, Report, Targets};
     let scheme_map = content
         .scheme
@@ -484,7 +488,7 @@ fn balance(a: &Args, content: &tt_sim::Content, games: u32) -> Result<()> {
     let density =
         tt_content::fixed::decimal_to_fx(scheme_map.object_density).unwrap_or(tt_proto::Fx::ZERO);
     let teams = a.teams.clamp(2, 8);
-    let header_for = |seed: u64| {
+    let header_for = |seed: u64, content: &tt_sim::Content| {
         let mut header = ReplayHeader::new(
             content,
             seed,
@@ -532,7 +536,25 @@ fn balance(a: &Args, content: &tt_sim::Content, games: u32) -> Result<()> {
                     break;
                 }
                 let seed = a.seed.wrapping_add(i as u64);
-                let header = header_for(seed);
+                // Modifiers rolled for this seed (#532), as Quick Match would.
+                let rolled;
+                let content = if a.modifiers > 0 {
+                    let ids = base.roll_modifiers(seed, a.modifiers as usize);
+                    match base.for_preset_with(&a.scheme, &ids) {
+                        Ok(c) => {
+                            eprintln!("balance: seed {seed}: modifiers {ids:?}");
+                            rolled = c;
+                            &rolled
+                        }
+                        Err(e) => {
+                            eprintln!("balance: seed {seed}: modifiers {ids:?}: {e}");
+                            return;
+                        }
+                    }
+                } else {
+                    content
+                };
+                let header = header_for(seed, content);
                 let cfg = SoakConfig {
                     ai_level: a.ai_level,
                     clients: Clients::One,

@@ -20,6 +20,7 @@ pub mod input;
 pub mod map_editor;
 pub mod map_preview;
 pub mod menu;
+pub mod modifiers;
 pub mod scheme_editor;
 pub mod storage;
 pub mod tutorial;

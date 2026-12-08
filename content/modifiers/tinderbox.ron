@@ -1,0 +1,2 @@
+Modifier(id: "tinderbox", name: "Tinderbox", description: "Fire burns the ground itself, and every flame weapon is stocked.",
+  icon: "mod/flame", tags: ["fire"], excludes: [], patch: (everythingBurns: true, categoryAmmo: {"elemental": Limited(3)}))

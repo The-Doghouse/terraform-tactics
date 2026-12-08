@@ -1,0 +1,2 @@
+Modifier(id: "last_stand", name: "Last Stand", description: "Sudden death from turn 6: the sea rises fast.",
+  icon: "mod/wave", tags: ["sudden", "short"], excludes: ["sudden"], patch: (suddenDeathTurn: 6, suddenDeathMode: WaterRise))

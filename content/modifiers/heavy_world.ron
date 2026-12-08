@@ -1,0 +1,2 @@
+Modifier(id: "heavy_world", name: "Heavy World", description: "Gravity ×1.5: shots drop short and every fall hurts more.",
+  icon: "mod/anvil", tags: ["gravity"], excludes: ["gravity"], patch: (gravityScale: 1.5, fallDamageScale: 1.5))

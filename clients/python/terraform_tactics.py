@@ -274,6 +274,10 @@ class Client:
         """ (`POST /lobbies`)"""
         return self._request("POST", f"/lobbies", json_body=body, idempotency_key=idempotency_key)
 
+    def create_modifiers(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`POST /modifiers`)"""
+        return self._request("POST", f"/modifiers", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
     def create_recipes(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`POST /recipes`)"""
         return self._request("POST", f"/recipes", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
@@ -309,6 +313,10 @@ class Client:
     def delete_lobby(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /lobbies/{id}`)"""
         return self._request("DELETE", f"/lobbies/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
+
+    def delete_modifiers(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
+        """ (`DELETE /modifiers/{id}`)"""
+        return self._request("DELETE", f"/modifiers/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
 
     def delete_recipes(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /recipes/{id}`)"""
@@ -362,6 +370,10 @@ class Client:
         """ (`GET /matches/{id}`)"""
         return self._request("GET", f"/matches/{urllib.parse.quote(id, safe='')}")
 
+    def get_modifiers(self, id: str) -> Item:
+        """ (`GET /modifiers/{id}`)"""
+        return self._request("GET", f"/modifiers/{urllib.parse.quote(id, safe='')}")
+
     def get_recipes(self, id: str) -> Item:
         """ (`GET /recipes/{id}`)"""
         return self._request("GET", f"/recipes/{urllib.parse.quote(id, safe='')}")
@@ -413,6 +425,10 @@ class Client:
     def list_lobbies(self, *, has_space: Any = None) -> List["LobbyInfo"]:
         """ (`GET /lobbies`)"""
         return self._request("GET", f"/lobbies", query={"has_space": has_space})
+
+    def list_modifiers(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
+        """ (`GET /modifiers`)"""
+        return self._request("GET", f"/modifiers", query={"category": category, "tag": tag, "page": page, "per_page": per_page})
 
     def list_recipes(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
         """ (`GET /recipes`)"""
@@ -478,6 +494,10 @@ class Client:
         """ (`PUT /effects/{id}`)"""
         return self._request("PUT", f"/effects/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
 
+    def replace_modifiers(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`PUT /modifiers/{id}`)"""
+        return self._request("PUT", f"/modifiers/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
     def replace_recipes(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`PUT /recipes/{id}`)"""
         return self._request("PUT", f"/recipes/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
@@ -509,6 +529,10 @@ class Client:
     def schema_effects(self) -> Dict[str, Any]:
         """ (`GET /effects/schema`)"""
         return self._request("GET", f"/effects/schema")
+
+    def schema_modifiers(self) -> Dict[str, Any]:
+        """ (`GET /modifiers/schema`)"""
+        return self._request("GET", f"/modifiers/schema")
 
     def schema_recipes(self) -> Dict[str, Any]:
         """ (`GET /recipes/schema`)"""
@@ -553,6 +577,10 @@ class Client:
     def validate_map(self, body: Any, *, teams: Any = None, moles_per_team: Any = None, idempotency_key: Optional[str] = None) -> MapVerdict:
         """ (`POST /maps/validate`)"""
         return self._request("POST", f"/maps/validate", query={"teams": teams, "moles_per_team": moles_per_team}, json_body=body, idempotency_key=idempotency_key)
+
+    def validate_modifiers(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
+        """ (`POST /modifiers/validate`)"""
+        return self._request("POST", f"/modifiers/validate", json_body=body, idempotency_key=idempotency_key)
 
     def validate_recipes(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
         """ (`POST /recipes/validate`)"""

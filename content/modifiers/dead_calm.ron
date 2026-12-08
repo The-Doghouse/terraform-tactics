@@ -1,0 +1,2 @@
+Modifier(id: "dead_calm", name: "Dead Calm", description: "No wind at all: pure aim.",
+  icon: "mod/calm", tags: ["wind"], excludes: ["wind"], patch: (windScale: 0.1))

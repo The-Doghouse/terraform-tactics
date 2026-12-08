@@ -1,0 +1,2 @@
+Modifier(id: "sharpshooters", name: "Sharpshooters", description: "Small blasts, hard hits: aim beats area.",
+  icon: "mod/scope", tags: ["blast"], excludes: ["blast"], patch: (radiusScale: 0.7, damageScale: 1.3))

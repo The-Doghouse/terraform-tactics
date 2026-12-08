@@ -1,0 +1,2 @@
+Modifier(id: "swingers", name: "Rope Masters", description: "The rope is free and the only way to travel.",
+  icon: "mod/rope", tags: ["movement"], excludes: ["movement"], patch: (ropeOnly: true))

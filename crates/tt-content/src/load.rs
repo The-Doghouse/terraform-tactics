@@ -189,6 +189,14 @@ pub fn parse_vehicle(src: &str) -> Result<crate::vehicle::VehicleDef, String> {
     ron::from_str(src).map_err(|e| e.to_string())
 }
 
+/// Parse one match modifier (#532).
+pub fn parse_modifier(src: &str) -> Result<crate::modifier::Modifier, String> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(src)
+        .map_err(|e| e.to_string())
+}
+
 /// Parse one salvage kind (ADR 0005).
 pub fn parse_salvage(src: &str) -> Result<crate::craft::Salvage, String> {
     ron::from_str(src).map_err(|e| e.to_string())
@@ -224,6 +232,16 @@ pub fn read_themes(root: &Path) -> Result<Vec<crate::theme::Theme>, LoadError> {
         "themes",
         parse_theme,
         |t: &crate::theme::Theme| t.id.clone(),
+    )
+}
+
+/// Read and parse `<root>/modifiers/*.ron` in file-name order (missing directory = none).
+pub fn read_modifiers(root: &Path) -> Result<Vec<crate::modifier::Modifier>, LoadError> {
+    read_all(
+        &DirSource(root),
+        "modifiers",
+        parse_modifier,
+        |m: &crate::modifier::Modifier| m.id.clone(),
     )
 }
 
@@ -462,8 +480,19 @@ pub fn load_from(src: &dyn Source) -> Result<(Content, Report), LoadError> {
         parse_recipe,
         |r: &crate::craft::RecipeDef| r.id.clone(),
     )?;
+    let modifiers = read_all(
+        src,
+        "modifiers",
+        parse_modifier,
+        |m: &crate::modifier::Modifier| m.id.clone(),
+    )?;
     let (mut content, mut report) =
         Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)?;
+    report.merge(
+        content
+            .add_modifiers(&modifiers)
+            .map_err(LoadError::Build)?,
+    );
     report.merge(content.add_vehicles(&vehicles).map_err(LoadError::Build)?);
     report.merge(content.add_themes(&themes).map_err(LoadError::Build)?);
     report.merge(content.add_maps(&maps).map_err(LoadError::Build)?);

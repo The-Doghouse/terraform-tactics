@@ -1,0 +1,2 @@
+Modifier(id: "booby_traps", name: "Booby Traps", description: "More crates, but a third of them blow up.",
+  icon: "mod/trap", tags: ["crates"], excludes: ["crates"], patch: (crateRate: 0.7, trapChance: 0.33))

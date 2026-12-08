@@ -1,0 +1,6 @@
+Modifier(id: "arsenal", name: "Open Arsenal", description: "Every super weapon, once each, from turn one.",
+  icon: "mod/nuke", tags: ["ammo", "supers"], excludes: ["ammo"],
+  patch: (categoryAmmo: {"super": Limited(1)}, weapons: {
+    "nuclear_test": (ammo: Limited(1), delayTurns: 0), "doomsday": (ammo: Limited(1), delayTurns: 0),
+    "earthquake_in_a_can": (ammo: Limited(1), delayTurns: 0), "meteor_shower": (ammo: Limited(1), delayTurns: 0),
+    "tsunami": (ammo: Limited(1), delayTurns: 0), "anvil_drop": (ammo: Limited(1), delayTurns: 0)}))

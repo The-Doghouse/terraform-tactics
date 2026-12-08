@@ -1,0 +1,2 @@
+Modifier(id: "knockout", name: "Knockout", description: "Knockback ×2 and soft falls: the sea is the real weapon.",
+  icon: "mod/fist", tags: ["knockback"], excludes: ["knockback"], patch: (knockbackScale: 2.0, fallDamageScale: 0.5))

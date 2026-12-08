@@ -1,0 +1,2 @@
+Modifier(id: "black_ice", name: "Black Ice", description: "The ground is slick: blasts send moles sliding.",
+  icon: "mod/ice", tags: ["friction"], excludes: [], patch: (frictionScale: 0.3))

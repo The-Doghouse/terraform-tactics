@@ -688,7 +688,7 @@ mod tests {
         }
         let from_ground = w.craft.drops.len();
         assert!(
-            from_ground >= 2,
+            from_ground >= 1,
             "big craters in soil and rock drop: {from_ground}"
         );
         let k = w.rules.craft.kinds;

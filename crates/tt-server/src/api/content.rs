@@ -29,6 +29,7 @@ use std::sync::{Arc, RwLock};
 use tt_content::craft::{RecipeDef, Salvage};
 use tt_content::env::EnvEventDef;
 use tt_content::map::{MapDef, Rgba};
+use tt_content::modifier::Modifier;
 use tt_content::scheme::Scheme;
 use tt_content::team::TeamDef;
 use tt_content::theme::Theme;
@@ -67,6 +68,7 @@ pub struct ContentStore {
     teams: BTreeMap<String, Entry<TeamDef>>,
     schemes: BTreeMap<String, Entry<Scheme>>,
     salvage: BTreeMap<String, Entry<Salvage>>,
+    modifiers: BTreeMap<String, Entry<Modifier>>,
     recipes: BTreeMap<String, Entry<RecipeDef>>,
     maps: Vec<(MapDef, Rgba)>,
     content: Content,
@@ -126,6 +128,7 @@ impl ContentStore {
             teams: entries(l::read_teams(root)?),
             schemes: entries(l::read_schemes(root)?),
             salvage: entries(l::read_salvage(root)?),
+            modifiers: entries(l::read_modifiers(root)?),
             recipes: entries(l::read_recipes(root)?),
             maps: l::read_maps(root)?,
             content: Content::default(),
@@ -199,6 +202,8 @@ impl ContentStore {
         let sv: Vec<Salvage> = self.salvage.values().map(|e| e.def.clone()).collect();
         let rc: Vec<RecipeDef> = self.recipes.values().map(|e| e.def.clone()).collect();
         report.merge(c.add_crafting(&sv, &rc).map_err(report_of)?);
+        let md: Vec<Modifier> = self.modifiers.values().map(|e| e.def.clone()).collect();
+        report.merge(c.add_modifiers(&md).map_err(report_of)?);
         Ok(c)
     }
 
@@ -216,6 +221,7 @@ impl ContentStore {
             teams: self.teams.clone(),
             schemes: self.schemes.clone(),
             salvage: self.salvage.clone(),
+            modifiers: self.modifiers.clone(),
             recipes: self.recipes.clone(),
             maps: self.maps.clone(),
             content: Content::default(),
@@ -326,6 +332,22 @@ impl Kind for VehicleDef {
     }
     fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
         &mut s.vehicles
+    }
+}
+
+impl Kind for Modifier {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<Modifier>()
+    }
+    const DIR: &'static str = "modifiers";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn table(s: &ContentStore) -> &BTreeMap<String, Entry<Self>> {
+        &s.modifiers
+    }
+    fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
+        &mut s.modifiers
     }
 }
 

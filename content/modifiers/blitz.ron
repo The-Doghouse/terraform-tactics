@@ -1,0 +1,2 @@
+Modifier(id: "blitz", name: "Blitz", description: "15-second turns and a shorter round. Think fast.",
+  icon: "mod/clock", tags: ["time", "short"], excludes: ["time"], patch: (turnTimeS: 15.0, roundTimeScale: 0.7))

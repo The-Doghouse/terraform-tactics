@@ -29,6 +29,7 @@ pub mod fixed;
 #[cfg(feature = "std")]
 pub mod load;
 pub mod map;
+pub mod modifier;
 pub mod scheme;
 pub mod team;
 pub mod theme;
@@ -133,6 +134,11 @@ pub struct Content {
     /// Crafting (ADR 0005): salvage kinds and recipes, added by [`Content::add_crafting`];
     /// in the hash.
     pub craft: craft::CraftTables,
+    /// Match modifiers by id (`content/modifiers/`, #532), added by
+    /// [`Content::add_modifiers`]. Setup only: a modifier patches the scheme before
+    /// [`Content::for_match`], so the patched scheme (in the replay header) is what peers
+    /// share, and modifiers are not in the hash.
+    pub modifiers: BTreeMap<String, modifier::Modifier>,
 }
 
 /// The scheme a match runs under.
@@ -221,6 +227,7 @@ impl Content {
             vehicles,
             maps: self.maps.clone(),
             craft: self.craft.clone(),
+            modifiers: self.modifiers.clone(),
             scheme: Some(MatchScheme {
                 id: scheme.id.clone(),
                 def: scheme.clone(),
@@ -228,6 +235,70 @@ impl Content {
                 rules,
                 hash,
             }),
+        })
+    }
+
+    /// [`Content::for_preset`] with match modifiers (#532) applied to the preset first, by
+    /// id, in order. Unknown ids are errors.
+    pub fn for_preset_with(&self, id: &str, modifiers: &[String]) -> Result<Content, BuildError> {
+        if modifiers.is_empty() {
+            return self.for_preset(id);
+        }
+        let s = self.preset(id)?;
+        let mut picked = Vec::new();
+        for m in modifiers {
+            match self.modifiers.get(m) {
+                Some(m) => picked.push(m),
+                None => {
+                    let mut r = Report::default();
+                    r.errors.push(validate::Issue {
+                        path: m.clone(),
+                        message: String::from("unknown match modifier"),
+                    });
+                    return Err(BuildError::Invalid(r));
+                }
+            }
+        }
+        self.for_match(&modifier::apply(s, &picked, &self.defs), None)
+    }
+
+    /// The ids `n` modifiers rolled for a match with `seed` (#532; see [`modifier::roll`]).
+    pub fn roll_modifiers(&self, seed: u64, n: usize) -> Vec<String> {
+        modifier::roll(seed, n, &self.modifiers)
+            .into_iter()
+            .map(|m| m.id.clone())
+            .collect()
+    }
+
+    /// Check and add match modifiers (#532). Not hashed.
+    pub fn add_modifiers(&mut self, mods: &[modifier::Modifier]) -> Result<Report, BuildError> {
+        let mut report = Report::default();
+        let events: Vec<&str> = self.effects.iter().map(|e| e.id.as_str()).collect();
+        for m in mods {
+            report.merge(modifier::validate(m, &self.defs, &events));
+            if self.modifiers.contains_key(&m.id) {
+                report.errors.push(validate::Issue {
+                    path: alloc::format!("{}.id", m.id),
+                    message: String::from("duplicate modifier id"),
+                });
+            }
+            self.modifiers.insert(m.id.clone(), m.clone());
+        }
+        report.ok = report.errors.is_empty();
+        if !report.ok {
+            return Err(BuildError::Invalid(report));
+        }
+        Ok(report)
+    }
+
+    fn preset(&self, id: &str) -> Result<&Scheme, BuildError> {
+        self.schemes.get(id).ok_or_else(|| {
+            let mut r = Report::default();
+            r.errors.push(validate::Issue {
+                path: String::from(id),
+                message: String::from("unknown scheme preset"),
+            });
+            BuildError::Invalid(r)
         })
     }
 
@@ -386,6 +457,7 @@ impl Content {
                 vehicles: Vec::new(),
                 maps: BTreeMap::new(),
                 craft: craft::CraftTables::default(),
+                modifiers: BTreeMap::new(),
             },
             report,
         ))

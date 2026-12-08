@@ -2037,8 +2037,23 @@ crafting: enabled, drop_rate, death_drop, per_turn, recipes, starting_salvage,
           crate_salvage_chance
 misc:     artillery_mode, mole_select(Random|Sequential|Manual), place_moles_manually,
           friendly_fire, donor_cards, anti_sink, mole_collision, blood, deferred_death, replay_auto_save,
-          trajectory_hint
+          trajectory_hint, everything_burns
+modifiers: the match modifiers applied (#532)
 ```
+
+**Match modifiers** (#532, `tt_content::modifier`): `content/modifiers/<id>.ron` holds a
+name, a line, `tags`/`excludes` and a typed `Patch` onto the scheme (scales for gravity,
+wind, health, falls, knockback, damage and radius (never supers), set timers, crates,
+sudden death, events, `misc.everythingBurns`, per-category ammo and crate weights, per-weapon
+overrides). `Content::roll_modifiers(seed, n)` picks n (≤ 3) on a SplitMix stream of the
+seed, never two that exclude each other; `Content::for_preset_with(preset, ids)` applies
+them before `for_match` and lists them in `Scheme::modifiers`, so the replay header carries
+the patched scheme and modifiers are setup, not in the content hash. Quick Match rolls one
+(`MatchSetup::modifiers`, `settings.ron` `last_match.modifiers`); Custom match picks 0–3;
+`--modifiers off|N|ID,ID` (tt-app) and `--modifiers N` (tt-server balance). On screen
+(`tt_ui::modifiers::ModifierReel`): slot reels as the match opens (ticks and a clunk per
+landing), then a badge in the bottom right; the pause card lists each with its line. API:
+`/modifiers` CRUD and schema.
 
 Presets: `beginner`, `intermediate` (the default), `pro`, `shopper`, `crazy_crates`,
 `artillery`, `darkside`, `vehicles_only`, `survivor`, `blast_zone`.
