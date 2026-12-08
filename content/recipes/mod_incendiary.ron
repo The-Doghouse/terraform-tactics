@@ -1,0 +1,7 @@
+// A weapon mod (#693): the next shot sets the ground alight where it goes off.
+Recipe(
+    id: "mod_incendiary",
+    name: "Incendiary",
+    inputs: {"stone": 2, "powder": 1},
+    output: Mod(kind: Incendiary),
+)

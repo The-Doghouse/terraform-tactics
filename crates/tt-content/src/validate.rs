@@ -96,7 +96,8 @@ impl V<'_> {
 fn valid_id(id: &str) -> bool {
     // A parent's private copy of a fragment (`~parent/child`, `scheme::apply_layers`).
     if let Some((parent, child)) = id.strip_prefix('~').and_then(|r| r.rsplit_once('/')) {
-        return valid_id(parent) && valid_id(child);
+        // A weapon mod's copy names the mod after a `+` (`~bazooka/+heavy`, #693).
+        return valid_id(parent) && valid_id(child.strip_prefix('+').unwrap_or(child));
     }
     let mut chars = id.chars();
     matches!(chars.next(), Some('a'..='z'))

@@ -40,6 +40,9 @@ pub struct Team {
     pub girder_step: u8,
     /// Salvage held, by `SalvageId` (ADR 0005), each at most `crafting::POUCH_MAX`.
     pub salvage: alloc::vec::Vec<u16>,
+    /// A crafted weapon mod waiting for the team's next projectile shot (#693).
+    #[serde(default)]
+    pub weapon_mod: Option<tt_content::craft::WeaponMod>,
 }
 
 impl Team {
@@ -58,6 +61,7 @@ impl Team {
             low_bounce: false,
             girder_step: 0,
             salvage: alloc::vec::Vec::new(),
+            weapon_mod: None,
         }
     }
 }

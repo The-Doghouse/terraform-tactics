@@ -721,7 +721,11 @@ pub fn explode(
     let crater = spec.terrain_radius_px.round_int().clamp(0, 4096) as u32;
     if crater > 0 {
         // What the crater blows out may drop salvage (ADR 0005); sampled before the carve.
-        crate::crafting::crater(world, at, crater);
+        let miner = match source {
+            DamageSource::Weapon { by, .. } => by,
+            _ => None,
+        };
+        crate::crafting::crater(world, at, crater, miner);
         let c = IVec2::new(at.x.floor_int() as i32, at.y.floor_int() as i32);
         let region = world.terrain.carve_circle(c, crater);
         // What it cuts loose is thrown and tumbles (#520).

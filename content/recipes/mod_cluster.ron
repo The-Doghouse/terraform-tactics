@@ -1,0 +1,7 @@
+// A weapon mod (#693): the next shot scatters four bomblets where it goes off.
+Recipe(
+    id: "mod_cluster",
+    name: "Cluster tip",
+    inputs: {"stone": 3, "powder": 1},
+    output: Mod(kind: Cluster),
+)

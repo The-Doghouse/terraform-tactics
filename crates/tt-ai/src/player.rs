@@ -362,7 +362,7 @@ impl AiPlayer {
             }
             let centre =
                 tt_fixed::Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(fy + 1) - r);
-            let v = best_from(centre);
+            let v = best_from(centre) + pickups_on_the_way(world, feet.x, x, fy);
             if best.is_none_or(|(b, _)| v > b) {
                 best = Some((v, x));
             }
@@ -778,6 +778,34 @@ impl AiPlayer {
 /// Ticks the AI waits after crafting before it plans again: past the longest input delay.
 const CRAFT_SETTLE_TICKS: u32 = 10;
 
+/// What the crates and materials resting along a walk from `from_x` to `to_x` near
+/// ground height `fy` are worth, in HP-ish points (#693): a crate 12, each material 3. So
+/// the AI walks over what lies close by, the way a player would.
+fn pickups_on_the_way(world: &World, from_x: i32, to_x: i32, fy: i32) -> Fx {
+    let (lo, hi) = (from_x.min(to_x) - 8, from_x.max(to_x) + 8);
+    let near = |p: tt_fixed::Vec2Fx| {
+        let (x, y) = (p.x.floor_int() as i32, p.y.floor_int() as i32);
+        (lo..=hi).contains(&x) && (fy - 30..=fy + 12).contains(&y)
+    };
+    let crates = world
+        .crates
+        .iter()
+        .filter(|(_, c)| c.resting && near(c.pos))
+        .count() as i64;
+    let mats: i64 = if world.rules.craft.enabled {
+        world
+            .craft
+            .drops
+            .iter()
+            .filter(|(_, d)| d.resting && near(d.pos))
+            .map(|(_, d)| i64::from(d.count))
+            .sum()
+    } else {
+        0
+    };
+    Fx::from_int((12 * crates + 3 * mats).min(1000) as i32)
+}
+
 /// What a recipe is worth to the AI now, in HP-ish points (#610). Heals count the health
 /// they'd restore to a hurt mole (or cure poison), shields a flat amount per turn, ammo half
 /// its weapon's blast damage per round; boons are worth nothing to it.
@@ -785,7 +813,7 @@ fn craft_value(
     world: &World,
     content: &Content,
     worm: tt_proto::WormId,
-    out: &RecipeOutput<WeaponId>,
+    out: &RecipeOutput<WeaponId, tt_proto::SalvageId>,
 ) -> i64 {
     match out {
         RecipeOutput::Heal { hp } => world.worms.get(worm).map_or(0, |w| {
@@ -800,6 +828,15 @@ fn craft_value(
             }
         }),
         RecipeOutput::Shield { turns, .. } => 8 * i64::from(*turns),
+        // A call-in is worth a lot to it: vehicles' weapons beat most shots (#270).
+        RecipeOutput::Ammo { weapon, count }
+            if matches!(
+                content.weapons.get(*weapon).map(|w| &w.launch),
+                Some(tt_content::weapon::LaunchKind::VehicleEntry(_))
+            ) =>
+        {
+            30 * i64::from(*count)
+        }
         RecipeOutput::Ammo { weapon, count } => {
             let punch = content.weapons.get(*weapon).map_or(0, |w| {
                 w.effects
@@ -814,6 +851,28 @@ fn craft_value(
             punch.min(60) / 2 * i64::from(*count)
         }
         RecipeOutput::Boon { .. } => 0,
+        // Weapon mods (#693): the next shot hits harder or wider; the forward model plays
+        // the modded shot, so the AI aims with it.
+        RecipeOutput::Mod { kind } => {
+            let base = match kind {
+                tt_content::craft::WeaponMod::Cluster => 12,
+                tt_content::craft::WeaponMod::Incendiary => 12,
+                // Worth most in a strong wind it would otherwise fight.
+                tt_content::craft::WeaponMod::Heavy => {
+                    8 + (world.wind.current.abs() * Fx::from_int(10)).floor_int()
+                }
+                tt_content::craft::WeaponMod::Bouncy => 11,
+            };
+            // Each team has a favourite (a fixed hash of team and mod), so teams play
+            // differently rather than all reaching for the same one.
+            let team = world.worms.get(worm).map_or(0, |w| u32::from(w.team.0));
+            let taste = (team.wrapping_mul(2_654_435_761) ^ (*kind as u32).wrapping_mul(40_503))
+                .wrapping_mul(2_246_822_519)
+                >> 29;
+            base + i64::from(taste)
+        }
+        // Refining is worth it with plenty to spare (the craft check needs the inputs).
+        RecipeOutput::Salvage { .. } => 12,
     }
 }
 
@@ -830,7 +889,15 @@ pub fn craft_choice(world: &World, content: &Content, worm: tt_proto::WormId) ->
         if world.recipe_status(content, team, id) != RecipeStatus::Ready {
             continue;
         }
-        let v = craft_value(world, content, worm, &r.output);
+        let mut v = craft_value(world, content, worm, &r.output);
+        // Refine only from a surplus: twice every input.
+        if matches!(r.output, RecipeOutput::Salvage { .. })
+            && r.inputs
+                .iter()
+                .any(|(k, n)| world.salvage_of(team, *k) < 2 * u16::from(*n))
+        {
+            v = 0;
+        }
         if v >= 12 && best.is_none_or(|(b, _)| v > b) {
             best = Some((v, id));
         }

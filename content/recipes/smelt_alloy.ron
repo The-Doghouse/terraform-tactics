@@ -1,0 +1,7 @@
+// Refining (#693): scrap and a crystal smelted into rare alloy.
+Recipe(
+    id: "smelt_alloy",
+    name: "Smelt alloy",
+    inputs: {"scrap": 3, "crystal": 1},
+    output: Salvage(kind: "alien_alloy", count: 1),
+)

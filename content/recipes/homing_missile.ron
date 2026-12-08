@@ -1,6 +1,0 @@
-Recipe(
-    id: "homing_missile",
-    name: "Homing missile",
-    inputs: {"scrap": 2, "wire": 1, "crystal": 1},
-    output: Ammo(weapon: "homing_missile", count: 1),
-)

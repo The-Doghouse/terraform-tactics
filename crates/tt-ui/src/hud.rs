@@ -805,6 +805,14 @@ impl HudState {
         if let Some(n) = turn.shots_left {
             lines.push(format!("SHOTS LEFT {n}"));
         }
+        // A crafted mod waiting for the next shot (#693).
+        if let Some((m, takes)) = &turn.weapon_mod {
+            lines.push(if *takes {
+                format!("MOD {}", m.to_uppercase())
+            } else {
+                format!("MOD {} - not this weapon", m.to_uppercase())
+            });
+        }
         let k = &self.keys;
         // A walking bomb out (#490): how to set it off, or launch and steer it.
         if let Some(can_fly) = turn.walker {
@@ -1234,7 +1242,12 @@ impl HudState {
             let nudge = 6.0 * u * ease_out_back(lit);
             let plate_min = Vec2::new(x0 - name_w - 58.0 * u - nudge, y - 1.0 * u);
             let plate_size = Vec2::new(
-                name_w + 58.0 * u + bar_w + 64.0 * u + nudge,
+                name_w
+                    + 58.0 * u
+                    + bar_w
+                    + 64.0 * u
+                    + nudge
+                    + if t.salvage > 0 { 44.0 * u } else { 0.0 },
                 row_h + 2.0 * u,
             );
             if lit > 0.0 {
@@ -1319,6 +1332,24 @@ impl HudState {
                 small,
                 mix([1.0, 1.0, 1.0, a], [1.0, 0.45, 0.35, a], hit),
             );
+            // Its crafting materials (#693), so a hoard shows.
+            if t.salvage > 0 {
+                let hp_w = HudBatch::text_width("000", small);
+                let at = Vec2::new(x0 + bar_w + 14.0 * u + hp_w, y + row_h / 2.0);
+                batch.icon(
+                    "salvage/stone",
+                    at,
+                    Vec2::splat(row_h * 0.75),
+                    false,
+                    [1.0, 1.0, 1.0, 0.9 * a],
+                );
+                batch.text(
+                    &t.salvage.to_string(),
+                    Vec2::new(at.x + row_h * 0.45, y + 4.0 * u),
+                    small,
+                    [0.95, 0.88, 0.62, a],
+                );
+            }
         }
 
         // --- Nameplates ---
@@ -2487,6 +2518,7 @@ mod tests {
                     alive: true,
                     name: String::new(),
                     hat: None,
+                    salvage: 0,
                 },
                 TeamSnap {
                     palette: 1,
@@ -2494,6 +2526,7 @@ mod tests {
                     alive: true,
                     name: String::new(),
                     hat: None,
+                    salvage: 0,
                 },
             ],
             turn: TurnSnap {
@@ -2863,6 +2896,7 @@ mod tests {
                     alive: true,
                     name: String::new(),
                     hat: None,
+                    salvage: 0,
                 })
                 .collect(),
             env_incoming: Some(("Earthquake!".into(), 0)),

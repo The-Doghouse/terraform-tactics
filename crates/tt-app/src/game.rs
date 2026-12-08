@@ -4266,6 +4266,17 @@ impl Game {
                             "crate/utility".to_string(),
                         ),
                     },
+                    // #693: what the mod does to the next shot.
+                    RecipeOutput::Mod { kind: m } => {
+                        (mod_line(*m).to_string(), mod_icon(*m).to_string())
+                    }
+                    RecipeOutput::Salvage { kind: k, count } => (
+                        format!(
+                            "x{count} {}",
+                            kind(*k).map_or("material", |s| s.name.as_str())
+                        ),
+                        kind(*k).map_or_else(|| "crate/utility".to_string(), |s| s.icon.clone()),
+                    ),
                 };
                 let inputs: Vec<CraftInput> = r
                     .inputs
@@ -4281,6 +4292,7 @@ impl Game {
                     RecipeStatus::Ready => None,
                     RecipeStatus::NotNow => Some("not now".to_string()),
                     RecipeStatus::Spent => Some("no more crafting this turn".to_string()),
+                    RecipeStatus::Loaded => Some("a mod is already loaded".to_string()),
                     _ => Some(format!(
                         "needs {}",
                         inputs
@@ -5319,6 +5331,28 @@ fn load_settings() -> Settings {
         eprintln!("settings: {}: {e}; using defaults", path.display());
         Settings::default()
     })
+}
+
+/// What a weapon mod does to the next shot, for the Craft tab (#693).
+pub fn mod_line(m: tt_content::craft::WeaponMod) -> &'static str {
+    use tt_content::craft::WeaponMod;
+    match m {
+        WeaponMod::Cluster => "next shot scatters bomblets",
+        WeaponMod::Incendiary => "next shot sets fires",
+        WeaponMod::Heavy => "next shot ignores wind, +20%",
+        WeaponMod::Bouncy => "next shot bounces on a fuse",
+    }
+}
+
+/// A weapon mod's icon (#693): the weapon whose trick it borrows.
+pub fn mod_icon(m: tt_content::craft::WeaponMod) -> &'static str {
+    use tt_content::craft::WeaponMod;
+    match m {
+        WeaponMod::Cluster => "weapons/cluster_bomb",
+        WeaponMod::Incendiary => "weapons/napalm_strike",
+        WeaponMod::Heavy => "weapons/anvil_drop",
+        WeaponMod::Bouncy => "weapons/grenade",
+    }
 }
 
 #[cfg(test)]
@@ -6890,8 +6924,8 @@ pub(crate) mod tests {
         }
         assert!(g.world.rules.craft.enabled, "intermediate has crafting");
         let team = g.world.turn.team.unwrap();
-        let recipe = g.content.craft.recipe_id("dynamite").unwrap();
-        let dynamite = g.content.weapons.id_of("dynamite").unwrap();
+        let recipe = g.content.craft.recipe_id("grapple_rope").unwrap();
+        let dynamite = g.content.weapons.id_of("grapple_rope").unwrap();
         let at = |g: &Game| {
             g.craft_view()
                 .entries
@@ -6911,12 +6945,12 @@ pub(crate) mod tests {
         assert!(toast.contains("needs"), "{toast}");
         assert!(g.ui_sounds.contains(&"ui/deny"));
         assert!(g.grid.open, "a refusal leaves the pane open");
-        // With the materials it crafts: one more dynamite.
+        // With the materials it crafts: two more ropes.
         let k = g.world.rules.craft.kinds;
         let t = &mut g.world.teams[team.0 as usize];
         t.salvage.resize(g.content.craft.salvage.len(), 0);
-        t.salvage[k.powder.unwrap().0 as usize] = 3;
-        t.salvage[k.wire.unwrap().0 as usize] = 1;
+        t.salvage[k.scrap.unwrap().0 as usize] = 1;
+        t.salvage[k.wire.unwrap().0 as usize] = 2;
         let before = g.world.ammo(&g.content, team, dynamite);
         assert!(g.craft_view().entries[at(&g)].refusal.is_none());
         key(&mut g, "Enter", 1);
@@ -6932,9 +6966,9 @@ pub(crate) mod tests {
         assert!(crafted);
         assert_eq!(
             g.world.ammo(&g.content, team, dynamite),
-            before.map(|n| n + 1)
+            before.map(|n| n + 2)
         );
-        assert_eq!(g.world.salvage_of(team, k.powder.unwrap()), 0);
+        assert_eq!(g.world.salvage_of(team, k.wire.unwrap()), 0);
         assert_eq!(g.world.turn.phase, TurnPhase::Aim, "crafting isn't a shot");
         // Q / E switch tabs while the pane is open.
         key(&mut g, "KeyK", 1);

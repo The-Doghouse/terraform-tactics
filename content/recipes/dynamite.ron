@@ -1,6 +1,0 @@
-Recipe(
-    id: "dynamite",
-    name: "Dynamite",
-    inputs: {"powder": 3, "wire": 1},
-    output: Ammo(weapon: "dynamite", count: 1),
-)

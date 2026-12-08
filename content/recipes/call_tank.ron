@@ -1,0 +1,7 @@
+// Tier 2 (#693): a tank call-in, for those who save their rare materials.
+Recipe(
+    id: "call_tank",
+    name: "Tank call-in",
+    inputs: {"alien_alloy": 2, "scrap": 2, "wire": 1},
+    output: Ammo(weapon: "call_tank", count: 1),
+)

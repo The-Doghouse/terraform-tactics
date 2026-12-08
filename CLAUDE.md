@@ -1112,7 +1112,7 @@ count simulated ticks; `AiPlayer::with_deadline` adds a wall-clock cut-off).
 - **Crafting** (#610, `craft_choice`, tier 2+): once a turn, before moving, it crafts the
   ready recipe worth most (a heal by the health it restores once under 60 HP or poisoned, a
   shield 8 a turn, ammo half its weapon's blast per round, boons nothing) if worth 12 or
-  more, then waits out the input delay and plans with the new stock.
+  more, then waits out the input delay and plans with the new stock. Mods are worth 8–16 (the forward model plays the modded shot), a call-in 30, refining 12 but only from twice its inputs (#693).
 - **The Reckoning** (#567): a simulated shot stops when it settles, before the doomed go
   off, so `reckoning_toll` adds each doomed mole's `death_blast` (linear falloff from each
   mole's edge, no chains) to the score, and a kill beside its own moles costs the AI.
@@ -2142,6 +2142,30 @@ In the sim (#608, `tt_sim::crafting`, `World::craft`):
   decides it; a refused craft costs nothing. A craft spends the inputs, applies the output
   (ammo, a heal that cures poison, the team shield, a boon), counts `TurnState::crafts`
   against `perTurn` and emits `SimEvent::Crafted`. It isn't a shot.
+- **Recipes are a choice, not a shop** (#693). Ammo recipes for weapons crates already
+  give were removed; what's left is what only crafting does:
+  - **Weapon mods** (`RecipeOutput::Mod`, `craft::WeaponMod`: Cluster, Incendiary, Heavy,
+    Bouncy). With crafting on, `Content::for_match` adds a hidden copy of every moddable
+    weapon (a projectile of the Projectile category that doesn't walk:
+    `craft::moddable`) per mod a recipe makes, `~<weapon>/+<mod>` (`craft::mod_copy`:
+    cluster adds four bomblets, incendiary a burn, heavy no wind and +20% damage, bouncy
+    a bounce on a 3 s fuse). Crafting loads the mod on the team (`Team::weapon_mod`, one
+    at a time, else `RecipeStatus::Loaded`); its next projectile shot with a moddable
+    weapon flies as the copy (`World::modded`) and spends it. `Fired` still names the
+    weapon chosen. The weapon panel shows `MOD <NAME>` (`TurnSnap::weapon_mod`).
+  - **Refining** (`RecipeOutput::Salvage`): 3 stone into a crystal, 3 scrap and a crystal
+    into alien alloy, so common drops feed the rare recipes.
+  - **Tier 2**: railgun, thunder grenade and a tank call-in on rare materials. A call-in the
+    match can't use is `Barred`.
+  - The team bar shows each team's pouch total (`TeamSnap::salvage`), so a hoard is seen.
+  - **Mining** (#693): a crater's rolls are expected counts (whole units, then the
+    fraction as a chance; stone 1.6 for a crater of soil, 2.4 of rock), and each unit goes
+    straight to the shooter's team half the time (`roll_mined`, a `SalvageCollected` at the
+    crater); the rest flies out as drops. `intermediate` starts teams with 3 stone and a
+    powder, scrap and wire. The AI walks over drops and crates close by
+    (`pickups_on_the_way`: a crate 12, a material 3) and each AI team has a favourite mod.
+    The balance report counts materials collected and crafts by recipe (≈0.27 crafts a
+    turn at tier 4, no recipe over 40%).
 - The HUD floats "+N materials" and "Crafted!", and both play `pickup`.
 
 Presentation (#609): drops draw their kind's `salvage/<id>` art (`DropSnap`), tumbling in
