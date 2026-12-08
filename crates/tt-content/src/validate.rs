@@ -177,6 +177,12 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
             }
             v.range("launch.spacingPx", a.spacing_px, 0.0, 512.0);
             v.range("launch.speed", a.speed, 0.0, 64.0);
+            if let Some(s) = a.plane_speed {
+                v.range("launch.planeSpeed", s, 0.5, 16.0);
+            }
+            if let Some(c) = a.carry {
+                v.range("launch.carry", c, 0.0, 1.0);
+            }
             if w.aim != AimMode::FreeCursor {
                 v.error(
                     "aim",
@@ -702,6 +708,8 @@ mod tests {
                     count: 5,
                     spacing_px: 20.0,
                     speed: 3.0,
+                    plane_speed: Some(5.0),
+                    carry: None,
                 }),
                 AimMode::FreeCursor,
                 boom.clone(),

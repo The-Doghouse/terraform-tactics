@@ -482,6 +482,7 @@ const KEYS: &[&str] = &[
     "loop/mech",
     "loop/drill",
     "loop/pour",
+    "loop/plane",
     "fire/generic",
     "fire/handgun",
     "fire/shotgun",
@@ -577,7 +578,7 @@ const KEYS: &[&str] = &[
 ];
 
 /// The loops' cues (`loop/<kind>`, #514), in [`sfx::LOOPS`] order.
-pub const LOOP_CUES: [&str; 13] = [
+pub const LOOP_CUES: [&str; 14] = [
     "loop/rocket",
     "loop/whistle",
     "loop/fuse",
@@ -591,6 +592,7 @@ pub const LOOP_CUES: [&str; 13] = [
     "loop/mech",
     "loop/drill",
     "loop/pour",
+    "loop/plane",
 ];
 
 /// The element layers' cues (`blast/<layer>`, #514), in [`sfx::BLAST_LAYERS`] order.

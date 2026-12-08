@@ -289,6 +289,22 @@ pub struct AirStrikeSpec<N> {
     pub spacing_px: N,
     /// Initial downward speed, px per tick.
     pub speed: N,
+    /// Delivered by a plane passing over at this speed, px per tick (#662): it comes in from
+    /// the side the shooter faces away from, and the bodies leave it one by one along its
+    /// path, carrying its speed, timed to land across the target. `None`: they fall
+    /// straight down from the sky (the anvil).
+    #[serde(
+        default,
+        alias = "plane_speed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<f64>))]
+    pub plane_speed: Option<N>,
+    /// How much of the plane's speed each body keeps as it leaves, 0–1 (#662): bombs all of
+    /// it; a carpet's bouncing bombs a little, so they don't roll on past the target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<f64>))]
+    pub carry: Option<N>,
 }
 
 /// Movement tools (§7.3 movement family).
@@ -872,6 +888,8 @@ impl<N: Copy> LaunchKind<N> {
                 count: a.count,
                 spacing_px: f(&at(p, "spacingPx"), a.spacing_px),
                 speed: f(&at(p, "speed"), a.speed),
+                plane_speed: a.plane_speed.map(|v| f(&at(p, "planeSpeed"), v)),
+                carry: a.carry.map(|v| f(&at(p, "carry"), v)),
             }),
             LaunchKind::Summon(s) => LaunchKind::Summon(s.clone()),
             LaunchKind::Utility => LaunchKind::Utility,

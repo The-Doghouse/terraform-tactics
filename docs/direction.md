@@ -181,3 +181,13 @@ this direction, open issues for it and list them here.
 
 The Painted Diorama overhaul: painterly terrain (#459), luminist sky and backdrop (#460),
 the sea as a mirror (#461), theme palettes (#462), the HUD in warm ink (#463).
+
+December 2026, the owner's playtest report:
+- Nothing may stall a turn: a shot that never goes off (the carpet bomb's resting bombs)
+  was game-breaking (#660).
+- Moles must always animate properly; they started some matches flashing red (#661).
+- Air strikes come from a plane that flies over and drops its load, as in the genre's
+  classics; their payloads drift with the wind only as much as their weight allows, and a
+  carpet bomb looks like a carpet (#662).
+- Generated terrain must be cohesive and varied like the classics: one readable landmass or
+  a few islands with hills, cliffs, overhangs and caves, not a spaghetti of tunnels (#663).

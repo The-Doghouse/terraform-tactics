@@ -681,7 +681,9 @@ mod tests {
     fn craters_wrecks_and_barrels_drop_salvage_that_lands() {
         let c = content("crazy_crates"); // drop rate 2
         let mut w = world(&c);
-        for x in [150, 250, 450, 550, 850] {
+        // Ten big craters: what each drops is the dice's, so enough of them that the
+        // count doesn't hang on one roll.
+        for x in [100, 180, 260, 340, 420, 500, 580, 660, 740, 850] {
             crater(&mut w, Vec2Fx::from_ints(x, 330), 60);
         }
         let from_ground = w.craft.drops.len();

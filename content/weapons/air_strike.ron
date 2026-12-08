@@ -15,7 +15,7 @@ Weapon(
             sprite: "proj/airbomb",
             mass: 1.0,
             drag: 0.002,
-            wind_factor: 1.0,
+            wind_factor: 0.3,
             gravity_scale: 1.0,
             impact: Detonate,
             trail: Some("smoke"),
@@ -23,6 +23,7 @@ Weapon(
         count: 5,
         spacing_px: 18.0,
         speed: 3.0,
+        plane_speed: Some(5.0),
     )),
     effects: [
         Explosion(ExplosionSpec(

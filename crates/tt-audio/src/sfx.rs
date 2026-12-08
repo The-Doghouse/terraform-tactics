@@ -1001,9 +1001,9 @@ pub fn wind_up(_seed: u32) -> Vec<f32> {
 // ------------------------------------------------------------------------------ loops
 
 /// The loops that follow a live entity (#514): the cue suffix after `loop/`.
-pub const LOOPS: [&str; 13] = [
+pub const LOOPS: [&str; 14] = [
     "rocket", "whistle", "fuse", "jetpack", "walker", "flight", "tank", "rotor", "hover", "sub",
-    "mech", "drill", "pour",
+    "mech", "drill", "pour", "plane",
 ];
 
 /// `v` made seamless: its last `xfade` seconds faded into its start, and that much cut off,
@@ -1133,6 +1133,32 @@ pub fn loop_sound(kind: &str, seed: u32) -> Option<Vec<f32>> {
             |_| 700.0,
             |t| 0.25 + 0.75 * ((t * 12.5 * TAU).sin() * 0.5 + 0.5).powi(6),
         ),
+        // A strike plane's engines (#662): a radial engine's uneven buzz (its firing pulses
+        // at 75 Hz, rich in harmonics), the propeller's beat over it, and wind rushing by.
+        "plane" => {
+            let mut ph = 0.0f32;
+            let mut out: Vec<f32> = (0..n(1.6))
+                .map(|i| {
+                    let t = sec(i);
+                    // 75 Hz with a slow wobble: the engines not quite in step.
+                    let f = 75.0 * (1.0 + 0.012 * (t * 2.5 * TAU).sin());
+                    ph = (ph + f / RATE as f32) % 1.0;
+                    // A pulse train: each cylinder's firing a short, bright knock.
+                    let pulse = (-(ph * 9.0)).exp() - 0.11;
+                    let beat = 0.7 + 0.3 * (t * 18.75 * TAU).sin();
+                    pulse * beat
+                })
+                .collect();
+            let mut lp = Biquad::new(Mode::Low, 1600.0, 0.7);
+            out.iter_mut().for_each(|s| *s = lp.run(*s));
+            add(
+                &mut out,
+                &noise(1.6, seed, Mode::Band, 0.6, |_| 900.0, |_| 0.25),
+                0.0,
+                1.0,
+            );
+            out
+        }
         // A hovercraft's fan: a steady, airy hum.
         "hover" => {
             let mut out = noise(1.6, seed, Mode::Band, 0.9, |_| 450.0, flat);

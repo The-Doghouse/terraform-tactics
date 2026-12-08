@@ -957,6 +957,48 @@ fn projectiles(items: &mut Vec<Item>) {
         ball(3.5, 10, hex(0x606870), hex(0x202428)),
         [5, 5],
     ));
+    // A rolled carpet (#662): a red rug wound into a tube, a gold border stripe at each end,
+    // its spiral end showing, tassels; it tumbles end over end as it falls.
+    let k = 2.4; // art units to texels: about a third of a mole long
+    let mut carpet = canvas(38, 22);
+    carpet.shape(
+        rbox(19.0, 11.0, 6.2 * k, 3.0 * k, 2.6 * k),
+        INK,
+        1.0,
+        |_, y| {
+            let t = ((y - 3.8) / 14.4).clamp(0.0, 1.0);
+            mix(hex(0xd8503a), hex(0x7a1e18), t)
+        },
+    );
+    // Gold borders near each end, a blue field between them with a diamond.
+    for x in [19.0 - 4.0 * k, 19.0 + 4.0 * k] {
+        carpet.fill(rbox(x, 11.0, 0.7 * k, 2.85 * k, 0.3 * k), |_, _| {
+            hex(0xe8c060)
+        });
+    }
+    carpet.fill(rbox(19.0, 11.0, 1.8 * k, 2.85 * k, 0.3 * k), |_, _| {
+        hex(0x2a5a8a)
+    });
+    carpet.fill(
+        |x, y| ((x - 19.0).abs() + (y - 11.0).abs()) - 2.2 * k,
+        |_, _| hex(0xe8c060),
+    );
+    carpet.fill(
+        |x, y| ((x - 19.0).abs() + (y - 11.0).abs()) - 1.1 * k,
+        |_, _| hex(0xc03a2a),
+    );
+    // The rolled end: a spiral in two turns.
+    carpet.fill(circle(19.0 + 6.0 * k, 11.0, 1.25 * k), |_, _| hex(0xe8c060));
+    carpet.fill(circle(19.0 + 6.0 * k, 11.0, 0.8 * k), |_, _| hex(0x9a2a20));
+    carpet.fill(circle(19.0 + 6.0 * k, 11.0, 0.35 * k), |_, _| hex(0x4a1410));
+    // Tassels at the other end.
+    for y in [-2.0, -0.7, 0.7, 2.0] {
+        carpet.fill(
+            rbox(19.0 - 6.9 * k, 11.0 + y * k, 0.9 * k, 0.22 * k, 0.15 * k),
+            |_, _| hex(0xf0e0b0),
+        );
+    }
+    items.push(item("proj/carpet", carpet, [19, 11]));
     items.push(item(
         "proj/pellet",
         ball(1.6, 6, hex(0xf0e0a0), hex(0xa08040)),
@@ -3054,6 +3096,52 @@ fn vehicle_parts(items: &mut Vec<Item>) {
     tail.fill(rbox(3.5, 3.5, 0.45, 3.2, 0.4), |_, _| hex(0x2a2c30));
     tail.fill(circle(3.5, 3.5, 0.7), |_, _| hex(0x5a5e66));
     items.push(item_f("veh/helicopter/tail", tail, [3.5, 3.5]));
+
+    // The strike plane (#662): a stubby propeller bomber flying right (the scene mirrors
+    // it), a long fuselage with a glazed nose, a wing seen edge-on, a tail fin, and a bomb
+    // bay; the propeller is its own part, spun by the scene.
+    let mut plane = canvas(56, 22);
+    plane.shape(
+        |x, y| {
+            let fuselage = rbox(27.0, 11.0, 20.0, 4.6, 4.2)(x, y);
+            let nose = circle(46.0, 11.0, 4.4)(x, y);
+            let fin = |x: f32, y: f32| {
+                // A swept fin rising from the tail.
+                let t = ((x - 6.0) / 8.0).clamp(0.0, 1.0);
+                rbox(10.0, 6.0 + 3.0 * t, 4.5, 5.0 - 2.0 * t, 1.0)(x, y)
+            };
+            fuselage.min(nose).min(fin(x, y))
+        },
+        INK,
+        1.0,
+        lit(hex(0x8aa0b4), hex(0x3a4858), 6.0, 16.0),
+    );
+    // Wing, edge-on, with the engine nacelle under it.
+    plane.shape(rbox(28.0, 12.0, 9.0, 1.3, 1.2), INK, 0.8, |_, _| {
+        hex(0x5c6e80)
+    });
+    plane.shape(
+        rbox(33.0, 14.5, 4.0, 2.0, 1.8),
+        INK,
+        0.8,
+        lit(hex(0x9ab0c4), hex(0x4a5868), 12.5, 16.5),
+    );
+    // Tailplane.
+    plane.fill(rbox(9.0, 11.5, 4.5, 0.9, 0.8), |_, _| hex(0x4a5a6a));
+    // Glazed nose and cockpit.
+    plane.fill(circle(46.5, 10.2, 2.6), |_, _| hex(0x9fd8ff));
+    plane.fill(circle(47.2, 9.4, 0.9), |_, _| hex(0xe8f6ff));
+    plane.fill(rbox(39.0, 7.6, 2.6, 1.3, 1.0), |_, _| hex(0x9fd8ff));
+    // Roundel and bomb bay doors.
+    plane.fill(circle(20.0, 10.0, 2.0), |_, _| hex(0xf0e8d8));
+    plane.fill(circle(20.0, 10.0, 1.1), |_, _| hex(0xc03a2a));
+    plane.fill(rbox(26.0, 15.4, 5.0, 0.5, 0.3), |_, _| INK);
+    items.push(item_f("veh/plane/body", plane, [28.0, 11.0]));
+    // The propeller seen side-on: a blade whose length the scene swings, and the spinner.
+    let mut prop = canvas(4, 14);
+    prop.fill(rbox(2.0, 7.0, 0.8, 6.6, 0.7), |_, _| hex(0x2a2c30));
+    prop.fill(circle(2.0, 7.0, 1.4), |_, _| hex(0xd8d0b8));
+    items.push(item_f("veh/plane/prop", prop, [2.0, 7.0]));
 
     // Hovercraft: the rubber skirt, the deck with its fan housing, the fan's blades.
     let mut skirt = canvas(32, 20);
