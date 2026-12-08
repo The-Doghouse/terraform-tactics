@@ -482,6 +482,7 @@ fn kill_line(
         D::Environment => String::from("was claimed by the elements"),
         D::SuddenDeath => String::from("fell to sudden death"),
         D::Poison => String::from("succumbed to poison"),
+        D::Crush => String::from("was crushed by falling rock"),
     };
     format!("{who} ({team}) {how}")
 }
