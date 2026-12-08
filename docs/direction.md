@@ -119,6 +119,12 @@ hand-painted stage.**
 - **Rig and animate everything; craft** (owner, Dec 2026): the inventory slides open like a
   pane; moles and vehicles fully rigged; screen shake and effects with weight; and a full
   crafting system with material drops (#588 onward).
+- **Gadgets look made** (owner, Dec 2026): "some graphics are currently really bad (the
+  proximity mine, the dud notification): far too big, don't sit on terrain well." In a
+  premier game things rotate and respond to physics: everything lying in the world is drawn
+  at its physical size, lies along the ground and tumbles when thrown; a mine has a
+  flashing light, dynamite an animated fuse, the jetpack flames (#600). Notifications are
+  small and placed, never a big floating word.
 - **Moles read at a glance** (#510): play zoom puts a mole at about 6% of the screen's
   height, with a thin outline in its team's colour.
 - **Readability is never traded away** (pillar 6, §11.4). Team colour plus glyph, 14 px

@@ -727,16 +727,21 @@ fn projectiles(items: &mut Vec<Item>) {
         ball(1.6, 6, hex(0xf0e0a0), hex(0xa08040)),
         [3, 3],
     ));
-    let mut d = canvas(12, 24);
-    d.shape(
-        rbox(6.0, 14.0, 3.5, 8.0, 1.5),
-        INK,
-        0.9,
-        lit(hex(0xe85a40), hex(0x9a2a1a), 2.0, 10.0),
-    );
-    d.fill(capsule(6.0, 6.0, 8.0, 2.0, 0.7), |_, _| hex(0x3a3028));
-    d.fill(circle(8.3, 1.8, 1.4), |_, _| hex(0xffd040));
-    items.push(item("proj/dynamite", d, [6, 22]));
+    // Dynamite (#600): a bundle of three sticks under black tape, about half a mole tall.
+    // The fuse is drawn live by the scene, burning down from the top centre (`(4.5, 1.6)`).
+    let mut d = canvas(9, 14);
+    for x in [2.2, 4.5, 6.8] {
+        d.shape(
+            rbox(x, 7.8, 1.25, 5.9, 0.9),
+            INK,
+            0.6,
+            lit(hex(0xe85a40), hex(0x9a2a1a), x - 1.2, x + 1.2),
+        );
+    }
+    for y in [4.6, 10.8] {
+        d.fill(rbox(4.5, y, 3.7, 0.75, 0.2), |_, _| hex(0x24201c));
+    }
+    items.push(item_f("proj/dynamite", d, [4.5, 13.7]));
 }
 
 /// Weapons as a mole holds them (#516), `held/<id>`, drawn pointing right with the pivot at
@@ -1178,27 +1183,44 @@ fn objects(items: &mut Vec<Item>) {
         }),
         [14, 27],
     ));
-    let mut m = canvas(20, 12);
+    // A mine (#600): its physical size (a third of a mole wide), a low steel dome on a
+    // base plate, with a socket for the light; the light is its own part
+    // (`obj/mine/led`) so the scene can blink it bright.
+    let mut m = canvas(12, 7);
     m.shape(
-        |x, y| circle(10.0, 11.0, 7.5)(x, y).max(y - 10.5),
+        rbox(6.0, 6.0, 5.6, 0.9, 0.5),
         INK,
-        1.0,
-        lit(hex(0x6a7078), hex(0x2a2e34), 3.0, 17.0),
+        0.6,
+        lit(hex(0x4a4e54), hex(0x1e2024), 1.0, 11.0),
     );
-    m.fill(circle(10.0, 5.0, 1.8), |_, _| hex(0xff3020));
-    items.push(item("obj/mine", m, [10, 11]));
-    let mut b = canvas(20, 26);
-    b.shape(
-        rbox(10.0, 13.0, 8.0, 11.5, 2.0),
+    m.shape(
+        |x, y| circle(6.0, 6.2, 4.4)(x, y).max(y - 5.4),
         INK,
-        1.0,
-        lit(hex(0xe04a2a), hex(0x8a2414), 2.0, 18.0),
+        0.7,
+        lit(hex(0x7a8088), hex(0x2a2e34), 2.0, 10.0),
     );
-    for y in [6.0, 20.0] {
-        b.fill(rbox(10.0, y, 8.0, 1.0, 0.3), |_, _| hex(0x5a1a10));
+    for x in [3.2, 8.8] {
+        m.fill(circle(x, 4.6, 0.45), |_, _| hex(0x1a1c20));
     }
-    b.fill(circle(10.0, 13.0, 3.2), |_, _| hex(0xf0d040));
-    items.push(item("obj/barrel", b, [10, 25]));
+    m.fill(circle(6.0, 2.1, 1.15), |_, _| hex(0x1a1c20));
+    items.push(item_f("obj/mine", m, [6.0, 6.9]));
+    let mut led = canvas(3, 3);
+    led.fill(circle(1.5, 1.5, 0.95), |_, _| [1.0, 1.0, 1.0, 1.0]);
+    items.push(item_f("obj/mine/led", led, [1.5, 1.5]));
+    // A barrel (#600): about a mole's height, two hoops, a hazard roundel.
+    let mut b = canvas(12, 15);
+    b.shape(
+        rbox(6.0, 7.6, 4.9, 6.9, 1.4),
+        INK,
+        0.8,
+        lit(hex(0xe04a2a), hex(0x8a2414), 1.5, 10.5),
+    );
+    for y in [3.4, 11.8] {
+        b.fill(rbox(6.0, y, 4.9, 0.55, 0.2), |_, _| hex(0x5a1a10));
+    }
+    b.fill(circle(6.0, 7.6, 1.9), |_, _| hex(0xf0d040));
+    b.fill(circle(6.0, 7.6, 0.8), |_, _| hex(0x5a1a10));
+    items.push(item_f("obj/barrel", b, [6.0, 14.6]));
     // Vehicles (§9.2), pivot at the base; drawn facing right.
     let mut tank = canvas(32, 24);
     tank.shape(

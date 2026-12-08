@@ -394,6 +394,9 @@ struct Floater {
     damage: Option<u32>,
     /// Stack position among text born together on one worm (0 = top line).
     slot: u8,
+    /// A small tag on a plate just above `at`, rising a little (a dud, #600), not a big
+    /// floating word above a mole.
+    tag: bool,
 }
 
 /// How long floating text lives, seconds.
@@ -542,6 +545,22 @@ impl HudState {
             born: time,
             damage: None,
             slot,
+            tag: false,
+        });
+    }
+
+    /// A small tag on a plate just above the world point `at` (#600): for things smaller
+    /// than a mole, such as a dud mine.
+    pub fn tag_text(&mut self, at: Vec2, text: String, color: Rgba, time: f32) {
+        self.floaters.push(Floater {
+            worm: None,
+            at,
+            text,
+            color,
+            born: time,
+            damage: None,
+            slot: 0,
+            tag: true,
         });
     }
 
@@ -816,7 +835,7 @@ impl HudState {
                     // Presentation only: Q32.32 to f32 for drawing.
                     let f = tt_render::scene::to_f32;
                     let at = Vec2::new(f(pos.x), f(pos.y) - 6.0);
-                    self.float_text(None, at, "Dud!".to_owned(), [0.8, 0.8, 0.8, 1.0], time);
+                    self.tag_text(at, "dud".to_owned(), [0.82, 0.8, 0.76, 1.0], time);
                     continue;
                 }
                 SimEvent::Died { worm, source } => {
@@ -871,6 +890,7 @@ impl HudState {
             born: time,
             damage: Some(u32::from(amount)),
             slot,
+            tag: false,
         });
     }
 
@@ -1476,6 +1496,22 @@ impl HudState {
                 })
                 .unwrap_or(f.at);
             let t = age / FLOAT_SECONDS;
+            if f.tag {
+                // A small plated tag just above the thing, rising a little and fading.
+                let size = MIN_TEXT.max(15.0 * u);
+                let rise = 1.0 - (1.0 - t).powi(3);
+                let a = ((1.0 - t) / 0.3).clamp(0.0, 1.0) * (age / 0.1).min(1.0);
+                let w = HudBatch::text_width(&f.text, size);
+                let top = camera.world_to_screen(at)
+                    - Vec2::new(w / 2.0, size + 10.0 * u + 12.0 * u * rise);
+                batch.panel(
+                    top - Vec2::new(5.0 * u, 3.0 * u),
+                    Vec2::new(w + 10.0 * u, size + 6.0 * u),
+                    [PLATE[0], PLATE[1], PLATE[2], 0.8 * a],
+                );
+                batch.text(&f.text, top, size, [f.color[0], f.color[1], f.color[2], a]);
+                continue;
+            }
             // Eased (#409): it pops in a little large, rises fast then slows, and fades in
             // and out instead of blinking.
             let pop = 1.0 + 0.3 * (1.0 - (age / 0.15).min(1.0)).powi(2);
@@ -1997,6 +2033,30 @@ mod tests {
     }
 
     #[test]
+    fn a_dud_is_a_small_tag_by_the_mine() {
+        // #600: not a big floating word, a small plated tag just above the mine.
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1280.0, 720.0));
+        let s = snap();
+        let mut st = HudState::default();
+        st.on_events(
+            &[tt_proto::SimEvent::MineDud {
+                id: tt_proto::ObjectId(tt_proto::EntityId {
+                    index: 0,
+                    generation: 0,
+                }),
+                pos: tt_fixed::Vec2Fx::from_ints(100, 50),
+            }],
+            &s,
+            0.0,
+            &|_| String::new(),
+        );
+        let b = frame(&mut st, &s, &cam, Some(10.0), 0.3);
+        let t = texts(&b);
+        assert!(t.iter().any(|t| t == "dud"), "{t:?}");
+        assert!(!t.iter().any(|t| t == "Dud!"));
+    }
+
+    #[test]
     fn the_mole_says_what_to_press_now() {
         // #575: a keycap and a verb by the mole, for whatever the weapon wants next.
         use tt_render::scene::{AimHint, ToolHint, TurnSnap};
@@ -2339,6 +2399,7 @@ mod tests {
                 waiting: false,
                 fuse_left: None,
                 walker: None,
+                tilt: None,
             }],
             ..snap()
         };
