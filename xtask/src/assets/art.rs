@@ -221,6 +221,44 @@ fn hats(items: &mut Vec<Item>) {
     );
     add("tricorn", c);
 
+    // Classic (#673): an olive-drab steel helmet with a brim, camouflage netting and a
+    // chin strap: the default team goes to war.
+    let mut c = canvas(W, H);
+    let top = top - 2.6; // worn high, clear of the eyes
+    c.fill(
+        capsule(cx - 4.2, top + 5.0, cx - 2.6, top + 11.5, 0.45),
+        |_, _| hex(0x4a3a24),
+    );
+    c.shape(
+        |x, y| circle(cx, top + 6.4, 7.8)(x, y).max(y - (top + 4.6)),
+        INK,
+        0.7,
+        lit(hex(0x7a8050), hex(0x2c3020), 6.0, 22.0),
+    );
+    c.shape(
+        ellipse(cx - 0.4, top + 4.9, 9.6, 1.5),
+        INK,
+        0.6,
+        lit(hex(0x6e7448), hex(0x262a1a), 4.0, 24.0),
+    );
+    for k in [-5.0f32, -2.0, 1.0, 4.0] {
+        c.fill(
+            capsule(
+                cx + k,
+                top - 1.2 + k.abs() * 0.25,
+                cx + k + 2.6,
+                top + 4.0,
+                0.32,
+            ),
+            |_, _| hex(0x3a3c26),
+        );
+    }
+    c.fill(
+        capsule(cx - 6.0, top + 1.4, cx + 6.0, top + 1.4, 0.3),
+        |_, _| hex(0x3a3c26),
+    );
+    add("army", c);
+
     // Robots: a riveted metal cap with an antenna and a glowing tip.
     let mut c = canvas(W, H);
     c.fill(capsule(cx, top - 0.5, cx, top - 7.0, 0.55), |_, _| {

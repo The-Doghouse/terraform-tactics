@@ -452,7 +452,7 @@ pub fn hat_lift(region: &str) -> f32 {
         "hat/top_hat" | "hat/horns" => 8.0,
         "hat/crown" => 6.0,
         "hat/tricorn" | "hat/beanie" | "hat/cowboy" => 4.0,
-        "hat/helmet" | "hat/space_helmet" => 3.0,
+        "hat/helmet" | "hat/space_helmet" | "hat/army" => 3.0,
         _ => 0.0,
     }
 }
@@ -470,8 +470,9 @@ impl SceneSnapshot {
 
 /// The atlas region for team content's hat id (#518), if it's one the atlas draws.
 pub fn hat_region(id: &str) -> Option<&'static str> {
-    const HATS: [(&str, &str); 11] = [
+    const HATS: [(&str, &str); 12] = [
         ("antenna", "hat/antenna"),
+        ("army", "hat/army"),
         ("beanie", "hat/beanie"),
         ("cowboy", "hat/cowboy"),
         ("crown", "hat/crown"),

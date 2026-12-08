@@ -43,8 +43,9 @@ pub struct TeamDef {
 }
 
 /// Hats a team can wear (#518), drawn as `hat/<id>` by `cargo xtask assets`.
-pub const HATS: [&str; 11] = [
+pub const HATS: [&str; 12] = [
     "antenna",
+    "army",
     "beanie",
     "cowboy",
     "crown",

@@ -5275,10 +5275,13 @@ pub(crate) mod tests {
 
     #[test]
     fn teams_wear_their_contents_hats() {
-        // #518: Classic goes bare-headed, the Pirates wear tricorns.
+        // #518: the Pirates wear tricorns; Classic wears steel helmets (#673).
         let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
         let defs = load_teams();
-        assert_eq!(team_hats(&g.world, &defs), vec![None, Some("hat/tricorn")]);
+        assert_eq!(
+            team_hats(&g.world, &defs),
+            vec![Some("hat/army"), Some("hat/tricorn")]
+        );
         assert!(team_hats(&g.world, &[]).iter().all(Option::is_none));
     }
 
