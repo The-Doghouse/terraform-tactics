@@ -78,6 +78,8 @@ const TURRET: Vec2 = Vec2::new(-2.0, -15.0);
 const HIPS: [Vec2; 2] = [Vec2::new(5.0, -12.5), Vec2::new(-5.0, -12.5)];
 /// Art units walked per mech stride.
 const STRIDE: f32 = 16.0;
+/// The mech's leg, hip to sole, art units (`veh/mech/leg`).
+const LEG: f32 = 12.5;
 
 /// One posed part.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -322,23 +324,51 @@ pub fn pose(kind: Kind, anim: &VehAnim, d: &Drive) -> Vec<Part> {
             p.push(Part::at("veh/hovercraft/fan", Vec2::new(-10.0, -13.0) + deck).rot(anim.spin));
         }
         Kind::Mech => {
-            let phase = anim.walked / STRIDE * TAU;
-            let swing = if d.grounded {
-                phase.sin() * 0.42 * (d.vel.x.abs() * 3.0).min(1.0)
-            } else {
-                0.0
+            // A planted-foot gait (#589): each leg spends half the stride on the ground,
+            // its foot held still while the body walks over it (the leg turns to reach
+            // it), then swings forward, lifted, to plant again; the body dips as the
+            // stance leg leans. Airborne, both legs tuck forward.
+            let walking = (d.vel.x.abs() * 3.0).min(1.0) * f32::from(d.grounded);
+            let reach = STRIDE / 4.0 * walking;
+            let feet: Vec<(f32, f32)> = (0..2)
+                .map(|i| {
+                    let u = (anim.walked / STRIDE + 0.5 * i as f32).rem_euclid(1.0);
+                    if u < 0.5 {
+                        // Stance: from in front to behind, linearly, as the body moves on.
+                        (reach * (1.0 - 4.0 * u), 0.0)
+                    } else {
+                        let s = (u - 0.5) * 2.0;
+                        let e = s * s * (3.0 - 2.0 * s);
+                        (
+                            -reach + 2.0 * reach * e,
+                            2.6 * (std::f32::consts::PI * s).sin() * walking,
+                        )
+                    }
+                })
+                .collect();
+            // The body sits as low as the planted leg's lean lets its hip reach.
+            let drop = feet
+                .iter()
+                .filter(|f| f.1 == 0.0)
+                .map(|f| LEG - (LEG * LEG - f.0 * f.0).max(0.0).sqrt())
+                .fold(0.0, f32::max);
+            let body = sag + Vec2::new(0.0, drop);
+            let leg = |hip: Vec2, (dx, lift): (f32, f32), shade: f32| {
+                if !d.grounded {
+                    return Part::at("veh/mech/leg", hip + body).rot(-0.35).shade(shade);
+                }
+                // The foot's place below the hip: `dx` along the ground, the sole on it
+                // (or lifted); the leg turns to it and shortens when it's drawn up.
+                let down = (LEG - lift - drop).max(LEG * 0.5);
+                let len = (dx * dx + down * down).sqrt();
+                Part::at("veh/mech/leg", hip + body)
+                    .rot(-(dx / len).asin())
+                    .scale(Vec2::new(1.0, (len / LEG).clamp(0.6, 1.05)))
+                    .shade(shade)
             };
-            // Airborne, both legs tuck forward; walking, they swing opposite.
-            let tuck = if d.grounded { 0.0 } else { -0.35 };
-            let lift = -(phase.sin().abs()) * 0.9 * f32::from(d.grounded);
-            let body = sag + Vec2::new(0.0, lift);
-            p.push(
-                Part::at("veh/mech/leg", HIPS[1] + body)
-                    .rot(-swing + tuck)
-                    .shade(0.7),
-            );
+            p.push(leg(HIPS[1], feet[1], 0.7));
             p.push(Part::at("veh/mech/body", body));
-            p.push(Part::at("veh/mech/leg", HIPS[0] + body).rot(swing + tuck));
+            p.push(leg(HIPS[0], feet[0], 1.0));
         }
         Kind::Submarine => {
             p.push(Part::at("veh/submarine/hull", sag * 0.2));
@@ -461,6 +491,34 @@ mod tests {
             a.step(Kind::Helicopter, &d, dt);
         }
         assert!(a.spin_rate < 1.0, "{}", a.spin_rate);
+    }
+
+    #[test]
+    fn a_planted_mech_foot_stays_put_while_the_body_walks_over_it() {
+        // #589: during stance the sole's place along the ground doesn't move.
+        let mut a = VehAnim::default();
+        let d = drive(0.8, true);
+        let sole = |a: &VehAnim, x0: f32| {
+            let parts = pose(Kind::Mech, a, &d);
+            let leg = parts.iter().rfind(|p| p.name == "veh/mech/leg").unwrap();
+            // Hip + the leg's length turned by its angle, in ground coordinates.
+            let len = LEG * leg.scale.y;
+            x0 + leg.at.x - len * leg.rot.sin()
+        };
+        a.step(Kind::Mech, &d, 1.0 / 60.0);
+        // Step to the start of the near leg's stance.
+        while (a.walked / STRIDE).rem_euclid(1.0) > 0.02 {
+            a.step(Kind::Mech, &d, 1.0 / 60.0);
+        }
+        let start = a.walked;
+        let first = sole(&a, 0.0);
+        let mut worst = 0.0f32;
+        while (a.walked - start) / STRIDE < 0.45 {
+            a.step(Kind::Mech, &d, 1.0 / 60.0);
+            // The body has moved on by what it walked.
+            worst = worst.max((sole(&a, a.walked - start) - first).abs());
+        }
+        assert!(worst < 0.35, "the foot slid {worst} units");
     }
 
     #[test]

@@ -1266,6 +1266,28 @@ pub fn step_grave(
 /// Ticks per second of the sim (for converting px/tick to px/s).
 const TPS: f32 = 60.0;
 
+/// A mole hopping into or out of a vehicle (#589).
+#[derive(Clone, Copy, Debug)]
+struct Hop {
+    /// Scene clock when it started.
+    born: f32,
+    /// Getting in (from `from` to the seat) or out (from the seat to where it stands).
+    entering: bool,
+    /// Where its head was when it set off to get in.
+    from: Vec2,
+}
+
+/// Seconds a hop into or out of a vehicle takes.
+pub const HOP_S: f32 = 0.38;
+/// A running helicopter's rotor raises dust from ground (or spray from the sea) this far
+/// below its skids, world px (#589).
+const DOWNWASH_PX: f32 = 110.0;
+
+/// A standing mole's head relative to its centre (the rig's body and head offsets).
+fn head_of(centre: Vec2, radius: f32, facing: f32) -> Vec2 {
+    centre + Vec2::new(-facing, radius + 0.5 - 17.5)
+}
+
 #[derive(Clone, Debug)]
 struct WormAnim {
     walked: f32,
@@ -1387,6 +1409,15 @@ pub struct SceneState {
     spins: BTreeMap<GadgetKey, f32>,
     /// Vehicle rigs' springs, wheels and rotors (#589).
     vehs: BTreeMap<tt_proto::VehicleId, crate::vehicle_rig::VehAnim>,
+    /// Where each rider's head showed last frame, and at what scale (#589): boarding and
+    /// leaving hop to and from it.
+    seats: BTreeMap<tt_proto::WormId, (Vec2, f32)>,
+    /// Moles hopping into or out of a vehicle (#589).
+    hops: BTreeMap<tt_proto::WormId, Hop>,
+    /// Helicopters last frame (#589), and the ground found under each by
+    /// [`SceneState::read_terrain`]: its rotor's downwash raises dust there.
+    rotors: Vec<(tt_proto::VehicleId, Vec2)>,
+    below: BTreeMap<tt_proto::VehicleId, f32>,
     /// The longest fuse each lit charge has shown, s (#600): how far down its fuse burns.
     fuses: BTreeMap<GadgetKey, f32>,
     /// Blasts playing out (#72, #512).
@@ -1515,6 +1546,10 @@ impl Default for SceneState {
             time: 0.0,
             spins: BTreeMap::new(),
             vehs: BTreeMap::new(),
+            seats: BTreeMap::new(),
+            hops: BTreeMap::new(),
+            rotors: Vec::new(),
+            below: BTreeMap::new(),
             fuses: BTreeMap::new(),
             blasts: Vec::new(),
             blast_styles: Vec::new(),
@@ -2507,6 +2542,16 @@ impl SceneState {
     pub fn read_terrain(&mut self, events: &[SimEvent], terrain: &tt_terrain::Terrain) {
         self.pending_ground.clear();
         self.casing_ground.clear();
+        // The ground under each helicopter, for its downwash (#589).
+        self.below.clear();
+        for (id, at) in &self.rotors {
+            let x = at.x as i32;
+            let top =
+                (at.y as i32..at.y as i32 + DOWNWASH_PX as i32).find(|&y| terrain.is_solid(x, y));
+            if let Some(y) = top {
+                self.below.insert(*id, y as f32);
+            }
+        }
         // Decoration (#577): dress a new terrain, drop what craters undercut, scorch what
         // blasts reach.
         self.decor.refresh(terrain);
@@ -2978,6 +3023,7 @@ impl SceneState {
             let pos = lerp(before, w.pos);
             let feet = pos + Vec2::new(0.0, cur.worm_radius);
             let anim = self.anims.entry(w.id).or_default();
+            let drawn_before = anim.last_pos;
             let moved = anim.last_pos.map_or(0.0, |l| (pos - l).length());
             anim.last_pos = Some(pos);
             // Where its contact shadow lies (#438): under its feet while it stands, left on
@@ -2998,6 +3044,31 @@ impl SceneState {
             // Transitions (#331): a landing squash, and a backflip when a standing worm
             // leaves the ground upwards and backwards without having been hit.
             let was = anim.last_mode.replace(w.mode);
+            // Boarding or leaving a vehicle (#589): it hops in from where it stood, or out
+            // from its seat to where the sim put it.
+            if w.mode == MovementMode::Riding && was.is_some_and(|m| m != MovementMode::Riding) {
+                let from = head_of(drawn_before.unwrap_or(pos), cur.worm_radius, w.facing);
+                self.hops.insert(
+                    w.id,
+                    Hop {
+                        born: time,
+                        entering: true,
+                        from,
+                    },
+                );
+            } else if was == Some(MovementMode::Riding)
+                && !matches!(w.mode, MovementMode::Riding | MovementMode::Dead)
+                && self.seats.contains_key(&w.id)
+            {
+                self.hops.insert(
+                    w.id,
+                    Hop {
+                        born: time,
+                        entering: false,
+                        from: Vec2::ZERO,
+                    },
+                );
+            }
             let airborne = |m: Option<MovementMode>| {
                 matches!(m, Some(MovementMode::Air | MovementMode::Parachute))
             };
@@ -3513,8 +3584,13 @@ impl SceneState {
             // Its paw, for the weapon in its hands (#442): where it is, and the sprite, drawn
             // again over the weapon so the paw grips it.
             let mut hand: Option<(Vec2, SpriteInstance)> = None;
-            // A rider is inside its vehicle: only its nameplate and crosshair show.
-            if w.mode != MovementMode::Riding {
+            // A rider is inside its vehicle: only its nameplate and crosshair show. One
+            // hopping out is drawn by its hop until it lands (#589).
+            let hopping_out = self
+                .hops
+                .get(&w.id)
+                .is_some_and(|h| !h.entering && time - h.born < HOP_S);
+            if w.mode != MovementMode::Riding && !hopping_out {
                 if let (Some(g), true) = (ground, sink == 0.0) {
                     // Fainter and smaller the higher it is above the ground it left, and gone
                     // once it's well to the side of it (the ground there is unknown).
@@ -3776,6 +3852,50 @@ impl SceneState {
             );
         }
 
+        // Hops into and out of vehicles (#589), drawn before the hulls so a mole climbing
+        // in disappears behind its vehicle: an arc between where it stood and its seat,
+        // shrinking to the seat's size.
+        let hops: Vec<(tt_proto::WormId, Hop)> = self.hops.iter().map(|(k, h)| (*k, *h)).collect();
+        for (id, h) in hops {
+            let t = (time - h.born) / HOP_S;
+            // (Getting in, the seat is known from the next frame: start where it stood.)
+            let seat = self
+                .seats
+                .get(&id)
+                .copied()
+                .or(h.entering.then_some((h.from, 1.0)));
+            let (Some(w), Some((seat, seat_s))) = (cur.worms.iter().find(|w| w.id == id), seat)
+            else {
+                self.hops.remove(&id);
+                continue;
+            };
+            if !(0.0..1.0).contains(&t) {
+                self.hops.remove(&id);
+                continue;
+            }
+            let e = t * t * (3.0 - 2.0 * t);
+            let before = prev.worms.iter().find(|p| p.id == id).map(|p| p.pos);
+            let stand = head_of(lerp(before, w.pos), cur.worm_radius, w.facing);
+            let (a, b, sa, sb) = if h.entering {
+                (h.from, seat, 1.0, seat_s)
+            } else {
+                (seat, stand, seat_s, 1.0)
+            };
+            let arc = Vec2::new(0.0, -16.0 * (std::f32::consts::PI * t).sin());
+            let spin =
+                if h.entering { 0.4 } else { -0.4 } * w.facing * (std::f32::consts::PI * t).sin();
+            self.rider(
+                atlas,
+                w,
+                a.lerp(b, e) + arc,
+                w.facing,
+                spin,
+                sa + (sb - sa) * e,
+                true,
+            );
+        }
+
+        self.rotors.clear();
         // Vehicles (#589): rigs of parts posed from springs, lying along the ground, the
         // rider in its hatch or at its window. An atlas without a kind's parts draws its
         // whole sprite.
@@ -3825,6 +3945,16 @@ impl SceneState {
             let place =
                 |at: Vec2| base + Vec2::from_angle(rot).rotate(Vec2::new(at.x * facing, at.y) * k);
             let (seat, hatch) = kind.rider_seat();
+            // Where its rider's head shows, for hops in and out (#589); while it's still
+            // hopping in, the hop draws it.
+            let boarding = rider.is_some_and(|w| {
+                self.seats
+                    .insert(w.id, (place(seat), if hatch { 0.85 } else { 0.7 }));
+                self.hops
+                    .get(&w.id)
+                    .is_some_and(|h| h.entering && time - h.born < HOP_S)
+            });
+            let rider = rider.filter(|_| !boarding);
             if let (Some(w), true) = (rider, hatch) {
                 // Head and shoulders out of the hatch; the turret hides the rest.
                 self.rider(atlas, w, place(seat), facing, rot, 0.85, true);
@@ -3848,9 +3978,65 @@ impl SceneState {
                 self.rider(atlas, w, place(seat), facing, rot, 0.7, false);
             }
             self.vehicle_fx(kind, v, &anim, &place, dt);
+            if kind == crate::vehicle_rig::Kind::Helicopter {
+                self.rotors.push((v.id, base));
+                // Downwash (#589): dust blown out along the ground under a running rotor,
+                // or spray off the sea, stronger the lower it hovers.
+                let ground = self.below.get(&v.id).copied();
+                let sea = cur.sea_y.filter(|y| *y > base.y);
+                let (gy, wet) = match (ground, sea) {
+                    (Some(g), Some(w)) if w < g => (Some(w), true),
+                    (Some(g), _) => (Some(g), false),
+                    (None, Some(w)) => (Some(w), true),
+                    (None, None) => (None, false),
+                };
+                let power = (anim.spin_rate / 46.0).clamp(0.0, 1.0);
+                if let Some(gy) = gy.filter(|_| power > 0.3) {
+                    let near = (1.0 - (gy - base.y) / DOWNWASH_PX).clamp(0.0, 1.0);
+                    if self.rng.unit() < dt * 30.0 * near * power {
+                        let tint = self.particle_tint;
+                        for side in [-1.0f32, 1.0] {
+                            let at = Vec2::new(base.x + side * self.rng.range(2.0, 10.0), gy - 1.5);
+                            let push = Vec2::new(side * (70.0 + 120.0 * near), -12.0);
+                            if wet {
+                                self.burst(
+                                    ParticleKind::Droplet,
+                                    at,
+                                    2,
+                                    (10.0, 40.0),
+                                    (0.3, 0.6),
+                                    (1.5, 3.0),
+                                    [0.8, 0.9, 1.0, 0.7],
+                                    push + Vec2::new(0.0, -40.0),
+                                );
+                            } else {
+                                self.burst(
+                                    ParticleKind::Smoke,
+                                    at,
+                                    1,
+                                    (6.0, 20.0),
+                                    (0.5, 0.9),
+                                    (4.0, 7.0),
+                                    [tint[0], tint[1], tint[2], 0.4 * near],
+                                    push,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
         self.vehs
             .retain(|id, _| cur.vehicles.iter().any(|v| v.id == *id));
+        // Seats stay while their mole is hopping out, else only while it rides.
+        let hops = &self.hops;
+        self.seats.retain(|id, _| {
+            hops.contains_key(id)
+                || cur
+                    .worms
+                    .iter()
+                    .any(|w| w.id == *id && w.mode == MovementMode::Riding)
+        });
 
         // Mines and barrels (#600): at their physical size, pivoting at their base, lying
         // along the ground at rest and tumbling when thrown.

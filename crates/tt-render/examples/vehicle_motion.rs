@@ -1,6 +1,6 @@
 //! Vehicles in motion (#589), for review: `cargo run -p tt-render --example vehicle_motion`
 //! (run `cargo xtask assets` first). One row per kind, at play size, a frame every
-//! [`EVERY`] ticks: a mole boards it, then it drives, flies, walks or dives, and the armed
+//! [`EVERY`] ticks: a mole hops in, then it drives, flies, walks or dives, and the armed
 //! ones fire (the tank's turret swings up to the aim first). The drill rig is badly hurt,
 //! so it smokes. Writes `target/screenshots/vehicle_motion.png`.
 
@@ -137,6 +137,13 @@ fn film(content: &Content, kind: usize) -> Result<Vec<Vec<u8>>, Box<dyn std::err
             w.pos = feet - Vec2Fx::from_ints(0, 12);
         }
     }
+    // The scene sees the mole on foot first, a little to the side, so it hops in (#589).
+    if name != "submarine" {
+        if let Some(w) = world.worms.get_mut(worm) {
+            w.pos.x -= Fx::from_int(28);
+        }
+    }
+    let before = SceneSnapshot::capture(&world, content);
     world.board(content, worm, id);
     let player = world.active.map_or(0, |a| a.player.0 as usize);
 
@@ -146,7 +153,9 @@ fn film(content: &Content, kind: usize) -> Result<Vec<Vec<u8>>, Box<dyn std::err
     r.set_terrain(&gpu, &world.terrain, &TerrainPalette::grassland());
     r.load_sprites(&gpu, &root.join("assets/generated"))?;
     r.set_weapons(content);
-    let mut prev = SceneSnapshot::capture(&world, content);
+    r.scene()
+        .prepare(&before, &before, 1.0, Echo::default(), 0.0);
+    let mut prev = before;
     let mut cam: Option<Vec2> = None;
     let mut frames = Vec::new();
     for t in 0..COLS as u64 * EVERY {
@@ -155,6 +164,7 @@ fn film(content: &Content, kind: usize) -> Result<Vec<Vec<u8>>, Box<dyn std::err
         tick.players[player] = PlayerInput { buttons, command };
         world.step(&tick, content);
         let events: Vec<_> = world.events.drain().collect();
+        r.scene().state.read_terrain(&events, &world.terrain);
         r.scene().state.on_events(&events);
         let cur = SceneSnapshot::capture(&world, content);
         r.sync_terrain(&gpu, &world.terrain);
@@ -174,7 +184,8 @@ fn film(content: &Content, kind: usize) -> Result<Vec<Vec<u8>>, Box<dyn std::err
         };
         r.scene().prepare(&prev, &cur, 1.0, Echo::default(), time);
         let px = render_rgba(&gpu, &mut r, &frame)?;
-        if t % EVERY == EVERY - 1 {
+        // The first frame catches the hop in; then every `EVERY` ticks.
+        if t == 8 || (t % EVERY == EVERY - 1 && t > EVERY) {
             frames.push(px);
         }
         prev = cur;

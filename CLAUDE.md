@@ -871,12 +871,20 @@ A distinct entity (`tt_sim::vehicles`, #55). Kinds are content (`content/vehicle
   drawn in the whole sprite's frame) posed every frame from `VehAnim` springs:
   - road wheels and treads roll with the distance driven;
   - the tank's turret swings to the rider's aim and its barrel recoils on `Fired`;
-  - rotors, the hovercraft's fan and the propeller spin up and run down; the mech's legs
-    swing as it walks and tuck in the air; the drill bit turns, throwing sparks and spoil;
+  - rotors, the hovercraft's fan and the propeller spin up and run down; the drill bit
+    turns, throwing sparks and spoil;
+  - the mech walks on planted feet: each foot holds still on the ground while the body
+    walks over it, then swings forward lifted, the body dipping as the stance leg leans;
+    in the air both legs tuck;
+  - a running helicopter's downwash blows dust along the ground under it, or spray off
+    the sea, stronger the lower it hovers (`DOWNWASH_PX`, the ground found in
+    `read_terrain`);
   - every hull rides a suspension spring kicked by landings and bumps, leans into its
     acceleration (a helicopter dips its nose into its speed), and lies along the ground
     (`VehSnap::tilt`);
-  - the rider's head shows out of a tank's hatch, its eyes at the others' windows;
+  - the rider's head shows out of a tank's hatch, its eyes at the others' windows; a mole
+    boarding hops in on an arc from where it stood, shrinking into its seat behind the
+    hull, and one getting out hops from the seat to where it lands (`HOP_S`, 0.38 s);
   - exhaust, spray and bubbles while running; smoke under half health, sparks under a
     quarter.
 
