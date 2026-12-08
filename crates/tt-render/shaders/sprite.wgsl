@@ -38,7 +38,9 @@ fn vs_sprite(@builtin(vertex_index) v: u32, s: SpriteIn) -> SpriteOut {
 
 @fragment
 fn fs_sprite(in: SpriteOut) -> @location(0) vec4<f32> {
-    let t = textureSample(atlas, atlas_sampler, in.uv);
+    // A slight negative bias (#652): art drawn at 3 texels per px reads crisp at play
+    // zoom instead of a mip level's softness; the edge bleed keeps it fringe-free.
+    let t = textureSampleBias(atlas, atlas_sampler, in.uv, -0.5);
     // A negative alpha draws the sprite's silhouette in the tint's colour (mole outlines, #510).
     if (in.tint.a < 0.0) {
         let s = t.a * -in.tint.a;

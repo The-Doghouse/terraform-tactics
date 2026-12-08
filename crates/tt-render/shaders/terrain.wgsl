@@ -138,6 +138,20 @@ fn sd_at(w: vec2<f32>) -> f32 {
     return (v * 255.0 - 128.0) / 6.0;
 }
 
+// The field near the edge, averaged over a ring 1.5 px out (#652): the terrain is a pixel
+// grid, so its exact field steps at every pixel of a slope; the average rounds those steps
+// into ramps and the edge and its rim read as clean curves at any zoom. Straight edges keep
+// their place (the field is linear across them). Deep inside or far out, the plain field.
+fn sd_smooth(w: vec2<f32>, d0: f32) -> f32 {
+    if (abs(d0) > 4.0) { return d0; }
+    var sum = d0 * 2.0;
+    for (var k = 0; k < 8; k = k + 1) {
+        let a = f32(k) * 0.785398 + 0.39;
+        sum = sum + sd_at(w + vec2<f32>(cos(a), sin(a)) * 1.5);
+    }
+    return sum / 10.0;
+}
+
 fn mat_at(p: vec2<i32>) -> u32 {
     let dim = vec2<i32>(textureDimensions(mat_tex));
     if (any(p < vec2<i32>(0)) || any(p >= dim)) { return 0u; }
@@ -720,7 +734,8 @@ fn fs_mask(in: FullscreenOut) -> @location(0) vec4<f32> {
     let w = screen_to_world(in.pos.xy);
     if (any(w < vec2<f32>(0.0)) || any(w > info.size)) { discard; }
     let aa = max(1.0 / g.cam.z, 0.6) * 0.75;
-    if (sd_at(w) < aa + 0.5) { discard; }
+    // (A margin for the smoothed edge, which may sit up to a pixel further in.)
+    if (sd_at(w) < aa + 1.5) { discard; }
     return vec4<f32>(0.0);
 }
 
@@ -729,7 +744,7 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
     let w = screen_to_world(in.pos.xy);
     if (any(w < vec2<f32>(-32.0)) || any(w > info.size + 32.0)) { discard; }
 
-    let d = sd_at(w);                // + inside, px
+    let d = sd_smooth(w, sd_at(w)); // + inside, px
     let px = 1.0 / g.cam.z;           // world px per screen px
     let aa = max(px, 0.6) * 0.75;     // edge softness
     let coverage = smoothstep(-aa, aa, d);
