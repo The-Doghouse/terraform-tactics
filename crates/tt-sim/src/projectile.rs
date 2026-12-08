@@ -489,6 +489,18 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
             None => p.pos = to,
             Some((_, at, contact)) => {
                 p.pos = at;
+                // What it touched, for the sound (#651): the solid pixel behind the contact.
+                let on = match &contact {
+                    Contact::Terrain(n) => {
+                        let n = n.unwrap_or(Vec2Fx::new(Fx::ZERO, -Fx::ONE));
+                        let probe = at - n * Fx::from_int(2);
+                        let (x, y) = (probe.x.floor_int() as i32, probe.y.floor_int() as i32);
+                        tt_proto::RayEnd::Terrain(world.terrain.material_at(x, y))
+                    }
+                    Contact::Worm(w) => tt_proto::RayEnd::Worm(*w),
+                    Contact::Object(o) => tt_proto::RayEnd::Object(*o),
+                    Contact::Vehicle(_) => tt_proto::RayEnd::Nothing,
+                };
                 let normal = match contact {
                     Contact::Terrain(n) => n,
                     Contact::Worm(w) => {
@@ -526,7 +538,12 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
                         // neither spam `Bounced` nor use up `max_bounces` (#178).
                         if -vn > ROLL_SPEED {
                             p.bounces += 1;
-                            world.events.push(SimEvent::Bounced { id, pos: at, speed });
+                            world.events.push(SimEvent::Bounced {
+                                id,
+                                pos: at,
+                                speed,
+                                on,
+                            });
                         }
                         if max_bounces > 0 && p.bounces >= max_bounces {
                             detonate(world, content, id, &p, at);

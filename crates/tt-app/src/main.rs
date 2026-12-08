@@ -953,6 +953,7 @@ fn menu_frame(st: &mut State, el: &ActiveEventLoop, args: &Args) {
     // The menus have their own track (#408); a match's theme takes over in `dress`.
     st.audio.set_music("music/menu");
     st.audio.set_intensity(tt_audio::Intensity::default());
+    st.audio.set_enclosure(0.0);
     // No match, nothing alive to hear (#514).
     st.audio.set_loops(
         &[],
@@ -1663,6 +1664,7 @@ impl ApplicationHandler for App {
                     .on_events(&game.frame_events, &game.listener(), game.audio_context());
                 st.audio.set_loops(&game.loop_sources(), &game.listener());
                 st.audio.set_intensity(game.music_intensity());
+                st.audio.set_enclosure(game.enclosure());
                 for cue in game.ui_sounds.drain(..) {
                     st.audio.play_ui(cue);
                 }

@@ -77,6 +77,63 @@ pub struct PlayRequest {
     /// Far enough off screen to be heard muffled (#514): the engine plays it through a
     /// low-pass.
     pub muffled: bool,
+    /// Seconds before it's heard (#651): sound takes a moment to arrive from off screen.
+    pub delay_s: f32,
+}
+
+/// What a surface sounds like when something hits it (#651): bullets and bounces play
+/// `impact/<surface>`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Surface {
+    /// Soil and the like: a dull thud and crumbling.
+    #[default]
+    Dirt,
+    /// Rock, stone, brick, concrete: a sharp crack and chips.
+    Rock,
+    /// A soft hiss.
+    Sand,
+    /// A muffled crunch.
+    Snow,
+    /// A glassy tink.
+    Ice,
+    /// Girders, barrels, mines, hulls: a clang.
+    Metal,
+    /// A hollow knock.
+    Wood,
+    /// Water or lava: a plip.
+    Liquid,
+    /// A mole: a soft thump.
+    Flesh,
+}
+
+impl Surface {
+    /// Every surface.
+    pub const ALL: [Surface; 9] = [
+        Surface::Dirt,
+        Surface::Rock,
+        Surface::Sand,
+        Surface::Snow,
+        Surface::Ice,
+        Surface::Metal,
+        Surface::Wood,
+        Surface::Liquid,
+        Surface::Flesh,
+    ];
+
+    /// Its impact cue.
+    pub fn cue(self) -> &'static str {
+        match self {
+            Surface::Dirt => "impact/dirt",
+            Surface::Rock => "impact/rock",
+            Surface::Sand => "impact/sand",
+            Surface::Snow => "impact/snow",
+            Surface::Ice => "impact/ice",
+            Surface::Metal => "impact/metal",
+            Surface::Wood => "impact/wood",
+            Surface::Liquid => "impact/liquid",
+            Surface::Flesh => "impact/flesh",
+        }
+    }
 }
 
 /// Where the ears are: the camera.
@@ -101,6 +158,40 @@ pub struct Context {
     pub blast_layers: Vec<String>,
     /// Team index of each worm (for speech).
     pub team_of: BTreeMap<WormId, u8>,
+    /// The surface of each terrain material, indexed by `MaterialId` (#651); materials
+    /// past the end are dirt.
+    pub surfaces: Vec<Surface>,
+}
+
+impl Context {
+    /// What a bounce or a ray that stopped on `end` hit.
+    pub fn surface(&self, end: &tt_proto::RayEnd) -> Option<Surface> {
+        match end {
+            tt_proto::RayEnd::Terrain(m) if m.0 == 0 => None,
+            tt_proto::RayEnd::Terrain(m) => {
+                Some(self.surfaces.get(m.0 as usize).copied().unwrap_or_default())
+            }
+            tt_proto::RayEnd::Worm(_) => Some(Surface::Flesh),
+            tt_proto::RayEnd::Object(_) => Some(Surface::Metal),
+            tt_proto::RayEnd::Nothing => None,
+        }
+    }
+
+    /// Whether weapon `w` fires bullets (its rays hit with an impact, #651), as against
+    /// beams, bolts and flames.
+    pub fn fires_bullets(&self, w: WeaponId) -> bool {
+        matches!(
+            self.fire_cues.get(w.0 as usize).map(String::as_str),
+            Some(
+                "fire/handgun"
+                    | "fire/shotgun"
+                    | "fire/smg"
+                    | "fire/minigun"
+                    | "fire/generic"
+                    | "fire/railgun"
+            )
+        )
+    }
 }
 
 fn fx(v: tt_proto::Fx) -> f32 {
@@ -191,6 +282,17 @@ pub fn loop_plan(l: &Listener, sources: &[LoopSource]) -> Vec<(u64, &'static str
 
 /// Beyond this many half-screens from the centre a sound is muffled (#514).
 pub const MUFFLE_AT: f32 = 1.6;
+/// The longest a far sound is delayed, seconds (#651): enough to place it, not enough to
+/// lose it from what caused it.
+pub const MAX_DELAY_S: f32 = 0.12;
+
+/// How long a sound from `pos` takes to arrive, seconds (#651): nothing on screen, then
+/// the distance past the screen's edge at [`SOUND_PX_S`], at most [`MAX_DELAY_S`].
+pub fn delay_for(l: &Listener, pos: [f32; 2]) -> f32 {
+    let dx = ((pos[0] - l.center[0]).abs() - l.half_extent[0]).max(0.0);
+    let dy = ((pos[1] - l.center[1]).abs() - l.half_extent[1]).max(0.0);
+    ((dx * dx + dy * dy).sqrt() / SOUND_PX_S).min(MAX_DELAY_S)
+}
 
 /// Pan and gain for a sound at `pos`, and whether it's far enough to be muffled; `None`
 /// when too far off screen to hear.
@@ -211,13 +313,15 @@ pub fn spatial(l: &Listener, pos: [f32; 2]) -> Option<(f32, f32, bool)> {
 pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest> {
     let mut out = Vec::new();
     let sfx = |out: &mut Vec<PlayRequest>, cue: &str, pos: Vec2Fx, extra_db: f32| {
-        if let Some((pan, gain, muffled)) = spatial(l, [fx(pos.x), fx(pos.y)]) {
+        let at = [fx(pos.x), fx(pos.y)];
+        if let Some((pan, gain, muffled)) = spatial(l, at) {
             out.push(PlayRequest {
                 bus: Bus::Sfx,
                 cue: cue.to_string(),
                 pan,
                 gain_db: gain + extra_db,
                 muffled,
+                delay_s: delay_for(l, at),
             });
         }
     };
@@ -251,15 +355,24 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                     sfx(&mut out, layer, *pos, -2.0);
                 }
             }
-            SimEvent::Bounced { pos, speed, .. } => {
+            // A bounce sounds of what it hit (#651): the round's knock over the surface.
+            SimEvent::Bounced { pos, speed, on, .. } => {
                 let s = fx(*speed);
                 if s > 0.5 {
-                    sfx(
-                        &mut out,
-                        "bounce",
-                        *pos,
-                        (s / 6.0).clamp(0.0, 1.0) * 6.0 - 6.0,
-                    );
+                    let gain = (s / 6.0).clamp(0.0, 1.0) * 6.0 - 6.0;
+                    sfx(&mut out, "bounce", *pos, gain - 4.0);
+                    if let Some(surface) = ctx.surface(on) {
+                        sfx(&mut out, surface.cue(), *pos, gain);
+                    }
+                }
+            }
+            // A bullet that stops on the ground or an object (#651); one that hits a mole
+            // sounds through its `hit/*` cue instead.
+            SimEvent::Ray {
+                weapon, to, end, ..
+            } if ctx.fires_bullets(*weapon) => {
+                if let Some(surface) = ctx.surface(end).filter(|s| *s != Surface::Flesh) {
+                    sfx(&mut out, surface.cue(), *to, -3.0);
                 }
             }
             SimEvent::Bumped { pos, .. } => sfx(&mut out, "hit/punch", *pos, 0.0),
@@ -293,6 +406,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 pan: 0.0,
                 gain_db: -10.0,
                 muffled: false,
+                delay_s: 0.0,
             }),
             SimEvent::MineTriggered { pos, .. } => sfx(&mut out, "mine/beep", *pos, 0.0),
             SimEvent::MineDud { pos, .. } => sfx(&mut out, "mine/fizzle", *pos, 0.0),
@@ -304,6 +418,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 pan: 0.0,
                 gain_db: 0.0,
                 muffled: false,
+                delay_s: 0.0,
             }),
             SimEvent::CrateCollected { worm, .. } | SimEvent::Healed { worm, .. } => {
                 if let (SimEvent::CrateCollected { .. }, Some(t)) = (e, ctx.team_of.get(worm)) {
@@ -321,6 +436,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                     pan: 0.0,
                     gain_db: -2.0,
                     muffled: false,
+                    delay_s: 0.0,
                 })
             }
             SimEvent::TurnStarted { team, .. } => speech.push((team.0, SpeechCue::TurnStart)),
@@ -382,6 +498,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 pan: 0.0,
                 gain_db: -2.0,
                 muffled: false,
+                delay_s: 0.0,
             });
         }
     }
@@ -396,6 +513,7 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             pan: 0.0,
             gain_db: 0.0,
             muffled: false,
+            delay_s: 0.0,
         });
     }
     out
@@ -454,6 +572,63 @@ mod tests {
             index: i,
             generation: 0,
         })
+    }
+
+    #[test]
+    fn bullets_and_bounces_sound_of_what_they_hit() {
+        // #651: rock cracks, girders clang; a bullet into a mole sounds by its hit cue.
+        let ctx = Context {
+            fire_cues: vec!["fire/handgun".into(), "fire/zap".into()],
+            surfaces: vec![Surface::Dirt, Surface::Dirt, Surface::Rock, Surface::Metal],
+            ..Context::default()
+        };
+        let ray = |w: u32, end| SimEvent::Ray {
+            weapon: WeaponId(w as _),
+            from: Vec2Fx::from_ints(400, 300),
+            to: Vec2Fx::from_ints(520, 300),
+            end,
+        };
+        let cues = |ev: &[SimEvent]| -> Vec<String> {
+            plan(ev, &l(), &ctx).into_iter().map(|r| r.cue).collect()
+        };
+        assert_eq!(
+            cues(&[ray(0, tt_proto::RayEnd::Terrain(tt_proto::MaterialId(2)))]),
+            ["impact/rock"]
+        );
+        assert_eq!(
+            cues(&[ray(0, tt_proto::RayEnd::Terrain(tt_proto::MaterialId(9)))]),
+            ["impact/dirt"],
+            "materials past the table are dirt"
+        );
+        assert!(cues(&[ray(0, tt_proto::RayEnd::Worm(worm(1)))]).is_empty());
+        assert!(cues(&[ray(0, tt_proto::RayEnd::Nothing)]).is_empty());
+        assert!(
+            cues(&[ray(1, tt_proto::RayEnd::Terrain(tt_proto::MaterialId(2)))]).is_empty(),
+            "a beam isn't a bullet"
+        );
+        let bounce = SimEvent::Bounced {
+            id: tt_proto::ProjectileId(EntityId {
+                index: 0,
+                generation: 0,
+            }),
+            pos: Vec2Fx::from_ints(500, 300),
+            speed: Fx::from_int(4),
+            on: tt_proto::RayEnd::Terrain(tt_proto::MaterialId(3)),
+        };
+        assert_eq!(cues(&[bounce]), ["bounce", "impact/metal"]);
+        for s in Surface::ALL {
+            assert!(s.cue().starts_with("impact/"));
+        }
+    }
+
+    #[test]
+    fn far_sounds_arrive_a_little_late() {
+        // #651: on screen at once; past the edge by the speed of sound, capped.
+        assert_eq!(delay_for(&l(), [500.0, 300.0]), 0.0);
+        assert_eq!(delay_for(&l(), [899.0, 300.0]), 0.0);
+        let d = delay_for(&l(), [900.0 + 75.0, 300.0]);
+        assert!((d - 0.05).abs() < 1e-3, "{d}");
+        assert_eq!(delay_for(&l(), [5000.0, 300.0]), MAX_DELAY_S);
     }
 
     #[test]
@@ -561,7 +736,7 @@ mod tests {
         };
         let fired = |w: u16| SimEvent::Fired {
             worm: worm(0),
-            weapon: WeaponId(w),
+            weapon: WeaponId(w as _),
             pos: Vec2Fx::from_ints(500, 300),
             dir: Vec2Fx::ZERO,
         };
@@ -580,7 +755,7 @@ mod tests {
             worm: worm(i),
             amount: 10,
             source: DamageSource::Weapon {
-                weapon: WeaponId(w),
+                weapon: WeaponId(w as _),
                 by: None,
             },
         };
@@ -713,6 +888,7 @@ mod tests {
                 pan: 0.0,
                 gain_db: 0.0,
                 muffled: false,
+                delay_s: 0.0,
             }]
         };
         assert_eq!(th.filter(reqs("speech:1:Hurt"), 0.0).len(), 1);

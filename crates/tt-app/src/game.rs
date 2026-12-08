@@ -220,6 +220,9 @@ pub fn net_stats_text(rtt_ms: Option<u64>, delay: u32, behind: usize) -> (String
 }
 
 /// What audio needs from a match: fire and impact cues by `WeaponId`, and worm → team.
+/// How far [`Game::enclosure`] looks for walls, world px.
+pub const ENCLOSE_REACH: f32 = 300.0;
+
 fn audio_context_for(content: &Content, world: &World) -> tt_audio::Context {
     tt_audio::Context {
         fire_cues: content
@@ -238,6 +241,31 @@ fn audio_context_for(content: &Content, world: &World) -> tt_audio::Context {
             .map(|(_, w)| blast_layer(w).unwrap_or_default().to_string())
             .collect(),
         team_of: world.worms.iter().map(|(id, w)| (id, w.team.0)).collect(),
+        surfaces: (0..=u8::MAX).map(surface_of).collect(),
+    }
+}
+
+/// What a terrain material sounds like when hit (#651).
+fn surface_of(m: u8) -> tt_audio::Surface {
+    use tt_audio::Surface;
+    use tt_terrain::materials as mat;
+    match tt_proto::MaterialId(m) {
+        m if m == mat::ROCK
+            || m == mat::BEDROCK
+            || m == mat::CONCRETE
+            || m == mat::BRICK
+            || m == mat::STRATA
+            || m == mat::ORE =>
+        {
+            Surface::Rock
+        }
+        m if m == mat::SAND => Surface::Sand,
+        m if m == mat::SNOW => Surface::Snow,
+        m if m == mat::ICE => Surface::Ice,
+        m if m == mat::GIRDER => Surface::Metal,
+        m if m == mat::WOOD => Surface::Wood,
+        m if m == mat::WATER || m == mat::LAVA => Surface::Liquid,
+        _ => Surface::Dirt,
     }
 }
 
@@ -4216,6 +4244,41 @@ impl Game {
         self.lava.0
     }
 
+    /// How enclosed the view is (#651), 0 under open sky to 1 deep in a cave: of 16 rays
+    /// out from the listener, the share that meet solid ground within [`ENCLOSE_REACH`]
+    /// px, rays upward counting double (a roof makes a cave). About 600 terrain reads.
+    pub fn enclosure(&self) -> f32 {
+        let c = self.listener().center;
+        let t = &self.world.terrain;
+        let water = tt_terrain::materials::WATER;
+        let lava = tt_terrain::materials::LAVA;
+        let solid = |x: f32, y: f32| {
+            let m = t.material_at(x as i32, y as i32);
+            m.0 != 0 && m != water && m != lava
+        };
+        if solid(c[0], c[1]) {
+            return 1.0;
+        }
+        let (mut hit, mut all) = (0.0f32, 0.0f32);
+        for k in 0..16 {
+            let a = k as f32 * std::f32::consts::TAU / 16.0;
+            let (dx, dy) = (a.cos(), a.sin());
+            // Screen y grows downward: up is −y.
+            let w = if dy < -0.3 { 2.0 } else { 1.0 };
+            all += w;
+            let mut d = 6.0;
+            while d <= ENCLOSE_REACH {
+                if solid(c[0] + dx * d, c[1] + dy * d) {
+                    hit += w;
+                    break;
+                }
+                d += 8.0;
+            }
+        }
+        // Half the rays blocked is a hollow, not yet a cave.
+        ((hit / all - 0.45) / 0.5).clamp(0.0, 1.0)
+    }
+
     /// How intense the music should be (#650): the tension layer through a turn's last
     /// ten seconds and the round's last minute, the dread layer in sudden death, nothing
     /// once the match is over.
@@ -5113,6 +5176,40 @@ pub(crate) mod tests {
             }
         }
         assert!(seen > 10, "the shot flew for {seen} frames");
+    }
+
+    #[test]
+    fn a_cave_rings_and_the_open_sky_does_not() {
+        // #651: the reverb follows how enclosed the view is.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let (w, h) = (
+            g.world.terrain.width() as i32,
+            g.world.terrain.height() as i32,
+        );
+        let rock = tt_terrain::materials::ROCK;
+        // Open sky: all air.
+        g.world.terrain.fill_with(|_, _| tt_proto::MaterialId(0));
+        g.camera.camera.center = Vec2::new(w as f32 / 2.0, h as f32 / 2.0);
+        assert_eq!(g.enclosure(), 0.0);
+        // A hollow in solid rock, 120 px across.
+        let (cx, cy) = (w / 2, h / 2);
+        g.world.terrain.fill_with(|x, y| {
+            if (x - cx).pow(2) + (y - cy).pow(2) < 60 * 60 {
+                tt_proto::MaterialId(0)
+            } else {
+                rock
+            }
+        });
+        assert_eq!(g.enclosure(), 1.0);
+        // A bowl open above (the sky over a crater) is not a cave.
+        g.world.terrain.fill_with(|_, y| {
+            if y > cy + 40 {
+                rock
+            } else {
+                tt_proto::MaterialId(0)
+            }
+        });
+        assert!(g.enclosure() < 0.3, "{}", g.enclosure());
     }
 
     #[test]

@@ -1189,6 +1189,281 @@ pub fn loop_sound(kind: &str, seed: u32) -> Option<Vec<f32>> {
 }
 
 /// A loop made seamless and scaled to `peak` (no fade-out: it repeats).
+/// Something hitting `surface` (#651): a bullet stopping on it, a grenade bouncing off it.
+/// Every take is detuned and timed a little differently.
+pub fn impact(surface: crate::plan::Surface, seed: u32) -> Vec<f32> {
+    use crate::plan::Surface::*;
+    let mut r = Rng::new(seed ^ 0x1A2B);
+    let detune = 1.0 + 0.12 * r.next();
+    let click = |hz: f32, decay: f32| {
+        noise(
+            0.012,
+            seed,
+            Mode::High,
+            0.7,
+            move |_| hz,
+            move |t| env(t, 0.0002, decay),
+        )
+    };
+    let out = match surface {
+        // A dull thud, then the soil crumbling back.
+        Dirt => {
+            let f = 95.0 * detune;
+            let mut o = tone(0.12, move |t| f * (1.0 - t * 2.5), |t| env(t, 0.001, 38.0));
+            let puff = noise(
+                0.16,
+                seed,
+                Mode::Low,
+                0.8,
+                |t| 1400.0 - 5000.0 * t,
+                |t| env(t, 0.002, 26.0) * 0.6,
+            );
+            add(&mut o, &puff, 0.0, 1.0);
+            let crumble = grains(0.22, 70.0, (400.0, 1600.0), 0.006, seed, 0.35, 1.5);
+            add(&mut o, &crumble, 0.015, 1.0);
+            o
+        }
+        // A sharp crack with a ringing body, then chips skittering.
+        Rock => {
+            let mut o = click(3000.0, 160.0);
+            let body = noise(
+                0.08,
+                seed.wrapping_add(1),
+                Mode::Band,
+                6.0,
+                move |_| 1700.0 * detune,
+                |t| env(t, 0.0005, 55.0) * 0.8,
+            );
+            add(&mut o, &body, 0.0, 1.0);
+            let chips = grains(0.2, 45.0, (2500.0, 6500.0), 0.004, seed, 0.5, 2.0);
+            add(&mut o, &chips, 0.02, 1.0);
+            o
+        }
+        // A soft hiss with no edge.
+        Sand => noise(
+            0.2,
+            seed,
+            Mode::Band,
+            1.2,
+            move |t| (3400.0 - 3000.0 * t) * detune,
+            |t| env(t, 0.006, 18.0) * 0.8,
+        ),
+        // A muffled, grainy crunch.
+        Snow => {
+            let mut o = grains(0.14, 160.0, (600.0, 2200.0), 0.005, seed, 0.9, 1.2);
+            let pad = noise(
+                0.12,
+                seed,
+                Mode::Low,
+                0.7,
+                |_| 900.0,
+                |t| env(t, 0.004, 30.0) * 0.4,
+            );
+            add(&mut o, &pad, 0.0, 1.0);
+            o
+        }
+        // A glassy tink: high inharmonic partials over a tick.
+        Ice => {
+            let mut o = click(5000.0, 250.0);
+            for (k, ratio) in [1.0f32, 1.47, 2.09, 2.83].into_iter().enumerate() {
+                let f = 2600.0 * detune * ratio;
+                let d = 22.0 + 9.0 * k as f32;
+                let s = tone(0.22, move |_| f, move |t| env(t, 0.0005, d) * 0.22);
+                add(&mut o, &s, 0.0, 1.0);
+            }
+            o
+        }
+        // A clang: a struck plate ringing out.
+        Metal => {
+            let mut o = click(4000.0, 200.0);
+            let ring = clang(0.55, 540.0 * detune, 9.0, seed);
+            add(&mut o, &ring, 0.0, 1.0);
+            o
+        }
+        // A hollow knock: two damped modes.
+        Wood => {
+            let mut o = click(2200.0, 180.0);
+            for (f, d, g) in [(410.0, 45.0, 0.7), (960.0, 70.0, 0.4)] {
+                let f = f * detune;
+                let s = tone(0.12, move |_| f, move |t| env(t, 0.0008, d) * g);
+                add(&mut o, &s, 0.0, 1.0);
+            }
+            o
+        }
+        // A plip: a rising bubble, then a little spray.
+        Liquid => {
+            let f = 650.0 * detune;
+            let mut o = tone(
+                0.05,
+                move |t| f + 14_000.0 * t,
+                |t| env(t, 0.001, 70.0) * 0.6,
+            );
+            let spray = noise(
+                0.14,
+                seed,
+                Mode::High,
+                0.6,
+                |_| 2500.0,
+                |t| env(t, 0.004, 30.0) * 0.35,
+            );
+            add(&mut o, &spray, 0.01, 1.0);
+            o
+        }
+        // A soft thump into a body.
+        Flesh => {
+            let f = 120.0 * detune;
+            let mut o = tone(0.09, move |t| f * (1.0 - t * 3.0), |t| env(t, 0.001, 45.0));
+            let slap = noise(
+                0.06,
+                seed,
+                Mode::Low,
+                0.8,
+                |_| 1800.0,
+                |t| env(t, 0.0005, 70.0) * 0.5,
+            );
+            add(&mut o, &slap, 0.0, 1.0);
+            o
+        }
+    };
+    finish(out, 0.7)
+}
+
+/// The chip's noise channel (#651): a 15-bit LFSR clocked at `period(t)` samples (longer
+/// is lower), its level stepped in sixteen levels by `amp(t)`.
+fn lfsr(len: f32, seed: u32, period: impl Fn(f32) -> f32, amp: impl Fn(f32) -> f32) -> Vec<f32> {
+    let mut reg: u16 = (seed as u16) | 1;
+    let mut count = 0.0f32;
+    let mut bit = 1.0f32;
+    (0..n(len))
+        .map(|i| {
+            let t = sec(i);
+            count += 1.0;
+            if count >= period(t).max(1.0) {
+                count = 0.0;
+                let fb = (reg ^ (reg >> 1)) & 1;
+                reg = (reg >> 1) | (fb << 14);
+                bit = if reg & 1 == 1 { 1.0 } else { -1.0 };
+            }
+            bit * (amp(t) * 15.0).round() / 15.0
+        })
+        .collect()
+}
+
+/// The chip's triangle, its pitch falling: a 4-bit stepped triangle at `freq(t)`.
+fn chip_tri(len: f32, freq: impl Fn(f32) -> f32, amp: impl Fn(f32) -> f32) -> Vec<f32> {
+    let mut ph = 0.0f32;
+    (0..n(len))
+        .map(|i| {
+            let t = sec(i);
+            ph = (ph + freq(t) / RATE as f32) % 1.0;
+            let tri = (4.0 * (ph - 0.5).abs() - 1.0) * 8.0;
+            tri.round() / 8.0 * amp(t)
+        })
+        .collect()
+}
+
+/// An 8-bit explosion (#651), `size` 0–3: the noise channel sinking in pitch as its level
+/// steps down, a triangle diving under it for the bigger ones.
+pub fn chip_explosion(size: u8, seed: u32) -> Vec<f32> {
+    let len = [0.45, 0.75, 1.1, 1.6][size.min(3) as usize];
+    let start = [3.0, 5.0, 7.0, 9.0][size.min(3) as usize];
+    let mut out = lfsr(
+        len,
+        seed,
+        move |t| start + 40.0 * t / len,
+        move |t| (1.0 - t / len).max(0.0).powf(1.6),
+    );
+    if size >= 1 {
+        let tri = chip_tri(
+            len * 0.6,
+            |t| 160.0 * (1.0 - t * 1.4).max(0.25),
+            move |t| (1.0 - t / (len * 0.6)).max(0.0) * 0.8,
+        );
+        add(&mut out, &tri, 0.0, 1.0);
+    }
+    finish(out, 0.8)
+}
+
+/// An 8-bit gunshot (#651): a short, high noise burst and a square blip falling.
+/// `weight` 0 (a pistol) to 2 (a shotgun or rail) lengthens and lowers it.
+pub fn chip_gun(weight: u8, seed: u32) -> Vec<f32> {
+    let w = weight.min(2) as f32;
+    let len = 0.12 + 0.12 * w;
+    let mut out = lfsr(
+        len,
+        seed,
+        move |t| 1.0 + w + 20.0 * t / len,
+        move |t| (1.0 - t / len).max(0.0).powi(2),
+    );
+    let f0 = 900.0 - 250.0 * w;
+    let mut ph = 0.0f32;
+    let blip: Vec<f32> = (0..n(0.06))
+        .map(|i| {
+            let t = sec(i);
+            ph = (ph + f0 * (1.0 - t * 8.0).max(0.2) / RATE as f32) % 1.0;
+            if ph < 0.5 {
+                0.5
+            } else {
+                -0.5
+            }
+        })
+        .collect();
+    add(&mut out, &blip, 0.0, 0.6);
+    finish(out, 0.8)
+}
+
+/// A synth explosion (#651), `size` 0–3: white noise through a resonant low-pass sweeping
+/// down, and a sine sub dropping under it, an analog drum machine's boom.
+pub fn synth_explosion(size: u8, seed: u32) -> Vec<f32> {
+    let s = size.min(3) as f32;
+    let len = 0.7 + 0.7 * s;
+    let mut out = noise(
+        len,
+        seed,
+        Mode::Low,
+        0.45,
+        move |t| 6000.0 * (-t * (5.0 - s)).exp() + 160.0,
+        move |t| env(t, 0.002, 3.2 - 0.6 * s),
+    );
+    let f0 = 110.0 - 12.0 * s;
+    let sub = tone(
+        len * 0.7,
+        move |t| f0 * (-t * 3.0).exp() + 34.0,
+        move |t| env(t, 0.003, 4.0 - 0.7 * s) * 0.9,
+    );
+    add(&mut out, &sub, 0.0, 1.0);
+    let out: Vec<f32> = out.into_iter().map(|v| sat(v, 1.8)).collect();
+    finish(out, 0.8)
+}
+
+/// A synth gunshot (#651): a resonant "pew" of a square falling fast over a noise snap.
+/// `weight` 0 (a pistol) to 2 (a shotgun or rail).
+pub fn synth_gun(weight: u8, seed: u32) -> Vec<f32> {
+    let w = weight.min(2) as f32;
+    let len = 0.15 + 0.15 * w;
+    let mut out = noise(
+        len,
+        seed,
+        Mode::Band,
+        1.5,
+        move |t| 4000.0 * (-t * 18.0).exp() + 600.0,
+        move |t| env(t, 0.0005, 30.0 - 8.0 * w),
+    );
+    let f0 = 1800.0 - 500.0 * w;
+    let mut ph = 0.0f32;
+    let mut lp = Biquad::new(Mode::Low, 3000.0, 2.5);
+    let pew: Vec<f32> = (0..n(len))
+        .map(|i| {
+            let t = sec(i);
+            ph = (ph + f0 * (-t * 22.0).exp().max(0.08) / RATE as f32) % 1.0;
+            let sq = if ph < 0.5 { 1.0 } else { -1.0 };
+            lp.run(sq) * env(t, 0.001, 16.0 - 4.0 * w) * 0.5
+        })
+        .collect();
+    add(&mut out, &pew, 0.0, 1.0);
+    finish(out, 0.8)
+}
+
 fn finish_loop(v: Vec<f32>, peak: f32) -> Vec<f32> {
     let mut v = seamless(v, 0.15);
     let m = v.iter().fold(0.0f32, |m, s| m.max(s.abs()));
