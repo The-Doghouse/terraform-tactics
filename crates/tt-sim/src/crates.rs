@@ -76,6 +76,8 @@ pub struct CrateRules {
     pub fuel_chance: Fx,
     /// The jetpack a fuel crate refills or gives, if the content has one.
     pub jetpack: Option<WeaponId>,
+    /// Donor cards (#567): a team's last mole leaves its weapons behind in a crate.
+    pub donor: bool,
 }
 
 impl CrateRules {
@@ -382,6 +384,107 @@ fn collect(
         }
         CrateContents::Fuel => refuel(world, content, worm, team),
         CrateContents::Salvage(kind, n) => crate::crafting::give(world, team, kind, n),
+        CrateContents::Donor(from) => donate(world, content, from, team),
+    }
+}
+
+/// Which teams have a mole still in the world (not dead), by team index: [`donor_drop`]
+/// compares it before and after a tick.
+pub(crate) fn present_teams(world: &World) -> Vec<Option<Vec2Fx>> {
+    let mut out = alloc::vec![None; world.teams.len()];
+    for (_, w) in world.worms.iter() {
+        if w.motion.mode != crate::worm::MovementMode::Dead {
+            if let Some(slot) = out.get_mut(w.team.0 as usize) {
+                // The first in index order: where a card would fall.
+                slot.get_or_insert(w.pos);
+            }
+        }
+    }
+    out
+}
+
+/// Donor cards (#567): a team whose last mole left the world this tick drops a crate of
+/// its remaining weapons where that mole was (`before` from [`present_teams`]), unless the
+/// match is decided.
+pub(crate) fn donor_drop(world: &mut World, before: &[Option<Vec2Fx>]) {
+    let now = present_teams(world);
+    let standing = now.iter().filter(|p| p.is_some()).count();
+    for (i, was) in before.iter().enumerate() {
+        let (Some(at), None) = (was, now.get(i).copied().flatten()) else {
+            continue;
+        };
+        if standing < 2 {
+            return;
+        }
+        let Some((x, top)) = donor_column(world, at.x.floor_int() as i32) else {
+            continue;
+        };
+        let y = (top - DROP_HEIGHT).max(-START_ABOVE);
+        let pos = Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y));
+        let id = world.crates.insert(CratePickup {
+            pos,
+            vel: Vec2Fx::ZERO,
+            resting: false,
+            parachute: true,
+            contents: CrateContents::Donor(tt_proto::TeamId(i as u8)),
+        });
+        world.events.push(SimEvent::CrateDropped { id, pos });
+    }
+}
+
+/// The column nearest `x` (ties to −x) whose top is dry land, within 512 px, and that
+/// top's y.
+fn donor_column(world: &World, x: i32) -> Option<(i32, i32)> {
+    let t = &world.terrain;
+    let w = t.width() as i32;
+    let sea = world.terrain.water_level.floor_int() as i32;
+    let x = x.clamp(EDGE_MARGIN, (w - EDGE_MARGIN).max(EDGE_MARGIN));
+    let top = |x: i32| {
+        (0..t.height() as i32)
+            .find(|&y| t.is_solid(x, y))
+            .filter(|&y| y < sea)
+    };
+    (0..=512).find_map(|d| {
+        [x - d, x + d]
+            .into_iter()
+            .filter(|&c| (EDGE_MARGIN..w - EDGE_MARGIN).contains(&c))
+            .find_map(|c| top(c).map(|y| (c, y)))
+    })
+}
+
+/// Hand a fallen team's limited weapons to `to` (#567): every round it had left, where
+/// `to` doesn't already have infinite ammo. The giver is left with none.
+fn donate(world: &mut World, content: &Content, from: tt_proto::TeamId, to: tt_proto::TeamId) {
+    if from == to {
+        return;
+    }
+    // Size both tables from content first.
+    let _ = world.ammo(content, from, WeaponId(0));
+    let _ = world.ammo(content, to, WeaponId(0));
+    let Some(given) = world.teams.get(from.0 as usize).map(|t| t.ammo.clone()) else {
+        return;
+    };
+    for (i, n) in given.iter().enumerate() {
+        let (Some(n), Some(w)) = (n, content.weapons.get(WeaponId(i as u16))) else {
+            continue;
+        };
+        if *n == 0 || w.tags.contains(&Tag::Fragment) {
+            continue;
+        }
+        if let Some(Some(have)) = world
+            .teams
+            .get_mut(to.0 as usize)
+            .and_then(|t| t.ammo.get_mut(i))
+        {
+            *have = have.saturating_add(*n);
+        }
+        if let Some(Some(left)) = world
+            .teams
+            .get_mut(from.0 as usize)
+            .and_then(|t| t.ammo.get_mut(i))
+        {
+            *left = 0;
+        }
     }
 }
 
@@ -909,6 +1012,110 @@ mod tests {
         );
         let cr = w.crates.get(id).expect("c");
         assert!(!cr.parachute && cr.vel.x > Fx::ZERO);
+    }
+
+    #[test]
+    fn a_fallen_team_leaves_a_donor_card_of_its_weapons() {
+        // #567: when a team's last mole leaves the world, its remaining weapons drop in a
+        // crate where it fell; whoever collects it gets them. Not once the match is decided.
+        use crate::turn::TeamSetup;
+        let c = base();
+        let setup = |n: usize| {
+            let mut w = world(&c);
+            w.rules.crates.donor = true;
+            let teams: Vec<TeamSetup> = (0..n)
+                .map(|i| TeamSetup {
+                    player: tt_proto::PlayerId(i as u8),
+                    worms: 1,
+                })
+                .collect();
+            let spots: Vec<IVec2> = (0..n)
+                .map(|i| IVec2::new(250 + 250 * i as i32, 299))
+                .collect();
+            w.setup_match(&teams, &spots, Fx::from_int(100))
+                .expect("setup");
+            run(&mut w, &c, 5);
+            w
+        };
+        let kill = |w: &mut World, team: u8| {
+            let id = w
+                .worms
+                .iter()
+                .find(|(_, m)| m.team == TeamId(team))
+                .map(|(id, _)| id)
+                .expect("mole");
+            let m = w.worms.get_mut(id).expect("mole");
+            crate::worm::die(m, id, tt_proto::DamageSource::Fall, &mut w.events);
+        };
+        let dyn_id = c.weapons.id_of("dynamite").expect("dynamite");
+        let mut w = setup(3);
+        let _ = w.ammo(&c, TeamId(1), dyn_id);
+        w.teams[1].ammo[dyn_id.0 as usize] = Some(3);
+        let had = w.ammo(&c, TeamId(0), dyn_id).expect("limited");
+        let before = present_teams(&w);
+        let fell = before[1].expect("present").x.floor_int();
+        kill(&mut w, 1);
+        donor_drop(&mut w, &before);
+        let (id, card) = w
+            .crates
+            .iter()
+            .find(|(_, k)| k.contents == CrateContents::Donor(TeamId(1)))
+            .map(|(id, k)| (id, k.clone()))
+            .expect("a donor card");
+        assert!(
+            (card.pos.x.floor_int() - fell).abs() <= 1,
+            "where it fell: {:?}",
+            card.pos
+        );
+        assert!(card.parachute);
+        let me = w
+            .worms
+            .iter()
+            .find(|(_, m)| m.team == TeamId(0))
+            .map(|(id, _)| id)
+            .expect("me");
+        collect(&mut w, &c, id, me, TeamId(0), &card);
+        assert_eq!(
+            w.ammo(&c, TeamId(0), dyn_id),
+            Some(had + 3),
+            "its dynamite is ours"
+        );
+        assert_eq!(w.ammo(&c, TeamId(1), dyn_id), Some(0));
+        // And in a running match, from the step itself: thrown off the map, two teams left.
+        let mut w = setup(3);
+        let id = w
+            .worms
+            .iter()
+            .find(|(_, m)| m.team == TeamId(2))
+            .map(|(id, _)| id)
+            .expect("mole");
+        if let Some(m) = w.worms.get_mut(id) {
+            m.pos = tt_proto::Vec2Fx::from_ints(-1500, 100);
+            m.motion.mode = crate::worm::MovementMode::Air;
+        }
+        let evs = run(&mut w, &c, 2);
+        assert!(
+            evs.iter().any(|e| matches!(e, SimEvent::Died { .. })),
+            "it's lost"
+        );
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, SimEvent::CrateDropped { .. })));
+        // Decided: the last enemy falling drops nothing.
+        let mut w = setup(2);
+        kill(&mut w, 1);
+        let evs = run(&mut w, &c, 1);
+        assert!(!evs
+            .iter()
+            .any(|e| matches!(e, SimEvent::CrateDropped { .. })));
+        // Off by default.
+        let mut w = setup(3);
+        w.rules.crates.donor = false;
+        kill(&mut w, 1);
+        let evs = run(&mut w, &c, 1);
+        assert!(!evs
+            .iter()
+            .any(|e| matches!(e, SimEvent::CrateDropped { .. })));
     }
 
     #[test]

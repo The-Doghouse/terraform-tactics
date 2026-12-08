@@ -937,6 +937,9 @@ impl HudState {
                     ),
                     CrateContents::Fuel => (*worm, "+Fuel".to_owned(), [1.0, 0.85, 0.4, 1.0]),
                     CrateContents::Salvage(_, n) => (*worm, format!("+{n} materials"), SALVAGE),
+                    CrateContents::Donor(_) => {
+                        (*worm, "+Donor card".to_owned(), [0.82, 0.68, 1.0, 1.0])
+                    }
                 },
                 // Salvage picked up (ADR 0005); the Craft tab names the kinds (#609).
                 SimEvent::SalvageCollected { worm, count, .. } => (

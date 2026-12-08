@@ -140,6 +140,7 @@ impl Rules {
             r.artillery = misc.artillery_mode;
             r.no_friendly_fire = !misc.friendly_fire;
             r.movement.anti_sink = misc.anti_sink;
+            r.crates.donor = misc.donor_cards;
             r.movement.collide = misc.mole_collision;
             r.deferred_death = misc.deferred_death;
             r.death_blast = content.weapons.id_of("death_blast");
@@ -437,6 +438,12 @@ impl World {
         if input.tick != self.tick {
             self.diagnostics.input_tick_mismatches += 1;
         }
+        // Donor cards (#567): who is still in the world before this tick.
+        let donors = self
+            .rules
+            .crates
+            .donor
+            .then(|| crate::crates::present_teams(self));
 
         // --- systems run here, in a fixed order (turn → input → movement → projectiles →
         //     terrain → damage → cleanup). Each issue adds its pass. ---
@@ -609,6 +616,9 @@ impl World {
         crate::liquid::step(self);
 
         crate::reckoning::step(self, content);
+        if let Some(before) = &donors {
+            crate::crates::donor_drop(self, before);
+        }
         crate::turn::post_step(self);
         self.terrain.finish_tick();
 
@@ -909,5 +919,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x4c42_22fc_780d_04a4_8e99_a2ab_eec0_6b99;
+    const GOLDEN: u128 = 0x3c56_67a8_401a_6e71_1059_f9ac_39f6_9b38;
 }

@@ -101,6 +101,9 @@ pub enum CrateContents {
     Fuel,
     /// Salvage for the collector's team (ADR 0005): a kind and how many.
     Salvage(SalvageId, u8),
+    /// A donor card (#567, `misc.donorCards`): the weapons a fallen team had left, given
+    /// to the collector's team. Dropped where that team's last mole fell.
+    Donor(TeamId),
 }
 
 /// What a utility crate grants (#365).
