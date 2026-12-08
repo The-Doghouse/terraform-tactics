@@ -290,7 +290,13 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 }
                 out.push(PlayRequest {
                     bus: Bus::Sfx,
-                    cue: "pickup".into(),
+                    // A crate opens with its own bright arpeggio (#586).
+                    cue: if matches!(e, SimEvent::CrateCollected { .. }) {
+                        "pickup/crate"
+                    } else {
+                        "pickup"
+                    }
+                    .into(),
                     pan: 0.0,
                     gain_db: -2.0,
                     muffled: false,

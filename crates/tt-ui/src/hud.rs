@@ -147,6 +147,9 @@ pub struct HudState {
     /// The wind gauge's shown value, eased toward the real one, and its chevrons' phase.
     wind_shown: Option<f32>,
     wind_phase: f32,
+    /// The weapon panel's setting chips last frame, `(label, text, changed at)`: a chip
+    /// whose value steps flashes (#586).
+    chips_seen: Vec<(String, String, f32)>,
 }
 
 /// A mole's health bar between frames (#572): the most it has had, and the lagging
@@ -187,6 +190,8 @@ const DIAL_PIPS: usize = 24;
 const WIND_SEGS: usize = 8;
 /// The playing team's plate outline (#579).
 const ACTIVE: Rgba = [1.0, 0.78, 0.3, 1.0];
+/// A setting chip flashes this long when its value steps (#586).
+pub const CHIP_FLASH_S: f32 = 0.35;
 
 /// Overshooting ease-out (a pane landing), 0..1 → 0..~1.08..1.
 fn ease_out_back(t: f32) -> f32 {
@@ -1644,14 +1649,31 @@ impl HudState {
                 mix(CREAM, [1.0, 0.8, 0.35, 1.0], flash),
             );
             ty += text + 6.0 * u;
+            // A chip whose value just stepped (fuse, bounce, girder angle; not the aim,
+            // which moves all the time) flashes (#586). A new weapon starts them afresh.
+            let fresh = self.equipped.1 == time;
+            let mut seen = Vec::with_capacity(chips.len());
+            for l in &chips {
+                let label = l.split(' ').next().unwrap_or("").to_string();
+                let before = self.chips_seen.iter().find(|c| c.0 == label);
+                let at = match before {
+                    Some((_, text, at)) if text == *l => *at,
+                    Some(_) if !fresh && label != "AIM" => time,
+                    _ => f32::NEG_INFINITY,
+                };
+                seen.push((label, (*l).clone(), at));
+            }
+            self.chips_seen = seen;
             if !chips.is_empty() {
                 let mut cx = tx;
-                for l in &chips {
+                for (l, (_, _, at)) in chips.iter().zip(&self.chips_seen) {
                     let w = chip_w(l);
+                    let lit = (1.0 - (time - at) / CHIP_FLASH_S).clamp(0.0, 1.0);
+                    let grow = Vec2::splat(3.0 * u * lit);
                     batch.panel(
-                        Vec2::new(cx, ty),
-                        Vec2::new(w, chip_h),
-                        [0.95, 0.8, 0.5, 0.16],
+                        Vec2::new(cx, ty) - grow,
+                        Vec2::new(w, chip_h) + 2.0 * grow,
+                        mix([0.95, 0.8, 0.5, 0.16], [1.0, 0.82, 0.4, 0.75], lit),
                     );
                     batch.text(
                         l,
@@ -2913,6 +2935,28 @@ mod tests {
             ..TurnSnap::default()
         };
         assert_eq!(h.weapon_lines(&t, None, false)[1], "ANGLE 67.5 [R]");
+    }
+
+    #[test]
+    fn a_stepped_setting_flashes_its_chip_but_the_aim_does_not() {
+        // #586.
+        let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
+        let mut st = HudState::default();
+        let mut s = snap();
+        s.turn.fuse = Some(3);
+        let gold = |b: &HudBatch| {
+            b.items.iter().any(|i| {
+                matches!(i, HudItem::Panel { color, .. } if color[3] > 0.5 && color[0] > 0.9 && color[1] > 0.8 && color[2] < 0.5 && color[2] > 0.35)
+            })
+        };
+        frame(&mut st, &s, &cam, Some(10.0), 0.0);
+        let b = frame(&mut st, &s, &cam, Some(20.0), 1.0);
+        assert!(!gold(&b), "the aim moving doesn't flash");
+        s.turn.fuse = Some(4);
+        let b = frame(&mut st, &s, &cam, Some(20.0), 1.1);
+        assert!(gold(&b), "the fuse stepping does");
+        let b = frame(&mut st, &s, &cam, Some(20.0), 1.1 + CHIP_FLASH_S + 0.05);
+        assert!(!gold(&b), "and settles");
     }
 
     #[test]

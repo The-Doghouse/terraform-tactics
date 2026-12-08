@@ -811,6 +811,47 @@ const AIM_LEAD: f32 = 0.22;
 /// How far a mole walks between footsteps, world px (#586): a step per half stride.
 const STEP_PX: f32 = tt_render::rig::STRIDE / 2.0;
 
+/// What the player gets back from each input (#586): the sound it makes, if any (a bank
+/// cue, `equip/*` for the held weapon's equip sound, or none for silent view changes), and
+/// what moves or lights up. A match without a wildcard, so an action can't ship without
+/// deciding its feedback; `every_action_answers_with_a_cue` checks the sounds exist.
+// The table is the contract a test holds the bank to; nothing reads it at run time.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn feedback_of(a: tt_ui::input::Action) -> (Option<&'static str>, &'static str) {
+    use tt_ui::input::Action::*;
+    match a {
+        WalkLeft | WalkRight => (
+            Some("foley/step/soft"),
+            "the mole walks; the camera follows",
+        ),
+        AimUp | AimDown => (Some("ui/aim"), "the aim line and the AIM chip move"),
+        Fine => (None, "the AIM chip shows a decimal"),
+        Jump | BackJump => (Some("foley/jump"), "the mole crouches and leaps"),
+        WeaponGrid | Craft => (Some("ui/open"), "the pane slides in"),
+        Category(_) | QuickSlot(_) | PrevWeapon | NextWeapon | LastWeapon => (
+            Some("equip/*"),
+            "the weapon panel flashes and the mole holds it",
+        ),
+        CycleVariant | Fuse(_) => (Some("ui/setting"), "the setting's chip flashes"),
+        WeaponWheel => (Some("ui/open"), "the wheel opens round the pointer"),
+        Fire => (Some("fire/charge"), "the power ring fills; the shot leaves"),
+        Cursor => (None, "the crosshair moves"),
+        ConfirmTarget => (Some("fire/generic"), "the strike is called in"),
+        ToggleVehicle => (Some("loop/tank"), "the mole climbs in; the engine starts"),
+        VehicleUp | VehicleDown | VehicleLeft | VehicleRight => {
+            (Some("loop/tank"), "the vehicle moves; its engine revs")
+        }
+        CenterCamera | ZoomIn | ZoomOut | MapView => (None, "the camera moves"),
+        CycleOwnWorms => (Some("ui/select"), "the next mole is marked and followed"),
+        ToggleTrajectory => (None, "the arc shows or hides"),
+        Pause => (None, "the pause card"),
+        Console | Chat => (None, "the chat line opens"),
+        Bookmark => (None, "a toast says it's marked"),
+        Help => (None, "the controls card"),
+        Emote => (None, "the mole emotes"),
+    }
+}
+
 /// The sound of picking up a weapon held like `hold` (#586).
 pub fn equip_cue(hold: tt_render::rig::Hold) -> &'static str {
     use tt_render::rig::Hold;
@@ -1034,6 +1075,8 @@ pub struct Game {
     /// Interface-sound state (#261): the last whole second shown, the last weapon held,
     /// and whether the charging whine is on.
     sound_state: (Option<i32>, Option<tt_proto::WeaponId>, bool),
+    /// The 5° notch the local player's aim was in last frame: crossing one ticks (#586).
+    aim_notch: Option<i32>,
     /// The whole-map view (V) is on: the zoom to go back to.
     map_view: Option<f32>,
     /// Aiming by pointing (#522): the mouse pointer (screen px) and a pad's right stick
@@ -1472,6 +1515,7 @@ impl Game {
             lava: (false, 0.0),
             turn_damage: (None, 0),
             sound_state: (None, None, false),
+            aim_notch: None,
             map_view: None,
             host,
             started: web_time::Instant::now(),
@@ -2190,8 +2234,9 @@ impl Game {
         for e in &self.frame_events {
             match e {
                 tt_proto::SimEvent::TurnStarted { .. } => self.ui_sounds.push("ui/turn"),
-                // Fuse or bounce set (#491): the same click as picking a weapon.
-                tt_proto::SimEvent::SettingChanged { .. } => self.ui_sounds.push("ui/select"),
+                // Fuse, bounce or girder angle stepped (#491): a dial's detent (#586); the
+                // panel's chip flashes too (`HudState`).
+                tt_proto::SimEvent::SettingChanged { .. } => self.ui_sounds.push("ui/setting"),
                 // A charge taken back (#491): the whine stops (`charge:stop` below) and a
                 // soft click confirms it.
                 tt_proto::SimEvent::ChargeCancelled { .. } => self.ui_sounds.push("ui/click"),
@@ -2223,6 +2268,19 @@ impl Game {
                 .map_or("ui/select", |w| equip_cue(tt_render::scene::hold_of(w)));
             self.ui_sounds.push(cue);
         }
+        // The local player's aim ticks softly at every 5° it crosses (#586), so a sweep
+        // can be counted by ear.
+        let notch = cur
+            .active
+            .filter(|a| a.aiming && a.can_act && self.local_active_team().is_some())
+            .and_then(|a| cur.worms.iter().find(|w| w.id == a.worm))
+            .map(|w| (w.aim_deg / 5.0).floor() as i32);
+        if let (Some(n), Some(was)) = (notch, self.aim_notch) {
+            if n != was {
+                self.ui_sounds.push("ui/aim");
+            }
+        }
+        self.aim_notch = notch;
         let charge = cur.turn.charge.is_some() && !self.paused;
         if charge != charging {
             self.ui_sounds.push(if charge {
@@ -2230,6 +2288,14 @@ impl Game {
             } else {
                 "charge:stop"
             });
+            // Let go to fire (not taken back, not paused): the power is spent with a thunk.
+            let cancelled = self
+                .frame_events
+                .iter()
+                .any(|e| matches!(e, tt_proto::SimEvent::ChargeCancelled { .. }));
+            if !charge && !cancelled && !self.paused {
+                self.ui_sounds.push("fire/release");
+            }
         }
         self.sound_state = (second, weapon, charge);
     }
@@ -3186,6 +3252,7 @@ impl Game {
     pub fn toggle_wheel(&mut self, at: Vec2) {
         if self.wheel.is_open() {
             self.wheel.close();
+            self.ui_sounds.push("ui/close");
         } else if self.cancel_targeting() {
             // A right-click while choosing a target cancels it (#575).
         } else if self.local_human_active()
@@ -3213,6 +3280,9 @@ impl Game {
             let entries = tt_ui::weapon_wheel::entries(&self.grid_entries(), &recent, &slots);
             if entries.is_empty() {
                 self.refuse("No weapons for the wheel yet");
+            } else {
+                // It swishes open like the pane (#586).
+                self.ui_sounds.push("ui/open");
             }
             self.wheel.open(at, entries);
         }
@@ -3799,6 +3869,7 @@ impl Game {
             {
                 if let Some(next) = self.next_own_worm() {
                     self.input.push_command(Command::SelectWorm { worm: next });
+                    self.ui_sounds.push("ui/select");
                 }
             }
             // Esc pauses; quitting takes a second key (§11.4, #258).
@@ -5528,6 +5599,16 @@ pub(crate) mod tests {
             "the restored weapon is picked up: {heard:?}"
         );
         heard.clear();
+        // Sweep the aim: it ticks as it crosses each 5° (#586).
+        g.input.key_down("ArrowUp".into());
+        g.ui_actions();
+        run(&mut g, 30, &mut heard);
+        g.input.key_up(&"ArrowUp".into());
+        g.ui_actions();
+        run(&mut g, 2, &mut heard);
+        let ticks = heard.iter().filter(|c| **c == "ui/aim").count();
+        assert!(ticks >= 3, "the aim ticks every 5 degrees: {heard:?}");
+        heard.clear();
         // Charge the bazooka: the whine starts and stops.
         g.input.key_down("Enter".into());
         g.ui_actions();
@@ -5544,6 +5625,11 @@ pub(crate) mod tests {
             .position(|c| *c == "charge:stop")
             .expect("and stops");
         assert!(start < stop);
+        // Letting go fires with a thunk (#586).
+        assert!(
+            heard[stop..].contains(&"fire/release"),
+            "the release thunks: {heard:?}"
+        );
         // Let the next turn's clock run down: five ticks.
         while g.world.turn.phase != TurnPhase::Aim || g.snapshots.1.turn.seconds_left.is_none() {
             run(&mut g, 1, &mut heard);
@@ -5554,6 +5640,35 @@ pub(crate) mod tests {
         }
         let ticks = heard.iter().filter(|c| **c == "ui/tick").count();
         assert_eq!(ticks, 5, "seconds 5..1 tick as they begin: {heard:?}");
+    }
+
+    #[test]
+    fn every_action_answers_with_a_cue() {
+        // #586: every bound action has feedback, and its sound is in the bank.
+        let equip = [
+            "equip/gun",
+            "equip/shoulder",
+            "equip/throw",
+            "equip/swing",
+            "equip/plant",
+            "equip/radio",
+            "equip/carry",
+            "equip/point",
+            "equip/brace",
+        ];
+        for a in tt_ui::input::Bindings::default().0.keys() {
+            let (sound, visual) = feedback_of(*a);
+            assert!(!visual.is_empty(), "{a:?}");
+            match sound {
+                Some("equip/*") => {
+                    for c in equip {
+                        assert!(tt_audio::engine::has_cue(c), "{c}");
+                    }
+                }
+                Some(c) => assert!(tt_audio::engine::has_cue(c), "{a:?}: {c}"),
+                None => {}
+            }
+        }
     }
 
     #[test]

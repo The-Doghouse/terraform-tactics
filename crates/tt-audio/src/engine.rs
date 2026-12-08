@@ -201,6 +201,11 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
     add("ui/hover", vec![synth::hover()]);
     add("ui/click", vec![synth::click()]);
     add("ui/open", vec![synth::pane_open()]);
+    // Responsive (#586): the aim's 5° ticks, a setting's detent, a charge let go, a crate.
+    add("ui/aim", vec![synth::aim_tick()]);
+    add("ui/setting", vec![synth::detent()]);
+    add("fire/release", vec![synth::release()]);
+    add("pickup/crate", vec![synth::crate_get()]);
     // Moles' feet (#586): steps by surface, landings and jumps, a few takes each.
     for cue in synth::STEP_CUES {
         let surface = &cue["foley/step/".len()..];
@@ -304,6 +309,10 @@ const KEYS: &[&str] = &[
     "ui/click",
     "ui/open",
     "ui/close",
+    "ui/aim",
+    "ui/setting",
+    "fire/release",
+    "pickup/crate",
     "foley/step/soft",
     "foley/step/hard",
     "foley/step/snow",
