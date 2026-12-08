@@ -389,18 +389,20 @@ pub(crate) fn crater(world: &mut World, at: Vec2Fx, radius: u32) {
         (d, -d),
         (-d, -d),
     ];
-    // Samples by ground class: soil, rock, metal (girder, concrete), ice, snow, lava.
-    let mut n = [0i64; 6];
+    // Samples by ground class: soil, rock, metal (girder, concrete), ice, snow, lava, ore.
+    let mut n = [0i64; 7];
     for (dx, dy) in offsets {
         let mat = world.terrain.material_at(cx + dx, cy + dy);
         let class = match mat {
             // Sand gives stone like soil (#521).
             x if x == m::SOIL || x == m::SAND => 0,
-            x if x == m::ROCK => 1,
+            x if x == m::ROCK || x == m::STRATA => 1,
             x if x == m::GIRDER || x == m::CONCRETE => 2,
             x if x == m::ICE => 3,
             x if x == m::SNOW => 4,
             x if x == m::LAVA => 5,
+            // An ore pocket is the place to dig for crystal (#648).
+            x if x == m::ORE => 6,
             _ => continue,
         };
         n[class] += 1;
@@ -415,7 +417,12 @@ pub(crate) fn crater(world: &mut World, at: Vec2Fx, radius: u32) {
         k.stone,
         share(n[0], (12, 100)) + share(n[1], (30, 100)),
     );
-    roll(world, at, k.crystal, share(n[1], (6, 100)));
+    roll(
+        world,
+        at,
+        k.crystal,
+        share(n[1], (6, 100)) + share(n[6], (90, 100)),
+    );
     roll(world, at, k.scrap, share(n[2], (45, 100)));
     roll(world, at, k.wire, share(n[2], (15, 100)));
     roll(

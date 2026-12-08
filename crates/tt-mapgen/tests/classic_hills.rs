@@ -57,12 +57,12 @@ fn assert_spawns_valid(t: &Terrain, spawns: &[tt_proto::IVec2]) {
 
 /// (seed, size, terrain state_hash, spawn count). See the module docs before editing.
 const GOLDEN: &[(u64, MapSize, u128, usize)] = &[
-    (1, MapSize::Small, 0x12040c2d847052f4a8010d30968dbb49, 68),
-    (42, MapSize::Medium, 0x0e9bbd565ed377ed4815ae181312063d, 132),
+    (1, MapSize::Small, 0x5e3e0bd4a4e9629a324b548832ac7547, 68),
+    (42, MapSize::Medium, 0x88241dbf539895c471f4ae9fc070f4c3, 132),
     (
         0xDEAD_BEEF,
         MapSize::Large,
-        0xdde505c6e35b7c8e784574ad29b3404c,
+        0x4aa9121b23d34ad9addf921d5989750a,
         124,
     ),
 ];

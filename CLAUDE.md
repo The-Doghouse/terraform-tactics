@@ -582,6 +582,14 @@ worlds.
 - `Canvas::fill_pockets` fills sealed air pockets under about 70 × 70 px.
 - Last, `Canvas::drop_crumbs` removes loose ground under about 40 × 40 px that has no
   bedrock.
+- **Strata** (#648) are laid down before the caves are carved, so cave walls show them:
+  - `materials::STRATA` bands fold through the rock under the soil, half as steep as the
+    surface: shale, sandstone, blue ice, obsidian, clay and so on, by theme;
+  - rock veins wander through the soil;
+  - `materials::ORE` pockets sit in the rock: gold, turquoise, sapphire, ember,
+    emerald or glowing crystal, by theme.
+  - Both rock materials have their own patterns in `terrain.wgsl` (`strata_bands`;
+    crystals that glint).
 
 **Imported maps** (#129): `content/maps/<id>.ron` (`MapDef`) plus `<id>.png`. The std loader
 maps each `#rrggbb` to a material (unknown colours are errors; transparent is air) into a
@@ -1954,7 +1962,7 @@ sim as `SchemeRules::craft_*`, resolved into `Rules::craft` (`crafting::CraftRul
 In the sim (#608, `tt_sim::crafting`, `World::craft`):
 - **Drops** draw only from `CraftState::rng`, a `SALVAGE` sub-stream, and nothing is drawn
   with crafting off. Craters sample nine points of what they blow out before the carve
-  (soil and rock give stone, rock now and then crystal, girders and concrete scrap and wire,
+  (soil and rock give stone, rock now and then crystal, ore pockets mostly crystal, girders and concrete scrap and wire,
   ice and snow ice shards, lava lava rock), scaled by crater size and `dropRate`. Barrels
   drop powder and scrap, mines wire and powder, wrecks scrap, wire and a chance of crystal
   or alien alloy. A mole that dies out of the sea drops `deathDrop` units taken from its

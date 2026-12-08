@@ -230,8 +230,41 @@ fn pattern_color(look: MaterialLook, w: vec2<f32>, t: f32) -> vec3<f32> {
             c = c * (0.96 + 0.08 * hash2(floor(w)));
             return c;
         }
+        case 11: { // strata (#648): bands of sedimentary rock, folded, of varying
+            // thickness and shade, split into long blocks along the bedding
+            let b = strata_bands(w);
+            var c = mix(dark, base, 0.3 + 0.55 * b.y);
+            c = mix(c, look.accent.rgb, 0.35 * smoothstep(0.75, 0.95, b.y));
+            c = c * (0.72 + 0.28 * b.z) * (0.9 + 0.1 * fbm(w * 0.2));
+            return c;
+        }
+        case 12: { // ore (#648): host rock seamed with veins and set with glinting crystals
+            let cl = rock_cells(w);
+            var c = mix(dark, base, 0.4 + 0.5 * cl.y) * (0.85 + 0.15 * fbm(w * 0.3));
+            let vein = 1.0 - smoothstep(0.0, 0.06, abs(fbm(w * 0.05) - 0.5));
+            let gem = cells(w * 0.12);
+            let crystal = 1.0 - smoothstep(0.12, 0.2, gem.x);
+            let glint = step(0.97, hash2(floor(w * 0.5))) * 0.8;
+            let acc = look.accent.rgb;
+            c = mix(c, acc * (0.6 + 0.5 * gem.y), max(vein * 0.7, crystal * 0.9));
+            return c + acc * glint * max(crystal, vein);
+        }
         default: { return base; }
     }
+}
+
+// Strata's bands (#648): x the band coordinate, y the band's shade (0..1), z its block
+// seams (0 at a seam). Shared by the colour and the relief.
+fn strata_bands(w: vec2<f32>) -> vec3<f32> {
+    let fold = fbm(w * vec2<f32>(0.004, 0.01)) * 60.0 + fbm(w * 0.02) * 8.0;
+    let v = (w.y + fold) / 11.0;
+    let band = floor(v);
+    let shade = hash2(vec2<f32>(band, 7.0));
+    // Long blocks along each band, offset band to band.
+    let bx = (w.x + hash2(vec2<f32>(band, 3.0)) * 97.0) / (40.0 + 50.0 * shade);
+    let seam_y = smoothstep(0.0, 0.12, min(fract(v), 1.0 - fract(v)));
+    let seam_x = smoothstep(0.0, 0.03, min(fract(bx), 1.0 - fract(bx)));
+    return vec3<f32>(v, shade, seam_y * mix(1.0, seam_x, 0.7));
 }
 
 // Sand's ripples (#521): long wavy crests, shared by the colour and the relief.
@@ -282,6 +315,16 @@ fn relief(kind: i32, w: vec2<f32>) -> f32 {
         case 5: { // snow: soft drifts
             return macro_h + fbm(w * 0.08) * 1.5;
         }
+        case 11: { // strata: bands stepping in and out, seams grooved
+            let b = strata_bands(w);
+            return macro_h + b.y * 3.0 + b.z * 2.0 + fbm(w * 0.2) * 1.0;
+        }
+        case 12: { // ore: rock with crystals standing proud
+            let cl = rock_cells(w);
+            let gem = cells(w * 0.12);
+            let seam = smoothstep(0.0, 0.16, cl.z - cl.x);
+            return macro_h + seam * 4.0 + (1.0 - smoothstep(0.1, 0.2, gem.x)) * 3.0;
+        }
         case 10: { // sand: soft dunes and ripples
             return macro_h * 0.7 + sand_ripples(w) * 1.2 + fbm(w * 0.1) * 0.6;
         }
@@ -310,6 +353,8 @@ fn shine(kind: i32) -> vec2<f32> {
         case 4: { return vec2<f32>(0.85, 70.0); }
         case 5: { return vec2<f32>(0.20, 10.0); }
         case 10: { return vec2<f32>(0.06, 10.0); }
+        case 11: { return vec2<f32>(0.18, 20.0); }
+        case 12: { return vec2<f32>(0.7, 60.0); }
         case 8: { return vec2<f32>(0.55, 40.0); }
         case 9: { return vec2<f32>(0.08, 12.0); }
         default: { return vec2<f32>(0.0, 1.0); }

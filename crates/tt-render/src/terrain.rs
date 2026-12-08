@@ -36,6 +36,8 @@ pub mod pattern {
     pub const GIRDER: f32 = 8.0;
     pub const CONCRETE: f32 = 9.0;
     pub const SAND: f32 = 10.0;
+    pub const STRATA: f32 = 11.0;
+    pub const ORE: f32 = 12.0;
 }
 
 pub(crate) fn srgb(c: u32) -> [f32; 4] {
@@ -149,6 +151,10 @@ impl TerrainPalette {
         // Sand (#521): warm, pale, no grass; desert themes give their own.
         looks[m::SAND.0 as usize] =
             look(0xe2c084, 0xa87c46, 0xf4e0b0, pattern::SAND, 0.0, 3.0, 0.0);
+        // Strata and ore (#648): grey shale bands; gold in quartz.
+        looks[m::STRATA.0 as usize] =
+            look(0x8a8478, 0x55504a, 0xa39882, pattern::STRATA, 0.0, 4.0, 1.0);
+        looks[m::ORE.0 as usize] = look(0x6e665c, 0x3c3731, 0xffd35a, pattern::ORE, 0.0, 4.0, 0.0);
         TerrainPalette {
             looks,
             light: [-0.45, -0.89, 0.38, 1.0],

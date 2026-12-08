@@ -584,6 +584,93 @@ impl MapGenerator for Wildlands {
             };
             c.ellipse(x, y, sc(rx), sc(ry), Op::Paint(mat));
         }
+        // Strata (#648): bands of sedimentary rock folding through the rock under the
+        // soil, a few px to tens of px thick, so the depths read as layered ground.
+        let fold_seed = rng.next_u64();
+        let period = sc(46).max(30);
+        for x in 0..w {
+            let Some(top) = surface[x as usize] else {
+                continue;
+            };
+            let fold = (fbm_1d(fold_seed, fx(x as i64, sc(520) as i64), oct3) * sc(90)
+                + fbm_1d(fold_seed ^ 9, fx(x as i64, 90), oct3) * 6)
+                .floor_int() as i32;
+            // Bands roughly follow the surface, half as steeply.
+            let lift = (top - low_y) / 2 + fold;
+            for y in top..h {
+                if c.get(x, y) != m::ROCK {
+                    continue;
+                }
+                let v = (y - lift).rem_euclid(period);
+                // A thick band and a thin one in each period.
+                if v < period * 2 / 7 || (period / 2..period / 2 + period / 9).contains(&v) {
+                    c.set(x, y, m::STRATA);
+                }
+            }
+        }
+        // Rock veins through the soil: thin wandering seams.
+        for _ in 0..w / 320 {
+            let mut x = rng.int_in(0, (w - 1) as i64) as i32;
+            let mut y = top_of(x) + rng.int_in(sc(10) as i64, sc(50) as i64) as i32;
+            let mut dir = rng.int_in(0, 15) as i32;
+            let r = rng.int_in(2, 4) as i32;
+            for _ in 0..rng.int_in(6, 14) {
+                dir += rng.int_in(-1, 1) as i32;
+                // Mostly level: steer back toward the horizontal.
+                dir = dir.rem_euclid(16);
+                if (3..=5).contains(&dir) || (11..=13).contains(&dir) {
+                    dir += if dir < 8 { -1 } else { 1 };
+                }
+                let (dx, dy) = sculpt::dir16(dir);
+                let (nx, ny) = (x + dx * sc(14) / 1024, y + dy * sc(14) / 1024);
+                let (a, b) = ((x, y), (nx, ny));
+                for xx in a.0.min(b.0) - r..=a.0.max(b.0) + r {
+                    for yy in a.1.min(b.1) - r..=a.1.max(b.1) + r {
+                        // Within r of the segment (squared, integers).
+                        let (sx, sy) = ((b.0 - a.0) as i64, (b.1 - a.1) as i64);
+                        let (px, py) = ((xx - a.0) as i64, (yy - a.1) as i64);
+                        let l2 = (sx * sx + sy * sy).max(1);
+                        let t = (px * sx + py * sy).clamp(0, l2);
+                        let (ex, ey) = (px * l2 - t * sx, py * l2 - t * sy);
+                        if ex * ex + ey * ey <= (r as i64 * l2).pow(2) && c.get(xx, yy) == m::SOIL {
+                            c.set(xx, yy, m::ROCK);
+                        }
+                    }
+                }
+                (x, y) = (nx, ny);
+            }
+        }
+        // Ore pockets in the rock: small clusters, some to be found in cave walls.
+        for _ in 0..w / 260 {
+            let x = rng.int_in(0, (w - 1) as i64) as i32;
+            let top = top_of(x);
+            if top >= water_y {
+                continue;
+            }
+            let y = rng.int_in(
+                (top + soil_base) as i64,
+                (water_y + sc(30)).max(top + soil_base + 1) as i64,
+            ) as i32;
+            for k in 0..rng.int_in(1, 3) as i32 {
+                let (ox, oy) = (
+                    x + k * rng.int_in(-12, 12) as i32,
+                    y + k * rng.int_in(-8, 8) as i32,
+                );
+                let (rx, ry) = (rng.int_in(5, 12) as i32, rng.int_in(4, 8) as i32);
+                for yy in oy - ry..=oy + ry {
+                    for xx in ox - rx..=ox + rx {
+                        let (dx, dy) = ((xx - ox) as i64, (yy - oy) as i64);
+                        let (a, b) = (rx as i64, ry as i64);
+                        let g = c.get(xx, yy);
+                        if dx * dx * b * b + dy * dy * a * a <= a * a * b * b
+                            && (g == m::ROCK || g == m::STRATA)
+                        {
+                            c.set(xx, yy, m::ORE);
+                        }
+                    }
+                }
+            }
+        }
         let amount = |base: i32| ((base as i64 * features.raw()) >> 32) as i32;
 
         // ---- 3. Features
