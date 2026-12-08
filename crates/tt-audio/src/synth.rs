@@ -192,6 +192,127 @@ fn swish(open: bool) -> Vec<f32> {
     out
 }
 
+/// `b` mixed into `a` starting `at` seconds in.
+fn mix_at(mut a: Vec<f32>, b: Vec<f32>, at: f32) -> Vec<f32> {
+    let off = samples(at);
+    if a.len() < off + b.len() {
+        a.resize(off + b.len(), 0.0);
+    }
+    for (i, x) in b.into_iter().enumerate() {
+        a[off + i] += x;
+    }
+    a
+}
+
+/// A bright metallic click: a high noise tick with two inharmonic rings.
+fn metal_click(seed: u32, f: f32, gain: f32) -> Vec<f32> {
+    let tick = noise_burst(0.02, 220.0, 9000.0, seed, gain * 0.9);
+    let ring = mix(
+        sweep(0.06, f, f * 0.98, 70.0, gain * 0.35),
+        sweep(0.05, f * 1.53, f * 1.5, 90.0, gain * 0.2),
+    );
+    mix(tick, ring)
+}
+
+/// Picking a weapon up (#586), by how it's held (`rig::Hold` in the app): `gun`, `shoulder`,
+/// `throw`, `swing`, `plant`, `radio`, `carry`, `point` or `brace`. Unknown names give the
+/// gun's rack.
+pub fn equip(kind: &str) -> Vec<f32> {
+    match kind {
+        // A slide racked back and forward: two clicks and the scrape between.
+        "gun" => {
+            let a = metal_click(0x11, 2300.0, 0.45);
+            let a = mix_at(a, noise_burst(0.06, 30.0, 3500.0, 0x12, 0.08), 0.02);
+            mix_at(a, metal_click(0x13, 3100.0, 0.5), 0.085)
+        }
+        // A heavy tube settling on the shoulder, then its latch.
+        "shoulder" => {
+            let thud = mix(
+                sweep(0.14, 150.0, 85.0, 22.0, 0.55),
+                noise_burst(0.08, 40.0, 900.0, 0x21, 0.3),
+            );
+            mix_at(thud, metal_click(0x22, 1700.0, 0.35), 0.1)
+        }
+        // A pin pulled: a click and a thin ring.
+        "throw" => {
+            let a = metal_click(0x31, 2900.0, 0.35);
+            mix_at(a, sweep(0.28, 3400.0, 3350.0, 14.0, 0.12), 0.015)
+        }
+        // A quick swish through the air.
+        "swing" => {
+            let len = samples(0.16);
+            let mut n = Noise(0x41);
+            let mut lp = 0.0f32;
+            (0..len)
+                .map(|i| {
+                    let t = i as f32 / len as f32;
+                    let cutoff = 600.0 + 3000.0 * (1.0 - (2.0 * t - 1.0).abs());
+                    let a = (-TAU * cutoff / RATE as f32).exp();
+                    lp = lp * a + n.next() * (1.0 - a);
+                    lp * (t * std::f32::consts::PI).sin() * 0.8
+                })
+                .collect()
+        }
+        // Something set down with care, and a fuse's first tick.
+        "plant" => {
+            let a = mix(
+                sweep(0.1, 180.0, 120.0, 30.0, 0.4),
+                noise_burst(0.06, 50.0, 1200.0, 0x51, 0.2),
+            );
+            mix_at(a, sweep(0.03, 1900.0, 1900.0, 80.0, 0.12), 0.12)
+        }
+        // A radio keyed: squelch, then a short beep.
+        "radio" => {
+            let sq = noise_burst(0.09, 18.0, 4200.0, 0x61, 0.22);
+            mix_at(sq, sweep(0.07, 1050.0, 1050.0, 8.0, 0.18), 0.08)
+        }
+        // A girder hefted: a clank of inharmonic partials.
+        "carry" => mix(
+            mix(
+                sweep(0.35, 380.0, 375.0, 9.0, 0.25),
+                sweep(0.3, 913.0, 905.0, 12.0, 0.16),
+            ),
+            mix(
+                sweep(0.25, 1460.0, 1450.0, 16.0, 0.1),
+                noise_burst(0.03, 120.0, 5000.0, 0x71, 0.3),
+            ),
+        ),
+        // A tool readied: a quick zip and a click.
+        "point" => {
+            let zip = sweep(0.08, 700.0, 2600.0, 10.0, 0.16);
+            mix_at(zip, metal_click(0x81, 2600.0, 0.25), 0.07)
+        }
+        // Taking a deep breath in: filtered noise swelling up.
+        "brace" => {
+            let len = samples(0.35);
+            let mut n = Noise(0x91);
+            let mut lp = 0.0f32;
+            (0..len)
+                .map(|i| {
+                    let t = i as f32 / len as f32;
+                    let a = (-TAU * (500.0 + 1200.0 * t) / RATE as f32).exp();
+                    lp = lp * a + n.next() * (1.0 - a);
+                    lp * t * (1.0 - t).sqrt() * 1.4
+                })
+                .collect()
+        }
+        _ => equip("gun"),
+    }
+}
+
+/// The `equip/<kind>` cues, one per family [`equip`] knows.
+pub const EQUIP_CUES: [&str; 9] = [
+    "equip/gun",
+    "equip/shoulder",
+    "equip/throw",
+    "equip/swing",
+    "equip/plant",
+    "equip/radio",
+    "equip/carry",
+    "equip/point",
+    "equip/brace",
+];
+
 /// The weapon pane slides open (#588).
 pub fn pane_open() -> Vec<f32> {
     swish(true)
@@ -715,6 +836,22 @@ pub fn babble(syllables: usize, pitch: f32, seed: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equip_sounds_are_short_audible_and_never_clip() {
+        // #586.
+        for cue in EQUIP_CUES {
+            let s = equip(&cue["equip/".len()..]);
+            let peak = s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            let secs = s.len() as f32 / RATE as f32;
+            assert!((0.05..0.95).contains(&peak), "{cue}: peak {peak}");
+            assert!(secs < 0.5, "{cue}: {secs} s");
+        }
+        for s in [pane_open(), pane_close()] {
+            let peak = s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((0.03..0.95).contains(&peak), "pane: {peak}");
+        }
+    }
 
     #[test]
     fn sounds_are_bounded_and_non_silent() {

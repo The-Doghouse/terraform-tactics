@@ -1755,6 +1755,12 @@ are multipliers. Scheme RON uses `implicit_some`. Some `misc` rules:
 - **Interface cues** (#261, `Game::ui_audio` → `play_ui`): `ui/turn`, the last 5 s
   `ui/tick`s, `ui/select`, `ui/deny`, `ui/crate`, the end `ui/fanfare`, menu
   `ui/hover`/`ui/click`, and a rising `fire/charge` whine while charging.
+- **Responsive** (#586): picking a weapon up sounds like it, by how the mole holds it
+  (`game::equip_cue` from `scene::hold_of`): `equip/gun` racks a slide, `shoulder` clunks
+  and latches, `throw` pings a pin, `swing` swishes, `plant` sets down and ticks, `radio`
+  squelches, `carry` clanks, `point` zips, `brace` breathes in (`synth::equip`). The weapon
+  panel glows warm and its name flashes gold for 0.45 s (`EQUIP_FLASH_S`); the grid's
+  highlight ticks `ui/hover` as it moves, and the pane swishes open and shut (#588).
 - **Browser** (#371): cpal's Web Audio backend. An `AudioContext` needs a user gesture, so
   `without_output` synthesizes the bank up front and `start_output` opens the output on the
   first key or click (or the page's "Click to play").
