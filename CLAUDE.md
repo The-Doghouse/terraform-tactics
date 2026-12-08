@@ -1015,7 +1015,9 @@ through `gpu::color_pass`.
   - Winners hop at the end (`hop_height`, #423).
   - **Gadgets** (#600): mines, barrels and charges are drawn at their physical size (a
     mine about a third of a mole wide, `obj/mine` 12 × 7 px; a barrel about a mole tall;
-    dynamite a taped bundle half a mole tall). At rest they lie along the ground: the
+    dynamite a taped bundle half a mole tall). Ordinary rounds draw at 72% of their art
+    (`scene::round_scale`: a grenade about a third of a mole, a rocket half a mole long);
+    set pieces (anvil, meteor), walking bombs and pieces already at size as drawn. At rest they lie along the ground: the
     snapshot gives each resting one the slope under it (`ground_tilt`, `ObjSnap::tilt`,
     `ProjSnap::tilt`; level when balanced on an edge; a projectile under ½ px/tick counts as
     resting) and `SceneState::spin` eases onto it; flying, they tumble with their speed. A
@@ -1027,7 +1029,8 @@ through `gpu::color_pass`.
     mole's back (`mole/jetpack`, `SceneState::jetpack`) with twin flame jets: long while
     thrusting (read from the change in velocity: less than gravity's pull down, or a
     sideways push), a flicker coasting, a pilot light parked. `cargo run -p tt-render
-    --example gadget_gallery` writes a sheet (gadgets, then a jetpack flight).
+    --example gadget_gallery` writes a sheet (gadgets, a jetpack flight, then thrown
+    rounds beside a mole).
   - **Flames** (#551): each `tt_sim::fires` flame draws a looping flipbook (`fx/flame`,
     `fx/flame1`, `fx/flame2`, picked and staggered by its slot; `scene::flame_look`), HDR
     just past 1 at its root, flickering in size and brightness, leaning with the wind, and

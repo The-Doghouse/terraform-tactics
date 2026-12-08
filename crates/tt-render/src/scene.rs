@@ -1079,6 +1079,28 @@ pub const MAX_PARTICLES: u32 = 16_384;
 
 /// The ground a gravestone at `(x, feet_y)` rests on (#344): the top of the first solid pixel
 /// in its column at or below its feet, scanning down to the sea (`sea_y`) or the map bottom.
+/// How large a round is drawn against its art (#600): ordinary rounds (grenades,
+/// rockets, flasks, bombs) at 72%, so a grenade is about a third of a mole tall and a rocket
+/// half a mole long, as in the classic; set pieces that are meant to be big (the anvil,
+/// meteors), the walking bombs (characters in their own right) and pieces already drawn at
+/// their size (dynamite, pellets, arrows) as drawn.
+pub fn round_scale(sprite: &str) -> f32 {
+    const AS_DRAWN: [&str; 7] = [
+        "proj/anvil",
+        "proj/meteor",
+        "proj/mole_bomb",
+        "proj/super_mole",
+        "proj/dynamite",
+        "proj/pellet",
+        "proj/arrow",
+    ];
+    if AS_DRAWN.contains(&sprite) || !sprite.starts_with("proj/") {
+        1.0
+    } else {
+        0.72
+    }
+}
+
 /// Identifies a projectile or object across frames for its presentation state (#600):
 /// `(kind, index, generation)`, kind 0 for projectiles and 1 for objects.
 type GadgetKey = (u8, u32, u32);
@@ -3596,13 +3618,10 @@ impl SceneState {
             } else {
                 pos
             };
-            self.instances[Layer::Main as usize].push(SpriteInstance::new(
-                atlas.region(&p.sprite),
-                pos,
-                rot,
-                flip,
-                [1.0; 4],
-            ));
+            let round = SpriteInstance::new(atlas.region(&p.sprite), pos, rot, flip, [1.0; 4]);
+            let k = round_scale(&p.sprite);
+            let size = Vec2::new(round.size[0], round.size[1]) * k;
+            self.instances[Layer::Main as usize].push(round.sized(size));
             // A lit stick of dynamite (#600): its fuse burns down, sparking.
             if let Some(fuse) = p.fuse_left.filter(|_| p.sprite == "proj/dynamite") {
                 let key = gadget_key(0, p.id.0);
@@ -4122,6 +4141,21 @@ mod tests {
         let mean = xs.iter().sum::<f32>() / 1000.0;
         assert!((mean - 0.5).abs() < 0.05, "{mean}");
         assert_eq!(xs[0], b.unit());
+    }
+
+    #[test]
+    fn ordinary_rounds_are_drawn_smaller_than_set_pieces() {
+        // #600: a grenade is about a third of a mole, the anvil stays huge.
+        assert!(round_scale("proj/grenade") < 0.8);
+        assert!(round_scale("proj/rocket") < 0.8);
+        for big in [
+            "proj/anvil",
+            "proj/meteor",
+            "proj/mole_bomb",
+            "proj/dynamite",
+        ] {
+            assert_eq!(round_scale(big), 1.0, "{big}");
+        }
     }
 
     #[test]

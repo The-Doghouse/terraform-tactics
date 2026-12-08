@@ -4,7 +4,8 @@
 //! - rows 1–5: a mole on a hillside with mines, a barrel and lit dynamite around it; a
 //!   grenade then throws them about, so the sheet shows them lying on the slope, their
 //!   lights and fuse, and tumbling;
-//! - rows 6–7: the mole lights a jetpack, thrusts up, steers right and coasts down.
+//! - rows 6–7: the mole lights a jetpack, thrusts up, steers right and coasts down;
+//! - row 8: thrown rounds lying beside the mole, to judge their size.
 //!
 //! Writes `target/screenshots/gadget_gallery.png`.
 
@@ -166,6 +167,41 @@ fn gadgets(content: &Content) -> Result<Frames, Box<dyn std::error::Error>> {
     )
 }
 
+/// Thrown rounds lying by the mole on long fuses, to judge their size against it.
+fn lineup(content: &Content) -> Result<Frames, Box<dyn std::error::Error>> {
+    let (mut world, me) = hillside(content)?;
+    let (mx, my) = (me.x.floor_int() as i32, me.y.floor_int() as i32);
+    // Fused rounds only (impact rounds would go off where they're set down), set out on
+    // the mole's left away from it.
+    let rounds = [
+        "grenade",
+        "cluster_bomb",
+        "sticky_bomb",
+        "thunder_grenade",
+        "turnip_bomb",
+    ];
+    for (i, w) in rounds.iter().enumerate() {
+        let Some(id) = content.weapons.id_of(w) else {
+            continue;
+        };
+        let x = mx - 90 + i as i32 * 16;
+        let ground = (my - 80..my + 160)
+            .find(|&y| world.terrain.is_solid(x, y))
+            .unwrap_or(my);
+        let p = Vec2Fx::from_ints(x, ground - 8);
+        world.spawn_projectile(content, id, p, Vec2Fx::ZERO, None, Some(3000));
+    }
+    let centre = Vec2::new(to_f32(me.x) - 40.0, to_f32(me.y) - 6.0);
+    film(
+        content,
+        &mut world,
+        COLS as u64 * EVERY,
+        |_| centre,
+        |_, _| PlayerInput::default(),
+        |_, _| {},
+    )
+}
+
 /// The mole lights a jetpack, thrusts up, steers right, then coasts down.
 fn jetpack(content: &Content) -> Result<Frames, Box<dyn std::error::Error>> {
     let (mut world, _) = hillside(content)?;
@@ -211,6 +247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let content = tt_content::load::workspace_content();
     let mut frames = gadgets(&content)?;
     frames.extend(jetpack(&content)?);
+    frames.extend(lineup(&content)?);
     let rows = frames.len().div_ceil(COLS as usize) as u32;
     let (w, h) = (CELL.0 * COLS, CELL.1 * rows);
     let mut sheet = vec![0u8; (w * h * 4) as usize];
