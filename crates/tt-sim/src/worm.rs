@@ -663,7 +663,7 @@ fn hurt(
     // A doomed mole is past hurting; only the sea (or leaving the map) ends it early, and
     // then without a blast. (Drowning deals its remaining health, which is none.)
     if worm.doom.is_some() {
-        if source == DamageSource::Drown {
+        if matches!(source, DamageSource::Drown | DamageSource::OffMap) {
             die(worm, id, source, events);
         }
         return;
@@ -679,7 +679,7 @@ fn hurt(
         source,
     });
     if worm.health <= Fx::ZERO {
-        if defer && source != DamageSource::Drown {
+        if defer && !matches!(source, DamageSource::Drown | DamageSource::OffMap) {
             // It keeps flying: a killing blow throws it like any other (#519). It lets go of
             // any rope, jetpack or parachute.
             worm.health = Fx::ZERO;
@@ -1219,6 +1219,11 @@ fn skid(
     }
 }
 
+/// How far past a side of the map a mole may fly before it's lost (#584), px. Thrown past
+/// an edge it keeps flying over the sea that runs on beyond the land, and drowns where it
+/// lands in it; this only catches one that never comes down (a jetpack, low gravity).
+pub const OFF_MAP_MARGIN_PX: i32 = 1024;
+
 /// Kill `worm` if its centre is in the sea or it has left the world. Returns whether it died.
 /// With anti-sink (#523), a mole in the sea is put back on land instead (see [`rescue_spot`]),
 /// emitting a splash and a `Teleported`; that doesn't count as dying.
@@ -1230,9 +1235,11 @@ fn drown_if_out(
     events: &mut EventQueue,
 ) -> bool {
     let r = p.radius;
+    let margin = Fx::from_int(OFF_MAP_MARGIN_PX);
     let gone = worm.pos.y > Fx::from_int(t.height() as i32) + r * 2
-        || worm.pos.x < -(r * 8)
-        || worm.pos.x > Fx::from_int(t.width() as i32) + r * 8;
+        || worm.pos.x < -margin
+        || worm.pos.x > Fx::from_int(t.width() as i32) + margin;
+    // The sea runs on past the map's sides (#584): a mole that reaches it drowns there.
     let sea = worm.pos.y >= t.water_level;
     if sea && !gone && p.anti_sink {
         if let Some(to) = rescue_spot(t, worm.pos, r) {
@@ -1255,13 +1262,17 @@ fn drown_if_out(
         }
     }
     let out = sea || gone;
-    if out {
+    if sea {
         events.push(SimEvent::Splash {
             pos: worm.pos,
             strength: Fx::ONE,
         });
         let hp = worm.health;
         damage(worm, id, hp, DamageSource::Drown, events);
+    } else if gone {
+        // Lost without reaching water: no splash, and it isn't drowning (#584).
+        let hp = worm.health;
+        damage(worm, id, hp, DamageSource::OffMap, events);
     }
     out
 }
@@ -1414,9 +1425,9 @@ mod tests {
         t.water_level = Fx::from_int(60);
         run_with(&mut w, &t, 1, &p, |_| Buttons::empty());
         assert_eq!(w.motion.mode, MovementMode::Dead);
-        // And leaving the map still kills.
+        // And leaving the map far behind still kills (#584: not just past the edge).
         let mut gone = worm_at(40, 100);
-        gone.pos.x = Fx::from_int(-200);
+        gone.pos.x = Fx::from_int(-2 * OFF_MAP_MARGIN_PX);
         let t = level();
         run_with(&mut gone, &t, 1, &p, |_| Buttons::empty());
         assert_eq!(gone.motion.mode, MovementMode::Dead);
@@ -1860,6 +1871,60 @@ mod tests {
             }
         ));
         let _ = p;
+    }
+
+    #[test]
+    fn a_mole_thrown_past_the_edge_flies_on_and_drowns_where_it_lands() {
+        // #584: crossing a side edge used to be an instant "drowned". It keeps flying over
+        // the sea beyond the land and drowns where it reaches the water.
+        let flung = |water: i32| {
+            let mut t = Terrain::new(256, 256, &MaterialTable::standard());
+            for x in 0..256 {
+                for y in 150..256 {
+                    t.set(x, y, m::SOIL);
+                }
+            }
+            t.water_level = Fx::from_int(water);
+            t.finish_tick();
+            let mut w = worm_at(240, 150);
+            w.motion.mode = MovementMode::Air;
+            w.motion.flung = Fling::Fresh;
+            w.motion.peak_y = w.pos.y;
+            w.vel = Vec2Fx::new(Fx::from_int(4), Fx::from_int(-4));
+            let ev: Vec<_> = run(&mut w, &t, 600, |_| Buttons::empty()).drain().collect();
+            (w, ev)
+        };
+        let (w, ev) = flung(200);
+        assert_eq!(w.motion.mode, MovementMode::Dead);
+        let splash = ev.iter().find_map(|e| match e {
+            SimEvent::Splash { pos, .. } => Some(*pos),
+            _ => None,
+        });
+        let splash = splash.expect("it splashes into the sea");
+        assert!(
+            splash.x > Fx::from_int(300),
+            "well past the edge: {:?}",
+            splash.x
+        );
+        assert!(splash.y >= Fx::from_int(200));
+        assert!(ev.iter().any(|e| matches!(
+            e,
+            SimEvent::Died {
+                source: DamageSource::Drown,
+                ..
+            }
+        )));
+        // No sea under it (water below the map): it falls out of the world, not "drowned".
+        let (w, ev) = flung(10_000);
+        assert_eq!(w.motion.mode, MovementMode::Dead);
+        assert!(!ev.iter().any(|e| matches!(e, SimEvent::Splash { .. })));
+        assert!(ev.iter().any(|e| matches!(
+            e,
+            SimEvent::Died {
+                source: DamageSource::OffMap,
+                ..
+            }
+        )));
     }
 
     #[test]

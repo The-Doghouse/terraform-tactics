@@ -271,8 +271,9 @@ mod tests {
         let x = w.worms.get_mut(v).expect("v");
         x.health = Fx::ZERO;
         x.doom = Some(DamageSource::Fall);
-        // Push it out to sea: it leaves the map's side.
+        // Push it out to sea past the map's side (#584): it drowns where it meets the water.
         x.pos.x = Fx::from_int(-200);
+        x.pos.y = w.terrain.water_level + Fx::ONE;
         let ev = idle(&mut w, 30);
         assert!(ev.iter().any(
             |e| matches!(e, SimEvent::Died { worm, source: DamageSource::Drown } if *worm == v)

@@ -1141,6 +1141,8 @@ struct WormAnim {
     died_at: f32,
     /// It drowned (#335): it sinks flailing, then leaves no gravestone.
     drowned: bool,
+    /// It left the world without reaching water (#584): nothing is drawn for it.
+    lost: bool,
     /// Its gravestone, once shown, with where it first stood (#344).
     grave: Option<(Grave, f32)>,
     /// Movement mode last frame (landing and backflip starts are transitions).
@@ -1180,6 +1182,7 @@ impl Default for WormAnim {
             landed_at: f32::NEG_INFINITY,
             died_at: f32::NEG_INFINITY,
             drowned: false,
+            lost: false,
             grave: None,
             last_mode: None,
             flip_from: None,
@@ -2149,7 +2152,9 @@ impl SceneState {
                     let a = self.anims.entry(*worm).or_default();
                     a.died_at = self.time;
                     a.drowned = matches!(source, tt_proto::DamageSource::Drown);
-                    let puff = !a.drowned;
+                    // Off the map (#584) it's out of sight: no puff, no gravestone.
+                    a.lost = matches!(source, tt_proto::DamageSource::OffMap);
+                    let puff = !a.drowned && !a.lost;
                     if let Some(p) = self
                         .anims
                         .get(worm)
@@ -2406,6 +2411,7 @@ impl SceneState {
                 && (self.style != GraphicsStyle::Pixel8 || !atlas.has("worm/walk/0"));
             let mut kind = PoseKind::Idle;
             let mut region = match w.mode {
+                MovementMode::Dead if anim.lost => continue,
                 MovementMode::Dead if anim.drowned => {
                     let t = (time - anim.died_at) / DROWN_S;
                     if !(0.0..1.0).contains(&t) || !(rigged || atlas.has("worm/drown/0")) {

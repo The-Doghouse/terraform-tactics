@@ -294,7 +294,11 @@ Worms are a bespoke character controller, not rigid bodies (`tt_sim::worm`):
   the rig squats through the crouch (`PoseKind::Crouch`). Fall damage is
   `(fall − threshold) × scale`, capped, measured from the fall's highest point; the threshold
   (`FALL_THRESHOLD_PX`, 150 px, #561) is about twice the high jump, so jumps and hops down a
-  step never hurt. Leaving the map or entering water drowns.
+  step never hurt. Entering water drowns, wherever it is: the sea runs on past the map's
+  sides, so a mole thrown past an edge keeps flying and drowns where it lands in it, the
+  camera's bounds stretching to follow (#584). Out of the bottom with no sea under it, or
+  `OFF_MAP_MARGIN_PX` (1024) past a side, it is lost (`DamageSource::OffMap`: "flew off the
+  map", no splash, no gravestone).
 - A buried worm is pushed out (up, else sideways or down); a worm pinned on a wall it can't
   slide down steps ½ px off and falls. `World::active` is the one worm receiving input.
 - **Movement tools** (#112) are `LaunchKind::Movement` weapons calling `worm::enter_tool`.

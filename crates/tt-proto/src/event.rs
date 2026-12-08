@@ -23,8 +23,11 @@ pub enum DamageSource {
     },
     /// Fall damage.
     Fall,
-    /// Drowning / out of bounds.
+    /// Drowning: it reached the sea, wherever (past the map's sides too, #584).
     Drown,
+    /// It left the world without reaching water (#584): out of the bottom of a map with no
+    /// sea, or thrown far past a side.
+    OffMap,
     /// Environmental event or hazardous material (lava, acid).
     Environment,
     /// Sudden death.

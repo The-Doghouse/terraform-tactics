@@ -222,8 +222,14 @@ impl CameraController {
         self.zoom_velocity = v.x;
         if let Some((min, max)) = self.bounds {
             let half = self.camera.viewport / (2.0 * self.camera.zoom);
-            let lo = min + half;
-            let hi = (max - half).max(lo);
+            let mut lo = min + half;
+            let mut hi = (max - half).max(lo);
+            // What it follows may leave the map (a mole thrown past the edge, #584): the
+            // bounds stretch to keep it in view.
+            if let (Some(t), false) = (self.target, self.manual) {
+                lo = lo.min(t);
+                hi = hi.max(t);
+            }
             self.camera.center = self.camera.center.clamp(lo, hi);
         }
         self.punch.0 *= (-self.punch_rate * dt).exp();
@@ -274,6 +280,26 @@ mod tests {
 
     fn cam() -> Camera {
         Camera::new(Vec2::new(1000.0, 500.0), 2.0, Vec2::new(1920.0, 1080.0))
+    }
+
+    #[test]
+    fn the_bounds_stretch_to_follow_a_mole_off_the_map() {
+        // #584: a mole thrown past the edge stays in view on its way to the sea.
+        let mut c = CameraController::new(Camera::new(
+            Vec2::new(500.0, 300.0),
+            1.0,
+            Vec2::new(400.0, 300.0),
+        ));
+        c.bounds = Some((Vec2::ZERO, Vec2::new(1000.0, 600.0)));
+        c.target = Some(Vec2::new(1500.0, 300.0));
+        for _ in 0..600 {
+            c.update(1.0 / 60.0);
+        }
+        assert!(c.camera.center.x > 1400.0, "{:?}", c.camera.center);
+        // Panned by hand, the map's bounds hold.
+        c.manual = true;
+        c.update(1.0 / 60.0);
+        assert!(c.camera.center.x <= 800.0 + 1e-3, "{:?}", c.camera.center);
     }
 
     #[test]

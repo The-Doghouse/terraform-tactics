@@ -356,6 +356,7 @@ fn kill_line(
         D::Weapon { by: None, .. } => String::from("was blown up"),
         D::Fall => String::from("fell to their death"),
         D::Drown => String::from("drowned"),
+        D::OffMap => String::from("flew off the map"),
         D::Environment => String::from("was claimed by the elements"),
         D::SuddenDeath => String::from("fell to sudden death"),
         D::Poison => String::from("succumbed to poison"),
