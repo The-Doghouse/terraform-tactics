@@ -59,6 +59,8 @@ pub struct Rules {
     /// `match.teamHealthPool`: each team's HP, split evenly across its worms at setup
     /// (replacing `wormHealth`).
     pub team_health_pool: Option<Fx>,
+    /// Crafting (ADR 0005).
+    pub craft: crate::crafting::CraftRules,
 }
 
 /// Which worm of a team plays its turn (`misc.wormSelect`, §14).
@@ -111,6 +113,7 @@ impl Rules {
                 .iter()
                 .filter_map(|(id, w)| Some((content.effect_id(id)?, *w)))
                 .collect();
+            r.craft = crate::crafting::CraftRules::from_content(content);
             r.crates.weights =
                 crate::crates::CrateRules::from_content(content, &m.def.crates.exclusions);
             r.crates.trap_blast = content.weapons.id_of("crate_trap");
@@ -290,6 +293,8 @@ pub struct World {
     pub vehicles: Arena<tt_proto::VehicleId, crate::vehicles::Vehicle>,
     /// Burning flames (`Burn`).
     pub fires: Arena<tt_proto::FireId, crate::fires::Flame>,
+    /// Crafting (ADR 0005): salvage drops and their RNG.
+    pub craft: crate::crafting::CraftState,
     /// Environmental events (§8).
     pub env: crate::environment::EnvState,
     /// Moving liquid cells.
@@ -338,6 +343,7 @@ impl World {
             ^ (sh as u64).rotate_left(29)
             ^ ((sh >> 64) as u64).rotate_left(41);
         let rng = Pcg64::from_seed(folded);
+        let craft = crate::crafting::CraftState::new(&rng);
         let mut world = World {
             sim_version: SIM_VERSION,
             tick: 0,
@@ -350,6 +356,7 @@ impl World {
             crates: Arena::new(),
             vehicles: Arena::new(),
             fires: Arena::new(),
+            craft,
             env: crate::environment::EnvState::default(),
             liquid: crate::liquid::LiquidState::default(),
             prev_input: TickInput::default(),
@@ -435,6 +442,13 @@ impl World {
         //     terrain → damage → cleanup). Each issue adds its pass. ---
         let debris_cfg = DebrisConfig::default();
         crate::turn::pre_step(self, input);
+        // Crafting is instant and not a shot (ADR 0005): the turn's player only.
+        if let Some(team) = self.turn.team {
+            let player = self.teams[team.0 as usize].player;
+            if let Some(Command::Craft { recipe }) = &input.get(player).command {
+                crate::crafting::craft(self, content, team, *recipe);
+            }
+        }
 
         // Debug commands, in player order.
         if self.rules.debug_input {
@@ -582,6 +596,9 @@ impl World {
         // Crates: parachutes and pickups.
         crate::crates::step_all(self, content);
 
+        // Salvage: fallen moles' shares, drops and pickups (ADR 0005).
+        crate::crafting::step_all(self);
+
         // Fire.
         crate::fires::step_all(self);
 
@@ -632,6 +649,7 @@ impl World {
             crates: &'a Arena<tt_proto::CrateId, crate::crates::CratePickup>,
             vehicles: &'a Arena<tt_proto::VehicleId, crate::vehicles::Vehicle>,
             fires: &'a Arena<tt_proto::FireId, crate::fires::Flame>,
+            craft: &'a crate::crafting::CraftState,
             env: &'a crate::environment::EnvState,
             liquid: &'a crate::liquid::LiquidState,
             prev_input: &'a TickInput,
@@ -652,6 +670,7 @@ impl World {
             crates,
             vehicles,
             fires,
+            craft,
             env,
             liquid,
             prev_input,
@@ -675,6 +694,7 @@ impl World {
             crates,
             vehicles,
             fires,
+            craft,
             env,
             liquid,
             prev_input,
@@ -889,5 +909,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x0d9a_ccc8_22b6_8fe1_07a7_ef2a_c7f9_67fb;
+    const GOLDEN: u128 = 0x4c42_22fc_780d_04a4_8e99_a2ab_eec0_6b99;
 }

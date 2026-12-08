@@ -42,6 +42,8 @@ pub const SUDDEN_DEATH: u64 = domain("sudden_death");
 pub const FIRE: u64 = domain("fire");
 /// Which worm plays (`worm_select: Random`).
 pub const WORM_SELECT: u64 = domain("worm_select");
+/// Crafting: salvage drops (ADR 0005). Seeded once into `CraftState::rng`.
+pub const SALVAGE: u64 = domain("salvage");
 
 /// Every domain, for the uniqueness test. Keep in sync.
 pub const ALL: &[(&str, u64)] = &[
@@ -57,6 +59,7 @@ pub const ALL: &[(&str, u64)] = &[
     ("sudden_death", SUDDEN_DEATH),
     ("fire", FIRE),
     ("worm_select", WORM_SELECT),
+    ("salvage", SALVAGE),
 ];
 
 #[cfg(test)]

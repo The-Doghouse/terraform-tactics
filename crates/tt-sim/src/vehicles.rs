@@ -656,6 +656,7 @@ fn step_one(
         world.unboard(id);
         world.vehicles.remove(id);
         if destroyed && !sunk {
+            crate::crafting::wreck(world, pos);
             if let Some(blast) = content.weapons.id_of(&k.wreck) {
                 let ctx = EffectCtx {
                     weapon: blast,

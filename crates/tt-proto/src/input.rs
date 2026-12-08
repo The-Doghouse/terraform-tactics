@@ -1,6 +1,6 @@
 //! Per-tick player input: the only thing lockstep peers exchange (CLAUDE.md §12.1).
 
-use crate::ids::{PlayerId, WeaponId, WormId};
+use crate::ids::{PlayerId, RecipeId, WeaponId, WormId};
 use crate::IVec2;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,12 @@ pub enum Command {
         at: IVec2,
         /// Radius in pixels.
         radius: u16,
+    },
+    /// Craft a recipe from the team's salvage (ADR 0005): instant, not a shot. Ignored at
+    /// no cost when it isn't allowed (`World::recipe_status` says why).
+    Craft {
+        /// The recipe.
+        recipe: RecipeId,
     },
 }
 

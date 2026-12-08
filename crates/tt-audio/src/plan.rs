@@ -276,6 +276,14 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             SimEvent::MineTriggered { pos, .. } => sfx(&mut out, "mine/beep", *pos, 0.0),
             SimEvent::MineDud { pos, .. } => sfx(&mut out, "mine/fizzle", *pos, 0.0),
             SimEvent::Teleported { to, .. } => sfx(&mut out, "teleport", *to, 0.0),
+            SimEvent::SalvageCollected { pos, .. } => sfx(&mut out, "pickup", *pos, -6.0),
+            SimEvent::Crafted { .. } => out.push(PlayRequest {
+                bus: Bus::Sfx,
+                cue: "pickup".into(),
+                pan: 0.0,
+                gain_db: 0.0,
+                muffled: false,
+            }),
             SimEvent::CrateCollected { worm, .. } | SimEvent::Healed { worm, .. } => {
                 if let (SimEvent::CrateCollected { .. }, Some(t)) = (e, ctx.team_of.get(worm)) {
                     speech.push((*t, SpeechCue::CrateGet));

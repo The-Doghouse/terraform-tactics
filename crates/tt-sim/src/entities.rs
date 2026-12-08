@@ -38,6 +38,8 @@ pub struct Team {
     pub low_bounce: bool,
     /// The team's girder angle, in steps of 22.5° up from level (0–7, #498).
     pub girder_step: u8,
+    /// Salvage held, by `SalvageId` (ADR 0005), each at most `crafting::POUCH_MAX`.
+    pub salvage: alloc::vec::Vec<u16>,
 }
 
 impl Team {
@@ -55,6 +57,7 @@ impl Team {
             fuse_seconds: 0,
             low_bounce: false,
             girder_step: 0,
+            salvage: alloc::vec::Vec::new(),
         }
     }
 }
