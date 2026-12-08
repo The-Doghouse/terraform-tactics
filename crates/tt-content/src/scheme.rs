@@ -68,6 +68,9 @@ pub struct Scheme {
     pub crafting: Crafting,
     /// Everything else.
     pub misc: Misc,
+    /// Match modifiers rolled or picked for this match (#532), already applied to the
+    /// sections above: listed for the HUD and the intro reels, never applied again.
+    pub modifiers: Vec<String>,
 }
 
 impl Default for Scheme {
@@ -88,6 +91,7 @@ impl Default for Scheme {
             vehicles: Vehicles::default(),
             crafting: Crafting::default(),
             misc: Misc::default(),
+            modifiers: Vec::new(),
         }
     }
 }
@@ -545,6 +549,10 @@ pub struct Misc {
     /// Players may show the trajectory hint (C): a dotted arc of the shot (#257).
     #[serde(alias = "trajectory_hint")]
     pub trajectory_hint: bool,
+    /// Fire burns the ground itself (#532's "Tinderbox"): soil, sand and snow catch like
+    /// wood (§7.3, #689).
+    #[serde(alias = "everything_burns")]
+    pub everything_burns: bool,
 }
 
 impl Default for Misc {
@@ -561,6 +569,7 @@ impl Default for Misc {
             deferred_death: true,
             replay_auto_save: true,
             trajectory_hint: false,
+            everything_burns: false,
         }
     }
 }

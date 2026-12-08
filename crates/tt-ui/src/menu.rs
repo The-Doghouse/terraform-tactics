@@ -78,6 +78,8 @@ pub struct MatchSetup {
     pub seed: u64,
     /// Local, host or join.
     pub net: Net,
+    /// Match modifiers rolled from the seed (#532), 0–3.
+    pub modifiers: u8,
 }
 
 impl Default for MatchSetup {
@@ -92,6 +94,7 @@ impl Default for MatchSetup {
             size: "small".into(),
             seed: 1,
             net: Net::Local,
+            modifiers: 1,
         }
     }
 }
@@ -253,6 +256,7 @@ impl Menu {
             size: self.setup.size.clone(),
             seed: (mix >> 40) + 1,
             net: Net::Local,
+            modifiers: self.setup.modifiers,
         }
     }
 
@@ -268,6 +272,7 @@ impl Menu {
             map: s.map.clone(),
             theme: s.theme.clone(),
             size: s.size.clone(),
+            modifiers: s.modifiers,
         };
     }
 
@@ -876,6 +881,19 @@ impl Menu {
                     &self.catalog.themes,
                     "the scheme's",
                 );
+                // Match modifiers (#532): rule changes rolled from the seed.
+                ui.label("Modifiers").on_hover_text(
+                    "Random rule changes rolled from the seed: low gravity, fragile moles, a crate every turn…",
+                );
+                egui::ComboBox::from_id_salt("modifiers")
+                    .width(260.0)
+                    .selected_text(MODIFIER_CHOICES[s.modifiers.min(3) as usize])
+                    .show_ui(ui, |ui| {
+                        for (n, label) in MODIFIER_CHOICES.iter().enumerate() {
+                            ui.selectable_value(&mut s.modifiers, n as u8, *label);
+                        }
+                    });
+                ui.end_row();
                 ui.label("Size");
                 egui::ComboBox::from_id_salt("size")
                     .width(260.0)
@@ -1564,6 +1582,9 @@ fn key_chip(ui: &mut egui::Ui, text: &str, waiting: bool, id: (Action, usize)) -
 /// Quick Match's map type (#534).
 pub const QUICK_MAP: &str = "wildlands";
 
+/// The Modifiers picker's choices, by count (#532).
+pub const MODIFIER_CHOICES: [&str; 4] = ["Off", "1 random", "2 random", "3 random"];
+
 /// The hub's width (#534).
 const HUB_WIDTH: f32 = 760.0;
 
@@ -1584,6 +1605,7 @@ fn setup_from(last: &LastMatch, catalog: &Catalog) -> MatchSetup {
         teams,
         ai_teams: last.ai_teams.min(teams - 1),
         ai_level: last.ai_level.clamp(1, 5),
+        modifiers: last.modifiers.min(3),
         scheme,
         map: known(&catalog.maps, &last.map),
         theme: known(&catalog.themes, &last.theme),

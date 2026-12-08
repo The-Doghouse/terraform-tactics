@@ -176,6 +176,43 @@ pub struct MatchConfig {
     pub host: HostMode,
     /// Local only, hosting remote players over QUIC, or joining someone else's match.
     pub net: NetMode,
+    /// Match modifiers (#532).
+    pub modifiers: Modifiers,
+}
+
+/// Which match modifiers (#532) a match plays with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Modifiers {
+    /// None.
+    #[default]
+    Off,
+    /// This many (1–3) rolled from the match seed, so a rematch on the same seed rolls
+    /// the same and the next seed rolls new ones.
+    Roll(u8),
+    /// These, by id.
+    Pick(Vec<String>),
+}
+
+impl Modifiers {
+    /// The modifier ids for a match with `seed`.
+    pub fn ids(&self, content: &Content, seed: u64) -> Vec<String> {
+        match self {
+            Modifiers::Off => Vec::new(),
+            Modifiers::Roll(n) => content.roll_modifiers(seed, *n as usize),
+            Modifiers::Pick(ids) => ids.clone(),
+        }
+    }
+
+    /// From a command line or settings value: `off`, `1`–`3`, or ids joined by commas.
+    pub fn parse(s: &str) -> Modifiers {
+        match s.trim() {
+            "" | "off" | "0" => Modifiers::Off,
+            n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => {
+                Modifiers::Roll(n.parse::<u8>().unwrap_or(1).min(3))
+            }
+            ids => Modifiers::Pick(ids.split(',').map(|s| s.trim().to_string()).collect()),
+        }
+    }
 }
 
 /// The net status line (#265): a desync `(tick, dump dir)` wins; else a pause for
@@ -350,6 +387,7 @@ impl Game {
             .clone()
             .ok_or_else(|| anyhow::anyhow!("this replay has no map"))?;
         let cfg = MatchConfig {
+            modifiers: Default::default(),
             seed: 1,
             size: MapSize::Small,
             teams: 2,
@@ -1046,6 +1084,8 @@ pub struct Game {
     flash: (f64, f32),
     /// HUD animation state and this frame's HUD (§11.2).
     pub hud: (tt_ui::hud::HudState, tt_render::hud::HudBatch),
+    /// The match's modifiers on screen (#532): reels as it opens, then a badge.
+    pub reel: tt_ui::modifiers::ModifierReel,
     /// The Tab weapon grid (§11.2).
     pub grid: tt_ui::weapon_grid::WeaponGrid,
     last_dt: f32,
@@ -1513,6 +1553,7 @@ impl Game {
         // Open on the whole map (the establishing shot, #260), then ease to play zoom.
         let camera = map_camera(&world, viewport);
         let audio_ctx = audio_context_for(&content, &world);
+        let reel = modifier_reel(&content);
         let settings = load_settings();
         let strings = tt_ui::i18n::Strings::new(&settings.language);
         #[allow(unused_mut)]
@@ -1533,6 +1574,7 @@ impl Game {
             planes: Vec::new(),
             flash: (f64::NEG_INFINITY, 0.0),
             hud: Default::default(),
+            reel,
             grid: Default::default(),
             last_dt: 0.0,
             accumulator: 0.0,
@@ -2312,6 +2354,13 @@ impl Game {
         // The round nearing sudden death, and sudden death itself (#647).
         if let Some(cue) = self.hud.0.take_round_cue() {
             self.ui_sounds.push(cue);
+        }
+        // The modifier reels tick as they spin and clunk as they land (#532).
+        let (tick, land) = self.reel.take_cues();
+        if land {
+            self.ui_sounds.push("ui/setting");
+        } else if tick {
+            self.ui_sounds.push("ui/aim");
         }
         // The weapon pane slides open and shut with a swish and a latch (#588).
         if self.grid.open != self.grid_was_open {
@@ -4591,6 +4640,16 @@ impl Game {
                 health: self.input.settings.health_display,
             },
         );
+        // The match's modifiers (#532): reels as it opens, then a badge (off while the
+        // weapon pane covers the corner).
+        self.reel.draw(
+            batch,
+            camera.viewport,
+            self.input.settings.hud_scale.clamp(1.0, 2.0),
+            self.time as f32,
+            self.grid.visible(),
+            self.help || self.paused,
+        );
         if let Some(a) = flash {
             batch.items.insert(
                 0,
@@ -4665,6 +4724,35 @@ impl Game {
     }
 }
 
+/// The reels and badge for the match's modifiers (#532), read from its scheme.
+fn modifier_reel(content: &Content) -> tt_ui::modifiers::ModifierReel {
+    let mut r = tt_ui::modifiers::ModifierReel::default();
+    let ids = content
+        .scheme
+        .as_ref()
+        .map(|s| s.def.modifiers.clone())
+        .unwrap_or_default();
+    let active = ids
+        .iter()
+        .map(|id| match content.modifiers.get(id) {
+            Some(m) => tt_ui::modifiers::Shown {
+                name: m.name.clone(),
+                description: m.description.clone(),
+            },
+            // A modifier this build doesn't know (it came in a header): its id.
+            None => tt_ui::modifiers::Shown {
+                name: id.clone(),
+                description: String::new(),
+            },
+        })
+        .collect();
+    r.set(
+        active,
+        content.modifiers.values().map(|m| m.name.clone()).collect(),
+    );
+    r
+}
+
 /// Which peer plays which players: the local client is `PeerId(1)`, remote peers follow.
 type PeerSlots = std::collections::BTreeMap<PeerId, Vec<PlayerId>>;
 
@@ -4673,9 +4761,10 @@ type PeerSlots = std::collections::BTreeMap<PeerId, Vec<PlayerId>>;
 /// each remote peer one of the last), and how many teams are remote. Shared by a first
 /// match and a rematch (#668), so a rematch's peers are the ones already connected.
 fn host_setup(cfg: &MatchConfig, base: &Content) -> anyhow::Result<(ReplayHeader, PeerSlots, u8)> {
+    let mods = cfg.modifiers.ids(base, cfg.seed);
     let content = base
-        .for_preset(&cfg.scheme)
-        .map_err(|e| anyhow::anyhow!("scheme {:?}: {e}", cfg.scheme))?;
+        .for_preset_with(&cfg.scheme, &mods)
+        .map_err(|e| anyhow::anyhow!("scheme {:?} with {mods:?}: {e}", cfg.scheme))?;
     let (seed, size) = (cfg.seed, cfg.size);
     // Map type and theme: the command line, else the scheme's map section.
     let scheme_map = content.scheme.as_ref().map(|s| &s.def.map);
@@ -5239,6 +5328,7 @@ pub(crate) mod tests {
 
     pub(crate) fn cfg(debug_carve: bool) -> MatchConfig {
         MatchConfig {
+            modifiers: Default::default(),
             seed: 3,
             size: MapSize::Small,
             teams: 2,
@@ -6387,6 +6477,7 @@ pub(crate) mod tests {
     fn tap(scheme: &str, weapon: tt_proto::WeaponId) -> (Game, bool, Vec<String>) {
         let mut g = Game::new(
             &MatchConfig {
+                modifiers: Default::default(),
                 scheme: scheme.into(),
                 ..cfg(false)
             },
@@ -6471,6 +6562,7 @@ pub(crate) mod tests {
         for scheme in ["intermediate", "vehicles_only"] {
             let g = Game::new(
                 &MatchConfig {
+                    modifiers: Default::default(),
                     scheme: scheme.into(),
                     ..cfg(false)
                 },
@@ -6623,6 +6715,7 @@ pub(crate) mod tests {
         let ready = |scheme: &str| {
             let mut g = Game::new(
                 &MatchConfig {
+                    modifiers: Default::default(),
                     scheme: scheme.into(),
                     ..cfg(false)
                 },
@@ -7744,7 +7837,10 @@ pub(crate) mod tests {
             let axis = |d: f32, w: f32| {
                 d.abs() < 0.01 || (d - w).abs() < 0.01 || (d * w > 0.0 && d.abs() < w.abs())
             };
-            let ok = axis(d.x, world.x) && axis(d.y, world.y);
+            // A plate by the turn dial's corner (#685) stacks below it in one frame and
+            // not the other: it may jump down that column.
+            let by_dial = pos(x).x.max(pos(y).x) > calm.viewport.x - 280.0;
+            let ok = axis(d.x, world.x) && (axis(d.y, world.y) || by_dial);
             assert!(
                 ok,
                 "an item moved by {d}, neither 0 nor the world's {world}: {x:?} -> {y:?}"

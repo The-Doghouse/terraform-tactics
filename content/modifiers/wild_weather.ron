@@ -1,0 +1,3 @@
+Modifier(id: "wild_weather", name: "Wild Weather", description: "Four to six storms, quakes and eruptions a match.",
+  icon: "mod/storm", tags: ["events"], excludes: [],
+  patch: (eventsPerMatch: (4, 6), eventWeights: {"earthquake": 1.0, "rain": 1.0, "sandstorm": 0.8, "meteor_shower": 0.6, "eruption": 0.6, "low_gravity": 0.6}))

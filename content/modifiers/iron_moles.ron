@@ -1,0 +1,2 @@
+Modifier(id: "iron_moles", name: "Thick Skin", description: "Moles start with double health: a long war.",
+  icon: "mod/iron", tags: ["health"], excludes: ["health", "short"], patch: (moleHealthScale: 2.0, roundTimeScale: 1.3))

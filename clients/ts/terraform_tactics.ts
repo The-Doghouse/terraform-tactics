@@ -360,6 +360,11 @@ export class Client {
     return this.request("POST", `/lobbies`, { json, idempotencyKey });
   }
 
+  /**  (`POST /modifiers`) */
+  async createModifiers(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("POST", `/modifiers`, { query, json, idempotencyKey });
+  }
+
   /**  (`POST /recipes`) */
   async createRecipes(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
     return this.request("POST", `/recipes`, { query, json, idempotencyKey });
@@ -403,6 +408,11 @@ export class Client {
   /**  (`DELETE /lobbies/{id}`) */
   async deleteLobby(id: string, idempotencyKey?: string): Promise<void> {
     return this.request("DELETE", `/lobbies/${encodeURIComponent(id)}`, { idempotencyKey });
+  }
+
+  /**  (`DELETE /modifiers/{id}`) */
+  async deleteModifiers(id: string, idempotencyKey?: string): Promise<void> {
+    return this.request("DELETE", `/modifiers/${encodeURIComponent(id)}`, { idempotencyKey });
   }
 
   /**  (`DELETE /recipes/{id}`) */
@@ -470,6 +480,11 @@ export class Client {
     return this.request("GET", `/matches/${encodeURIComponent(id)}`, {  });
   }
 
+  /**  (`GET /modifiers/{id}`) */
+  async getModifiers(id: string): Promise<Item> {
+    return this.request("GET", `/modifiers/${encodeURIComponent(id)}`, {  });
+  }
+
   /**  (`GET /recipes/{id}`) */
   async getRecipes(id: string): Promise<Item> {
     return this.request("GET", `/recipes/${encodeURIComponent(id)}`, {  });
@@ -533,6 +548,11 @@ export class Client {
   /**  (`GET /lobbies`) */
   async listLobbies(query: { has_space?: boolean } = {}): Promise<Array<LobbyInfo>> {
     return this.request("GET", `/lobbies`, { query });
+  }
+
+  /**  (`GET /modifiers`) */
+  async listModifiers(query: { category?: string; tag?: string; page?: number; per_page?: number } = {}): Promise<Array<Item>> {
+    return this.request("GET", `/modifiers`, { query });
   }
 
   /**  (`GET /recipes`) */
@@ -615,6 +635,11 @@ export class Client {
     return this.request("PUT", `/effects/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
   }
 
+  /**  (`PUT /modifiers/{id}`) */
+  async replaceModifiers(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("PUT", `/modifiers/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
+  }
+
   /**  (`PUT /recipes/{id}`) */
   async replaceRecipes(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
     return this.request("PUT", `/recipes/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
@@ -653,6 +678,11 @@ export class Client {
   /**  (`GET /effects/schema`) */
   async schemaEffects(): Promise<Record<string, unknown>> {
     return this.request("GET", `/effects/schema`, {  });
+  }
+
+  /**  (`GET /modifiers/schema`) */
+  async schemaModifiers(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/modifiers/schema`, {  });
   }
 
   /**  (`GET /recipes/schema`) */
@@ -708,6 +738,11 @@ export class Client {
   /**  (`POST /maps/validate`) */
   async validateMap(json: unknown, query: { teams?: number; moles_per_team?: number } = {}, idempotencyKey?: string): Promise<MapVerdict> {
     return this.request("POST", `/maps/validate`, { query, json, idempotencyKey });
+  }
+
+  /**  (`POST /modifiers/validate`) */
+  async validateModifiers(json: unknown, idempotencyKey?: string): Promise<ValidationReport> {
+    return this.request("POST", `/modifiers/validate`, { json, idempotencyKey });
   }
 
   /**  (`POST /recipes/validate`) */

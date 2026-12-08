@@ -1,0 +1,2 @@
+Modifier(id: "grounded", name: "Grounded", description: "No movement tools at all. Walk, jump, or stay put.",
+  icon: "mod/boots", tags: ["movement"], excludes: ["movement"], patch: (categoryAmmo: {"movement": Limited(0)}))

@@ -1,0 +1,2 @@
+Modifier(id: "duds", name: "Faulty Wiring", description: "Twice the mines and barrels, but half the mines are duds.",
+  icon: "mod/mine", tags: ["mines"], excludes: [], patch: (mineDudChance: 0.5, objectDensityScale: 2.0))

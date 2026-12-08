@@ -28,6 +28,11 @@ pub fn flammable(id: MaterialId) -> bool {
     id == m::WOOD
 }
 
+/// What also burns when the scheme says everything does (#532): soil and sand.
+pub fn tinder(id: MaterialId) -> bool {
+    id == m::SOIL || id == m::SAND
+}
+
 /// What a material melts to beside a flame (ice and snow: water).
 pub fn melts_to(id: MaterialId) -> Option<MaterialId> {
     (id == m::ICE || id == m::SNOW).then_some(m::WATER)
@@ -106,9 +111,11 @@ pub(crate) fn flame_reacts(world: &mut World, at: Vec2Fx) -> FlameReaction {
     }
     let (mut burned, mut melted) = (Vec::new(), Vec::new());
     let mut catch = None;
+    let all = world.rules.everything_burns;
+    let burns = |id: MaterialId| flammable(id) || (all && tinder(id));
     for p in disk(c, FLAME_REACH) {
         let id = world.terrain.material_at(p.x, p.y);
-        if flammable(id) {
+        if burns(id) {
             if (burned.len() as u32) < BURN_PER_TICK {
                 world.terrain.set(p.x, p.y, m::AIR);
                 burned.push(p);
@@ -125,7 +132,7 @@ pub(crate) fn flame_reacts(world: &mut World, at: Vec2Fx) -> FlameReaction {
     // Wood still beside the burn, one ring out: the fire creeps on.
     if catch.is_none() && !burned.is_empty() {
         catch = disk(c, FLAME_REACH + 3)
-            .find(|p| flammable(world.terrain.material_at(p.x, p.y)))
+            .find(|p| burns(world.terrain.material_at(p.x, p.y)))
             .map(|p| Vec2Fx::from_ints(p.x, p.y) + Vec2Fx::new(Fx::HALF, Fx::HALF));
     }
     if !burned.is_empty() || !melted.is_empty() {

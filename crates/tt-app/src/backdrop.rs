@@ -24,6 +24,7 @@ const MAPS: [&str; 4] = ["wildlands", "classic_hills", "multi_island", "canyon"]
 /// The backdrop's match for `seed`: theme and map type follow from it.
 pub fn config(seed: u64) -> MatchConfig {
     MatchConfig {
+        modifiers: Default::default(),
         seed,
         size: MapSize::Small,
         teams: 3,

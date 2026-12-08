@@ -1,0 +1,2 @@
+Modifier(id: "supply_drop", name: "Supply Drop", description: "A crate every turn, and no traps.",
+  icon: "mod/crate", tags: ["crates"], excludes: ["crates"], patch: (crateRate: 1.0, trapChance: 0.0))

@@ -1,0 +1,2 @@
+Modifier(id: "moon_base", name: "Moon Base", description: "Half gravity all match: long throws, high jumps, soft falls.",
+  icon: "mod/moon", tags: ["gravity"], excludes: ["gravity"], patch: (gravityScale: 0.5))

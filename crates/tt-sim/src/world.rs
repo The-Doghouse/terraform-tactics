@@ -61,6 +61,8 @@ pub struct Rules {
     pub team_health_pool: Option<Fx>,
     /// Crafting (ADR 0005).
     pub craft: crate::crafting::CraftRules,
+    /// Fire burns soil, sand and snow too (#532, `misc.everythingBurns`).
+    pub everything_burns: bool,
 }
 
 /// Which worm of a team plays its turn (`misc.wormSelect`, §14).
@@ -141,6 +143,7 @@ impl Rules {
             r.no_friendly_fire = !misc.friendly_fire;
             r.movement.anti_sink = misc.anti_sink;
             r.crates.donor = misc.donor_cards;
+            r.everything_burns = misc.everything_burns;
             r.movement.collide = misc.mole_collision;
             r.deferred_death = misc.deferred_death;
             r.death_blast = content.weapons.id_of("death_blast");
@@ -940,5 +943,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x8246_ed09_931a_6629_028b_db89_0a6f_40f3;
+    const GOLDEN: u128 = 0x42a2_2e9c_43f7_d8be_c10f_4c64_6ad3_66c6;
 }

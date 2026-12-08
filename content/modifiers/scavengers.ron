@@ -1,0 +1,2 @@
+Modifier(id: "scavengers", name: "Scavengers", description: "Only the bazooka is free. Everything else, you find.",
+  icon: "mod/scrap", tags: ["ammo"], excludes: ["ammo"], patch: (freeWeapons: 2, crateRate: 0.8))

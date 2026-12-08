@@ -1,0 +1,2 @@
+Modifier(id: "big_bang", name: "Big Bang", description: "Every blast is 40% wider. The map won't last.",
+  icon: "mod/blast", tags: ["blast"], excludes: ["blast"], patch: (radiusScale: 1.4))

@@ -1,0 +1,2 @@
+Modifier(id: "gale_force", name: "Gale Force", description: "Wind up to full strength every turn, shifting mid-turn.",
+  icon: "mod/wind", tags: ["wind"], excludes: ["wind"], patch: (windScale: 5.0, windDrift: 0.4))

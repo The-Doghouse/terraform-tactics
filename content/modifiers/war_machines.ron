@@ -1,0 +1,2 @@
+Modifier(id: "war_machines", name: "War Machines", description: "Half of all crates hold a vehicle.",
+  icon: "mod/tank", tags: ["vehicles"], excludes: [], patch: (vehicleCrateChance: 0.5, crateRate: 0.6))

@@ -9,7 +9,7 @@ use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{MapParams, MapSize, MapTypeId, SimEvent, TeamId, ThemeId, TickInput};
 use tt_sim::{Content, MapRequirements, World};
 
-const GOLDEN: u128 = 0xf5d8_dcdc_6b46_4e79_ef27_b066_2187_d9e7;
+const GOLDEN: u128 = 0xb518_47f0_435a_ef8a_03da_e715_3f35_2a58;
 
 fn content() -> Content {
     tt_content::load::workspace_content()

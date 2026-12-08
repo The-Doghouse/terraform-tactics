@@ -1,0 +1,2 @@
+Modifier(id: "air_superiority", name: "Air Superiority", description: "Two of every air strike, and they come in crates.",
+  icon: "mod/plane", tags: ["air"], excludes: [], patch: (categoryAmmo: {"air": Limited(2)}, categoryCrateWeight: {"air": 1.0}))
