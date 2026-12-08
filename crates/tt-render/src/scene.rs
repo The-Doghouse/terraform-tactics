@@ -102,6 +102,14 @@ pub struct VehSnap {
     pub fuel_max: f32,
     /// Who rides it.
     pub rider: Option<WormId>,
+    /// Velocity, px/tick (#589).
+    pub vel: Vec2,
+    /// On the ground.
+    pub grounded: bool,
+    /// The slope under it when on the ground, radians (+ clockwise), as `ground_tilt`.
+    pub tilt: Option<f32>,
+    /// Health over its kind's full health, 0–1 (damage smoke and sparks).
+    pub health: f32,
 }
 
 /// How tall a vehicle sprite's frame draws over its hull's diameter (#537). Like a mole,
@@ -853,6 +861,15 @@ impl SceneSnapshot {
                         .get(v.kind.0 as usize)
                         .map_or(0.0, |k| k.fuel_ticks as f32),
                     rider: v.rider,
+                    vel: v2(v.vel),
+                    grounded: v.grounded,
+                    tilt: v.grounded.then(|| {
+                        let r = to_f32(v.radius);
+                        ground_tilt(&world.terrain, v2(v.pos), r, r * 0.75)
+                    }),
+                    health: content.vehicles.get(v.kind.0 as usize).map_or(1.0, |k| {
+                        (to_f32(v.health) / to_f32(k.health)).clamp(0.0, 1.0)
+                    }),
                 })
                 .collect(),
             crates: world
@@ -1320,6 +1337,8 @@ pub struct SceneState {
     /// Turn of each projectile and object (#600), by [`gadget_key`]: integrated from its
     /// velocity while it flies, eased onto the ground's slope at rest.
     spins: BTreeMap<GadgetKey, f32>,
+    /// Vehicle rigs' springs, wheels and rotors (#589).
+    vehs: BTreeMap<tt_proto::VehicleId, crate::vehicle_rig::VehAnim>,
     /// The longest fuse each lit charge has shown, s (#600): how far down its fuse burns.
     fuses: BTreeMap<GadgetKey, f32>,
     /// Blasts playing out (#72, #512).
@@ -1440,6 +1459,7 @@ impl Default for SceneState {
             trail_accum: 0.0,
             time: 0.0,
             spins: BTreeMap::new(),
+            vehs: BTreeMap::new(),
             fuses: BTreeMap::new(),
             blasts: Vec::new(),
             blast_styles: Vec::new(),
@@ -1825,6 +1845,155 @@ impl SceneState {
                     );
                 }
             }
+        }
+    }
+
+    /// A vehicle's rider (#589): through a hatch, its body and eyes at `head` (the turret
+    /// drawn after hides all but its head); at a window, just its eyes. Scaled `s`.
+    #[allow(clippy::too_many_arguments)]
+    fn rider(
+        &mut self,
+        atlas: &GpuAtlas,
+        w: &WormSnap,
+        head: Vec2,
+        facing: f32,
+        rot: f32,
+        s: f32,
+        body: bool,
+    ) {
+        let turn = |v: Vec2| Vec2::from_angle(rot).rotate(Vec2::new(v.x * facing, v.y) * s);
+        let mut push = |name: &str, at: Vec2| {
+            if atlas.has(name) {
+                let r = atlas.region(name);
+                self.instances[Layer::Main as usize].push(
+                    SpriteInstance::new(r, at, rot, facing, [1.0; 4]).sized(Vec2::from(r.size) * s),
+                );
+            }
+        };
+        if body {
+            // The body's pivot sits 17.5 px under the head (`rig::HEAD`).
+            push("mole/body", head + turn(Vec2::new(0.0, 17.5)));
+        }
+        push("mole/eyes/white", head);
+        let look = Vec2::new(w.aim_deg.to_radians().cos(), -w.aim_deg.to_radians().sin());
+        push("mole/pupils", head + turn(look * 0.9));
+    }
+
+    /// A vehicle's running effects (#589): exhaust, a hovercraft's spray, a drill's sparks
+    /// and spoil, a submarine's bubbles, and smoke and sparks once it's badly hurt. `place`
+    /// turns its art units into world px.
+    fn vehicle_fx(
+        &mut self,
+        kind: crate::vehicle_rig::Kind,
+        v: &VehSnap,
+        anim: &crate::vehicle_rig::VehAnim,
+        place: &dyn Fn(Vec2) -> Vec2,
+        dt: f32,
+    ) {
+        use crate::vehicle_rig::Kind;
+        let running = v.rider.is_some() && (v.fuel_max <= 0.0 || v.fuel > 0.0);
+        let back = Vec2::new(-v.facing, 0.0);
+        let speed = v.vel.x.abs();
+        if running {
+            if let Some(pipe) = match kind {
+                Kind::Tank => Some(Vec2::new(-14.0, -9.0)),
+                Kind::DrillRig => Some(Vec2::new(-10.5, -9.5)),
+                _ => None,
+            } {
+                if self.rng.unit() < dt * (5.0 + speed * 12.0) {
+                    self.burst(
+                        ParticleKind::Smoke,
+                        place(pipe),
+                        1,
+                        (6.0, 16.0),
+                        (0.6, 1.2),
+                        (2.5, 4.0),
+                        [0.45, 0.43, 0.4, 0.4],
+                        back * 20.0 + Vec2::new(0.0, -25.0),
+                    );
+                }
+            }
+            match kind {
+                Kind::Hovercraft if speed > 0.2 && self.rng.unit() < dt * 40.0 => {
+                    let side = if self.rng.unit() < 0.5 { -1.0 } else { 1.0 };
+                    self.burst(
+                        ParticleKind::Droplet,
+                        place(Vec2::new(13.0 * side, -1.0)),
+                        2,
+                        (30.0, 70.0),
+                        (0.3, 0.6),
+                        (1.2, 2.2),
+                        [0.85, 0.92, 1.0, 0.7],
+                        back * 40.0 + Vec2::new(0.0, -50.0),
+                    );
+                }
+                Kind::DrillRig if v.grounded && anim.spin_rate > 8.0 => {
+                    let tip = place(Vec2::new(19.0, -10.0));
+                    if self.rng.unit() < dt * (6.0 + speed * 60.0) {
+                        self.burst(
+                            ParticleKind::Spark,
+                            tip,
+                            2,
+                            (40.0, 110.0),
+                            (0.1, 0.3),
+                            (1.0, 1.8),
+                            [3.0, 1.8, 0.6, 1.0],
+                            Vec2::new(0.0, -40.0),
+                        );
+                    }
+                    if speed > 0.1 && self.rng.unit() < dt * 25.0 {
+                        let tint = self.particle_tint;
+                        self.burst(
+                            ParticleKind::Debris,
+                            tip,
+                            1,
+                            (30.0, 80.0),
+                            (0.3, 0.6),
+                            (1.5, 2.5),
+                            [tint[0], tint[1], tint[2], 1.0],
+                            back * 50.0 + Vec2::new(0.0, -60.0),
+                        );
+                    }
+                }
+                Kind::Submarine if self.rng.unit() < dt * (4.0 + speed * 30.0) => {
+                    self.burst(
+                        ParticleKind::Droplet,
+                        place(Vec2::new(-17.5, -5.0)),
+                        1,
+                        (5.0, 15.0),
+                        (0.4, 0.8),
+                        (1.5, 2.5),
+                        [0.75, 0.9, 1.0, 0.75],
+                        back * 20.0 + Vec2::new(0.0, -35.0),
+                    );
+                }
+                _ => {}
+            }
+        }
+        // Badly hurt: dark smoke from the hull, sparks when nearly wrecked.
+        if v.health < 0.5 && self.rng.unit() < dt * (1.0 - v.health) * 10.0 {
+            self.burst(
+                ParticleKind::Smoke,
+                place(Vec2::new(0.0, -12.0)),
+                1,
+                (5.0, 15.0),
+                (0.9, 1.6),
+                (3.0, 5.0),
+                [0.2, 0.19, 0.18, 0.55],
+                Vec2::new(0.0, -30.0),
+            );
+        }
+        if v.health < 0.25 && self.rng.unit() < dt * 3.0 {
+            self.burst(
+                ParticleKind::Spark,
+                place(Vec2::new(4.0, -10.0)),
+                3,
+                (30.0, 90.0),
+                (0.1, 0.3),
+                (1.0, 1.8),
+                [3.0, 2.0, 0.8, 1.0],
+                Vec2::new(0.0, -30.0),
+            );
         }
     }
 
@@ -3320,21 +3489,81 @@ impl SceneState {
         self.anims
             .retain(|id, _| cur.worms.iter().any(|w| w.id == *id));
 
-        // Vehicles (sprites pivot at their base, drawn facing right).
+        // Vehicles (#589): rigs of parts posed from springs, lying along the ground, the
+        // rider in its hatch or at its window. An atlas without a kind's parts draws its
+        // whole sprite.
         for v in &cur.vehicles {
             let before = prev.vehicles.iter().find(|q| q.id == v.id).map(|q| q.pos);
-            let base = lerp(before, v.pos) + Vec2::new(0.0, v.radius);
-            let tint = if atlas.has(&v.sprite) {
-                [1.0; 4]
-            } else {
-                [0.45, 0.5, 0.3, 1.0]
-            };
+            let centre = lerp(before, v.pos);
+            let tilt = self.spin(gadget_key(2, v.id.0), Vec2::ZERO, v.tilt, 0.0, dt);
             let region = atlas.region(&v.sprite);
             let size = vehicle_draw_size(Vec2::from(region.size), v.radius);
-            self.contact_shadow(atlas, base + Vec2::new(0.0, 0.5), size.x * 0.9, 0.5);
-            self.instances[Layer::Main as usize]
-                .push(SpriteInstance::new(region, base, 0.0, v.facing, tint).sized(size));
+            // World px per art unit.
+            let k = size.y / region.size[1].max(1.0);
+            let base = centre + Vec2::from_angle(tilt).rotate(Vec2::new(0.0, v.radius));
+            if v.grounded {
+                self.contact_shadow(atlas, base + Vec2::new(0.0, 0.5), size.x * 0.9, 0.5);
+            }
+            let dmg = if v.health < 0.25 { 0.75 } else { 1.0 };
+            let kind = crate::vehicle_rig::Kind::of(&v.sprite).filter(|k| atlas.has(k.needs()));
+            let Some(kind) = kind else {
+                let tint = if atlas.has(&v.sprite) {
+                    [dmg, dmg, dmg, 1.0]
+                } else {
+                    [0.45, 0.5, 0.3, 1.0]
+                };
+                self.instances[Layer::Main as usize]
+                    .push(SpriteInstance::new(region, base, tilt, v.facing, tint).sized(size));
+                continue;
+            };
+            let rider = v.rider.and_then(|r| cur.worms.iter().find(|w| w.id == r));
+            let since_fired = v
+                .rider
+                .and_then(|r| self.anims.get(&r))
+                .map(|a| time - a.fired_at)
+                .filter(|s| s.is_finite() && *s >= 0.0);
+            let drive = crate::vehicle_rig::Drive {
+                vel: v.vel,
+                grounded: v.grounded,
+                running: v.rider.is_some() && (v.fuel_max <= 0.0 || v.fuel > 0.0),
+                aim: rider.map(|w| w.aim_deg.to_radians()),
+                since_fired,
+                k,
+            };
+            let anim = self.vehs.entry(v.id).or_default();
+            anim.step(kind, &drive, dt);
+            let anim = *anim;
+            let facing = v.facing;
+            let rot = tilt + facing * anim.lean;
+            let place =
+                |at: Vec2| base + Vec2::from_angle(rot).rotate(Vec2::new(at.x * facing, at.y) * k);
+            let (seat, hatch) = kind.rider_seat();
+            if let (Some(w), true) = (rider, hatch) {
+                // Head and shoulders out of the hatch; the turret hides the rest.
+                self.rider(atlas, w, place(seat), facing, rot, 0.85, true);
+            }
+            for p in crate::vehicle_rig::pose(kind, &anim, &drive) {
+                let r = atlas.region(p.name);
+                let shade = p.shade * dmg;
+                self.instances[Layer::Main as usize].push(
+                    SpriteInstance::new(
+                        r,
+                        place(p.at),
+                        rot + facing * p.rot,
+                        facing,
+                        [shade, shade, shade, p.alpha],
+                    )
+                    .sized(Vec2::from(r.size) * k * p.scale),
+                );
+            }
+            if let (Some(w), false) = (rider, hatch) {
+                // Eyes at the window, looking along its aim.
+                self.rider(atlas, w, place(seat), facing, rot, 0.7, false);
+            }
+            self.vehicle_fx(kind, v, &anim, &place, dt);
         }
+        self.vehs
+            .retain(|id, _| cur.vehicles.iter().any(|v| v.id == *id));
 
         // Mines and barrels (#600): at their physical size, pivoting at their base, lying
         // along the ground at rest and tumbling when thrown.

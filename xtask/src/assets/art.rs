@@ -1364,6 +1364,10 @@ fn objects(items: &mut Vec<Item>) {
         rig.fill(circle(x, 19.0, 1.8), |_, _| hex(0x6a6e64));
     }
     items.push(item("veh/drill_rig", rig, [15, 23]));
+    // Vehicle rigs (#589): each kind's parts, drawn in the same frame as its whole sprite
+    // above (so they line up at rest), each pivoting where it turns. Joints are listed in
+    // `tt_render::vehicle_rig`; keep them in step.
+    vehicle_parts(items);
     let mut gs = canvas(20, 26);
     gs.shape(
         |x, y| rbox(10.0, 15.0, 7.5, 10.0, 1.0)(x, y).min(circle(10.0, 9.0, 7.5)(x, y)),
@@ -2087,6 +2091,232 @@ pub fn terrain_tiles() -> Vec<Item> {
 }
 
 /// Theme ids covered by [`terrain_tiles`] (must match `tt_render::background::BUILTIN_THEMES`).
+/// Vehicle rig parts (#589), facing right, in each kind's whole-sprite frame.
+fn vehicle_parts(items: &mut Vec<Item>) {
+    let track_dark = |c: &mut Canvas, cx: f32, cy: f32, hx: f32, hy: f32| {
+        c.shape(
+            rbox(cx, cy, hx, hy, hy - 0.5),
+            INK,
+            1.0,
+            lit(hex(0x4a4e44), hex(0x23251f), cy - hy, cy + hy),
+        );
+        // Tread plates along the top and bottom runs.
+        let mut x = cx - hx + 1.5;
+        while x < cx + hx - 1.0 {
+            c.fill(rbox(x, cy - hy + 0.5, 0.45, 0.45, 0.1), |_, _| {
+                hex(0x18190f)
+            });
+            c.fill(rbox(x, cy + hy - 0.5, 0.45, 0.45, 0.1), |_, _| {
+                hex(0x18190f)
+            });
+            x += 2.0;
+        }
+    };
+    // A road wheel: rim, hub and spokes so its turning shows; pivot at its centre.
+    let mut wheel = canvas(5, 5);
+    wheel.shape(
+        circle(2.5, 2.5, 2.0),
+        INK,
+        0.6,
+        lit(hex(0x8a8e84), hex(0x4a4e44), 0.5, 4.5),
+    );
+    wheel.fill(circle(2.5, 2.5, 0.7), |_, _| hex(0x2a2c26));
+    for a in 0..3 {
+        let t = a as f32 * std::f32::consts::TAU / 3.0;
+        let (sx, sy) = (2.5 + t.cos() * 1.4, 2.5 + t.sin() * 1.4);
+        wheel.fill(circle(sx, sy, 0.35), |_, _| hex(0x2a2c26));
+    }
+    items.push(item_f("veh/wheel", wheel, [2.5, 2.5]));
+
+    // Tank: tracks, hull, turret dome and barrel (both pivot at the turret ring, (14, 8)).
+    let mut tracks = canvas(32, 24);
+    track_dark(&mut tracks, 16.0, 18.5, 14.0, 4.0);
+    items.push(item("veh/tank/tracks", tracks, [16, 23]));
+    let mut hull = canvas(32, 24);
+    hull.shape(
+        rbox(16.0, 12.5, 11.0, 3.5, 1.5),
+        INK,
+        1.0,
+        lit(hex(0x7c8a4a), hex(0x3e4824), 8.0, 17.0),
+    );
+    hull.fill(rbox(16.0, 13.6, 9.5, 0.35, 0.1), |_, _| hex(0x4a5630));
+    for x in [7.5, 24.5] {
+        hull.fill(circle(x, 11.5, 0.5), |_, _| hex(0x3a4222));
+    }
+    items.push(item("veh/tank/hull", hull, [16, 23]));
+    let mut dome = canvas(32, 24);
+    dome.shape(
+        |x, y| circle(14.0, 8.0, 4.5)(x, y).max(y - 9.5),
+        INK,
+        1.0,
+        lit(hex(0x8a9a52), hex(0x44502a), 3.0, 12.0),
+    );
+    dome.fill(rbox(13.0, 3.9, 1.8, 0.5, 0.3), |_, _| hex(0x3a4222));
+    items.push(item_f("veh/tank/turret", dome, [14.0, 8.0]));
+    let mut barrel = canvas(32, 24);
+    barrel.shape(
+        rbox(23.0, 7.4, 7.0, 1.1, 0.5),
+        INK,
+        1.0,
+        lit(hex(0x8a9a52), hex(0x44502a), 6.0, 9.0),
+    );
+    barrel.fill(rbox(29.3, 7.4, 0.9, 1.4, 0.3), |_, _| hex(0x3a4222));
+    items.push(item_f("veh/tank/barrel", barrel, [14.0, 8.0]));
+
+    // Helicopter: the body with its mast; the main rotor blade (pivot at its middle) and
+    // the tail rotor (pivot at its hub) spin on their own.
+    let mut body = canvas(34, 24);
+    body.shape(
+        |x, y| {
+            circle(13.0, 14.0, 7.0)(x, y)
+                .min(rbox(24.0, 12.5, 8.0, 1.6, 0.8)(x, y))
+                .min(rbox(31.0, 10.0, 1.5, 3.5, 0.5)(x, y))
+        },
+        INK,
+        1.0,
+        lit(hex(0xd04838), hex(0x6a1c14), 7.0, 21.0),
+    );
+    body.fill(circle(16.0, 12.5, 3.0), |_, _| hex(0x9fd8ff));
+    body.fill(circle(17.0, 11.5, 1.0), |_, _| hex(0xe8f6ff));
+    body.fill(rbox(13.0, 6.0, 0.8, 1.6, 0.3), |_, _| INK);
+    body.fill(rbox(13.0, 22.5, 8.0, 0.7, 0.3), |_, _| INK);
+    for x in [9.0, 17.0] {
+        body.fill(rbox(x, 21.2, 0.45, 1.4, 0.2), |_, _| INK);
+    }
+    items.push(item("veh/helicopter/body", body, [13, 23]));
+    let mut blade = canvas(26, 2);
+    blade.fill(rbox(13.0, 1.0, 12.5, 0.55, 0.5), |_, _| hex(0x2a2c30));
+    blade.fill(circle(13.0, 1.0, 0.9), |_, _| hex(0x5a5e66));
+    items.push(item_f("veh/helicopter/blade", blade, [13.0, 1.0]));
+    let mut tail = canvas(7, 7);
+    tail.fill(rbox(3.5, 3.5, 3.2, 0.45, 0.4), |_, _| hex(0x2a2c30));
+    tail.fill(rbox(3.5, 3.5, 0.45, 3.2, 0.4), |_, _| hex(0x2a2c30));
+    tail.fill(circle(3.5, 3.5, 0.7), |_, _| hex(0x5a5e66));
+    items.push(item_f("veh/helicopter/tail", tail, [3.5, 3.5]));
+
+    // Hovercraft: the rubber skirt, the deck with its fan housing, the fan's blades.
+    let mut skirt = canvas(32, 20);
+    skirt.shape(
+        rbox(16.0, 16.0, 14.0, 3.0, 3.0),
+        INK,
+        1.0,
+        lit(hex(0x3a3a40), hex(0x18181c), 13.0, 19.0),
+    );
+    for x in [6.0, 11.0, 16.0, 21.0, 26.0] {
+        skirt.fill(rbox(x, 17.0, 0.25, 1.6, 0.1), |_, _| hex(0x0e0e12));
+    }
+    items.push(item("veh/hovercraft/skirt", skirt, [16, 19]));
+    let mut deck = canvas(32, 20);
+    deck.shape(
+        rbox(15.0, 10.5, 11.0, 3.5, 2.0),
+        INK,
+        1.0,
+        lit(hex(0xe8c040), hex(0x8a6a18), 7.0, 14.0),
+    );
+    deck.shape(
+        |x, y| circle(6.0, 6.0, 4.5)(x, y).max(-circle(6.0, 6.0, 3.6)(x, y)),
+        INK,
+        0.8,
+        lit(hex(0x8a8e96), hex(0x40444a), 2.0, 10.0),
+    );
+    deck.fill(rbox(6.0, 10.4, 0.8, 1.2, 0.3), |_, _| hex(0x40444a));
+    deck.fill(circle(20.0, 9.5, 2.2), |_, _| hex(0x9fd8ff));
+    deck.fill(circle(20.7, 8.8, 0.7), |_, _| hex(0xe8f6ff));
+    deck.fill(rbox(15.0, 12.8, 10.0, 0.35, 0.1), |_, _| hex(0x8a6a18));
+    items.push(item("veh/hovercraft/deck", deck, [16, 19]));
+    let mut fan = canvas(8, 8);
+    for a in 0..3 {
+        let t = a as f32 * std::f32::consts::TAU / 3.0;
+        let (dx, dy) = (t.cos(), t.sin());
+        fan.fill(
+            move |x, y| capsule(4.0, 4.0, 4.0 + dx * 3.3, 4.0 + dy * 3.3, 0.7)(x, y),
+            |_, _| hex(0x2a2c30),
+        );
+    }
+    fan.fill(circle(4.0, 4.0, 0.9), |_, _| hex(0xc0c4c8));
+    items.push(item_f("veh/hovercraft/fan", fan, [4.0, 4.0]));
+
+    // Mech: the body; a leg (thigh and shin as one, with its foot) pivoting at the hip.
+    let mut mbody = canvas(28, 32);
+    mbody.shape(
+        rbox(14.0, 12.0, 10.0, 7.5, 2.5),
+        INK,
+        1.0,
+        lit(hex(0x5a9a6a), hex(0x24442c), 4.0, 20.0),
+    );
+    mbody.fill(rbox(18.0, 9.5, 4.5, 1.8, 0.8), |_, _| hex(0xffc040));
+    mbody.fill(rbox(19.5, 9.0, 1.8, 0.5, 0.3), |_, _| hex(0xfff0b0));
+    mbody.fill(rbox(25.0, 14.0, 2.5, 1.5, 0.5), |_, _| hex(0x3a3e44));
+    mbody.fill(rbox(14.0, 16.5, 8.0, 0.35, 0.1), |_, _| hex(0x24442c));
+    for x in [9.0, 19.0] {
+        mbody.fill(circle(x, 18.5, 1.6), |_, _| hex(0x3a3e44));
+    }
+    items.push(item("veh/mech/body", mbody, [14, 31]));
+    let mut leg = canvas(28, 32);
+    leg.shape(
+        |x, y| rbox(9.0, 24.0, 2.3, 6.2, 1.0)(x, y).min(rbox(10.0, 30.0, 4.0, 1.2, 0.5)(x, y)),
+        INK,
+        1.0,
+        lit(hex(0x6a7078), hex(0x2a2e34), 18.0, 31.0),
+    );
+    leg.fill(circle(9.0, 24.5, 1.1), |_, _| hex(0x2a2e34));
+    items.push(item_f("veh/mech/leg", leg, [9.0, 18.5]));
+
+    // Submarine: the hull with its tower; the propeller (pivot at its hub) turns.
+    let mut shull = canvas(36, 18);
+    shull.shape(
+        |x, y| rbox(17.0, 12.0, 15.0, 4.5, 4.5)(x, y).min(rbox(15.0, 6.0, 4.0, 3.0, 1.0)(x, y)),
+        INK,
+        1.0,
+        lit(hex(0x2e5a7a), hex(0x102a3a), 3.0, 17.0),
+    );
+    shull.fill(circle(24.0, 11.5, 1.8), |_, _| hex(0x9fd8ff));
+    shull.fill(circle(24.6, 10.9, 0.6), |_, _| hex(0xe8f6ff));
+    shull.fill(rbox(16.0, 2.5, 0.6, 1.5, 0.3), |_, _| INK);
+    shull.fill(rbox(17.0, 13.4, 13.5, 0.35, 0.1), |_, _| hex(0x1a3a50));
+    items.push(item("veh/submarine/hull", shull, [17, 17]));
+    let mut prop = canvas(3, 9);
+    prop.fill(rbox(1.5, 4.5, 1.0, 4.2, 0.9), |_, _| hex(0xc8a040));
+    prop.fill(circle(1.5, 4.5, 0.8), |_, _| hex(0x6a5020));
+    items.push(item_f("veh/submarine/prop", prop, [1.5, 4.5]));
+
+    // Drill rig: tracks, cab, and the bit in two frames (its spiral a half turn apart).
+    let mut rtracks = canvas(36, 24);
+    track_dark(&mut rtracks, 15.0, 19.0, 12.0, 3.5);
+    items.push(item("veh/drill_rig/tracks", rtracks, [15, 23]));
+    let mut cab = canvas(36, 24);
+    cab.shape(
+        rbox(13.0, 12.5, 9.0, 4.0, 1.5),
+        INK,
+        1.0,
+        lit(hex(0xe07a28), hex(0x7a3a10), 8.0, 17.0),
+    );
+    cab.fill(rbox(11.0, 11.0, 3.0, 1.8, 0.6), |_, _| hex(0x9fd8ff));
+    cab.fill(rbox(12.0, 10.4, 1.2, 0.5, 0.3), |_, _| hex(0xe8f6ff));
+    for x in [5.0, 9.0, 17.0, 21.0] {
+        cab.fill(rbox(x, 15.5, 0.8, 0.8, 0.2), |_, _| hex(0x2a2c26));
+    }
+    cab.fill(rbox(4.5, 6.8, 0.9, 2.2, 0.4), |_, _| hex(0x3a3c40));
+    items.push(item("veh/drill_rig/cab", cab, [15, 23]));
+    for (n, off) in [("veh/drill_rig/bit", 0.0), ("veh/drill_rig/bit1", 1.25)] {
+        let mut bit = canvas(36, 24);
+        let cone = |x: f32, y: f32| {
+            let half = (34.0 - x) * 0.5;
+            ((y - 13.0).abs() - half).max(22.0 - x).max(x - 34.0)
+        };
+        bit.shape(cone, INK, 1.0, lit(hex(0xc0c4c8), hex(0x5a5e62), 8.0, 18.0));
+        // A spiral flute: slanted dark bands, shifted by half a pitch in the second frame.
+        bit.fill(
+            move |x, y| {
+                let band = ((x + (y - 13.0) * 0.8 + off) / 2.5).fract() - 0.5;
+                (band.abs() - 0.14).max(cone(x, y) + 0.4)
+            },
+            |_, _| hex(0x4a4e52),
+        );
+        items.push(item_f(n, bit, [22.0, 13.0]));
+    }
+}
+
 #[cfg(test)]
 pub fn theme_ids() -> Vec<&'static str> {
     THEMES.iter().map(|t| t.id).collect()

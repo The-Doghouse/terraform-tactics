@@ -2886,6 +2886,10 @@ mod tests {
             fuel,
             fuel_max: max,
             rider,
+            vel: Vec2::ZERO,
+            grounded: true,
+            tilt: None,
+            health: 1.0,
         };
         let with = |v| SceneSnapshot {
             vehicles: vec![v],

@@ -843,6 +843,20 @@ A distinct entity (`tt_sim::vehicles`, #55). Kinds are content (`content/vehicle
 - **Presentation:** sprites draw `VEHICLE_ART` (1.7) times the hull's diameter tall
   (`scene::vehicle_draw_size`, #537), standing on the hull's bottom, so a tank (`radiusPx`
   16) reads about 1.5 moles tall; a fuel gauge shows under a ridden fuel-burner (#271).
+- **Rigs** (#589, `tt_render::vehicle_rig`): each kind is parts (`veh/<kind>/*`, `veh/wheel`,
+  drawn in the whole sprite's frame) posed every frame from `VehAnim` springs:
+  - road wheels and treads roll with the distance driven;
+  - the tank's turret swings to the rider's aim and its barrel recoils on `Fired`;
+  - rotors, the hovercraft's fan and the propeller spin up and run down; the mech's legs
+    swing as it walks and tuck in the air; the drill bit turns, throwing sparks and spoil;
+  - every hull rides a suspension spring kicked by landings and bumps, leans into its
+    acceleration (a helicopter dips its nose into its speed), and lies along the ground
+    (`VehSnap::tilt`);
+  - the rider's head shows out of a tank's hatch, its eyes at the others' windows;
+  - exhaust, spray and bubbles while running; smoke under half health, sparks under a
+    quarter.
+
+  `cargo run -p tt-render --example vehicle_motion` writes a contact sheet.
 
 ### 9.3 Mines, objects and scenery
 
