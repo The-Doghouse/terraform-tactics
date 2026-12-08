@@ -15,11 +15,15 @@
 //! cost of one detachment pass to `(region chunks + 2)²` chunks regardless of map size.
 //!
 //! # Falling
-//! Unanchored components are removed from the grid and become [`FallingDebris`]: a material
-//! bitmap that falls straight down under gravity (no rotation, no sideways motion). Each tick
-//! [`Terrain::step_debris`] moves every body pixel by pixel; it **lands** the moment any of its
-//! down-facing pixels would enter a solid pixel — exact, concave shapes included — and its
-//! pixels are painted back into the grid (only into air). Debris that falls below the map
+//! Unanchored components are removed from the grid and become [`FallingDebris`]: rigid
+//! bodies (#520). Cut loose by a blast ([`Terrain::detach_islands_blast`]) they are thrown
+//! away from it, tumbling; otherwise they drop. Each tick [`Terrain::step_debris`] turns each
+//! by its spin (re-sampling its mask, lifting up to two pixels to pivot over a corner) and
+//! moves it pixel by pixel, testing only the faces it leads with. Touching ground it bounces
+//! a little, grips, and is turned by where it touched: held up on both sides of its centre
+//! of mass and slow, it **lands** and is painted back into the grid (only into air, never
+//! more pixels than it has); touching on one side only, it tips over that corner. After
+//! [`SETTLE_CONTACTS`] collisions it lands wherever it is. Debris that falls below the map
 //! sinks and is removed. Bodies do not collide with each other.
 //!
 //! At most [`DebrisConfig::max_debris`] bodies fall at once. When a detachment would exceed
@@ -61,23 +65,46 @@ impl Default for DebrisConfig {
     }
 }
 
-/// A detached piece of terrain falling straight down.
+/// A detached piece of terrain in flight: a rigid body that falls, drifts, spins and tips
+/// over corners (#520).
+///
+/// It keeps the mask it was cut loose with (`src`) and its pose: an integer-exact
+/// `centre` (with sub-pixel accumulation), velocity, angle and spin. The pixels it covers at
+/// that pose (`pixels`, the *raster*) are resampled from the mask by inverse nearest-neighbour
+/// rotation with the fixed-point trig tables whenever the angle changes, so no error builds
+/// up however long it tumbles. Collision, crushing and drawing all read the raster.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FallingDebris {
     serial: u32,
-    /// Left column of the bitmap.
-    x: i32,
-    /// Top row of the bitmap, with sub-pixel precision.
-    y: Fx,
-    vel_y: Fx,
+    /// Mask as cut loose: row-major material ids, 0 = not part of the body.
+    src: Vec<u8>,
+    src_w: u32,
+    src_h: u32,
+    /// World position of the mask's pivot pixel corner `(src_w / 2, src_h / 2)`.
+    centre: Vec2Fx,
+    vel: Vec2Fx,
+    /// Rotation, radians, clockwise on screen (+x turns toward +y).
+    angle: Fx,
+    /// Radians per tick.
+    spin: Fx,
+    /// Collisions so far: a body settles after [`SETTLE_CONTACTS`] whatever it's doing.
+    contacts: u16,
+    // The raster at `angle`, relative to `floor(centre)`.
+    off: IVec2,
     width: u32,
     height: u32,
-    /// Row-major material ids; 0 = not part of the body.
     pixels: Vec<u8>,
-    /// Local `(x, y)` of pixels whose lower neighbour is not part of the body: the only
-    /// pixels that can hit something when moving down.
-    bottoms: Vec<(u16, u16)>,
+    /// Raster pixels with an empty 4-neighbour: the only ones that can enter terrain first.
+    edges: Vec<(u16, u16)>,
+    /// The edge pixels facing each way (empty below, above, left, right): a one-pixel move
+    /// can only bring the faces it leads with into terrain.
+    faces: [Vec<(u16, u16)>; 4],
+    /// Pixels in the mask (its mass).
     count: u32,
+    /// Centre of mass relative to `floor(centre)`, and the mean squared distance of the
+    /// raster's pixels from it (the radius of gyration, squared).
+    com: Vec2Fx,
+    gyr2: Fx,
 }
 
 /// What one fall step did to a body.
@@ -88,39 +115,190 @@ enum Fall {
     Sunk,
 }
 
+/// Slowest landing that bounces rather than settles, px/tick.
+const LAND_SPEED: Fx = Fx::from_raw(3i64 << 31); // 1.5
+/// Share of the impact speed a body bounces back with.
+const RESTITUTION: Fx = Fx::from_raw((1i64 << 32) / 5); // 0.2
+/// Sideways speed kept through a contact with the ground.
+const GRIP: Fx = Fx::from_raw((7i64 << 32) / 10); // 0.7
+/// Fastest spin, radians/tick.
+const MAX_SPIN: Fx = Fx::from_raw((1i64 << 32) / 10);
+/// Spin slower than this, with the body held up on both sides, has stopped.
+const REST_SPIN: Fx = Fx::from_raw((1i64 << 32) / 100);
+/// Collisions after which a body lands wherever it is.
+pub const SETTLE_CONTACTS: u16 = 240;
+/// How far a turning body may lift over the corner it pivots on, px.
+const PIVOT_LIFT: i32 = 2;
+/// Bodies this far past a map side are gone.
+const SIDE_MARGIN: i32 = 256;
+
 impl FallingDebris {
     fn from_spans(t: &Terrain, spans: &[(i32, i32, i32)], min: IVec2, max: IVec2) -> Self {
         let (w, h) = ((max.x - min.x) as u32, (max.y - min.y) as u32);
-        let mut pixels = vec![0u8; (w * h) as usize];
+        let mut src = vec![0u8; (w * h) as usize];
         let mut count = 0;
         for &(y, x0, x1) in spans {
             for x in x0..=x1 {
                 let i = ((y - min.y) as u32 * w + (x - min.x) as u32) as usize;
-                pixels[i] = t.material_at(x, y).0;
+                src[i] = t.material_at(x, y).0;
                 count += 1;
             }
         }
-        let mut bottoms = Vec::new();
-        for ly in 0..h {
-            for lx in 0..w {
-                let i = (ly * w + lx) as usize;
-                let below_empty = ly + 1 == h || pixels[i + w as usize] == 0;
-                if pixels[i] != 0 && below_empty {
-                    bottoms.push((lx as u16, ly as u16));
+        let mut d = FallingDebris {
+            serial: 0,
+            src,
+            src_w: w,
+            src_h: h,
+            centre: Vec2Fx::new(
+                Fx::from_int(min.x + (w / 2) as i32),
+                Fx::from_int(min.y + (h / 2) as i32),
+            ),
+            vel: Vec2Fx::ZERO,
+            angle: Fx::ZERO,
+            spin: Fx::ZERO,
+            contacts: 0,
+            off: IVec2::new(0, 0),
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+            edges: Vec::new(),
+            faces: Default::default(),
+            count,
+            com: Vec2Fx::ZERO,
+            gyr2: Fx::ONE,
+        };
+        d.rasterize();
+        d
+    }
+
+    /// Resample the raster from the mask at the current angle.
+    fn rasterize(&mut self) {
+        let (sw, sh) = (self.src_w as i32, self.src_h as i32);
+        let (kx, ky) = (sw / 2, sh / 2);
+        let (raw, rw, rh, off) = if self.angle == Fx::ZERO {
+            (
+                self.src.clone(),
+                self.src_w,
+                self.src_h,
+                IVec2::new(-kx, -ky),
+            )
+        } else {
+            let (s, c) = self.angle.sin_cos();
+            // Every corner of the mask is within `r` of the pivot.
+            let (hw, hh) = (kx.max(sw - kx) as u64, ky.max(sh - ky) as u64);
+            let r = (hw * hw + hh * hh).isqrt() as i32 + 2;
+            let side = (2 * r) as u32;
+            let mut raw = vec![0u8; (side * side) as usize];
+            let x_first = Fx::from_int(-r) + Fx::HALF;
+            for oy in -r..r {
+                let py = Fx::from_int(oy) + Fx::HALF;
+                // Inverse rotation, world offset back into the mask, stepped along the row.
+                let mut lx = c * x_first + s * py;
+                let mut ly = c * py - s * x_first;
+                let row = ((oy + r) as u32 * side) as usize;
+                for ox in 0..side as usize {
+                    let (ix, iy) = (lx.floor_int() as i32 + kx, ly.floor_int() as i32 + ky);
+                    lx += c;
+                    ly -= s;
+                    if ix < 0 || iy < 0 || ix >= sw || iy >= sh {
+                        continue;
+                    }
+                    let m = self.src[(iy * sw + ix) as usize];
+                    if m != 0 {
+                        raw[row + ox] = m;
+                    }
+                }
+            }
+            (raw, side, side, IVec2::new(-r, -r))
+        };
+        // Crop to what's there.
+        let (mut x0, mut y0, mut x1, mut y1) = (rw, rh, 0u32, 0u32);
+        for y in 0..rh {
+            for x in 0..rw {
+                if raw[(y * rw + x) as usize] != 0 {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
                 }
             }
         }
-        FallingDebris {
-            serial: 0,
-            x: min.x,
-            y: Fx::from_int(min.y),
-            vel_y: Fx::ZERO,
-            width: w,
-            height: h,
-            pixels,
-            bottoms,
-            count,
+        if x1 <= x0 {
+            (x0, y0, x1, y1) = (0, 0, 0, 0);
         }
+        let (w, h) = (x1 - x0, y1 - y0);
+        let mut pixels = vec![0u8; (w * h) as usize];
+        let (mut sx, mut sy, mut n) = (0i64, 0i64, 0i64);
+        for y in 0..h {
+            for x in 0..w {
+                let m = raw[((y + y0) * rw + x + x0) as usize];
+                pixels[(y * w + x) as usize] = m;
+                if m != 0 {
+                    sx += x as i64;
+                    sy += y as i64;
+                    n += 1;
+                }
+            }
+        }
+        let n = n.max(1);
+        // Centre of mass, raster-local, at pixel centres.
+        let com = Vec2Fx::new(
+            Fx::from_ratio(sx * 2 + n, 2 * n),
+            Fx::from_ratio(sy * 2 + n, 2 * n),
+        );
+        let mut g = Fx::ZERO;
+        let mut edges = Vec::new();
+        let mut faces: [Vec<(u16, u16)>; 4] = Default::default();
+        let at = |x: i64, y: i64| -> u8 {
+            if x < 0 || y < 0 || x >= w as i64 || y >= h as i64 {
+                0
+            } else {
+                pixels[(y as u32 * w + x as u32) as usize]
+            }
+        };
+        for y in 0..h as i64 {
+            for x in 0..w as i64 {
+                if at(x, y) == 0 {
+                    continue;
+                }
+                let d = Vec2Fx::new(
+                    Fx::from_int(x as i32) + Fx::HALF - com.x,
+                    Fx::from_int(y as i32) + Fx::HALF - com.y,
+                );
+                g += d.length_squared() / Fx::from_i64(n);
+                let open = [
+                    at(x, y + 1) == 0,
+                    at(x, y - 1) == 0,
+                    at(x - 1, y) == 0,
+                    at(x + 1, y) == 0,
+                ];
+                let p = (x as u16, y as u16);
+                if open.contains(&true) {
+                    edges.push(p);
+                }
+                for (f, o) in faces.iter_mut().zip(open) {
+                    if o {
+                        f.push(p);
+                    }
+                }
+            }
+        }
+        self.off = IVec2::new(off.x + x0 as i32, off.y + y0 as i32);
+        self.com = Vec2Fx::new(
+            com.x + Fx::from_int(self.off.x),
+            com.y + Fx::from_int(self.off.y),
+        );
+        self.gyr2 = g.max(Fx::ONE);
+        self.width = w;
+        self.height = h;
+        self.pixels = pixels;
+        self.edges = edges;
+        self.faces = faces;
+    }
+
+    /// Integer anchor the raster hangs from.
+    fn anchor(&self) -> IVec2 {
+        IVec2::new(
+            self.centre.x.floor_int() as i32,
+            self.centre.y.floor_int() as i32,
+        )
     }
 
     /// Stable id for presentation (interpolation, sprite caching); unique per terrain.
@@ -128,37 +306,56 @@ impl FallingDebris {
         self.serial
     }
 
-    /// Integer pixel position of the bitmap's top-left corner.
+    /// Integer pixel position of the raster's top-left corner.
     pub fn top_left(&self) -> IVec2 {
-        IVec2::new(self.x, self.y.floor_int() as i32)
+        let a = self.anchor();
+        IVec2::new(a.x + self.off.x, a.y + self.off.y)
     }
 
-    /// Exact position of the top-left corner (for render interpolation).
+    /// Exact position of the raster's top-left corner (for render interpolation).
     pub fn position(&self) -> Vec2Fx {
-        Vec2Fx::new(Fx::from_int(self.x), self.y)
+        Vec2Fx::new(
+            self.centre.x + Fx::from_int(self.off.x),
+            self.centre.y + Fx::from_int(self.off.y),
+        )
     }
 
     /// Downward velocity, px/tick.
     pub fn velocity_y(&self) -> Fx {
-        self.vel_y
+        self.vel.y
     }
 
-    /// Bitmap width.
+    /// Velocity, px/tick.
+    pub fn velocity(&self) -> Vec2Fx {
+        self.vel
+    }
+
+    /// Rotation, radians, clockwise on screen.
+    pub fn angle(&self) -> Fx {
+        self.angle
+    }
+
+    /// Spin, radians per tick.
+    pub fn spin(&self) -> Fx {
+        self.spin
+    }
+
+    /// Raster width.
     pub fn width(&self) -> u32 {
         self.width
     }
 
-    /// Bitmap height.
+    /// Raster height.
     pub fn height(&self) -> u32 {
         self.height
     }
 
-    /// Row-major material ids (`width × height`), 0 = empty: upload as an `R8Uint` sprite.
+    /// The raster: row-major material ids (`width × height`), 0 = empty.
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
 
-    /// Material at local `(x, y)` (air outside the bitmap).
+    /// Material at raster-local `(x, y)` (air outside the raster).
     pub fn material_at(&self, x: u32, y: u32) -> MaterialId {
         if x < self.width && y < self.height {
             MaterialId(self.pixels[(y * self.width + x) as usize])
@@ -167,63 +364,252 @@ impl FallingDebris {
         }
     }
 
-    /// Number of non-empty pixels.
+    /// Number of pixels in the body (its mass, as cut loose).
     pub fn pixel_count(&self) -> u32 {
         self.count
     }
 
-    /// Would moving down by one pixel from top row `top` overlap solid terrain?
-    fn blocked_below(&self, t: &Terrain, top: i32) -> bool {
-        self.bottoms
+    /// The edge pixels that are in solid terrain with the anchor at `a`.
+    fn contacts_at<'a>(
+        &'a self,
+        t: &'a Terrain,
+        a: IVec2,
+    ) -> impl Iterator<Item = (u16, u16)> + 'a {
+        let (x0, y0) = (a.x + self.off.x, a.y + self.off.y);
+        self.edges
             .iter()
-            .any(|&(lx, ly)| t.is_solid(self.x + lx as i32, top + ly as i32 + 1))
+            .copied()
+            .filter(move |&(lx, ly)| t.is_solid(x0 + lx as i32, y0 + ly as i32))
     }
 
-    /// Below the map: nothing left to land on.
-    fn sunk(&self, t: &Terrain, top: i64) -> bool {
-        top >= t.height() as i64 && !t.border.contains(BorderFlags::BOTTOM)
+    /// Would the raster with its anchor at `a` overlap solid terrain?
+    fn blocked(&self, t: &Terrain, a: IVec2) -> bool {
+        self.contacts_at(t, a).next().is_some()
+    }
+
+    /// Moving one pixel from anchor `from` to `to` (clear at `from`), would it hit? Only the
+    /// faces it leads with are tested.
+    fn blocked_moving(&self, t: &Terrain, from: IVec2, to: IVec2) -> bool {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        if dx.abs() > 1 || dy.abs() > 1 {
+            return self.blocked(t, to);
+        }
+        let (x0, y0) = (to.x + self.off.x, to.y + self.off.y);
+        let hit = |f: &[(u16, u16)]| {
+            f.iter()
+                .any(|&(lx, ly)| t.is_solid(x0 + lx as i32, y0 + ly as i32))
+        };
+        (dy > 0 && hit(&self.faces[0]))
+            || (dy < 0 && hit(&self.faces[1]))
+            || (dx < 0 && hit(&self.faces[2]))
+            || (dx > 0 && hit(&self.faces[3]))
+    }
+
+    /// Gone: below a map with an open bottom, or far past a side.
+    fn sunk(&self, t: &Terrain) -> bool {
+        let tl = self.top_left();
+        (tl.y >= t.height() as i32 && !t.border.contains(BorderFlags::BOTTOM))
+            || tl.x > t.width() as i32 + SIDE_MARGIN
+            || tl.x + (self.width as i32) < -SIDE_MARGIN
+    }
+
+    /// Set it moving: a blast at `at` of `strength` (HP of damage) throws it away from
+    /// itself, lighter bodies faster, and spins it by where it was pushed.
+    fn kick(&mut self, at: Vec2Fx, strength: Fx) {
+        if strength <= Fx::ZERO {
+            return;
+        }
+        let a = self.anchor();
+        let com = Vec2Fx::new(
+            Fx::from_int(a.x) + self.com.x,
+            Fx::from_int(a.y) + self.com.y,
+        );
+        let d = com - at;
+        let len = d.length();
+        if len == Fx::ZERO {
+            return;
+        }
+        let mass = Fx::from_int(self.count.max(1) as i32).sqrt();
+        let speed = (strength * Fx::from_ratio(2, 5) / mass).min(Fx::from_int(4));
+        let dir = d / len;
+        // Up a little more than straight out, so cut-off ledges heave before they fall.
+        self.vel = Vec2Fx::new(dir.x * speed, dir.y * speed - speed / 4);
+        // It tumbles the way it's thrown (thrown right, it turns clockwise), its near side
+        // having taken the harder push; big bodies turn slower.
+        let reach = self.gyr2.sqrt().max(Fx::ONE);
+        self.spin = (dir.x * speed * 2 / reach).clamp(-MAX_SPIN, MAX_SPIN);
+    }
+
+    /// Turn by the spin if nothing's in the way (lifting over the corner it pivots on), else
+    /// bounce the spin back.
+    fn turn(&mut self, t: &Terrain) {
+        if self.spin == Fx::ZERO {
+            return;
+        }
+        let before = (self.angle, self.off, self.width, self.height);
+        let (pixels, edges, com, gyr2) = (
+            core::mem::take(&mut self.pixels),
+            core::mem::take(&mut self.edges),
+            self.com,
+            self.gyr2,
+        );
+        self.angle = wrap(self.angle + self.spin);
+        self.rasterize();
+        let a = self.anchor();
+        if !self.blocked(t, a) {
+            return;
+        }
+        for lift in 1..=PIVOT_LIFT {
+            if !self.blocked(t, IVec2::new(a.x, a.y - lift)) {
+                self.centre.y -= Fx::from_int(lift);
+                self.vel.y = self.vel.y.min(Fx::ZERO);
+                return;
+            }
+        }
+        // Blocked: back to where it was, the spin bounced.
+        (self.angle, self.off, self.width, self.height) = before;
+        (self.pixels, self.edges, self.com, self.gyr2) = (pixels, edges, com, gyr2);
+        self.spin = -self.spin * Fx::from_ratio(3, 10);
+        self.contacts = self.contacts.saturating_add(1);
     }
 
     fn advance(&mut self, t: &Terrain, cfg: &DebrisConfig) -> Fall {
-        self.vel_y = (self.vel_y + cfg.gravity).min(cfg.max_fall_speed);
-        let from = self.y.floor_int();
-        let target = self.y + self.vel_y;
-        let to = target.floor_int();
-        let mut top = from;
-        // At least one probe per tick, so terrain painted under a slow body still stops it.
-        loop {
-            if self.blocked_below(t, top as i32) {
-                self.y = Fx::from_i64(top);
-                self.vel_y = Fx::ZERO;
-                return Fall::Landed;
+        self.vel.y = (self.vel.y + cfg.gravity).min(cfg.max_fall_speed);
+        self.turn(t);
+        let start = self.centre;
+        let from = self.anchor();
+        let target = start + self.vel;
+        let to = IVec2::new(target.x.floor_int() as i32, target.y.floor_int() as i32);
+        let steps = (to.x - from.x).abs().max((to.y - from.y).abs());
+        // At least one probe a tick, so a slow body resting on something feels it.
+        if steps == 0 {
+            self.centre = target;
+            if self.vel.y > Fx::ZERO {
+                let below = IVec2::new(from.x, from.y + 1);
+                if self.blocked_moving(t, from, below) {
+                    self.centre.y = start.y;
+                    return self.collide(t, from, below);
+                }
             }
-            if top >= to {
-                break;
-            }
-            top += 1;
+            return self.after_move(t);
         }
-        self.y = target;
-        if self.sunk(t, to) {
+        let mut prev = from;
+        for i in 1..=steps {
+            let k = Fx::from_ratio(i as i64, steps as i64);
+            let p = start + self.vel * k;
+            let at = IVec2::new(p.x.floor_int() as i32, p.y.floor_int() as i32);
+            if at != prev && self.blocked_moving(t, prev, at) {
+                let back = Fx::from_ratio((i - 1) as i64, steps as i64);
+                self.centre = start + self.vel * back;
+                // The exact pose may round a pixel off `prev`: hold it there.
+                self.centre = Vec2Fx::new(
+                    Fx::from_int(prev.x) + frac(self.centre.x),
+                    Fx::from_int(prev.y) + frac(self.centre.y),
+                );
+                return self.collide(t, prev, at);
+            }
+            prev = at;
+        }
+        self.centre = target;
+        self.after_move(t)
+    }
+
+    fn after_move(&mut self, t: &Terrain) -> Fall {
+        if self.sunk(t) {
             Fall::Sunk
         } else {
             Fall::Falling
         }
     }
 
-    /// Fall with no time limit until landing or sinking.
-    fn drop_to_rest(&mut self, t: &Terrain) -> Fall {
-        let mut top = self.y.floor_int();
-        loop {
-            if self.sunk(t, top) {
-                return Fall::Sunk;
-            }
-            if self.blocked_below(t, top as i32) {
-                self.y = Fx::from_i64(top);
-                self.vel_y = Fx::ZERO;
+    /// It hit something moving from anchor `at` toward `into`: settle, or bounce and tip.
+    fn collide(&mut self, t: &Terrain, at: IVec2, into: IVec2) -> Fall {
+        self.contacts = self.contacts.saturating_add(1);
+        let down = into.y > at.y;
+        let side_hit = into.x != at.x && self.blocked(t, IVec2::new(into.x, at.y));
+        if side_hit {
+            self.vel.x = -self.vel.x * Fx::from_ratio(3, 10);
+            self.spin *= Fx::from_ratio(4, 5);
+        }
+        if !down || (side_hit && !self.blocked(t, IVec2::new(at.x, into.y))) {
+            if self.contacts >= SETTLE_CONTACTS {
                 return Fall::Landed;
             }
-            top += 1;
+            if into.y < at.y {
+                self.vel.y = Fx::ZERO; // a ceiling
+            }
+            return Fall::Falling;
         }
+        // Against the ground: where does it touch, relative to its centre of mass?
+        let below = IVec2::new(at.x, into.y);
+        let (mut lo, mut hi, mut n) = (i32::MAX, i32::MIN, 0);
+        for (lx, _) in self.contacts_at(t, below) {
+            let x = lx as i32 + self.off.x;
+            lo = lo.min(x);
+            hi = hi.max(x);
+            n += 1;
+        }
+        let impact = self.vel.y.max(Fx::ZERO);
+        if n == 0 {
+            self.vel.y = Fx::ZERO;
+            return Fall::Falling;
+        }
+        let com_x = self.com.x;
+        let supported =
+            Fx::from_int(lo) <= com_x + Fx::ONE && com_x <= Fx::from_int(hi + 1) + Fx::ONE;
+        if supported && impact < LAND_SPEED && self.spin.abs() < REST_SPIN {
+            return Fall::Landed;
+        }
+        if self.contacts >= SETTLE_CONTACTS {
+            return Fall::Landed;
+        }
+        // Bounce, grip and tip: the push from the ground at the contact turns the body
+        // round its centre of mass (an off-centre touch tips it over that corner).
+        let mid = Fx::from_ratio((lo + hi) as i64 + 1, 2);
+        let lever = com_x - mid;
+        let push = impact + impact * RESTITUTION + Fx::from_ratio(1, 8);
+        if !supported {
+            self.spin = (self.spin + push * lever / self.gyr2).clamp(-MAX_SPIN, MAX_SPIN);
+        } else {
+            self.spin /= 2;
+        }
+        self.vel.y = -impact * RESTITUTION;
+        if self.vel.y > -Fx::from_ratio(1, 4) {
+            self.vel.y = Fx::ZERO;
+        }
+        self.vel.x *= GRIP;
+        Fall::Falling
+    }
+
+    /// Fall straight down with no time limit until landing or sinking.
+    fn drop_to_rest(&mut self, t: &Terrain) -> Fall {
+        loop {
+            if self.sunk(t) {
+                return Fall::Sunk;
+            }
+            let a = self.anchor();
+            if self.blocked_moving(t, a, IVec2::new(a.x, a.y + 1)) {
+                self.vel = Vec2Fx::ZERO;
+                return Fall::Landed;
+            }
+            self.centre.y += Fx::ONE;
+        }
+    }
+}
+
+/// The fractional part, in `[0, 1)`.
+fn frac(v: Fx) -> Fx {
+    v - Fx::from_i64(v.floor_int())
+}
+
+/// An angle kept in `(-π, π]`.
+fn wrap(a: Fx) -> Fx {
+    if a > Fx::PI {
+        a - Fx::TAU
+    } else if a <= -Fx::PI {
+        a + Fx::TAU
+    } else {
+        a
     }
 }
 
@@ -301,6 +687,23 @@ impl Terrain {
     /// Falling bodies, in creation order.
     pub fn debris(&self) -> &[FallingDebris] {
         &self.debris
+    }
+
+    /// [`Terrain::detach_islands`] after a blast at `at` that dealt `strength` HP: the
+    /// bodies it cuts loose are thrown away from it, lighter ones faster, tumbling (#520).
+    pub fn detach_islands_blast(
+        &mut self,
+        region: AffectedRegion,
+        cfg: &DebrisConfig,
+        at: Vec2Fx,
+        strength: Fx,
+    ) -> DetachReport {
+        let first = self.debris.len();
+        let report = self.detach_islands(region, cfg);
+        for d in &mut self.debris[first..] {
+            d.kick(at, strength);
+        }
+        report
     }
 
     /// Detach components that lost support after an edit touching `region` (§5.2).
@@ -509,6 +912,9 @@ impl Terrain {
         let mut min = IVec2::new(i32::MAX, i32::MAX);
         let mut max = IVec2::new(i32::MIN, i32::MIN);
         let mut changed = 0;
+        // A turned raster can resample a few pixels more than the body has: paint no more
+        // than its mass, so landing never makes terrain.
+        let mut budget = d.count;
         for ly in 0..d.height as i32 {
             let y = top.y + ly;
             if y < 0 || y >= h {
@@ -527,15 +933,16 @@ impl Terrain {
                     lx += 1;
                 }
                 // Clip the run [start, lx) to the map.
-                let x0 = (d.x + start as i32).max(0);
-                let x1 = (d.x + lx as i32 - 1).min(w - 1);
+                let x0 = (top.x + start as i32).max(0);
+                let x1 = (top.x + lx as i32 - 1).min(w - 1);
                 if x0 > x1 {
                     continue;
                 }
-                let mut src = row[(x0 - d.x) as usize..=(x1 - d.x) as usize].iter();
+                let mut src = row[(x0 - top.x) as usize..=(x1 - top.x) as usize].iter();
                 let n = self.write_span(y as u32, x0 as u32, x1 as u32, |old| {
                     let new = src.next().copied().unwrap_or(0);
-                    if old == 0 {
+                    if old == 0 && new != 0 && budget > 0 {
+                        budget -= 1;
                         new
                     } else {
                         old
@@ -583,14 +990,23 @@ impl FallingDebris {
     fn empty() -> Self {
         FallingDebris {
             serial: 0,
-            x: 0,
-            y: Fx::ZERO,
-            vel_y: Fx::ZERO,
+            src: Vec::new(),
+            src_w: 0,
+            src_h: 0,
+            centre: Vec2Fx::ZERO,
+            vel: Vec2Fx::ZERO,
+            angle: Fx::ZERO,
+            spin: Fx::ZERO,
+            contacts: 0,
+            off: IVec2::new(0, 0),
             width: 0,
             height: 0,
             pixels: Vec::new(),
-            bottoms: Vec::new(),
+            edges: Vec::new(),
+            faces: Default::default(),
             count: 0,
+            com: Vec2Fx::ZERO,
+            gyr2: Fx::ONE,
         }
     }
 }

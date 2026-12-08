@@ -100,6 +100,23 @@ fn bench(c: &mut Criterion) {
             criterion::BatchSize::LargeInput,
         )
     });
+    // The same bodies thrown by a blast, each turning (#520): a re-raster a tick each.
+    let mut tumbling = blocks.clone();
+    let r = tumbling.carve_capsule(IVec2::new(0, 250), IVec2::new(3840, 250), 4);
+    tumbling.detach_islands_blast(
+        r,
+        &cfg,
+        tt_fixed::Vec2Fx::from_ints(1920, 400),
+        Fx::from_int(90),
+    );
+    assert!(tumbling.debris().iter().all(|d| d.spin() != Fx::ZERO));
+    c.bench_function("step_debris_16_tumbling", |b| {
+        b.iter_batched_ref(
+            || tumbling.clone(),
+            |t| t.step_debris(&cfg),
+            criterion::BatchSize::LargeInput,
+        )
+    });
 
     let mut t = base.clone();
     for i in 0..64 {

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bfdb01c071e9cecc17b976b4a5c1bc52506e641199269a61b2906d31d8cfa516 # shrinks to craters = [(168, 229, 28)], max_debris = 1

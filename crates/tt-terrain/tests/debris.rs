@@ -445,3 +445,94 @@ proptest! {
         let _ = Fx::ZERO;
     }
 }
+
+/// #520: a slab that lands with its end on a post tips over it and falls off, rather than
+/// balancing in the air.
+#[test]
+fn a_slab_landing_on_a_post_tips_over_it() {
+    let mut t = terrain(400, 320, |x, y| {
+        let ground = y >= 300;
+        let post = (100..106).contains(&x) && y >= 200;
+        let slab = (95..155).contains(&x) && (150..160).contains(&y);
+        if ground || post || slab {
+            m::SOIL
+        } else {
+            m::AIR
+        }
+    });
+    let all = AffectedRegion {
+        min: IVec2::new(0, 0),
+        max: IVec2::new(400, 320),
+        changed: 1,
+    };
+    t.detach_islands(all, &cfg());
+    assert_eq!(t.debris().len(), 1);
+    let mut turned = Fx::ZERO;
+    for _ in 0..2000 {
+        if t.debris().is_empty() {
+            break;
+        }
+        if let Some(d) = t.debris().first() {
+            turned = turned.max(d.angle().abs());
+        }
+        t.step_debris(&cfg());
+    }
+    assert!(t.debris().is_empty(), "it came to rest");
+    assert!(turned > Fx::from_ratio(1, 2), "it turned: {turned:?}");
+    // Nothing is left balanced level on the post.
+    assert!(
+        (110..160).all(|x| !t.is_solid(x, 195)),
+        "not balanced on the post"
+    );
+    // It ended on the ground to the post's right.
+    let landed = (106..220)
+        .flat_map(|x| (240..300).map(move |y| (x, y)))
+        .filter(|&(x, y)| t.is_solid(x, y))
+        .count();
+    assert!(landed > 300, "on the ground: {landed}");
+}
+
+/// #520: a blast throws what it cuts loose away from itself, tumbling, and a level body
+/// falling flat onto flat ground lands without turning.
+#[test]
+fn a_blast_throws_debris_tumbling_and_a_flat_drop_stays_level() {
+    let slab = |x: i32, y: i32| {
+        if y >= 300 || ((200..240).contains(&x) && (100..110).contains(&y)) {
+            m::SOIL
+        } else {
+            m::AIR
+        }
+    };
+    let all = AffectedRegion {
+        min: IVec2::new(0, 0),
+        max: IVec2::new(400, 320),
+        changed: 1,
+    };
+    // Blast to its lower left: thrown up and right, turning clockwise.
+    let mut t = terrain(400, 320, slab);
+    t.detach_islands_blast(
+        all,
+        &cfg(),
+        tt_fixed::Vec2Fx::from_ints(190, 120),
+        Fx::from_int(60),
+    );
+    let d = &t.debris()[0];
+    assert!(d.velocity().x > Fx::ZERO, "{:?}", d.velocity());
+    assert!(d.velocity().y < Fx::ZERO, "{:?}", d.velocity());
+    assert!(d.spin() > Fx::ZERO, "{:?}", d.spin());
+    let x0 = d.top_left().x;
+    for _ in 0..10 {
+        t.step_debris(&cfg());
+    }
+    assert!(t.debris()[0].top_left().x > x0, "it drifts");
+    assert!(t.debris()[0].angle() > Fx::ZERO, "it tumbles");
+    // No blast: straight down, level, and it lands as it was.
+    let mut t = terrain(400, 320, slab);
+    t.detach_islands(all, &cfg());
+    settle(&mut t, &cfg());
+    for x in 200..240 {
+        for y in 290..300 {
+            assert!(t.is_solid(x, y), "landed level at ({x}, {y})");
+        }
+    }
+}

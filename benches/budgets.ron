@@ -28,6 +28,7 @@
     "rng/stream": 15000,
     "state_hash_4096x1536": 9800,
     "step_debris_16_bodies": 3200,
+    "step_debris_16_tumbling": 1000000,
     "swept_circle_10px_fall (worm/tick)": 3500,
     "world/checksum_64_worms_1000_projectiles": 130000,
     "world/step_10k_projectiles": 16000000,

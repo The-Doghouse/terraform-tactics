@@ -700,9 +700,13 @@ pub fn explode(
         crate::crafting::crater(world, at, crater);
         let c = IVec2::new(at.x.floor_int() as i32, at.y.floor_int() as i32);
         let region = world.terrain.carve_circle(c, crater);
-        world
-            .terrain
-            .detach_islands(region, &DebrisConfig::default());
+        // What it cuts loose is thrown and tumbles (#520).
+        world.terrain.detach_islands_blast(
+            region,
+            &DebrisConfig::default(),
+            at,
+            spec.damage.max(Fx::from_int(crater as i32)),
+        );
         crate::liquid::wake_region(world, region);
         world.events.push(SimEvent::TerrainCarved {
             center: c,
