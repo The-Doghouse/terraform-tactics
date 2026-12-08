@@ -29,7 +29,7 @@ pub use ids::{
     RecipeId, SalvageId, SchemeId, TeamId, VehicleId, VehicleKindId, WeaponId, WormId,
 };
 pub use input::{AimAngle, Buttons, Command, PlayerInput, TickInput};
-pub use map::{MapParams, MapSize, MapTypeId, ParamValue, ThemeId};
+pub use map::{MapParams, MapSize, MapTypeId, ParamValue, Room, Structure, StructureKind, ThemeId};
 
 pub use tt_fixed::{Fx, Vec2Fx};
 
@@ -38,7 +38,7 @@ pub use tt_fixed::{Fx, Vec2Fx};
 /// **Bump this in any PR that changes `tt-sim`, `tt-terrain`, `tt-mapgen`, `tt-content` or
 /// `tt-fixed` behaviour** (CLAUDE.md §19), and re-bless golden replays. Replays and lockstep
 /// peers with a different `SIM_VERSION` are rejected up front instead of desyncing.
-pub const SIM_VERSION: u32 = 93;
+pub const SIM_VERSION: u32 = 94;
 
 /// Version of the network/replay wire format of the types in this crate. Bump when a
 /// serialized type changes shape (field added/removed/reordered, enum variant inserted).

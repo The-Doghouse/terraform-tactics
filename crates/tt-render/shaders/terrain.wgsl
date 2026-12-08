@@ -21,7 +21,11 @@ struct Palette {
 struct TerrainInfo {
     size: vec2<f32>,
     sdf_range: f32,
-    _pad: f32,
+    // Hidden interiors (#649): how many rooms, each's rect (min xy, max xy) and look
+    // (x how much the facade shows, y the wall material).
+    rooms: f32,
+    room_rect: array<vec4<f32>, 24>,
+    room_look: array<vec4<f32>, 24>,
 };
 
 @group(1) @binding(0) var mat_tex: texture_2d<u32>;
@@ -249,8 +253,40 @@ fn pattern_color(look: MaterialLook, w: vec2<f32>, t: f32) -> vec3<f32> {
             c = mix(c, acc * (0.6 + 0.5 * gem.y), max(vein * 0.7, crystal * 0.9));
             return c + acc * glint * max(crystal, vein);
         }
+        case 13: { // wood (#649): planks with grain, knots and dark gaps
+            let pl = wood_planks(w);
+            let grain = 0.5 + 0.5 * sin(pl.x * 0.9 + fbm(w * vec2<f32>(0.02, 0.2)) * 6.0);
+            var c = mix(dark, base, 0.55 + 0.3 * pl.y + 0.15 * grain);
+            let knot = cells(w * 0.07);
+            c = mix(c, dark * 0.8, (1.0 - smoothstep(0.05, 0.12, knot.x)) * step(knot.y, 0.15));
+            return c * (0.55 + 0.45 * pl.z);
+        }
+        case 14: { // brick (#649): running bond courses in mortar
+            let br = brick_courses(w);
+            var c = mix(dark, base, 0.55 + 0.45 * br.y) * (0.9 + 0.1 * fbm(w * 0.25));
+            return mix(look.accent.rgb * 0.8, c, br.x);
+        }
         default: { return base; }
     }
+}
+
+// Wood's planks (#649): x along the grain, y the plank's shade, z its seams (0 at a gap).
+fn wood_planks(w: vec2<f32>) -> vec3<f32> {
+    let row = floor(w.y / 6.0);
+    let off = hash2(vec2<f32>(row, 1.0)) * 40.0;
+    let along = (w.x + off) / 34.0;
+    let gap_y = smoothstep(0.0, 0.16, min(fract(w.y / 6.0), 1.0 - fract(w.y / 6.0)));
+    let gap_x = smoothstep(0.0, 0.03, min(fract(along), 1.0 - fract(along)));
+    return vec3<f32>(w.x, hash2(vec2<f32>(row, floor(along))), gap_y * gap_x);
+}
+
+// Brick courses (#649): x 1 on a brick, 0 in the mortar; y the brick's shade.
+fn brick_courses(w: vec2<f32>) -> vec2<f32> {
+    let row = floor(w.y / 5.0);
+    let bx = (w.x + (row % 2.0) * 5.0) / 10.0;
+    let my = smoothstep(0.0, 0.2, min(fract(w.y / 5.0), 1.0 - fract(w.y / 5.0)));
+    let mx = smoothstep(0.0, 0.1, min(fract(bx), 1.0 - fract(bx)));
+    return vec2<f32>(my * mx, hash2(vec2<f32>(row, floor(bx))));
 }
 
 // Strata's bands (#648): x the band coordinate, y the band's shade (0..1), z its block
@@ -271,6 +307,59 @@ fn strata_bands(w: vec2<f32>) -> vec3<f32> {
 fn sand_ripples(w: vec2<f32>) -> f32 {
     let warp = fbm(w * 0.015) * 9.0;
     return 0.5 + 0.5 * sin(w.x * 0.22 + w.y * 0.5 + warp);
+}
+
+// ---------------------------------------------------------------- rooms (#649)
+
+// A structure's room at `w` (rect `r`, walls of material `wall`, facade `style`), with
+// its facade showing by `hide`. The interior is the wall's pattern, dim, warmed by a lamp
+// under the ceiling and darker into the corners. The facade (style 0) is the wall's front
+// with shuttered windows and a plank door at each end; style 1 is seamless, the mass the
+// room was dug into; style 2 has round portholes.
+fn room_color(w: vec2<f32>, r: vec4<f32>, wall: u32, hide: f32, style: u32) -> vec4<f32> {
+    let look = pal.looks[min(wall, 15u)];
+    let base = pattern_color(look, w, g.time);
+    let size = r.zw - r.xy;
+    let local = (w - r.xy) / size;
+    let lamp = 1.0 - smoothstep(0.0, 0.75, length((local - vec2<f32>(0.5, 0.15)) * vec2<f32>(1.0, 1.6)));
+    let corner = smoothstep(0.0, 0.12, min(min(local.x, 1.0 - local.x), 1.0 - local.y));
+    var inside = base * (0.22 + 0.35 * lamp) * (0.6 + 0.4 * corner)
+        + vec3<f32>(0.10, 0.06, 0.02) * lamp;
+    inside = inside * (0.55 + 0.45 * smoothstep(0.0, 3.0, r.w - w.y));
+    if (hide <= 0.001) {
+        return vec4<f32>(inside, 1.0);
+    }
+    // Seamless: shaded like the lit ground around it.
+    var front = base * 0.84;
+    if (style != 1u) {
+        front = base * 0.92;
+        let wy = (w.y - r.y) / size.y;
+        let pitch = 34.0;
+        let cell = fract((w.x - r.x - size.x * 0.5) / pitch + 0.5) - 0.5;
+        if (style == 0u) {
+            let win = step(abs(cell) * pitch, 6.0) * step(0.25, wy) * step(wy, 0.62);
+            let frame_w = step(abs(cell) * pitch, 7.5) * step(0.2, wy) * step(wy, 0.67) * (1.0 - win);
+            let slat = 0.6 + 0.4 * step(0.5, fract(w.y / 3.0));
+            let glass = vec3<f32>(0.05, 0.045, 0.06) * slat + vec3<f32>(0.08, 0.05, 0.02) * (1.0 - wy);
+            front = mix(front, look.dark.rgb * 0.6, frame_w);
+            front = mix(front, glass, win);
+        } else {
+            let pc = vec2<f32>(cell * pitch, (wy - 0.45) * size.y);
+            let pr = length(pc);
+            let glass = vec3<f32>(0.08, 0.12, 0.14) + vec3<f32>(0.15) * step(pr, 2.0) * step(pc.y, 0.0);
+            front = mix(front, look.dark.rgb * 0.5, step(pr, 7.0));
+            front = mix(front, glass, step(pr, 5.0));
+        }
+        // A plank door at each end, up to door height.
+        let ex = min(w.x - r.x, r.z - w.x);
+        let door = step(ex, 6.5) * step(r.w - 24.0, w.y);
+        let planks = 0.7 + 0.3 * step(0.15, fract(w.x / 3.0));
+        let dc = vec3<f32>(0.32, 0.19, 0.09) * planks * (0.85 + 0.15 * fbm(w * vec2<f32>(0.1, 0.6)));
+        front = mix(front, dc, door);
+        // Under the eaves, set back a little from the walls.
+        front = front * (0.8 + 0.2 * smoothstep(0.0, 6.0, w.y - r.y));
+    }
+    return vec4<f32>(mix(inside, front, hide), 1.0);
 }
 
 // ---------------------------------------------------------------- relief (#437)
@@ -325,6 +414,14 @@ fn relief(kind: i32, w: vec2<f32>) -> f32 {
             let seam = smoothstep(0.0, 0.16, cl.z - cl.x);
             return macro_h + seam * 4.0 + (1.0 - smoothstep(0.1, 0.2, gem.x)) * 3.0;
         }
+        case 13: { // wood: planks proud of their gaps
+            let pl = wood_planks(w);
+            return pl.z * 1.5 + pl.y * 0.6;
+        }
+        case 14: { // brick: bricks proud of recessed mortar
+            let br = brick_courses(w);
+            return br.x * 1.6 + br.y * 0.4;
+        }
         case 10: { // sand: soft dunes and ripples
             return macro_h * 0.7 + sand_ripples(w) * 1.2 + fbm(w * 0.1) * 0.6;
         }
@@ -355,6 +452,8 @@ fn shine(kind: i32) -> vec2<f32> {
         case 10: { return vec2<f32>(0.06, 10.0); }
         case 11: { return vec2<f32>(0.18, 20.0); }
         case 12: { return vec2<f32>(0.7, 60.0); }
+        case 13: { return vec2<f32>(0.08, 12.0); }
+        case 14: { return vec2<f32>(0.1, 14.0); }
         case 8: { return vec2<f32>(0.55, 40.0); }
         case 9: { return vec2<f32>(0.08, 12.0); }
         default: { return vec2<f32>(0.0, 1.0); }
@@ -663,6 +762,20 @@ fn fs_terrain(in: FullscreenOut) -> @location(0) vec4<f32> {
             wall = bk.g;
         }
         shadow = max(drop * pal.light.z, cave) * (1.0 - coverage);
+    }
+
+    // Rooms of structures (#649): inside one, the air is the room's interior (a dim back
+    // wall in the wall's material, warmed by a lamp), and while it's hidden the facade
+    // covers it: the wall's front with shuttered windows.
+    if (coverage <= 0.001) {
+        let n = u32(info.rooms);
+        for (var i = 0u; i < n; i = i + 1u) {
+            let r = info.room_rect[i];
+            if (all(w >= r.xy) && all(w < r.zw)) {
+                let lk = info.room_look[i];
+                return room_color(w, r, u32(lk.y), lk.x, u32(lk.z));
+            }
+        }
     }
 
     if (coverage <= 0.001 && !is_vector()) {

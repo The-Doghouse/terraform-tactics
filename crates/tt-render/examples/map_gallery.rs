@@ -54,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             r.set_background(&BackgroundTheme::from_theme(theme));
             r.set_background_anchor(Vec2::new(w * 0.5, h));
             r.set_terrain(&gpu, t, &TerrainPalette::from_theme(theme));
+            r.scene().state.set_structures(&map.structures);
             let frame = FrameParams {
                 camera: Camera::new(
                     Vec2::new(w, h) * 0.5,

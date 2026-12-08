@@ -965,6 +965,9 @@ impl Renderer {
         }
         // --- Upload ---
         let needs_srgb_encode = !self.output_format.is_srgb();
+        if let Some(t) = &mut self.terrain {
+            t.set_rooms(gpu, &self.scene.state.veils);
+        }
         if self.bg_dirty {
             gpu.queue.write_buffer(
                 &self.bg_buffer,

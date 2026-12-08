@@ -308,6 +308,10 @@ pub struct World {
     pub turn: TurnState,
     /// The destructible map (§5). Contributes `Terrain::state_hash()` to the checksum.
     pub terrain: Terrain,
+    /// The map's structures and their rooms (#649), from mapgen. Static, and only for
+    /// presentation (the facades that hide rooms): not part of the checksum, since the
+    /// terrain already holds their walls.
+    pub structures: Vec<tt_proto::Structure>,
     /// Match rules.
     pub rules: Rules,
     /// Sim → presentation events for this tick.
@@ -364,6 +368,7 @@ impl World {
             active: None,
             turn: TurnState::default(),
             terrain,
+            structures: Vec::new(),
             rules: Rules::for_content(content),
             events: EventQueue::default(),
             diagnostics: Diagnostics::default(),
@@ -391,6 +396,7 @@ impl World {
             terrain,
             spawn_points,
             object_points,
+            structures,
             ..
         } = generate_map_with(
             &Registry::standard(),
@@ -400,6 +406,7 @@ impl World {
             req,
         )?;
         let mut world = Self::with_terrain(match_seed, content, terrain);
+        world.structures = structures;
         world.rules.apply_theme_bias(content, &map.theme.0);
         world.place_map_objects(content, &object_points);
         Ok((world, spawn_points))
@@ -701,6 +708,8 @@ impl World {
             terrain,
             rules,
             events: _,
+            // Presentation only (#649): the walls are in the terrain.
+            structures: _,
             diagnostics: _,
         } = self; // exhaustive: adding a field without deciding its checksum role won't compile
         let mut h = Fnv128::new();
@@ -931,5 +940,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xd165_45a8_6104_24e3_9100_9164_1b1c_80c1;
+    const GOLDEN: u128 = 0x79a2_9446_4c23_7c28_9566_40db_07cd_9753;
 }
