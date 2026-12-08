@@ -19,7 +19,7 @@ use tt_terrain::{materials as m, MaterialTable, Terrain};
 /// One cell of the sheet, px.
 const CELL: (u32, u32) = (480, 300);
 /// Ticks after the call for each cell.
-const TICKS: [u32; 12] = [2, 30, 60, 75, 85, 95, 110, 130, 160, 200, 260, 330];
+const TICKS: [u32; 12] = [2, 40, 80, 100, 115, 130, 150, 175, 205, 250, 320, 420];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weapon = std::env::args()

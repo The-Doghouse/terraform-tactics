@@ -21,8 +21,8 @@ Weapon(
         ),
         count: 5,
         spacing_px: 22.0,
-        speed: 1.5,
-        plane_speed: Some(4.5),
+        speed: 0.8,
+        plane_speed: Some(3.0),
     )),
     effects: [
         Explosion(ExplosionSpec(

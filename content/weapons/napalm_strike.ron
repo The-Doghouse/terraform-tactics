@@ -21,8 +21,8 @@ Weapon(
         ),
         count: 4,
         spacing_px: 26.0,
-        speed: 3.0,
-        plane_speed: Some(5.0),
+        speed: 1.0,
+        plane_speed: Some(3.0),
     )),
     effects: [
         Burn(StatusSpec(radius_px: 48, amount: 10)),

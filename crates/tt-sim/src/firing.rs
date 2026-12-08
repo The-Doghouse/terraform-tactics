@@ -282,7 +282,7 @@ fn step_burst(world: &mut World, content: &Content) {
 }
 
 /// Ticks a strike's plane flies before its first drop (#662): it comes in from off screen.
-pub const PLANE_LEAD_TICKS: i32 = 80;
+pub const PLANE_LEAD_TICKS: i32 = 110;
 
 /// Send a plane over `target` (#662). It flies the way the shooter faces, level above the
 /// map, and lets its bodies go so they land `spacing` apart centred on the target: each

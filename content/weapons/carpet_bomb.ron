@@ -21,8 +21,8 @@ Weapon(
         ),
         count: 5,
         spacing_px: 14.0,
-        speed: 3.0,
-        plane_speed: Some(4.5),
+        speed: 1.0,
+        plane_speed: Some(3.0),
         carry: Some(0.0),
     )),
     effects: [

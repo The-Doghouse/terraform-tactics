@@ -810,7 +810,7 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
 - Placed charges and fused charges at rest don't hold Flight (`Projectile::placed`, #141):
   the shooter retreats while the fuse burns and the final Settle waits for the blast.
 - **Strikes by plane** (#662, `AirStrikeSpec::plane_speed`): a plane flies over the way
-  the shooter faces, `PLANE_LEAD_TICKS` (80) from off screen, level above the map
+  the shooter faces, `PLANE_LEAD_TICKS` (110) from off screen, level above the map
   (`TurnState::strike`, `firing::step_strike`, holding Flight like a burst), and lets each
   body go as it passes its mark, carrying `carry` (default all) of its speed. The marks are
   solved in fixed point (`call_plane`: a body's flight down to the ground under the target,

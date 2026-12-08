@@ -1258,7 +1258,7 @@ struct Plane {
 }
 
 /// Seconds a strike's plane is drawn: long enough to cross any map.
-pub const PLANE_S: f32 = 14.0;
+pub const PLANE_S: f32 = 24.0;
 /// The plane drawn this wide, world px.
 pub const PLANE_W: f32 = 64.0;
 
