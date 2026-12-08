@@ -2128,6 +2128,7 @@ mod tests {
             grave_floor: None,
             crouch: 0.0,
             flung: false,
+            jetpack: false,
             name: String::new(),
         }];
         let mut st = HudState::default();
@@ -2244,6 +2245,7 @@ mod tests {
             grave_floor: None,
             crouch: 0.0,
             flung: false,
+            jetpack: false,
             name: "Ada".into(),
         };
         let at = |hp: f32| SceneSnapshot {
@@ -2332,6 +2334,7 @@ mod tests {
             grave_floor: None,
             crouch: 0.0,
             flung: false,
+            jetpack: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -2381,6 +2384,7 @@ mod tests {
             grave_floor: None,
             crouch: 0.0,
             flung: false,
+            jetpack: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -2471,6 +2475,7 @@ mod tests {
             grave_floor: None,
             crouch: 0.0,
             flung: false,
+            jetpack: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -2817,6 +2822,7 @@ mod tests {
                 grave_floor: None,
                 crouch: 0.0,
                 flung: false,
+                jetpack: false,
                 name: String::new(),
             };
             let mut s = SceneSnapshot {
@@ -2985,6 +2991,7 @@ mod tests {
             grave_floor: None,
             crouch: 0.0,
             flung: false,
+            jetpack: false,
             name: String::new(),
         };
         let with = |fuel| {

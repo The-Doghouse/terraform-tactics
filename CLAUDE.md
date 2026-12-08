@@ -1023,8 +1023,11 @@ through `gpu::color_pass`.
     hard with a glow while its fuse burns, and is dark on a dud. Dynamite's fuse
     (`SceneState::fuse`) is drawn live, burning down its curl with a flickering spark and
     a spray of sparks. A dud fizzles (sparks and a grey puff) and shows a small plated
-    "dud" tag (`HudState::tag_text`). `cargo run -p tt-render --example gadget_gallery`
-    writes a sheet.
+    "dud" tag (`HudState::tag_text`). A lit jetpack (`WormSnap::jetpack`) is worn on the
+    mole's back (`mole/jetpack`, `SceneState::jetpack`) with twin flame jets: long while
+    thrusting (read from the change in velocity: less than gravity's pull down, or a
+    sideways push), a flicker coasting, a pilot light parked. `cargo run -p tt-render
+    --example gadget_gallery` writes a sheet (gadgets, then a jetpack flight).
   - **Flames** (#551): each `tt_sim::fires` flame draws a looping flipbook (`fx/flame`,
     `fx/flame1`, `fx/flame2`, picked and staggered by its slot; `scene::flame_look`), HDR
     just past 1 at its root, flickering in size and brightness, leaning with the wind, and
