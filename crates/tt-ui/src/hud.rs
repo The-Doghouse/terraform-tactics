@@ -1353,6 +1353,13 @@ impl HudState {
                 let hits = |r: (Vec2, Vec2), q: &(Vec2, Vec2)| {
                     r.0.x < q.1.x && q.0.x < r.1.x && r.0.y < q.1.y && q.0.y < r.1.y
                 };
+                // Kept inside the screen (#636): a mole at the edge has its whole plate,
+                // sliding in from where it would be cut off.
+                let edge = 4.0 * u;
+                head.x = head
+                    .x
+                    .clamp(half_w + edge, (vp.x - half_w - edge).max(half_w + edge));
+                head.y = head.y.max(small * 1.6 + edge);
                 for _ in 0..6 {
                     let r = plate(head);
                     match placed.iter().find(|q| hits(r, q)) {
@@ -2878,6 +2885,61 @@ mod tests {
             .any(|i| matches!(i, HudItem::Icon { region, .. } if region == "hud/skull"));
         assert!(skull, "a skull on the plate");
         assert!(!texts(&b).iter().any(|t| t == "0"), "not a zero");
+    }
+
+    #[test]
+    fn a_plate_at_the_screen_edge_slides_inside_it() {
+        // #636: a mole right at the edge keeps its whole plate on screen.
+        let cam = Camera::new(Vec2::new(500.0, 500.0), 1.0, Vec2::new(1920.0, 1080.0));
+        let worm = |x: f32| tt_render::scene::WormSnap {
+            id: tt_proto::WormId(tt_proto::EntityId {
+                index: 0,
+                generation: 0,
+            }),
+            pos: Vec2::new(x, 700.0),
+            vel: Vec2::ZERO,
+            facing: 1.0,
+            mode: tt_sim::worm::MovementMode::Walk,
+            aim_deg: 0.0,
+            palette: 1,
+            health: 100.0,
+            frozen: false,
+            poisoned: false,
+            shielded: false,
+            rope: Vec::new(),
+            grave_floor: None,
+            crouch: 0.0,
+            flung: false,
+            jetpack: false,
+            doomed: false,
+            name: "Bartholomew".into(),
+        };
+        for x in [500.0 - 958.0, 500.0 + 958.0] {
+            let s = SceneSnapshot {
+                worms: vec![worm(x)],
+                worm_radius: 5.0,
+                ..snap()
+            };
+            let mut st = HudState::default();
+            let b = frame(&mut st, &s, &cam, None, 0.0);
+            let mut seen = false;
+            for i in &b.items {
+                if let HudItem::Text {
+                    text, pos, size, ..
+                } = i
+                {
+                    if text == "100" || text.contains("Bartholomew") {
+                        seen = true;
+                        let w = HudBatch::text_width(text, *size);
+                        assert!(
+                            pos.x >= 0.0 && pos.x + w <= 1920.0,
+                            "{text} at {pos:?} (x {x})"
+                        );
+                    }
+                }
+            }
+            assert!(seen, "the plate is drawn");
+        }
     }
 
     #[test]
