@@ -1307,9 +1307,12 @@ impl HudState {
                 // Above the sprite's head (sprite top ≈ 3.8 radii above the disk centre) and
                 // the world team marker drawn there.
                 let marker = tt_render::scene::MARKER_PX;
-                let mut head = camera
-                    .world_to_screen(pos - Vec2::new(0.0, cur.worm_radius * 3.8 + marker * 1.5))
-                    - Vec2::new(0.0, small * 1.2);
+                let mut head = camera.world_to_screen(
+                    pos - Vec2::new(
+                        0.0,
+                        cur.worm_radius * 3.8 + marker * 1.5 + cur.hat_lift_of(w.palette),
+                    ),
+                ) - Vec2::new(0.0, small * 1.2);
                 let c = team_color(w.palette, fade, style.graphics);
                 let bar = self
                     .bars
@@ -2304,12 +2307,14 @@ mod tests {
                     health: 400.0,
                     alive: true,
                     name: String::new(),
+                    hat: None,
                 },
                 TeamSnap {
                     palette: 1,
                     health: 250.0,
                     alive: true,
                     name: String::new(),
+                    hat: None,
                 },
             ],
             turn: TurnSnap {
@@ -2648,6 +2653,7 @@ mod tests {
                     health: 400.0,
                     alive: true,
                     name: String::new(),
+                    hat: None,
                 })
                 .collect(),
             env_incoming: Some(("Earthquake!".into(), 0)),

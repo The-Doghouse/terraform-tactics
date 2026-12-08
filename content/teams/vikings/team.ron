@@ -3,4 +3,5 @@ TeamDef(
     id: "vikings",
     name: "Vikings",
     mole_names: ["Bjorn", "Astrid", "Leif", "Sigrid", "Ragnar", "Freya", "Ivar", "Thyra"],
+    hat: Some("horns"),
 )

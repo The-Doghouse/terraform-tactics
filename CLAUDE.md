@@ -1108,6 +1108,13 @@ through `gpu::color_pass`.
     #487) tumbles head over heels with its speed (`PoseKind::Tumble`, wincing) and rights
     itself once at rest. `cargo run -p tt-render --example mole_motion` writes a contact
     sheet of it moving, the last row a point-blank bazooka throw.
+  - Teams wear hats (#518): team content names one of `tt_content::team::HATS` (`hat`), drawn
+    as `hat/<id>` on the head's pivot over the face (`scene::head_wear`; on whole frames in
+    pixel8), turning with the head; the team marker and nameplate rise over it
+    (`scene::hat_lift`). Every shipped team but Classic wears its own (knights' helmets,
+    ninjas' headbands, pirates' tricorns, chefs' toques, astronauts' helmets, vikings' horns,
+    robots' antennae). `cargo run -p tt-render --example hat_gallery [-- <style>]` writes a
+    sheet.
   - Every living mole has a thin outline in its team's colour (#510, `scene::team_outline`):
     its parts' silhouettes shifted `OUTLINE_PX` in eight directions behind it, drawn solid by
     `sprite.wgsl` when an instance's tint alpha is negative. A small team glyph

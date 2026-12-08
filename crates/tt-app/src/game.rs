@@ -343,7 +343,9 @@ impl Game {
         );
         let camera = map_camera(&world, viewport);
         g.audio_ctx = audio_context_for(&content, &world);
-        g.names = team_names(&world, &load_teams());
+        let defs = load_teams();
+        g.names = team_names(&world, &defs);
+        g.hats = team_hats(&world, &defs);
         g.world = world;
         g.content = content;
         g.header = replay.header;
@@ -1104,6 +1106,8 @@ pub struct Game {
     recent: Vec<(tt_proto::TeamId, Vec<tt_proto::WeaponId>)>,
     /// Display names from team content (#259): `(team names, worm id → name)`.
     names: (Vec<String>, Vec<(tt_proto::WormId, String)>),
+    /// Each team's hat region (#518), by team index, from its team content.
+    hats: Vec<Option<&'static str>>,
     host: Host,
     started: web_time::Instant,
     /// The session clock when the match started (the handshake's wall time), so the
@@ -1512,6 +1516,7 @@ impl Game {
             over_at: None,
             request: None,
             names: (Vec::new(), Vec::new()),
+            hats: Vec::new(),
             established: false,
             target_cycle: 0,
             restored_for: None,
@@ -1790,7 +1795,9 @@ impl Game {
         self.foley.clear();
         if self.snapshots.1.tick == 0 && self.snapshots.1.worms.is_empty() {
             if self.names.0.is_empty() {
-                self.names = team_names(&self.world, &load_teams());
+                let defs = load_teams();
+                self.names = team_names(&self.world, &defs);
+                self.hats = team_hats(&self.world, &defs);
             }
             let mut s = SceneSnapshot::capture(&self.world, &self.content);
             self.label(&mut s);
@@ -2482,7 +2489,9 @@ impl Game {
         self.foley.clear();
         if self.snapshots.1.worms.is_empty() {
             if self.names.0.is_empty() {
-                self.names = team_names(&self.world, &load_teams());
+                let defs = load_teams();
+                self.names = team_names(&self.world, &defs);
+                self.hats = team_hats(&self.world, &defs);
             }
             let mut s = SceneSnapshot::capture(&self.world, &self.content);
             self.label(&mut s);
@@ -2812,6 +2821,9 @@ impl Game {
     fn label(&self, s: &mut SceneSnapshot) {
         for (t, name) in s.teams.iter_mut().zip(&self.names.0) {
             t.name.clone_from(name);
+        }
+        for (t, hat) in s.teams.iter_mut().zip(&self.hats) {
+            t.hat = *hat;
         }
         for w in &mut s.worms {
             if let Some((_, n)) = self.names.1.iter().find(|(id, _)| *id == w.id) {
@@ -4843,6 +4855,20 @@ pub(crate) fn team_names(
     (teams, worms)
 }
 
+/// Hats for a match (#518): team `i` wears team content `i`'s hat (wrapping, as
+/// [`team_names`] names it).
+pub(crate) fn team_hats(
+    world: &World,
+    defs: &[tt_content::team::TeamDef],
+) -> Vec<Option<&'static str>> {
+    (0..world.teams.len())
+        .map(|i| {
+            let d = defs.get(i % defs.len().max(1))?;
+            tt_render::scene::hat_region(d.hat.as_deref()?)
+        })
+        .collect()
+}
+
 /// Write `settings.ron` (presentation choices such as `seen_controls`). Tests never write
 /// to the player's home.
 fn save_settings(s: &Settings) {
@@ -4920,6 +4946,15 @@ pub(crate) mod tests {
         g.input.key_up(&KeyName::from(k));
         g.ui_actions();
         g.update(STEP_S);
+    }
+
+    #[test]
+    fn teams_wear_their_contents_hats() {
+        // #518: Classic goes bare-headed, the Pirates wear tricorns.
+        let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let defs = load_teams();
+        assert_eq!(team_hats(&g.world, &defs), vec![None, Some("hat/tricorn")]);
+        assert!(team_hats(&g.world, &[]).iter().all(Option::is_none));
     }
 
     #[test]

@@ -182,6 +182,241 @@ fn item_f(name: &str, img: Canvas, pivot: [f32; 2]) -> Item {
     it
 }
 
+/// Hats a team wears (#518), `hat/<id>`: on one canvas, the head a radius-7 circle centred
+/// at (14.5, 19) (its crown at y = 12; the mole faces +x). The pivot is where the rig's eyes
+/// pivot (`rig::HEAD`, 1 px ahead of the head's centre and 0.5 below), so the rig puts them
+/// on like the bandage. Ids are `tt_content::team::HATS`.
+fn hats(items: &mut Vec<Item>) {
+    const W: u32 = 28;
+    const H: u32 = 30;
+    const PIVOT: [f32; 2] = [15.5, 19.5];
+    let (cx, top) = (14.5, 12.0);
+    let steel = |c: &mut Canvas, sdf: &dyn Fn(f32, f32) -> f32| {
+        c.shape(sdf, INK, 0.7, lit(hex(0xdfe6ee), hex(0x6c7684), 6.0, 23.0));
+    };
+    let mut add = |name: &str, c: Canvas| items.push(item_f(&format!("hat/{name}"), c, PIVOT));
+
+    // Pirates: a black tricorn with gold trim and a white skull.
+    let mut c = canvas(W, H);
+    c.shape(
+        ellipse(cx, top + 1.0, 10.0, 2.4),
+        INK,
+        0.6,
+        lit(hex(0x3a3036), hex(0x141014), 4.0, 25.0),
+    );
+    c.shape(
+        rbox(cx, top - 2.6, 5.6, 3.2, 2.2),
+        INK,
+        0.6,
+        lit(hex(0x3a3036), hex(0x141014), 9.0, 20.0),
+    );
+    c.fill(
+        capsule(cx - 9.0, top + 0.6, cx + 9.0, top + 0.6, 0.5),
+        |_, _| hex(0xd8b04a),
+    );
+    c.fill(circle(cx + 0.6, top - 2.6, 1.3), |_, _| hex(0xf4efe6));
+    c.fill(
+        capsule(cx - 0.6, top - 1.0, cx + 1.8, top - 1.0, 0.35),
+        |_, _| hex(0xf4efe6),
+    );
+    add("tricorn", c);
+
+    // Robots: a riveted metal cap with an antenna and a glowing tip.
+    let mut c = canvas(W, H);
+    c.fill(capsule(cx, top - 0.5, cx, top - 7.0, 0.55), |_, _| {
+        hex(0x5c6672)
+    });
+    steel(&mut c, &|x, y| {
+        circle(cx, top + 6.0, 7.0)(x, y).max(y - (top + 3.0))
+    });
+    for k in [-4.0f32, 0.0, 4.0] {
+        c.fill(circle(cx + k, top + 1.6, 0.5), |_, _| hex(0x3a424c));
+    }
+    c.shape(circle(cx, top - 7.6, 1.6), INK, 0.5, |_, _| {
+        [2.4, 0.5, 0.4, 1.0]
+    });
+    add("antenna", c);
+
+    // Knights: a steel helmet with a nose guard and a red plume.
+    let mut c = canvas(W, H);
+    c.shape(
+        capsule(cx - 1.0, top - 0.5, cx - 6.5, top + 1.0, 1.8),
+        INK,
+        0.6,
+        lit(hex(0xe0484a), hex(0x8a1c22), 7.0, 14.0),
+    );
+    steel(&mut c, &|x, y| {
+        circle(cx, top + 6.5, 7.6)(x, y).max(y - (top + 3.6))
+    });
+    c.shape(
+        capsule(cx + 5.2, top + 2.0, cx + 5.2, top + 6.6, 0.7),
+        INK,
+        0.5,
+        |_, _| hex(0xb8c0ca),
+    );
+    c.fill(
+        capsule(cx - 6.8, top + 3.2, cx + 6.8, top + 3.2, 0.45),
+        |_, _| hex(0x8a94a0),
+    );
+    add("helmet", c);
+
+    // Ninjas: a dark headband knotted at the back, with a metal plate in front.
+    let mut c = canvas(W, H);
+    let band = hex(0x22263a);
+    for (ex, ey) in [(cx - 11.5, top + 8.0), (cx - 11.0, top + 11.5)] {
+        c.shape(
+            capsule(cx - 6.6, top + 5.6, ex, ey, 0.8),
+            INK,
+            0.4,
+            |_, _| band,
+        );
+    }
+    c.shape(
+        capsule(cx - 7.0, top + 5.8, cx + 6.6, top + 4.6, 1.3),
+        INK,
+        0.5,
+        |_, _| band,
+    );
+    c.shape(
+        rbox(cx + 3.6, top + 4.9, 2.0, 1.1, 0.4),
+        INK,
+        0.4,
+        lit(hex(0xdde3ea), hex(0x8a96a2), 0.0, 28.0),
+    );
+    add("headband", c);
+
+    // Chefs: a tall white toque, pleated, on a band.
+    let mut c = canvas(W, H);
+    let white = lit(hex(0xffffff), hex(0xcfd2d8), 6.0, 23.0);
+    let puff = move |x: f32, y: f32| {
+        circle(cx - 3.0, top - 6.0, 3.6)(x, y)
+            .min(circle(cx, top - 8.0, 4.0)(x, y))
+            .min(circle(cx + 3.0, top - 6.0, 3.6)(x, y))
+            .min(rbox(cx, top - 3.0, 4.6, 3.6, 1.0)(x, y))
+    };
+    c.shape(puff, INK, 0.6, &white);
+    for k in [-2.2f32, 0.0, 2.2] {
+        c.fill(
+            capsule(cx + k, top - 5.5, cx + k * 1.1, top - 0.6, 0.25),
+            |_, _| [0.6, 0.62, 0.7, 0.5],
+        );
+    }
+    c.shape(rbox(cx, top + 1.0, 5.4, 1.5, 0.6), INK, 0.6, &white);
+    add("toque", c);
+
+    // Astronauts: a glass bubble over the whole head, a highlight and a collar.
+    let mut c = canvas(W, H);
+    let (gx, gy, gr) = (cx, top + 7.0, 9.4);
+    c.fill(
+        |x, y| circle(gx, gy, gr)(x, y).abs() - 0.45,
+        |_, _| [0.25, 0.3, 0.38, 0.9],
+    );
+    c.fill(circle(gx, gy, gr - 0.3), |_, _| [0.7, 0.88, 1.0, 0.18]);
+    c.fill(
+        |x, y| {
+            circle(gx, gy, gr - 2.4)(x, y)
+                .abs()
+                .max(-(gx - 1.0 - x))
+                .max(-(gy - 2.0 - y))
+                - 0.6
+        },
+        |_, _| [1.0, 1.0, 1.0, 0.65],
+    );
+    c.shape(
+        capsule(gx - 7.2, gy + 6.6, gx + 7.2, gy + 6.6, 1.2),
+        INK,
+        0.5,
+        lit(hex(0xf4f6f8), hex(0x9aa4b0), 0.0, 28.0),
+    );
+    add("space_helmet", c);
+
+    // Vikings: an iron cap with two curling horns.
+    let mut c = canvas(W, H);
+    let horn = lit(hex(0xf4ead2), hex(0xb6a27a), 0.0, 28.0);
+    for side in [-1.0f32, 1.0] {
+        let (x0, x1, x2) = (cx + side * 5.6, cx + side * 9.6, cx + side * 9.8);
+        c.shape(capsule(x0, top + 1.6, x1, top - 2.4, 1.5), INK, 0.6, &horn);
+        c.shape(capsule(x1, top - 2.4, x2, top - 6.4, 0.9), INK, 0.6, &horn);
+    }
+    steel(&mut c, &|x, y| {
+        circle(cx, top + 6.0, 7.2)(x, y).max(y - (top + 3.4))
+    });
+    c.fill(capsule(cx, top - 1.0, cx, top + 3.2, 0.45), |_, _| {
+        hex(0x8a94a0)
+    });
+    add("horns", c);
+
+    // Spares for the team editor: a crown, a top hat, a cowboy hat and a beanie.
+    let mut c = canvas(W, H);
+    let gold = lit(hex(0xffe27a), hex(0xb8862a), 6.0, 23.0);
+    c.shape(
+        move |x, y| {
+            let base = rbox(cx, top - 0.4, 5.6, 1.8, 0.4)(x, y);
+            let spikes = [-4.2f32, 0.0, 4.2]
+                .iter()
+                .map(|k| capsule(cx + k, top - 1.0, cx + k, top - 5.2, 1.1)(x, y))
+                .fold(f32::MAX, f32::min);
+            base.min(spikes)
+        },
+        INK,
+        0.6,
+        &gold,
+    );
+    for (k, col) in [(-4.2f32, 0xe0403c), (0.0, 0x3c7de0), (4.2, 0x3cc070)] {
+        c.fill(circle(cx + k, top - 5.0, 0.9), move |_, _| hex(col));
+    }
+    add("crown", c);
+
+    let mut c = canvas(W, H);
+    let felt = lit(hex(0x3a3640), hex(0x121016), 8.0, 21.0);
+    c.shape(ellipse(cx, top + 1.0, 8.0, 1.6), INK, 0.6, &felt);
+    c.shape(rbox(cx, top - 4.0, 4.4, 5.0, 0.6), INK, 0.6, &felt);
+    c.fill(rbox(cx, top - 0.6, 4.4, 1.0, 0.2), |_, _| hex(0xa2283a));
+    add("top_hat", c);
+
+    let mut c = canvas(W, H);
+    let leather = lit(hex(0xb88454), hex(0x6a4424), 4.0, 25.0);
+    c.shape(ellipse(cx, top + 1.0, 11.0, 1.8), INK, 0.6, &leather);
+    c.shape(
+        move |x, y| {
+            rbox(cx, top - 2.6, 5.0, 3.2, 2.4)(x, y).max(-(circle(cx, top - 7.2, 2.0)(x, y)))
+        },
+        INK,
+        0.6,
+        &leather,
+    );
+    c.fill(rbox(cx, top - 0.4, 5.0, 0.8, 0.2), |_, _| hex(0x3a2414));
+    add("cowboy", c);
+
+    let mut c = canvas(W, H);
+    let knit = lit(hex(0xe2544a), hex(0x8e2a26), 6.0, 23.0);
+    c.shape(
+        move |x, y| circle(cx, top + 4.0, 7.2)(x, y).max(y - (top + 3.0)),
+        INK,
+        0.6,
+        &knit,
+    );
+    c.shape(
+        rbox(cx, top + 2.8, 7.4, 1.4, 0.7),
+        INK,
+        0.6,
+        lit(hex(0xf4efe6), hex(0xc8c0b0), 6.0, 23.0),
+    );
+    c.shape(
+        circle(cx - 0.5, top - 3.6, 2.0),
+        INK,
+        0.5,
+        lit(hex(0xf4efe6), hex(0xc8c0b0), 11.0, 17.0),
+    );
+    for k in [-4.5f32, -1.5, 1.5, 4.5] {
+        c.fill(
+            capsule(cx + k, top - 1.0, cx + k * 1.1, top + 1.2, 0.25),
+            |_, _| [0.4, 0.1, 0.1, 0.45],
+        );
+    }
+    add("beanie", c);
+}
+
 /// The mole as a rig of parts (#442), each drawn on its own so the scene can move, turn and
 /// squash it continuously. Geometry matches [`mole_at`] at rest; positions in the scene's
 /// rig (`tt_render::rig`) are relative to the feet at `(15, 31)` of that drawing.
@@ -1678,6 +1913,7 @@ pub fn sprites_at(scale: u32, how: Mole) -> (Vec<Item>, BTreeMap<String, Animati
     let mut items = Vec::new();
     let mut anims = BTreeMap::new();
     at_scale(scale, || {
+        hats(&mut items);
         match how {
             Mole::Frames => worm_frames(&mut items, &mut anims),
             Mole::Rig => {
@@ -3008,6 +3244,32 @@ mod tests {
             "only {} distinct projectile sprites",
             names.len()
         );
+    }
+
+    #[test]
+    fn every_hat_is_drawn_and_every_shipped_team_wears_one() {
+        // #518: a hat the content can name, the art draws, and the renderer maps.
+        let (items, _) = sprites();
+        for h in tt_content::team::HATS {
+            let region = format!("hat/{h}");
+            assert!(
+                items.iter().any(|i| i.name == region),
+                "{region} isn't drawn"
+            );
+            assert_eq!(tt_render::scene::hat_region(h), Some(region.as_str()));
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let teams = tt_content::load::read_teams(&root).expect("teams");
+        let mut worn = std::collections::BTreeSet::new();
+        for t in &teams {
+            if t.id != "classic" {
+                let hat = t
+                    .hat
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{} wears no hat", t.id));
+                assert!(worn.insert(hat), "{}: {hat} is another team's", t.id);
+            }
+        }
     }
 
     #[test]
