@@ -423,6 +423,44 @@ pub fn land(take: u32) -> Vec<f32> {
     )
 }
 
+/// Takes of each falling-rock cue.
+pub const ROCK_TAKES: u32 = 3;
+
+/// Falling terrain hits the ground (#520): a deep stony thud, then gravel settling. A
+/// `shatter` cracks first and rattles longer, a rubble cascade.
+pub fn rock(take: u32, shatter: bool) -> Vec<f32> {
+    let seed = 0x5e11u32.wrapping_add(take.wrapping_mul(2_654_435_761));
+    let mut n = Noise(seed | 1);
+    let thud = mix(
+        sweep(0.35, 95.0, 38.0, 9.0, 0.6),
+        noise_burst(0.22, 18.0, 700.0, seed, 0.4),
+    );
+    let mut out = if shatter {
+        // A sharp crack over the thud.
+        mix(thud, noise_burst(0.06, 70.0, 5200.0, seed ^ 0x77, 0.55))
+    } else {
+        thud
+    };
+    // Gravel: short grains, thinning out.
+    let grains = if shatter { 34 } else { 14 };
+    let span = if shatter { 0.9 } else { 0.45 };
+    for i in 0..grains as u32 {
+        let k = i as f32 / grains as f32;
+        let at = 0.04 + span * k * k.sqrt() + n.next().abs() * 0.03;
+        let cut = 1800.0 + n.next().abs() * 3500.0;
+        let gain = 0.16 * (1.0 - k) + 0.03;
+        let g = noise_burst(
+            0.025,
+            160.0,
+            cut,
+            seed.wrapping_add(i.wrapping_mul(7919)),
+            gain,
+        );
+        out = mix_at(out, g, at);
+    }
+    out
+}
+
 /// Pushing off for a jump (#586): a short scuff and a lift of air.
 pub fn hop(take: u32) -> Vec<f32> {
     let seed = 0x40b0 + take * 15_485_863;

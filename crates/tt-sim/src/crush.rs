@@ -18,8 +18,9 @@ pub const CRUSH_MIN_SPEED: Fx = Fx::from_int(2);
 const CRUSH_DIVISOR: i32 = 6;
 /// Most one crush deals.
 pub const CRUSH_MAX_HP: i32 = 50;
-/// Ticks a crushed mole can't be crushed again (it is thrown clear meanwhile).
-pub const CRUSH_COOLDOWN: u8 = 30;
+/// Ticks a crushed mole can't be crushed again (it is thrown clear meanwhile): one
+/// rockfall, pieces and all, crushes it once.
+pub const CRUSH_COOLDOWN: u8 = 90;
 /// Ticks of fall a body is checked ahead for moles in its way.
 const LOOKAHEAD_TICKS: i32 = 5;
 /// Fastest a crush throws a mole sideways, px/tick.
@@ -210,7 +211,8 @@ mod tests {
     fn a_falling_slab_crushes_and_throws_the_mole_under_it() {
         let c = content();
         let (mut world, mole) = slab_world(&c, 40, 30, 590);
-        let ev = run(&mut world, &c, 120);
+        // (It shatters on the ground; the pieces take a while to settle.)
+        let ev = run(&mut world, &c, 400);
         let hurt: u32 = ev
             .iter()
             .filter_map(|e| match e {

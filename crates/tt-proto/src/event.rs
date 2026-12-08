@@ -223,6 +223,17 @@ pub enum SimEvent {
         /// Radius in pixels.
         radius: u16,
     },
+    /// A falling body of terrain hit the ground hard (#520): dust, rubble, a thump.
+    DebrisLanded {
+        /// The middle of its underside.
+        pos: Vec2Fx,
+        /// Its mass, pixels.
+        pixels: u32,
+        /// How fast it hit, px/tick.
+        speed: Fx,
+        /// It broke into pieces.
+        shattered: bool,
+    },
     /// A worm took damage.
     Damaged {
         /// Victim.

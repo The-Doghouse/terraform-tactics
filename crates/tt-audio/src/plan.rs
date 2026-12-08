@@ -263,6 +263,27 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 }
             }
             SimEvent::Bumped { pos, .. } => sfx(&mut out, "hit/punch", *pos, 0.0),
+            // Falling terrain lands (#520): louder for heavier, faster bodies.
+            SimEvent::DebrisLanded {
+                pos,
+                pixels,
+                speed,
+                shattered,
+            } => {
+                let weight =
+                    ((*pixels as f32).sqrt() / 40.0).min(1.5) * (fx(*speed) / 8.0).min(1.0);
+                let cue = if *shattered {
+                    "debris/shatter"
+                } else {
+                    "debris/thud"
+                };
+                sfx(
+                    &mut out,
+                    cue,
+                    *pos,
+                    (weight.clamp(0.1, 1.0).log10() * 20.0).max(-14.0),
+                );
+            }
             // The motor lights as it locks on (#500).
             SimEvent::HomingLocked { pos, .. } => sfx(&mut out, "fire/rocket", *pos, 0.0),
             SimEvent::Splash { pos, .. } => sfx(&mut out, "splash", *pos, 0.0),

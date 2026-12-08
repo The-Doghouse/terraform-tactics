@@ -22,8 +22,12 @@ fn in_flight(t: &Terrain) -> u64 {
     t.debris().iter().map(|d| d.pixel_count() as u64).sum()
 }
 
+/// Bodies land whole: the exactness tests (shattering has its own).
 fn cfg() -> DebrisConfig {
-    DebrisConfig::default()
+    DebrisConfig {
+        shatter: false,
+        ..DebrisConfig::default()
+    }
 }
 
 /// Step until no debris is left (bounded).
@@ -404,7 +408,7 @@ proptest! {
         craters in proptest::collection::vec((0..400i32, 0..300i32, 2..40u32), 1..10),
         max_debris in 0..6u32,
     ) {
-        let c = DebrisConfig { max_debris, ..cfg() };
+        let c = DebrisConfig { max_debris, ..DebrisConfig::default() };
         let run = || {
             let sat = tt_fixed::saturation_count();
             // Fragile scaffolding: three strips of short slabs on thin posts over the ground,
@@ -535,4 +539,51 @@ fn a_blast_throws_debris_tumbling_and_a_flat_drop_stays_level() {
             assert!(t.is_solid(x, y), "landed level at ({x}, {y})");
         }
     }
+}
+
+/// #520: a big slab dropped from high breaks into pieces on the ground; a short drop
+/// doesn't. Either way nothing is made, and dust is all that's lost.
+#[test]
+fn a_hard_landing_shatters_a_big_body() {
+    let drop = |top: i32| {
+        let mut t = terrain(400, 420, |x, y| {
+            if y >= 400 || ((150..230).contains(&x) && (top..top + 20).contains(&y)) {
+                m::SOIL
+            } else {
+                m::AIR
+            }
+        });
+        let before = solid_pixels(&t);
+        t.detach_islands(
+            AffectedRegion {
+                min: IVec2::new(0, 0),
+                max: IVec2::new(400, 420),
+                changed: 1,
+            },
+            &DebrisConfig::default(),
+        );
+        let (mut shattered, mut impacts) = (0, Vec::new());
+        for _ in 0..3000 {
+            if t.debris().is_empty() {
+                break;
+            }
+            let r = t.step_debris(&DebrisConfig::default());
+            shattered += r.shattered;
+            impacts.extend(r.impacts);
+        }
+        assert!(t.debris().is_empty());
+        (shattered, impacts, before, solid_pixels(&t))
+    };
+    let (shattered, impacts, before, after) = drop(20);
+    assert_eq!(shattered, 1, "it broke once");
+    assert!(impacts
+        .iter()
+        .any(|i| i.shattered && i.speed >= Fx::from_int(6)));
+    assert!(
+        after <= before && after + 40 >= before,
+        "{before} -> {after}"
+    );
+    let (shattered, _, before, after) = drop(355);
+    assert_eq!(shattered, 0, "a short drop doesn't break it");
+    assert_eq!(before, after);
 }

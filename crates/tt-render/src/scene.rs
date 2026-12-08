@@ -1454,6 +1454,8 @@ pub struct SceneState {
     pub material_colors: [crate::debris::MatColors; 16],
     /// The ground round this frame's craters, in event order ([`SceneState::read_terrain`]).
     pending_ground: std::collections::VecDeque<std::sync::Arc<crate::debris::Ground>>,
+    /// The ground under each `DebrisLanded` this frame (#520), in order.
+    pending_landing: std::collections::VecDeque<std::sync::Arc<crate::debris::Ground>>,
     /// The ground round each bullet's muzzle this frame, for its casing (#590).
     casing_ground: Vec<(Vec2, std::sync::Arc<crate::debris::Ground>)>,
     /// Clods thrown out of craters (#513).
@@ -1580,6 +1582,7 @@ impl Default for SceneState {
                 &crate::terrain::TerrainPalette::grassland(),
             ),
             pending_ground: Default::default(),
+            pending_landing: Default::default(),
             casing_ground: Vec::new(),
             clods: Vec::new(),
             particle_tint: DEFAULT_PARTICLE_TINT,
@@ -2587,6 +2590,7 @@ impl SceneState {
     /// debris takes the theme's tint and doesn't settle.
     pub fn read_terrain(&mut self, events: &[SimEvent], terrain: &tt_terrain::Terrain) {
         self.pending_ground.clear();
+        self.pending_landing.clear();
         self.casing_ground.clear();
         // The sea's waves (#515): sized to the map, the shore found again when the level
         // moves or a crater opens near the waterline.
@@ -2659,6 +2663,16 @@ impl SceneState {
                         ));
                     }
                 }
+            }
+            if let SimEvent::DebrisLanded { pos, pixels, .. } = e {
+                let at = tt_proto::IVec2::new(pos.x.floor_int() as i32, pos.y.floor_int() as i32);
+                self.pending_landing
+                    .push_back(std::sync::Arc::new(crate::debris::Ground::sample(
+                        terrain,
+                        at,
+                        (*pixels as f32).sqrt().clamp(6.0, 60.0),
+                        &self.material_colors,
+                    )));
             }
             if let SimEvent::TerrainCarved { center, radius } = e {
                 self.pending_ground
@@ -2759,6 +2773,40 @@ impl SceneState {
                         [r, g, b, 1.0],
                         Vec2::new(0.0, -120.0),
                     );
+                }
+                // Falling terrain lands (#520): a skirt of dust rolling out along the ground,
+                // as wide as the body, and on a shatter rubble thrown up in its colours.
+                SimEvent::DebrisLanded {
+                    pos,
+                    pixels,
+                    speed,
+                    shattered,
+                } => {
+                    let p = v2(*pos);
+                    let size = (*pixels as f32).sqrt();
+                    let hard = (to_f32(*speed) / 8.0).clamp(0.3, 1.2);
+                    let ground = self.pending_landing.pop_front();
+                    let dust = ground
+                        .as_ref()
+                        .and_then(|g| g.color(0.0, 0.3))
+                        .unwrap_or(self.particle_tint);
+                    for side in [-1.0f32, 1.0] {
+                        self.burst(
+                            Smoke,
+                            p + Vec2::new(side * size * 0.4, -2.0),
+                            (size * 0.25 * hard) as u32 + 3,
+                            (30.0, 90.0 * hard + 30.0),
+                            (0.7, 1.6),
+                            (5.0, 9.0 + size * 0.1),
+                            [dust[0], dust[1], dust[2], 0.8],
+                            Vec2::new(side * 140.0 * hard, -25.0),
+                        );
+                    }
+                    if *shattered {
+                        if let Some(g) = ground {
+                            self.throw_clods(p - Vec2::new(0.0, 4.0), size.clamp(10.0, 50.0), g);
+                        }
+                    }
                 }
                 SimEvent::Bounced { pos, .. } => {
                     let dust = mix_rgb(self.particle_tint, [0.7, 0.65, 0.55], 0.5, 0.5);

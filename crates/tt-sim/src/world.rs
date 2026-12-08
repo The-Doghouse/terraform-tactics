@@ -477,7 +477,15 @@ impl World {
 
         // Terrain: falling debris, crushing what it falls on first (#520).
         crate::crush::step(self, &debris_cfg);
-        self.terrain.step_debris(&debris_cfg);
+        let fell = self.terrain.step_debris(&debris_cfg);
+        for i in fell.impacts {
+            self.events.push(SimEvent::DebrisLanded {
+                pos: tt_fixed::Vec2Fx::new(Fx::from_int(i.at.x), Fx::from_int(i.at.y)),
+                pixels: i.pixels,
+                speed: i.speed,
+                shattered: i.shattered,
+            });
+        }
 
         // Worms, in arena index order; only the active worm gets intent.
         // No walking or jumping while charging a shot.
@@ -920,5 +928,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xe5a2_d6ff_7e33_ee0d_206e_c3f5_a5ba_a2e2;
+    const GOLDEN: u128 = 0xb1dd_8f61_892d_6c34_3418_e6da_9c8d_5879;
 }

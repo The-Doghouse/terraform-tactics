@@ -218,6 +218,19 @@ pub fn takes(voicing: music::Voicing) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
         );
     }
     add("foley/land", (0..3).map(synth::land).collect());
+    // Falling terrain (#520).
+    add(
+        "debris/thud",
+        (0..synth::ROCK_TAKES)
+            .map(|t| synth::rock(t, false))
+            .collect(),
+    );
+    add(
+        "debris/shatter",
+        (0..synth::ROCK_TAKES)
+            .map(|t| synth::rock(t, true))
+            .collect(),
+    );
     add("foley/jump", (0..3).map(synth::hop).collect());
     // Picking a weapon up sounds like it (#586).
     for cue in synth::EQUIP_CUES {
@@ -321,6 +334,8 @@ const KEYS: &[&str] = &[
     "foley/step/metal",
     "foley/step/ice",
     "foley/land",
+    "debris/thud",
+    "debris/shatter",
     "foley/jump",
     "equip/gun",
     "equip/shoulder",
