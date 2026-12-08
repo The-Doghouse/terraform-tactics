@@ -411,6 +411,18 @@ impl Game {
                 tt_proto::SimEvent::Quake { strength } => {
                     self.camera.add_trauma((f(strength) * 0.12).min(0.5))
                 }
+                // Falling terrain lands with weight (#520): a kick by its mass and speed.
+                tt_proto::SimEvent::DebrisLanded {
+                    pos,
+                    pixels,
+                    speed,
+                    shattered,
+                } => {
+                    let weight = (pixels as f32).sqrt() / 60.0 * (f(speed) / 8.0).min(1.0);
+                    let shake = (weight + if shattered { 0.15 } else { 0.0 }).clamp(0.05, 0.6);
+                    self.camera
+                        .on_explosion(Vec2::new(f(pos.x), f(pos.y)), shake);
+                }
                 _ => {}
             }
             self.frame_events.push(e);

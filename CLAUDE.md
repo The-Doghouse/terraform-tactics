@@ -400,14 +400,21 @@ tint). Most queries early-out on empty or full chunks.
   over a corner. Touching ground on one side of its centre of mass tips it over that
   corner; held up on both sides and slow (< 1.5 px/tick), it lands, merging into air only
   and never more pixels than it has. After 240 contacts it lands where it is. Bodies sink
-  below an open bottom or 256 px past a side.
+  below an open bottom or 256 px past a side. A body of 160+ px hitting the ground at
+  6 px/tick or more **shatters** (`DebrisConfig::shatter`): Voronoi cells round 2–5 points
+  picked by a hash of its serial (no RNG), each thrown a little up and out, turning; pieces
+  don't shatter again, and those under 6 px are dust. Hits of 2 px/tick or more report a
+  `DebrisImpact`, which `World::step` sends as `SimEvent::DebrisLanded`: a dust skirt the
+  body's width in the ground's colour, rubble on a shatter, a camera kick by mass and speed,
+  and `debris/thud` or `debris/shatter`. `cargo run -p tt-render --example
+  rockfall_gallery` films a shelf cut loose onto a mole.
   Over `max_debris`, the largest pieces fall and the rest drop instantly, lowest first.
   In-flight debris is part of `Terrain::state_hash`.
 - **Falling terrain hurts** (#520, `tt_sim::crush`, each tick before `step_debris`): a body
   falling at 2 px/tick or more whose next `LOOKAHEAD_TICKS` (5) of fall pass over a mole
   crushes it (`DamageSource::Crush`, speed × √pixels ÷ 6, at most 50 HP; a 40 × 40 slab
   at 4 px/tick ≈ 26) and throws it out by the nearer side, fast enough to clear it, then
-  can't crush it again for 30 ticks (`Worm::crush_cd`). It sets off mines and barrels in its
+  can't crush it again for 90 ticks (`Worm::crush_cd`). It sets off mines and barrels in its
   way, and splashes by its mass as its bottom crosses the sea's line. Shields cover it.
 - Generators for floating terrain (`floating_platforms`, `sky_arena`) must anchor it (an
   indestructible core), or carving near it drops it.

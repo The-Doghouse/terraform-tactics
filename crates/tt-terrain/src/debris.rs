@@ -52,6 +52,8 @@ pub struct DebrisConfig {
     pub gravity: Fx,
     /// Terminal velocity, px/tick.
     pub max_fall_speed: Fx,
+    /// Hard landings break big bodies (#520).
+    pub shatter: bool,
 }
 
 impl Default for DebrisConfig {
@@ -61,6 +63,7 @@ impl Default for DebrisConfig {
             max_debris: 16,
             gravity: Fx::from_raw(1 << 30),
             max_fall_speed: Fx::from_int(12),
+            shatter: true,
         }
     }
 }
@@ -105,6 +108,10 @@ pub struct FallingDebris {
     /// raster's pixels from it (the radius of gyration, squared).
     com: Vec2Fx,
     gyr2: Fx,
+    /// Times its ancestors shattered: pieces of a shattered body don't shatter again.
+    gen: u8,
+    /// How hard it last hit the ground this tick, px/tick (zero if it didn't).
+    hit: Fx,
 }
 
 /// What one fall step did to a body.
@@ -113,7 +120,31 @@ enum Fall {
     Falling,
     Landed,
     Sunk,
+    /// Hit the ground hard enough to break into pieces.
+    Shatter,
 }
+
+/// A landing hard enough to see and hear (#520), from [`Terrain::step_debris`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DebrisImpact {
+    /// The middle of the body's underside.
+    pub at: IVec2,
+    /// The body's mass, pixels.
+    pub pixels: u32,
+    /// How fast it hit, px/tick.
+    pub speed: Fx,
+    /// It broke into pieces.
+    pub shattered: bool,
+}
+
+/// Slowest ground hit reported as a [`DebrisImpact`], px/tick.
+pub const IMPACT_SPEED: Fx = Fx::from_int(2);
+/// Slowest hit that shatters a body, px/tick (a fall of about 70 px).
+pub const SHATTER_SPEED: Fx = Fx::from_int(6);
+/// Smallest body that shatters, pixels.
+pub const SHATTER_MIN_PX: u32 = 160;
+/// Pieces smaller than this become dust (gone), pixels.
+const DUST_PX: u32 = 6;
 
 /// Slowest landing that bounces rather than settles, px/tick.
 const LAND_SPEED: Fx = Fx::from_raw(3i64 << 31); // 1.5
@@ -166,6 +197,8 @@ impl FallingDebris {
             count,
             com: Vec2Fx::ZERO,
             gyr2: Fx::ONE,
+            gen: 0,
+            hit: Fx::ZERO,
         };
         d.rasterize();
         d
@@ -474,6 +507,7 @@ impl FallingDebris {
     }
 
     fn advance(&mut self, t: &Terrain, cfg: &DebrisConfig) -> Fall {
+        self.hit = Fx::ZERO;
         self.vel.y = (self.vel.y + cfg.gravity).min(cfg.max_fall_speed);
         self.turn(t);
         let start = self.centre;
@@ -488,7 +522,7 @@ impl FallingDebris {
                 let below = IVec2::new(from.x, from.y + 1);
                 if self.blocked_moving(t, from, below) {
                     self.centre.y = start.y;
-                    return self.collide(t, from, below);
+                    return self.collide(t, from, below, cfg.shatter);
                 }
             }
             return self.after_move(t);
@@ -506,7 +540,7 @@ impl FallingDebris {
                     Fx::from_int(prev.x) + frac(self.centre.x),
                     Fx::from_int(prev.y) + frac(self.centre.y),
                 );
-                return self.collide(t, prev, at);
+                return self.collide(t, prev, at, cfg.shatter);
             }
             prev = at;
         }
@@ -523,7 +557,7 @@ impl FallingDebris {
     }
 
     /// It hit something moving from anchor `at` toward `into`: settle, or bounce and tip.
-    fn collide(&mut self, t: &Terrain, at: IVec2, into: IVec2) -> Fall {
+    fn collide(&mut self, t: &Terrain, at: IVec2, into: IVec2, shatter: bool) -> Fall {
         self.contacts = self.contacts.saturating_add(1);
         let down = into.y > at.y;
         let side_hit = into.x != at.x && self.blocked(t, IVec2::new(into.x, at.y));
@@ -550,6 +584,10 @@ impl FallingDebris {
             n += 1;
         }
         let impact = self.vel.y.max(Fx::ZERO);
+        self.hit = impact;
+        if shatter && impact >= SHATTER_SPEED && self.count >= SHATTER_MIN_PX && self.gen == 0 {
+            return Fall::Shatter;
+        }
         if n == 0 {
             self.vel.y = Fx::ZERO;
             return Fall::Falling;
@@ -579,6 +617,94 @@ impl FallingDebris {
         }
         self.vel.x *= GRIP;
         Fall::Falling
+    }
+
+    /// Break into pieces where it is (#520): Voronoi cells round 2–5 points picked from its
+    /// pixels by a hash of its serial and contacts (no RNG), each thrown a little up and out
+    /// from the middle, turning. Pieces under [`DUST_PX`] are dust and gone.
+    fn shatter(&self) -> Vec<FallingDebris> {
+        let tl = self.top_left();
+        let (w, h) = (self.width as i32, self.height as i32);
+        let solid: Vec<(i32, i32)> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| self.pixels[(y * w + x) as usize] != 0)
+            .collect();
+        if solid.is_empty() {
+            return Vec::new();
+        }
+        let mut seed = (self.serial as u64) << 16 ^ self.contacts as u64 ^ 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = seed;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let k = (self.count / 150).clamp(2, 5) as usize;
+        let points: Vec<(i32, i32)> = (0..k)
+            .map(|_| solid[(next() % solid.len() as u64) as usize])
+            .collect();
+        let mut owner = vec![u8::MAX; (w * h) as usize];
+        for &(x, y) in &solid {
+            let near = points
+                .iter()
+                .enumerate()
+                .min_by_key(|(i, &(px, py))| ((px - x).pow(2) + (py - y).pow(2), *i))
+                .map_or(0, |(i, _)| i);
+            owner[(y * w + x) as usize] = near as u8;
+        }
+        let frac_c = Vec2Fx::new(frac(self.centre.x), frac(self.centre.y));
+        let com = Vec2Fx::new(
+            Fx::from_int(self.anchor().x) + self.com.x,
+            Fx::from_int(self.anchor().y) + self.com.y,
+        );
+        let mut out = Vec::new();
+        for piece in 0..k as u8 {
+            let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+            let mut n = 0u32;
+            for &(x, y) in &solid {
+                if owner[(y * w + x) as usize] == piece {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+                    n += 1;
+                }
+            }
+            if n < DUST_PX {
+                continue;
+            }
+            let (pw, ph) = ((x1 - x0) as u32, (y1 - y0) as u32);
+            let mut src = vec![0u8; (pw * ph) as usize];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if owner[(y * w + x) as usize] == piece {
+                        src[((y - y0) as u32 * pw + (x - x0) as u32) as usize] =
+                            self.pixels[(y * w + x) as usize];
+                    }
+                }
+            }
+            let mut d = FallingDebris::empty();
+            d.src = src;
+            d.src_w = pw;
+            d.src_h = ph;
+            d.count = n;
+            d.gen = self.gen.saturating_add(1);
+            d.centre = Vec2Fx::new(
+                Fx::from_int(tl.x + x0 + (pw / 2) as i32) + frac_c.x,
+                Fx::from_int(tl.y + y0 + (ph / 2) as i32) + frac_c.y,
+            );
+            d.rasterize();
+            // Out from the middle, and up off the ground.
+            let mid = Vec2Fx::new(
+                Fx::from_int(d.anchor().x) + d.com.x,
+                Fx::from_int(d.anchor().y) + d.com.y,
+            );
+            let out_x = ((mid.x - com.x) / Fx::from_int(w.max(2) / 2)).clamp(-Fx::ONE, Fx::ONE);
+            let up = self.hit * Fx::from_ratio(3, 20) + Fx::from_ratio((next() % 32) as i64, 64);
+            d.vel = Vec2Fx::new(self.vel.x + out_x * Fx::from_ratio(3, 2), -up);
+            let turn = Fx::from_ratio(2 + (next() % 5) as i64, 100);
+            d.spin = if out_x < Fx::ZERO { -turn } else { turn };
+            out.push(d);
+        }
+        out
     }
 
     /// Fall straight down with no time limit until landing or sinking.
@@ -627,8 +753,12 @@ pub struct DetachReport {
 }
 
 /// Result of [`Terrain::step_debris`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DebrisStepReport {
+    /// Bodies that broke into pieces.
+    pub shattered: u32,
+    /// Hard landings, for presentation.
+    pub impacts: Vec<DebrisImpact>,
     /// Bodies that landed and merged back into the grid.
     pub landed: u32,
     /// Bodies that fell below the map and were removed.
@@ -971,14 +1101,40 @@ impl Terrain {
         }
         let bodies = core::mem::take(&mut self.debris);
         let mut keep = Vec::with_capacity(bodies.len());
+        let mut pieces = Vec::new();
         for mut d in bodies {
-            match d.advance(self, cfg) {
+            let fall = d.advance(self, cfg);
+            if d.hit >= IMPACT_SPEED {
+                let tl = d.top_left();
+                report.impacts.push(DebrisImpact {
+                    at: IVec2::new(tl.x + d.width as i32 / 2, tl.y + d.height as i32),
+                    pixels: d.count,
+                    speed: d.hit,
+                    shattered: fall == Fall::Shatter,
+                });
+            }
+            match fall {
                 Fall::Falling => keep.push(d),
                 Fall::Landed => {
                     report.region = report.region.union(self.merge_debris(&d));
                     report.landed += 1;
                 }
                 Fall::Sunk => report.sunk += 1,
+                Fall::Shatter => {
+                    pieces.extend(d.shatter());
+                    report.shattered += 1;
+                }
+            }
+        }
+        // Pieces fly while there's room under the cap; the rest drop where they are.
+        for mut p in pieces {
+            if keep.len() < cfg.max_debris as usize {
+                p.serial = self.debris_serial;
+                self.debris_serial = self.debris_serial.wrapping_add(1);
+                keep.push(p);
+            } else if p.drop_to_rest(self) == Fall::Landed {
+                report.region = report.region.union(self.merge_debris(&p));
+                report.landed += 1;
             }
         }
         self.debris = keep;
@@ -1007,6 +1163,8 @@ impl FallingDebris {
             count: 0,
             com: Vec2Fx::ZERO,
             gyr2: Fx::ONE,
+            gen: 0,
+            hit: Fx::ZERO,
         }
     }
 }

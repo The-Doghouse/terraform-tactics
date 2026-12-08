@@ -38,7 +38,7 @@ mod material;
 mod query;
 
 pub use carve::{AffectedRegion, Mask, PaintMode};
-pub use debris::{DebrisConfig, DebrisStepReport, DetachReport, FallingDebris};
+pub use debris::{DebrisConfig, DebrisImpact, DebrisStepReport, DetachReport, FallingDebris};
 pub use grid::{BorderFlags, ChunkMeta, Terrain, CHUNK, CHUNK_PIXELS};
 pub use mask::{MapAsset, MapAssets, MaterialMask};
 pub use material::{materials, Material, MaterialFlags, MaterialTable};
