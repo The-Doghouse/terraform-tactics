@@ -111,9 +111,20 @@ impl World {
         let k = content.vehicles.get(kind.0 as usize)?;
         let fuel =
             Fx::from_int(k.fuel_ticks.min(i32::MAX as u32) as i32) * self.rules.vehicles.fuel_scale;
+        // On a slope the hull's disk would overlap the ground under the feet; lift it clear
+        // (up to its diameter), or its first move would hit at once and leave it stuck
+        // (#604). Buried deeper than that, it stays where it was put.
+        let mut pos = feet - Vec2Fx::new(Fx::ZERO, k.radius_px);
+        let top = pos - Vec2Fx::new(Fx::ZERO, k.radius_px * 2);
+        while self.terrain.circle_overlaps(pos, k.radius_px) && pos.y > top.y {
+            pos.y -= Fx::ONE;
+        }
+        if self.terrain.circle_overlaps(pos, k.radius_px) {
+            pos = feet - Vec2Fx::new(Fx::ZERO, k.radius_px);
+        }
         Some(self.vehicles.insert(Vehicle {
             kind,
-            pos: feet - Vec2Fx::new(Fx::ZERO, k.radius_px),
+            pos,
             radius: k.radius_px,
             damage_scale: k.damage_scale,
             vel: Vec2Fx::ZERO,
@@ -952,6 +963,38 @@ mod tests {
         press(&mut w, &c, buttons(Buttons::V_UP), 120);
         let v = w.vehicles.get(id).expect("v");
         assert!(v.grounded, "fell back down without fuel");
+    }
+
+    #[test]
+    fn a_helicopter_called_in_on_a_slope_takes_off() {
+        // #604: flat at y = 200 up to x = 300, then a 45° rise to y = 100 at x = 400.
+        let c = content();
+        let mut t = Terrain::new(1024, 256, &MaterialTable::standard());
+        for x in 0..1024 {
+            let top = 200 - (x - 300).clamp(0, 100);
+            for y in top..256 {
+                t.set(x, y, m::SOIL);
+            }
+        }
+        t.water_level = Fx::from_int(250);
+        let spawns: Vec<IVec2> = (0..8).map(|i| IVec2::new(500 + i * 60, 99)).collect();
+        let mut w = game_on(&c, t, &spawns);
+        // Put the turn's mole on the slope and let it settle there.
+        let me = w.active.expect("active").worm;
+        w.worms.get_mut(me).expect("mole").pos = Vec2Fx::from_ints(350, 140);
+        press(&mut w, &c, PlayerInput::EMPTY, 30);
+        let at = w.worms.get(me).expect("mole").pos;
+        assert!((at.x.floor_int() - 350).abs() < 4, "on the slope: {at:?}");
+        let (_, id) = call(&mut w, &c, "helicopter");
+        let v = w.vehicles.get(id).expect("v");
+        assert!(
+            !w.terrain.circle_overlaps(v.pos, v.radius),
+            "dropped clear of the slope"
+        );
+        let y0 = v.pos.y;
+        press(&mut w, &c, buttons(Buttons::V_UP), 40);
+        let y1 = w.vehicles.get(id).expect("v").pos.y;
+        assert!(y1 < y0 - Fx::from_int(20), "took off: {y0:?} → {y1:?}");
     }
 
     #[test]

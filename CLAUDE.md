@@ -825,6 +825,9 @@ A distinct entity (`tt_sim::vehicles`, #55). Kinds are content (`content/vehicle
 | `submarine` | launched into the nearest deep sea; eases toward `speed` in any direction underwater | torpedoes (swim) |
 | `drill_rig` (`Burrow`) | drives like the tank; bores a disk ahead (or down on S) per fuel tick | drill, charge |
 
+- **Dropping:** `World::spawn_vehicle` puts the hull's bottom at the given feet, lifted
+  clear of any slope under it (up to its diameter, #604), so it never starts stuck in the
+  ground.
 - **Boarding:** `E` (`Command::ToggleVehicle`) boards an empty vehicle in reach or gets out;
   the mapper sends it only when `World::vehicle_toggle_available` (#153), since `E` is also
   next weapon. A call-in (`LaunchKind::VehicleEntry`, e.g. `call_tank`) drops one at the
