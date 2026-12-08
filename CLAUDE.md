@@ -1152,7 +1152,11 @@ through `gpu::color_pass`.
     Overlay layer (at most 24 at once); GPU particles for sparks, embers, shards and
     splatter; and CPU puffs (`blasts::Puff`, at most 600) for a smoke column that rises,
     spreads and drifts with the wind for 3–6 s, acid fumes and bubbles, and a nuclear
-    mushroom. Lights take the style's colours. A frozen mole stands in a translucent ice
+    mushroom. Lights take the style's colours. Each graphics style draws its own (#550):
+    flat swaps the glow and flipbook for two solid discs in the style's colours
+    (`Style::flat_discs`); pixel8 and flat draw particles as their shape with hard edges
+    (not whole quads, which made smoke into squares); vector keeps its outlined art.
+    `blast_gallery -- <style>` draws the sheet in any style. A frozen mole stands in a translucent ice
     block (`fx/iceblock`); a poisoned one bubbles. `cargo run -p tt-render --example
     blast_gallery` writes a sheet of every style over time.
 - **Parallax** (#576): each theme is a stack of 5–7 layers (`content/themes/*.ron`, mirrored

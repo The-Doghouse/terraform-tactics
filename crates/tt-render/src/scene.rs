@@ -4327,9 +4327,37 @@ impl SceneState {
         }
         self.blasts.retain(|b| b.age < b.style.life_s());
         let overlay = Layer::Overlay as usize;
+        // Flat (#550) draws its own: two solid discs in the style's colours, no soft glow
+        // or painted flipbook.
+        let flat = self.style == GraphicsStyle::Flat && atlas.has("hud/disc");
         for b in &self.blasts {
             let (p, r, age, style) = (b.pos, b.radius, b.age, b.style);
-            if atlas.has("fx/glow") && age < style.flash_s() {
+            if flat {
+                if style.fireball() {
+                    let t = age / BLAST_S;
+                    for (k, (color, scale)) in style.flat_discs().into_iter().enumerate() {
+                        // Each disc swells, then shrinks away, the inner one first.
+                        let life = 1.0 - 0.35 * k as f32;
+                        let u = (t / life).clamp(0.0, 1.0);
+                        if u >= 1.0 {
+                            continue;
+                        }
+                        let grow = 1.0 - (1.0 - (u * 5.0).min(1.0)).powi(2);
+                        let size = 2.0 * r * FIREBALL_OVER * scale * grow * (1.0 - u * u);
+                        let [cr, cg, cb] = color;
+                        self.instances[overlay].push(
+                            SpriteInstance::new(
+                                atlas.region("hud/disc"),
+                                p,
+                                0.0,
+                                1.0,
+                                [cr, cg, cb, 1.0],
+                            )
+                            .sized(Vec2::splat(size)),
+                        );
+                    }
+                }
+            } else if atlas.has("fx/glow") && age < style.flash_s() {
                 let t = age / style.flash_s();
                 let size = Vec2::splat(r * 2.2 * (1.0 + 0.6 * t));
                 let k = 6.0 * (1.0 - t);
@@ -4347,7 +4375,7 @@ impl SceneState {
                 ("fx/blast", style.tint())
             };
             let dur = atlas.duration(book).unwrap_or(BLAST_S);
-            if style.fireball() && fire_age < dur && atlas.has("fx/blast/0") {
+            if !flat && style.fireball() && fire_age < dur && atlas.has("fx/blast/0") {
                 let region = atlas.frame(book, fire_age, "fx/blast/0");
                 let frame = Vec2::from(region.size);
                 let size = frame * (2.0 * r * FIREBALL_OVER / (frame.x * FIREBALL_SPAN).max(1.0));
