@@ -321,6 +321,8 @@ pub struct Settings {
     /// The last local match's choices (#534): Quick Match and the custom match screen start
     /// from them.
     pub last_match: LastMatch,
+    /// How each mole's health shows over it (#572).
+    pub health_display: HealthDisplay,
 }
 
 /// The choices of the last local match started from the menu (`settings.ron`
@@ -355,6 +357,36 @@ impl Default for LastMatch {
             map: None,
             theme: None,
             size: "small".into(),
+        }
+    }
+}
+
+/// How a mole's health shows on its nameplate (`settings.ron` `health_display`, #572).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HealthDisplay {
+    /// A bar in the team's colour with the number beside it.
+    #[default]
+    BarAndNumber,
+    /// The bar alone.
+    Bar,
+    /// The number alone (the old plates).
+    Number,
+}
+
+impl HealthDisplay {
+    /// Every choice, in the Settings screen's order.
+    pub const ALL: [HealthDisplay; 3] = [
+        HealthDisplay::BarAndNumber,
+        HealthDisplay::Bar,
+        HealthDisplay::Number,
+    ];
+
+    /// The i18n key naming it.
+    pub fn key(self) -> &'static str {
+        match self {
+            HealthDisplay::BarAndNumber => "settings-health-bar-number",
+            HealthDisplay::Bar => "settings-health-bar",
+            HealthDisplay::Number => "settings-health-number",
         }
     }
 }
@@ -435,6 +467,7 @@ impl Default for Settings {
             pointer_aim: true,
             rumble: 1.0,
             last_match: LastMatch::default(),
+            health_display: HealthDisplay::default(),
         }
     }
 }

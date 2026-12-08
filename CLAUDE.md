@@ -1199,7 +1199,7 @@ The menu experience (`tt-app`):
 | Overlay | Content | Behaviour |
 | --- | --- | --- |
 | Team bar (top) | per-team health bars, colour, glyph, name (two columns past four teams) | animates on damage |
-| Nameplates | name and health on a plate (`hud::PLATE`), team glyph above each living worm | fade by on-screen worm size and during flight; stack when they overlap |
+| Nameplates | name, a health bar in the team's colour and the number on a plate (`hud::PLATE`), team glyph above each living worm; a hit leaves a white ghost that drains after 0.5 s, a heal flashes green, low health pulses (#572; `settings.ron` `health_display`: `BarAndNumber`, `Bar`, `Number`) | fade by on-screen worm size and during flight; stack when they overlap |
 | Wind (bottom centre) | arrow, magnitude bar, quarter ticks, signed value | colour-shifts at extremes |
 | Turn timer (top right) | seconds, retreat timer, "..." while a shot plays out | pulses red under 5 s |
 | Held weapon | the selected round in the worm's hands along the aim | Overlay layer |
