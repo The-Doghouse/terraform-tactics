@@ -998,6 +998,18 @@ Weight keys must name loaded events.
   being ridden, else a lit jetpack, else gives one jetpack.
 - Scheme-less matches drop none. The app plays `ui/crate`, says "Crate incoming!" and follows
   it down.
+- **Loot caches** (#694, `crates.caches`, on in `intermediate`, `pro` and
+  `crazy_crates`): at the end of `setup_match`, `crates::place_caches` puts a resting
+  crate (`CratePickup::cache`, drawn as an iron-bound chest, `crate/cache`) on the floor of
+  each structure room, a rich one on the contested ground (the middle of the teams'
+  centroids), and more either side of it until there are `MIN_CACHES` (3). Each is on
+  ground in the moles' main `ReachField` area, `CACHE_CLEAR_PX` (48) from every mole and
+  40 px from the others. Contents come from the `CACHES` stream (`cache_contents`): a
+  weapon from the late-match table (a rich cache rolls twice and keeps the rarer), or with
+  crafting on, a third of the time two rare materials. A cache in a hidden room stays
+  hidden with it. Ore pockets yield 1.5 crystals a crater. The AI walks up to
+  `CRATE_WALK_PX` (300) for a crate (a cache is worth 22 to it); the balance report counts
+  caches collected (36% at tier 4: rooms up stairs need the rope, #713).
 - **Donor cards** (#567, `misc.donorCards`, on in `intermediate` and `pro`): when a team's
   last mole leaves the world (`crates::present_teams` before and after each step), a
   `CrateContents::Donor(team)` parachutes onto the nearest dry column to where it was,
@@ -2055,7 +2067,7 @@ sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Doomsday|Storm|None), water
 physics:  gravity, wind_range, wind_drift, fall_damage_scale, knockback_scale, max_step_px,
           friction_scale
 crates:   rate, health_amount, trap_chance, vehicle_crate_chance, utility_chance,
-          fuel_chance, exclusions, underdog, tiers
+          fuel_chance, exclusions, underdog, tiers, caches
 mines:    fuse_seconds, dud_chance, trigger_radius_px
 map:      map_type, theme, size, cavern, object_density
 environment: enabled, events_per_match, earliest_turn, weights, theme_bias, announce_turns_ahead,

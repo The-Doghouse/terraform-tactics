@@ -292,8 +292,8 @@ pub struct CrateSnap {
     pub id: tt_proto::CrateId,
     /// Centre, world px.
     pub pos: Vec2,
-    /// Sprite region (`crate/weapon`, `crate/health`, `crate/utility`; traps look like
-    /// weapon crates).
+    /// Sprite region (`crate/weapon`, `crate/health`, `crate/utility`, `crate/cache` for a
+    /// loot cache; traps look like weapon crates).
     pub sprite: &'static str,
     /// Still under its parachute.
     pub parachute: bool,
@@ -1063,6 +1063,8 @@ impl SceneSnapshot {
                 .map(|(id, c)| {
                     use tt_content::weapon::Category;
                     let sprite = match c.contents {
+                        // A loot cache (#694) is an iron-bound chest, whatever is inside.
+                        _ if c.cache => "crate/cache",
                         tt_proto::CrateContents::Health(_) => "crate/health",
                         tt_proto::CrateContents::Donor(_) => "crate/donor",
                         tt_proto::CrateContents::Utility(_) | tt_proto::CrateContents::Fuel => {

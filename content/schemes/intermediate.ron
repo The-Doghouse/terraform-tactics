@@ -11,6 +11,8 @@ Scheme(
         utility_chance: 0.1,
         fuel_chance: 0.05,
         underdog: 0.35,
+        // Loot caches in every room and on the contested ground (#694).
+        caches: true,
         tiers: [
             (from_turn: 0, scale: { "super": 0.0, "air": 0.5 }),
             (from_turn: 8, scale: { "super": 0.6 }),

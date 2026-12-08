@@ -83,6 +83,8 @@ pub struct CrateRules {
     /// `(from turn, weights)` bands replacing `weights` from that turn on, in turn order
     /// (`crates.tiers`, #695).
     pub tiers: Vec<(u32, Vec<(WeaponId, Fx)>)>,
+    /// Loot caches at setup (`crates.caches`, #694).
+    pub caches: bool,
 }
 
 impl CrateRules {
@@ -202,6 +204,9 @@ pub struct CratePickup {
     pub parachute: bool,
     /// What is inside.
     pub contents: CrateContents,
+    /// A loot cache placed at setup (#694), drawn as a chest.
+    #[serde(default)]
+    pub cache: bool,
 }
 
 /// The `CrateDrop` phase: maybe drop one crate.
@@ -276,6 +281,7 @@ pub(crate) fn drop_phase(world: &mut World) {
         resting: false,
         parachute: true,
         contents,
+        cache: false,
     });
     world.events.push(SimEvent::CrateDropped { id, pos });
 }
@@ -396,6 +402,149 @@ fn landing_column(world: &World, rng: &mut tt_rng::Pcg64) -> Option<(i32, i32)> 
         fallback.get_or_insert((x, top));
     }
     fallback
+}
+
+/// At least this many loot caches on a map with caches on (#694).
+pub const MIN_CACHES: usize = 3;
+/// A cache stands at least this far from any mole at setup, px, so nobody starts on one.
+const CACHE_CLEAR_PX: i32 = 48;
+/// Caches stand at least this far apart, px.
+const CACHE_APART_PX: i32 = 40;
+
+/// Place the loot caches (#694) once the moles stand on the map: a cache in each
+/// structure room, a rich one at the contested ground between the teams (the middle of
+/// their centroids), and more on the surface either side of it until there are
+/// [`MIN_CACHES`]. Every one is on ground the moles can reach and clear of them; contents
+/// come from the `CACHES` stream. Caches sit at rest, with no parachute or drop event.
+pub(crate) fn place_caches(world: &mut World) {
+    if !world.rules.crates.caches {
+        return;
+    }
+    let mut rng = world.rng.fork(crate::rng_domains::CACHES);
+    let t = &world.terrain;
+    let feet = living_feet(world);
+    let reach = ReachRules {
+        max_step: world.rules.movement.max_step_px as u32,
+        ..ReachRules::default()
+    };
+    let field = ReachField::new(t, &reach);
+    let main = field.main_component(&feet).map(|(c, _)| c);
+    let sea = t.water_level.floor_int() as i32;
+    let mut spots: Vec<(i32, i32, bool)> = Vec::new();
+    let ok = |spots: &[(i32, i32, bool)], x: i32, top: i32| {
+        top > 0
+            && top < sea - 4
+            && (main.is_none() || field.component_at(IVec2::new(x, top - 1)) == main)
+            && feet
+                .iter()
+                .all(|f| (f.x - x).abs() + (f.y - top).abs() >= CACHE_CLEAR_PX)
+            && spots
+                .iter()
+                .all(|&(sx, sy, _)| (sx - x).abs() + (sy - top).abs() >= CACHE_APART_PX)
+    };
+    // In each room: the floor under its middle, else nearer a wall.
+    for s in &world.structures {
+        for r in &s.rooms {
+            let mid = (r.min.x + r.max.x) / 2;
+            for x in [mid, r.min.x + 8, r.max.x - 8] {
+                let floor = ((r.min.y + r.max.y) / 2..r.max.y + 6).find(|&y| t.is_solid(x, y));
+                if let Some(top) = floor.filter(|&top| ok(&spots, x, top)) {
+                    spots.push((x, top, false));
+                    break;
+                }
+            }
+        }
+    }
+    // The contested ground: between the teams' centroids.
+    let mut centroids: Vec<i64> = Vec::new();
+    for team in &world.teams {
+        let xs: Vec<i64> = team
+            .worms
+            .iter()
+            .filter_map(|&w| world.worms.get(w))
+            .map(|w| w.pos.x.floor_int())
+            .collect();
+        if !xs.is_empty() {
+            centroids.push(xs.iter().sum::<i64>() / xs.len() as i64);
+        }
+    }
+    let width = t.width() as i32;
+    let mid = if centroids.is_empty() {
+        width / 2
+    } else {
+        (centroids.iter().sum::<i64>() / centroids.len() as i64) as i32
+    };
+    let mut rich = true;
+    let step = (width / 8).max(CACHE_APART_PX);
+    for k in 0..16i32 {
+        if !rich && spots.len() >= MIN_CACHES {
+            break;
+        }
+        // mid, mid + w/8, mid - w/8, mid + w/4, …
+        let off = step * ((k + 1) / 2) * if k % 2 == 1 { 1 } else { -1 };
+        let Some((x, top)) = donor_column(world, mid + off) else {
+            continue;
+        };
+        if ok(&spots, x, top) {
+            spots.push((x, top, rich));
+            rich = false;
+        }
+    }
+    for (x, top, rich) in spots {
+        let contents = cache_contents(world, &mut rng, rich);
+        let pos = Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(top) - RADIUS);
+        world.crates.insert(CratePickup {
+            pos,
+            vel: Vec2Fx::ZERO,
+            resting: true,
+            parachute: false,
+            contents,
+            cache: true,
+        });
+    }
+}
+
+/// What a cache holds (#694): a weapon from the late-match crate table (a rich cache
+/// rolls twice and keeps the rarer), or, with crafting on, now and then two rare
+/// materials.
+fn cache_contents(world: &World, rng: &mut tt_rng::Pcg64, rich: bool) -> CrateContents {
+    let craft = &world.rules.craft;
+    if craft.enabled && !rich && rng.unit() < Fx::from_ratio(35, 100) {
+        if let Some(k) = craft.kinds.crystal.or(craft.kinds.scrap) {
+            let k = match craft.kinds.alien_alloy {
+                Some(a) if rng.below(3) == 0 => a,
+                _ => k,
+            };
+            return CrateContents::Salvage(k, 2);
+        }
+    }
+    let weights = world.rules.crates.weights_at(u32::MAX);
+    let total = weights.iter().fold(Fx::ZERO, |a, (_, w)| a + *w);
+    if total <= Fx::ZERO {
+        return CrateContents::Health(50);
+    }
+    let mut roll = || {
+        let mut pick = rng.unit() * total;
+        for (id, w) in weights {
+            if pick < *w {
+                return (*id, *w);
+            }
+            pick -= *w;
+        }
+        weights[weights.len() - 1]
+    };
+    let first = roll();
+    let chosen = if rich {
+        let second = roll();
+        if second.1 < first.1 {
+            second
+        } else {
+            first
+        }
+    } else {
+        first
+    };
+    CrateContents::Weapon(chosen.0)
 }
 
 /// Fall, sink and pickup for every crate, in index order.
@@ -545,6 +694,7 @@ pub(crate) fn donor_drop(world: &mut World, before: &[Option<Vec2Fx>]) {
             resting: false,
             parachute: true,
             contents: CrateContents::Donor(tt_proto::TeamId(i as u8)),
+            cache: false,
         });
         world.events.push(SimEvent::CrateDropped { id, pos });
     }
@@ -689,6 +839,74 @@ mod tests {
             out.extend(w.events.drain());
         }
         out
+    }
+
+    #[test]
+    fn every_map_gets_reachable_caches_clear_of_the_moles() {
+        // #694: at least three, on ground the moles can reach, none under a mole, and one
+        // in a structure's room where there is one.
+        let c = base().for_preset("intermediate").expect("scheme");
+        let teams: Vec<crate::turn::TeamSetup> = (0..2)
+            .map(|i| crate::turn::TeamSetup {
+                player: tt_proto::PlayerId(i),
+                worms: 4,
+            })
+            .collect();
+        let req = crate::MapRequirements::for_match(2, 4);
+        let mut in_rooms = 0;
+        for (theme, seed) in [
+            ("grassland", 1u64),
+            ("urban", 2),
+            ("desert", 3),
+            ("arctic", 4),
+        ] {
+            let map = tt_proto::MapParams {
+                map_type: tt_proto::MapTypeId("wildlands".into()),
+                theme: tt_proto::ThemeId(theme.into()),
+                size: tt_proto::MapSize::Medium,
+                seed,
+                water_level: Fx::from_ratio(1, 10),
+                cavern: false,
+                object_density: Fx::from_ratio(25, 100),
+                bridges: 0,
+                custom: Default::default(),
+            };
+            let (mut w, spawns) = World::generate(seed, &c, &map, &req).expect("map");
+            w.setup_match(&teams, &spawns, Fx::from_int(100))
+                .expect("setup");
+            let caches: Vec<_> = w.crates.iter().filter(|(_, k)| k.cache).collect();
+            assert!(
+                caches.len() >= MIN_CACHES,
+                "{theme}: {} caches",
+                caches.len()
+            );
+            let feet = living_feet(&w);
+            let field = ReachField::new(&w.terrain, &ReachRules::default());
+            let main = field.main_component(&feet).map(|(c, _)| c);
+            for (_, k) in &caches {
+                assert!(k.resting && !k.parachute);
+                let at = IVec2::new(
+                    k.pos.x.floor_int() as i32,
+                    (k.pos.y + RADIUS).floor_int() as i32 - 1,
+                );
+                assert_eq!(field.component_at(at), main, "{theme}: unreachable cache");
+                assert!(feet
+                    .iter()
+                    .all(|f| (f.x - at.x).abs() + (f.y - at.y).abs() >= CACHE_CLEAR_PX));
+                if w.structures
+                    .iter()
+                    .any(|s| s.rooms.iter().any(|r| r.contains(at, 2)))
+                {
+                    in_rooms += 1;
+                }
+            }
+            // Nothing collects one at the start.
+            let ev = run(&mut w, &c, 5);
+            assert!(!ev
+                .iter()
+                .any(|e| matches!(e, SimEvent::CrateCollected { .. })));
+        }
+        assert!(in_rooms >= 1, "some cache sits in a room");
     }
 
     #[test]
@@ -1070,6 +1288,7 @@ mod tests {
                 resting: true,
                 parachute: false,
                 contents,
+                cache: false,
             })
         };
         place(&mut w, CrateContents::Weapon(banana));
@@ -1109,6 +1328,7 @@ mod tests {
                 resting: true,
                 parachute: false,
                 contents,
+                cache: false,
             })
         };
         // Not this team's turn: saved for it.
@@ -1191,6 +1411,7 @@ mod tests {
             resting: false,
             parachute: true,
             contents: CrateContents::Health(10),
+            cache: false,
         });
         let bz = c.weapons.id_of("bazooka").expect("bz");
         effects::run(

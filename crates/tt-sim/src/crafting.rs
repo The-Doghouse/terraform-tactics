@@ -506,7 +506,8 @@ pub(crate) fn crater(world: &mut World, at: Vec2Fx, radius: u32, miner: Option<W
         world,
         at,
         k.crystal,
-        share(n[1], (10, 100)) + share(n[6], (90, 100)),
+        // An ore pocket is rich (#694): one and a half crystals for a crater of it.
+        share(n[1], (10, 100)) + share(n[6], (150, 100)),
         miner,
     );
     roll_mined(world, at, k.scrap, share(n[2], (45, 100)), miner);

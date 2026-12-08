@@ -7828,6 +7828,10 @@ pub(crate) mod tests {
         for _ in 0..90 {
             g.update(STEP_S);
         }
+        // Off-screen crate pings (loot caches, #694) point from the screen's edge toward
+        // the crate, so they turn with the view by design; they have their own tests.
+        g.snapshots.0.crates.clear();
+        g.snapshots.1.crates.clear();
         let build = |g: &Game, cam: &tt_render::camera::Camera| {
             let mut state = tt_ui::hud::HudState::default();
             let mut b = tt_render::hud::HudBatch::default();

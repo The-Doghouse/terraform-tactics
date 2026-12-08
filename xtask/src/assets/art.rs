@@ -1498,6 +1498,46 @@ fn objects(items: &mut Vec<Item>) {
         }),
         [14, 27],
     ));
+    // A loot cache (#694): a dark oak chest bound in iron, with a domed lid, studs and a
+    // brass lock plate.
+    items.push(item(
+        "crate/cache",
+        {
+            let mut c = canvas(28, 28);
+            let oak = |_: f32, y: f32| mix(hex(0x6e4424), hex(0x3a2210), (y - 6.0) / 22.0);
+            // Body, then the domed lid.
+            c.shape(rbox(14.0, 17.5, 12.0, 8.5, 1.5), INK, 1.0, oak);
+            c.shape(
+                |x, y| capsule(5.0, 10.5, 23.0, 10.5, 5.0)(x, y).max(y - 10.5),
+                INK,
+                1.0,
+                oak,
+            );
+            // Iron bands over the lid and down the body.
+            for bx in [7.0f32, 21.0] {
+                c.fill(rbox(bx, 15.5, 1.4, 11.0, 0.4), |_, y| {
+                    mix(hex(0x9aa0a8), hex(0x444850), (y - 5.0) / 20.0)
+                });
+                for sy in [9.0f32, 15.0, 21.0, 24.0] {
+                    c.fill(circle(bx, sy, 0.6), |_, _| hex(0xd8dce0));
+                }
+            }
+            // The lid's seam and rim.
+            c.fill(rbox(14.0, 10.8, 12.4, 0.8, 0.3), |_, _| hex(0x2a1808));
+            // A brass lock plate and keyhole.
+            c.shape(rbox(14.0, 12.5, 2.8, 3.4, 0.8), INK, 0.6, |_, y| {
+                mix(hex(0xf2cf5a), hex(0xa07418), (y - 9.0) / 7.0)
+            });
+            c.fill(circle(14.0, 12.0, 0.8), |_, _| hex(0x2a1808));
+            c.fill(rbox(14.0, 13.6, 0.35, 1.0, 0.1), |_, _| hex(0x2a1808));
+            // A glint on the lid.
+            c.fill(capsule(9.5, 7.6, 12.0, 6.8, 0.6), |_, _| {
+                [1.0, 0.95, 0.85, 0.35]
+            });
+            c
+        },
+        [14, 27],
+    ));
     // A donor card (#567): a fallen team's weapons, a deep purple crate with a white card
     // and a gold heart on it.
     items.push(item(

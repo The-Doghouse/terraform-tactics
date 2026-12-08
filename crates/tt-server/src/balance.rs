@@ -110,6 +110,8 @@ pub struct MatchStats {
     pub recipes: BTreeMap<String, u32>,
     /// Materials collected (#693).
     pub collected: u32,
+    /// Loot caches placed at setup and collected (#694).
+    pub caches: (u32, u32),
     /// Kills by cause.
     pub deaths: BTreeMap<Cause, u32>,
     /// Per weapon, by base id (a `~parent/child` copy counts for its parent).
@@ -161,6 +163,13 @@ pub fn observe(
         seed: header.seed,
         ..MatchStats::default()
     };
+    let cache_ids: Vec<tt_proto::CrateId> = world
+        .crates
+        .iter()
+        .filter(|(_, c)| c.cache)
+        .map(|(id, _)| id)
+        .collect();
+    m.caches.0 = cache_ids.len() as u32;
     let name = |w: WeaponId| {
         content
             .weapons
@@ -276,6 +285,9 @@ pub fn observe(
                 SimEvent::SuddenDeath => m.sudden_death = true,
                 SimEvent::VehicleToggled { .. } => m.vehicles += 1,
                 SimEvent::SalvageCollected { count, .. } => m.collected += u32::from(count),
+                SimEvent::CrateCollected { id, .. } if cache_ids.contains(&id) => {
+                    m.caches.1 += 1;
+                }
                 SimEvent::Crafted { recipe, .. } => {
                     m.crafts += 1;
                     if let Some(r) = content.craft.recipes.get(recipe.0 as usize) {
@@ -634,6 +646,17 @@ impl Report {
         let crafts: u32 = recipes.values().sum();
         let collected: u32 = self.matches.iter().map(|m| m.collected).sum();
         let turns: u32 = self.matches.iter().map(|m| m.turns).sum();
+        let (placed, taken) = self
+            .matches
+            .iter()
+            .fold((0, 0), |(a, b), m| (a + m.caches.0, b + m.caches.1));
+        if placed > 0 {
+            let _ = writeln!(
+                o,
+                "Loot caches collected: {taken} of {placed} ({:.0}%, target ≥ 50%)\n",
+                f64::from(taken) * 100.0 / f64::from(placed)
+            );
+        }
         if collected > 0 {
             let _ = writeln!(
                 o,

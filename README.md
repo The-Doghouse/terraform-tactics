@@ -202,6 +202,11 @@ fire afterwards. The weapon panel shows each tool's controls with your own keys:
 | Bungee | Enter arms it; it catches you when you jump or walk off a ledge. |
 | Parachute | Enter opens it while you're falling. Left/Right drift, Space closes it. |
 
+**Loot caches** (the `intermediate`, `pro` and `crazy_crates` schemes). Iron-bound chests wait
+at the start: one in every room of a house, keep or bunker, and a rich one on the open ground
+between the teams. Each holds a weapon you'd normally see only late in a match (or rare
+materials). Walk into one to take it.
+
 **Crafting** (the `intermediate`, `shopper` and `crazy_crates` schemes). Craters, barrels,
 mines and wrecks drop materials; walk over them to collect them for your team, and the team bar
 shows how many each team carries. K opens the Craft tab. Recipes make what crates don't:
