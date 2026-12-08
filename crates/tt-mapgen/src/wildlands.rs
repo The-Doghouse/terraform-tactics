@@ -1,15 +1,19 @@
 //! `wildlands` (#469): an elaborate landscape. The default map type.
 //!
-//! 1. **Regions.** The land is split into regions (about one per 650 px), each a different
+//! 1. **Regions.** The land is split into a few broad regions (about one per 1100 px, #663:
+//!    landforms that read from across the map, not a patchwork), each a different
 //!    landform: rolling hills, a mesa with a cliff on one side and a ramp on the other,
-//!    jagged spires, terraces of short steps, dunes with slip faces, a basin, a field of
-//!    craters, or a chasm down to the sea. Neighbouring regions blend over a short band,
-//!    and the island tapers into the sea at both ends.
-//! 2. **Ground.** Soil from the surface down, rock below at a wandering depth, with rock
-//!    lenses in the soil and soil pockets in the rock. The theme sets the crust: snow in the
-//!    arctic, thin soil over rock in volcanic lands, deep sand in the desert.
-//! 3. **Features** ([`crate::sculpt`]), scaled by `features`: winding cave systems with
-//!    chambers (some opening onto the surface), undercut overhangs below cliffs, natural
+//!    pinnacles, terraces of short steps, dunes with slip faces, a basin, a field of
+//!    craters, or a chasm down to the sea. Neighbouring regions blend over a wide band, the
+//!    land keeps a quarter of the map's height as sky, and the island slopes into the sea
+//!    at both ends with open sea beyond (a coast's cliff stands back from the edge too).
+//! 2. **Ground.** A deep body of soil over a rock plinth by the sea (rock rises under the
+//!    soil only where the land is low), with soil pockets in the rock. The theme sets the
+//!    crust: snow in the arctic, thin soil over rock in volcanic lands, sand over sandstone
+//!    in the desert.
+//! 3. **Features** ([`crate::sculpt`]), scaled by `features`: a few big halls, cave mouths
+//!    opening into hillsides down to a chamber (no winding tunnels or shafts, #663), sea
+//!    grottos eating into the land's foot at the coasts, undercut overhangs below cliffs, natural
 //!    arch windows through narrow ridges, a bridge over every chasm (a stone arch, or girders
 //!    in the city), lakes in basins (lava in volcanic lands, ice in the arctic) with
 //!    stepping stones across, floating islands with bedrock cores, hoodoos (crystal or ice
@@ -153,7 +157,7 @@ impl Layout {
     /// How far a region's level strays from the mean.
     fn jitter(self) -> Fx {
         match self {
-            Layout::Continent => fx(22, 100),
+            Layout::Continent => fx(15, 100),
             _ => fx(11, 100),
         }
     }
@@ -264,9 +268,10 @@ fn landform(reg: &Region, x: i32, crater_r: i32) -> Option<Fx> {
             // Pinnacles: ridged crests, softened at the very top so they read as rock towers
             // rather than needles.
             // Broad enough to stand on (#648): a needle is a spike, not a pinnacle.
-            let r = ridged_1d(s ^ 5, px(260), oct(2)); // -1..1, sharp crests
-            let crest = ((r + Fx::ONE) / 2).min(fx(90, 100));
-            base - fx(6, 100) + crest * fx(40, 100) + fbm_1d(s ^ 15, px(40), oct(2)) / 50
+            // One octave: a second sawtoothed the ridgeline (#663).
+            let r = ridged_1d(s ^ 5, px(420), oct(1)); // -1..1, sharp crests
+            let crest = ((r + Fx::ONE) / 2).min(fx(85, 100));
+            base - fx(4, 100) + crest * fx(30, 100) + fbm_1d(s ^ 15, px(60), oct(2)) / 60
         }
         Kind::Terraces => {
             // Hills, cut into steps a worm can jump up (≤ 20 px each; the caller snaps).
@@ -352,17 +357,20 @@ impl MapGenerator for Wildlands {
         let sc = |v: i32| (v * h / 1024).max(v / 2);
         let water = ctx.params.water_level.clamp(fx(3, 100), fx(40, 100));
         let water_y = (Fx::from_i64(h as i64) - water * h).floor_int() as i32;
-        // The land band: from just above the sea to an eighth of the way down.
-        let (low_y, high_y) = (water_y - sc(30), h / 7);
+        // The land band: from just above the sea to a quarter of the way down, so there's
+        // sky to fight in over the land (#663).
+        let (low_y, high_y) = (water_y - sc(30), h * 27 / 100);
         let band = (low_y - high_y).max(40);
 
         // ---- 1. Regions
         let mut n = ctx.custom.int("regions") as i32;
         if n == 0 {
-            n = (w / 650).clamp(3, 10);
+            // Broad landforms (#663): a few that read from across the map, not a patchwork.
+            n = (w / 1100).clamp(2, 6);
         }
         let n = n.clamp(1, (w / 220).max(1));
-        let shore = (w / 16).max(32);
+        // The land's ends slope into the sea over a tenth of the map each (#663).
+        let shore = (w / 10).max(32);
         let land = w - 2 * shore;
         let mut cuts: Vec<i32> = (0..=n).map(|i| shore + land * i / n).collect();
         for c in cuts.iter_mut().take(n as usize).skip(1) {
@@ -425,12 +433,15 @@ impl MapGenerator for Wildlands {
             .map(|(_, r)| ((r.x0 + r.x1) / 2, (r.x1 - r.x0) * 9 / 10))
             .collect();
         // A coast's cliff side meets the sea almost at once.
+        // Even a sea cliff stands back from the map's edge (#663), with sea before it to
+        // be knocked into.
+        let cliff = -sc(240).max(120);
         let (shore_l, shore_r) = match layout {
-            Layout::Coast(true) => (shore, -sc(70).max(40)),
-            Layout::Coast(false) => (-sc(70).max(40), shore),
+            Layout::Coast(true) => (shore, cliff),
+            Layout::Coast(false) => (cliff, shore),
             _ => (shore, shore),
         };
-        let blend = sc(70);
+        let blend = sc(160);
         let crater_r = sc(60);
         let mut surface: Vec<Option<i32>> = Vec::with_capacity(w as usize);
         let mut ri = 0usize;
@@ -488,12 +499,14 @@ impl MapGenerator for Wildlands {
                     // cut by the map's edge.
                     let reach = -shore;
                     if edge < reach {
-                        let k = fx((edge - reach / 3).max(0) as i64, (reach * 2 / 3) as i64);
+                        let k = fx((edge - reach / 2).max(0) as i64, (reach / 2) as i64);
                         let t = crate::noise::fade(crate::noise::fade(k));
                         y = sea_floor + (((y - sea_floor) as i64 * t.raw()) >> 32) as i32;
                     }
                 } else if edge < shore {
-                    let t = crate::noise::fade(fx(edge as i64, shore as i64));
+                    // Open sea for the first fifth, then a beach rising to the land.
+                    let k = fx((edge - shore / 5).max(0) as i64, (shore * 4 / 5) as i64);
+                    let t = crate::noise::fade(k);
                     y = sea_floor + (((y - sea_floor) as i64 * t.raw()) >> 32) as i32;
                 }
                 y.clamp(h / 16, h - 4)
@@ -507,22 +520,29 @@ impl MapGenerator for Wildlands {
             count: 3,
             gain: Fx::HALF,
         };
+        // The land is earth (#663): a deep body of soil, the rock showing only in the
+        // depths and the cave walls there, never a quarry face under a skin of grass.
         let (soil_base, crust) = match look {
-            Look::Volcanic => (sc(12), None),
-            Look::Desert => (sc(60), Some((m::SAND, sc(14)))),
-            Look::Arctic => (sc(30), Some((m::SNOW, sc(9)))),
-            Look::Alien => (sc(50), None),
-            // Earth over rock (#648): a deep soil mantle, the rock showing in cliffs,
-            // cave walls and the depths, not a thin skin on a quarry.
-            _ => (sc(85), None),
+            Look::Volcanic => (sc(40), None),
+            Look::Desert => (sc(150), Some((m::SAND, sc(14)))),
+            Look::Arctic => (sc(90), Some((m::SNOW, sc(9)))),
+            Look::Alien => (sc(120), None),
+            _ => (sc(200), None),
+        };
+        let plinth = match look {
+            Look::Desert | Look::Volcanic | Look::Arctic => h,
+            _ => sc(190),
         };
         for x in 0..w {
             match surface[x as usize] {
                 Some(y) => {
                     let n = fbm_1d(soil_seed, fx(x as i64, 140), oct3);
                     let depth = soil_base + (n * (soil_base / 2)).floor_int() as i32;
-                    c.column(x, y, y + depth.max(4), Op::Fill(m::SOIL));
-                    c.column(x, y + depth.max(4), h, Op::Fill(m::ROCK));
+                    // Rock is the land's plinth by the sea (#663), rising under the soil
+                    // only where the land is low; under high ground it's soil all the way.
+                    let rock = (y + depth.max(4)).max(water_y - plinth);
+                    c.column(x, y, rock, Op::Fill(m::SOIL));
+                    c.column(x, rock, h, Op::Fill(m::ROCK));
                     if let Some((mat, d)) = crust {
                         c.column(x, y, y + d, Op::Fill(mat));
                     }
@@ -577,12 +597,10 @@ impl MapGenerator for Wildlands {
             let x = rng.int_in(0, (w - 1) as i64) as i32;
             let y = top_of(x) + rng.int_in(sc(16) as i64, sc(120) as i64) as i32;
             let (rx, ry) = (rng.int_in(16, 60) as i32, rng.int_in(5, 14) as i32);
-            let mat = if rng.chance(Fx::HALF) {
-                m::ROCK
-            } else {
-                m::SOIL
-            };
-            c.ellipse(x, y, sc(rx), sc(ry), Op::Paint(mat));
+            // Soil pockets in the rock only: rock lenses spotted the soil (#663).
+            if c.get(x, y) == m::ROCK {
+                c.ellipse(x, y, sc(rx), sc(ry), Op::Paint(m::SOIL));
+            }
         }
         // Strata (#648): bands of sedimentary rock folding through the rock under the
         // soil, a few px to tens of px thick, so the depths read as layered ground.
@@ -683,7 +701,8 @@ impl MapGenerator for Wildlands {
         let crust_px = sc(70);
         let hall_lo = |x: i32| top_of(x).min(h) + crust_px;
         let hall_hi = water_y - sc(30);
-        let threshold = fx(36, 100) - (features * fx(12, 100));
+        // A few big halls, not a sponge (#663).
+        let threshold = fx(46, 100) - (features * fx(10, 100));
         // Hollow in places, solid in others: the threshold wanders along the map.
         let density_seed = rng.next_u64() ^ theme_salt(&ctx.params.theme.0);
         let local =
@@ -698,57 +717,64 @@ impl MapGenerator for Wildlands {
                 hall_hi,
                 sc(5).max(4),
                 // Rounder than wide (#648): chambers with domed roofs, not slabs.
-                (sc(130) as i64, sc(85) as i64),
+                (sc(190) as i64, sc(110) as i64),
                 &local,
             );
-            // Shafts winding down from the surface into the halls.
-            for _ in 0..amount(w / 700 + 1) {
-                let mut x = rng.int_in((inner.0 + sc(60)) as i64, (inner.1 - sc(60)) as i64) as i32;
-                if surface[x as usize].is_none() {
-                    continue;
-                }
-                let mut y = top_of(x) - 4;
-                let bottom =
-                    rng.int_in((hall_lo(x)) as i64, hall_hi.max(hall_lo(x) + 1) as i64) as i32;
-                let r = sc(12);
-                while y < bottom {
-                    let nx = (x + rng.int_in(-sc(26) as i64, sc(26) as i64) as i32)
-                        .clamp(inner.0, inner.1);
-                    let ny = y + sc(34);
-                    c.capsule((x, y), (nx, ny), r, Op::Carve);
-                    (x, y) = (nx, ny);
-                }
-            }
         }
-        // Caves: winding tunnels, some opening onto the surface, with chambers.
-        let tunnels = amount(w / 520 + 1);
-        for i in 0..tunnels {
-            let x = rng.int_in(inner.0 as i64, inner.1 as i64) as i32;
-            let top = top_of(x);
-            if top >= water_y - sc(90) {
+        // Cave mouths (#663): a few big caves opening into hillsides, each a wide mouth
+        // leading down into a chamber, a place to dig in, never a maze of tubes.
+        for _ in 0..amount(w / 900 + 1) {
+            let x = rng.int_in((inner.0 + sc(80)) as i64, (inner.1 - sc(80)) as i64) as i32;
+            if surface[x as usize].is_none() {
                 continue;
             }
-            let entrance = i % 3 == 0;
-            let y = if entrance {
-                top + sc(6)
+            // Into the hill from its lower side.
+            let dir = if top_of(x - sc(30)) > top_of(x + sc(30)) {
+                1
             } else {
-                rng.int_in(
-                    (top + sc(55)) as i64,
-                    (water_y - sc(40)).max(top + sc(56)) as i64,
-                ) as i32
+                -1
             };
-            let bounds = (inner.0, top_of(x).min(h / 6), inner.1, water_y - sc(24));
-            let steps = rng.int_in(18, 55) as i32;
-            sculpt::tunnel(
-                &mut c,
-                rng,
-                (x, y),
-                steps,
-                sc(9),
-                (sc(10), sc(15)),
-                bounds,
-                11,
+            let top = top_of(x);
+            let r = rng.int_in(sc(22) as i64, sc(30) as i64) as i32;
+            if top + sc(150) >= water_y {
+                continue;
+            }
+            let (mut cx, mut cy) = (x, top + r / 2);
+            for k in 0..3 {
+                let (nx, ny) = (cx + dir * sc(40), cy + sc(22));
+                c.capsule((cx, cy), (nx, ny), r + k * sc(6), Op::Carve);
+                (cx, cy) = (nx, ny);
+            }
+            let (rx, ry) = (
+                rng.int_in(sc(55) as i64, sc(85) as i64) as i32,
+                rng.int_in(sc(34) as i64, sc(46) as i64) as i32,
             );
+            if cy + ry < water_y - sc(16) {
+                c.ellipse(cx + dir * rx / 2, cy, rx, ry, Op::Carve);
+            }
+        }
+        // Sea grottos (#663): where the land meets the sea the waves have eaten into its
+        // foot, leaving an overhang over the water like the classics' islands.
+        for side in [-1i32, 1] {
+            if !rng.chance(features) {
+                continue;
+            }
+            // The coast: the first column from this end whose ground stands over the sea.
+            let mut x = if side < 0 { 0 } else { w - 1 };
+            while (0..w).contains(&x) && c.top(x) >= water_y - sc(40) {
+                x -= side;
+            }
+            if !(inner.0 - shore..inner.1 + shore).contains(&x) {
+                continue;
+            }
+            let rx = rng.int_in(sc(50) as i64, sc(90) as i64) as i32;
+            let ry = rng.int_in(sc(36) as i64, sc(60) as i64) as i32;
+            let cx = x - side * rx / 3;
+            let roof = (cx - rx..=cx + rx).map(|xx| c.top(xx)).max().unwrap_or(h);
+            if roof + sc(80) > water_y - ry {
+                continue;
+            }
+            c.ellipse(cx, water_y, rx, ry, Op::Carve);
         }
         // Smooth the land (#648): no stair steps, scallops or single-pixel noise anywhere.
         // The thin things (spikes, bridges, ruins, hoodoos) come after.
@@ -1018,7 +1044,10 @@ impl MapGenerator for Wildlands {
                 }
                 let x = rng.int_in(x0 as i64, x1 as i64) as i32;
                 let slope = (top_of(x - 8) - top_of(x + 8)).abs();
-                if surface[x as usize].is_none() || slope > sc(12) || top_of(x) < h / 4 {
+                // On the land itself, never on an island or a ledge over it.
+                let on_land = (c.top(x) - top_of(x)).abs() < sc(10);
+                if surface[x as usize].is_none() || slope > sc(12) || top_of(x) < h / 4 || !on_land
+                {
                     continue;
                 }
                 let height = rng.int_in(sc(40) as i64, sc(105) as i64) as i32;
