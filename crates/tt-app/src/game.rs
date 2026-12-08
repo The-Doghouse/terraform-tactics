@@ -848,6 +848,8 @@ pub struct Game {
     pub graphics: tt_render::style::GraphicsStyle,
     /// Interface sounds to play this frame (`ui/deny`).
     pub ui_sounds: Vec<&'static str>,
+    /// The weapon pane was open last frame (its slide sounds, #588).
+    grid_was_open: bool,
     /// Fire was held last tick (for press edges).
     prev_fire: bool,
     /// A tool or call-in was fired: if no `Fired` arrives by this tick, it couldn't engage.
@@ -1303,6 +1305,7 @@ impl Game {
             celebrated: false,
             veil: 0.0,
             ui_sounds: Vec::new(),
+            grid_was_open: false,
             prev_fire: false,
             tool_watch: None,
             trajectory_on: false,
@@ -1697,6 +1700,7 @@ impl Game {
         self.advance_tutorial();
         self.follow();
         self.camera.update(dt as f32);
+        self.grid.animate(dt as f32);
         stats
     }
 
@@ -2008,6 +2012,15 @@ impl Game {
     /// Interface sounds from this frame's state (#261): the turn chime, a tick for each of
     /// the last 5 seconds, a click on weapon select, the charging whine and the win sting.
     fn ui_audio(&mut self) {
+        // The weapon pane slides open and shut with a swish and a latch (#588).
+        if self.grid.open != self.grid_was_open {
+            self.grid_was_open = self.grid.open;
+            self.ui_sounds.push(if self.grid.open {
+                "ui/open"
+            } else {
+                "ui/close"
+            });
+        }
         for e in &self.frame_events {
             match e {
                 tt_proto::SimEvent::TurnStarted { .. } => self.ui_sounds.push("ui/turn"),
@@ -6197,6 +6210,7 @@ pub(crate) mod tests {
         let entries = g.grid_entries();
         let mut grid = tt_ui::weapon_grid::WeaponGrid::default();
         grid.handle(tt_ui::input::UiAction::WeaponGrid, &entries, None);
+        grid.animate(1.0); // slid all the way in (#588)
         for vp in [Vec2::new(1600.0, 900.0), Vec2::new(1920.0, 1080.0)] {
             let mut b = tt_render::hud::HudBatch::default();
             grid.draw(&mut b, &entries, None, vp, 1.0);

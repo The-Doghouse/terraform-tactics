@@ -1214,7 +1214,7 @@ The menu experience (`tt-app`):
 | Wind (bottom centre) | arrow, magnitude bar, quarter ticks, signed value | colour-shifts at extremes |
 | Turn timer (top right) | seconds, retreat timer, "..." while a shot plays out | pulses red under 5 s |
 | Held weapon | the selected round in the worm's hands along the aim | Overlay layer |
-| Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name and description | keyboard and mouse |
+| Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name and description | keyboard and mouse; slides in from the right like a pane (0.2 s, a small overshoot, rows a beat apart, the world dimming; out in 0.14 s) with `ui/open` / `ui/close` swishes (#588, `WeaponGrid::animate`); input works from the first frame |
 | Aim panel | weapon and ammo, angle (0.1° with fine aim), fuse, shots left, power bar, a hint quoting the player's own keys; a dotted aim line with a power wedge; the optional arc (C) | no hints on others' turns |
 | Crate ping | off-screen crates as edge markers (`hud::edge_marker`) | |
 | Event banner | telegraphed environmental events and sudden death | |
