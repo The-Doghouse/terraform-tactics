@@ -1,0 +1,6 @@
+Recipe(
+    id: "jetpack",
+    name: "Jetpack",
+    inputs: {"scrap": 2, "powder": 1, "wire": 1},
+    output: Ammo(weapon: "jetpack", count: 1),
+)

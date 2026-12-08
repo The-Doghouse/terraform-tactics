@@ -1,0 +1,6 @@
+Recipe(
+    id: "railgun",
+    name: "Railgun",
+    inputs: {"alien_alloy": 1, "wire": 2, "crystal": 1},
+    output: Ammo(weapon: "railgun", count: 1),
+)

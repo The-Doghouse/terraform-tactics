@@ -365,6 +365,24 @@ kind_api!(
     "vehicles"
 );
 kind_api!(
+    salvage,
+    tt_content::craft::Salvage,
+    "/salvage",
+    "/salvage/{id}",
+    "/salvage/validate",
+    "/salvage/schema",
+    "salvage"
+);
+kind_api!(
+    recipes,
+    tt_content::craft::RecipeDef,
+    "/recipes",
+    "/recipes/{id}",
+    "/recipes/validate",
+    "/recipes/schema",
+    "recipes"
+);
+kind_api!(
     effects,
     tt_content::env::EnvEventDef,
     "/effects",
@@ -710,6 +728,8 @@ impl utoipa::Modify for BearerAuth {
         weapons::list, weapons::get_one, weapons::create, weapons::replace, weapons::delete, weapons::validate, weapons::schema,
         vehicles::list, vehicles::get_one, vehicles::create, vehicles::replace, vehicles::delete, vehicles::validate, vehicles::schema,
         effects::list, effects::get_one, effects::create, effects::replace, effects::delete, effects::validate, effects::schema,
+        salvage::list, salvage::get_one, salvage::create, salvage::replace, salvage::delete, salvage::validate, salvage::schema,
+        recipes::list, recipes::get_one, recipes::create, recipes::replace, recipes::delete, recipes::validate, recipes::schema,
         themes::list, themes::get_one, themes::create, themes::replace, themes::delete, themes::validate, themes::schema,
         schemes::list,
         schemes::get_one,
@@ -769,6 +789,8 @@ impl utoipa::Modify for BearerAuth {
         (name = "weapons", description = "Weapons (§7): session-scoped unless ?persist=true"),
         (name = "vehicles", description = "Vehicle kinds (§9.2)"),
         (name = "effects", description = "Environmental events (§8.2)"),
+        (name = "salvage", description = "Crafting materials (ADR 0005)"),
+        (name = "recipes", description = "Crafting recipes (ADR 0005)"),
         (name = "themes", description = "Themes (§6.4)"),
         (name = "schemes", description = "Schemes (§14): presets and session-scoped ones"),
         (name = "teams", description = "Teams and their worm names (presentation)"),
@@ -955,6 +977,24 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
                 .put(vehicles::replace)
                 .delete(vehicles::delete),
         )
+        .route("/salvage", get(salvage::list).post(salvage::create))
+        .route("/salvage/validate", post(salvage::validate))
+        .route(
+            "/salvage/{id}",
+            get(salvage::get_one)
+                .put(salvage::replace)
+                .delete(salvage::delete),
+        )
+        .route("/salvage/schema", get(salvage::schema))
+        .route("/recipes", get(recipes::list).post(recipes::create))
+        .route("/recipes/validate", post(recipes::validate))
+        .route(
+            "/recipes/{id}",
+            get(recipes::get_one)
+                .put(recipes::replace)
+                .delete(recipes::delete),
+        )
+        .route("/recipes/schema", get(recipes::schema))
         .route("/effects", get(effects::list).post(effects::create))
         .route("/effects/validate", post(effects::validate))
         .route(

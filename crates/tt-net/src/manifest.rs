@@ -48,6 +48,12 @@ impl Manifest {
         for (id, map) in &content.maps {
             items.insert(format!("map/{id}"), checksum_of(map));
         }
+        for s in &content.craft.salvage {
+            items.insert(format!("salvage/{}", s.id), checksum_of(s));
+        }
+        for r in &content.craft.recipes {
+            items.insert(format!("recipe/{}", r.id), checksum_of(r));
+        }
         Manifest {
             sim_version: tt_proto::SIM_VERSION,
             content_hash: content.hash,

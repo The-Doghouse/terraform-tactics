@@ -1,0 +1,6 @@
+Recipe(
+    id: "freeze_ray",
+    name: "Freeze ray",
+    inputs: {"ice_shard": 2, "wire": 1},
+    output: Ammo(weapon: "freeze_ray", count: 1),
+)

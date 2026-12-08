@@ -1,0 +1,6 @@
+Recipe(
+    id: "girder_kit",
+    name: "Girders",
+    inputs: {"scrap": 2, "stone": 2},
+    output: Ammo(weapon: "girder", count: 2),
+)

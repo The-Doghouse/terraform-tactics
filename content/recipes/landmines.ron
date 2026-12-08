@@ -1,0 +1,6 @@
+Recipe(
+    id: "landmines",
+    name: "Landmines",
+    inputs: {"powder": 2, "wire": 2},
+    output: Ammo(weapon: "mine", count: 2),
+)

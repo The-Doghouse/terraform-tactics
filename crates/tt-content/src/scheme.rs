@@ -64,6 +64,8 @@ pub struct Scheme {
     pub weapons: BTreeMap<String, WeaponOverride>,
     /// Vehicles.
     pub vehicles: Vehicles,
+    /// Crafting (ADR 0005).
+    pub crafting: Crafting,
     /// Everything else.
     pub misc: Misc,
 }
@@ -84,6 +86,7 @@ impl Default for Scheme {
             ai: AiRules::default(),
             weapons: BTreeMap::new(),
             vehicles: Vehicles::default(),
+            crafting: Crafting::default(),
             misc: Misc::default(),
         }
     }
@@ -386,6 +389,46 @@ impl Default for AiRules {
             difficulty: 3,
             think_ms: 400,
             takeover_on_drop: true,
+        }
+    }
+}
+
+/// Crafting (ADR 0005): salvage drops and recipes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase", default)]
+pub struct Crafting {
+    /// Salvage drops and crafting are on.
+    pub enabled: bool,
+    /// Scales every drop chance, `0..=5`.
+    #[serde(alias = "drop_rate")]
+    pub drop_rate: f64,
+    /// Salvage a fallen mole drops from its team's pouch, `0..=20`.
+    #[serde(alias = "death_drop")]
+    pub death_drop: u8,
+    /// Crafts allowed per turn, `0..=10`.
+    #[serde(alias = "per_turn")]
+    pub per_turn: u8,
+    /// Recipe ids allowed (empty = all).
+    pub recipes: Vec<String>,
+    /// Salvage every team starts with, by kind (`0..=99` each).
+    #[serde(alias = "starting_salvage")]
+    pub starting_salvage: BTreeMap<String, u8>,
+    /// Chance a crate holds salvage instead, `0..=1`.
+    #[serde(alias = "crate_salvage_chance")]
+    pub crate_salvage_chance: f64,
+}
+
+impl Default for Crafting {
+    fn default() -> Self {
+        Crafting {
+            enabled: false,
+            drop_rate: 1.0,
+            death_drop: 2,
+            per_turn: 1,
+            recipes: Vec::new(),
+            starting_salvage: BTreeMap::new(),
+            crate_salvage_chance: 0.15,
         }
     }
 }
@@ -841,6 +884,16 @@ pub struct SchemeRules {
     pub fall_damage_scale: Fx,
     /// Knockback multiplier (#574).
     pub knockback_scale: Fx,
+    /// Crafting is on (ADR 0005).
+    pub craft_enabled: bool,
+    /// Drop chance scale.
+    pub craft_drop_rate: Fx,
+    /// Salvage a fallen mole drops from its team's pouch.
+    pub craft_death_drop: u8,
+    /// Crafts per turn.
+    pub craft_per_turn: u8,
+    /// Chance a crate holds salvage.
+    pub craft_crate_chance: Fx,
     /// Step height, px.
     pub max_step_px: u8,
     /// Mine fuse once triggered, ticks.
@@ -924,6 +977,19 @@ impl Scheme {
             fall_damage_scale: fx(
                 &format!("{id}.physics.fallDamageScale"),
                 self.physics.fall_damage_scale,
+                &mut r,
+            ),
+            craft_enabled: self.crafting.enabled,
+            craft_drop_rate: fx(
+                &format!("{id}.crafting.dropRate"),
+                self.crafting.drop_rate,
+                &mut r,
+            ),
+            craft_death_drop: self.crafting.death_drop,
+            craft_per_turn: self.crafting.per_turn,
+            craft_crate_chance: fx(
+                &format!("{id}.crafting.crateSalvageChance"),
+                self.crafting.crate_salvage_chance,
                 &mut r,
             ),
             knockback_scale: fx(
@@ -1043,6 +1109,24 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
     e.range("physics.knockbackScale", p.knockback_scale, 0.0, 5.0);
     e.range("physics.maxStepPx", p.max_step_px as f64, 0.0, 32.0);
     e.range("physics.frictionScale", p.friction_scale, 0.0, 10.0);
+    let k = &s.crafting;
+    e.range("crafting.dropRate", k.drop_rate, 0.0, 5.0);
+    e.range("crafting.deathDrop", k.death_drop as f64, 0.0, 20.0);
+    e.range("crafting.perTurn", k.per_turn as f64, 0.0, 10.0);
+    e.range(
+        "crafting.crateSalvageChance",
+        k.crate_salvage_chance,
+        0.0,
+        1.0,
+    );
+    for (kind, n) in &k.starting_salvage {
+        e.range(
+            &format!("crafting.startingSalvage.{kind}"),
+            *n as f64,
+            0.0,
+            99.0,
+        );
+    }
     let c = &s.crates;
     e.range("crates.rate", c.rate, 0.0, 1.0);
     e.range("crates.healthAmount", c.health_amount, 0.0, 10_000.0);

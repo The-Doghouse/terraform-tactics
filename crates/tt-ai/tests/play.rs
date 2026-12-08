@@ -491,14 +491,21 @@ fn first_shot(c: &Content, seed: u64, mut ai: AiPlayer) -> (u64, Vec<Fx>) {
 fn watchable_pacing_gives_people_time_to_follow_the_turn() {
     // #343: the hand-over, a think, the weapon, the aim sweeping across, then the shot.
     let c = content();
-    // A seed whose first shot is aimed, so the sweep shows (on some maps the AI's best
-    // first move is a strike or a tool, with nothing to sweep).
-    // (Seed 7 since #519: on 6 the first move became a jetpack hop. Seed 8 since #573: on 7
-    // the unpaced AI now walks before its first shot.)
-    let fast = first_shot(&c, 8, AiPlayer::new(Profile::for_difficulty(5), 8));
+    // A seed whose first shot is aimed, so the sweep has something to show (on some maps
+    // the AI's best first move is a strike or a tool). Searched for, rather than pinned,
+    // so content and scheme changes that move every map don't break the test (#607).
+    let (seed, fast) = (1..=40)
+        .map(|s| {
+            (
+                s,
+                first_shot(&c, s, AiPlayer::new(Profile::for_difficulty(5), 8)),
+            )
+        })
+        .find(|(_, f)| f.1.len() >= 2 && f.0 < 600)
+        .expect("some seed's first shot is aimed");
     let slow = first_shot(
         &c,
-        8,
+        seed,
         AiPlayer::new(Profile::for_difficulty(5), 8).with_pacing(tt_ai::Pacing::WATCHABLE),
     );
     assert!(slow.0 >= 180, "first shot after {} ticks", slow.0);

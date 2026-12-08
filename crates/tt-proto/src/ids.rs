@@ -61,6 +61,11 @@ index_ids! {
     MaterialId(u8);
     /// Index into the immutable scheme table for the match.
     SchemeId(u32);
+    /// Index into the id-sorted salvage table: a crafting material (ADR 0005). Not a
+    /// terrain [`MaterialId`].
+    SalvageId(u16);
+    /// Index into the id-sorted recipe table (ADR 0005).
+    RecipeId(u16);
 }
 
 impl MaterialId {

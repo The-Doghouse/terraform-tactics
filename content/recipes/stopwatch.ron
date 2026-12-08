@@ -1,0 +1,6 @@
+Recipe(
+    id: "stopwatch",
+    name: "Stopwatch",
+    inputs: {"wire": 1, "stone": 1},
+    output: Boon(boon: ExtraTime),
+)

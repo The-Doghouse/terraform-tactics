@@ -1,0 +1,6 @@
+Recipe(
+    id: "field_shield",
+    name: "Field shield",
+    inputs: {"crystal": 1, "scrap": 2},
+    output: Shield(percent: 50, turns: 1),
+)

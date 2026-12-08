@@ -274,6 +274,14 @@ class Client:
         """ (`POST /lobbies`)"""
         return self._request("POST", f"/lobbies", json_body=body, idempotency_key=idempotency_key)
 
+    def create_recipes(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`POST /recipes`)"""
+        return self._request("POST", f"/recipes", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
+    def create_salvage(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`POST /salvage`)"""
+        return self._request("POST", f"/salvage", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
     def create_schemes(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`POST /schemes`)"""
         return self._request("POST", f"/schemes", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
@@ -301,6 +309,14 @@ class Client:
     def delete_lobby(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /lobbies/{id}`)"""
         return self._request("DELETE", f"/lobbies/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
+
+    def delete_recipes(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
+        """ (`DELETE /recipes/{id}`)"""
+        return self._request("DELETE", f"/recipes/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
+
+    def delete_salvage(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
+        """ (`DELETE /salvage/{id}`)"""
+        return self._request("DELETE", f"/salvage/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
 
     def delete_schemes(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /schemes/{id}`)"""
@@ -346,9 +362,17 @@ class Client:
         """ (`GET /matches/{id}`)"""
         return self._request("GET", f"/matches/{urllib.parse.quote(id, safe='')}")
 
+    def get_recipes(self, id: str) -> Item:
+        """ (`GET /recipes/{id}`)"""
+        return self._request("GET", f"/recipes/{urllib.parse.quote(id, safe='')}")
+
     def get_replay(self, id: str) -> ReplayInfo:
         """ (`GET /replays/{id}`)"""
         return self._request("GET", f"/replays/{urllib.parse.quote(id, safe='')}")
+
+    def get_salvage(self, id: str) -> Item:
+        """ (`GET /salvage/{id}`)"""
+        return self._request("GET", f"/salvage/{urllib.parse.quote(id, safe='')}")
 
     def get_schemes(self, id: str) -> Item:
         """ (`GET /schemes/{id}`)"""
@@ -390,9 +414,17 @@ class Client:
         """ (`GET /lobbies`)"""
         return self._request("GET", f"/lobbies", query={"has_space": has_space})
 
+    def list_recipes(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
+        """ (`GET /recipes`)"""
+        return self._request("GET", f"/recipes", query={"category": category, "tag": tag, "page": page, "per_page": per_page})
+
     def list_replays(self, *, player: Any = None, since: Any = None, page: Any = None, per_page: Any = None) -> List["ReplayInfo"]:
         """ (`GET /replays`)"""
         return self._request("GET", f"/replays", query={"player": player, "since": since, "page": page, "per_page": per_page})
+
+    def list_salvage(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
+        """ (`GET /salvage`)"""
+        return self._request("GET", f"/salvage", query={"category": category, "tag": tag, "page": page, "per_page": per_page})
 
     def list_schemes(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
         """ (`GET /schemes`)"""
@@ -446,6 +478,14 @@ class Client:
         """ (`PUT /effects/{id}`)"""
         return self._request("PUT", f"/effects/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
 
+    def replace_recipes(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`PUT /recipes/{id}`)"""
+        return self._request("PUT", f"/recipes/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
+    def replace_salvage(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`PUT /salvage/{id}`)"""
+        return self._request("PUT", f"/salvage/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
     def replace_schemes(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`PUT /schemes/{id}`)"""
         return self._request("PUT", f"/schemes/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
@@ -469,6 +509,14 @@ class Client:
     def schema_effects(self) -> Dict[str, Any]:
         """ (`GET /effects/schema`)"""
         return self._request("GET", f"/effects/schema")
+
+    def schema_recipes(self) -> Dict[str, Any]:
+        """ (`GET /recipes/schema`)"""
+        return self._request("GET", f"/recipes/schema")
+
+    def schema_salvage(self) -> Dict[str, Any]:
+        """ (`GET /salvage/schema`)"""
+        return self._request("GET", f"/salvage/schema")
 
     def schema_schemes(self) -> Dict[str, Any]:
         """ (`GET /schemes/schema`)"""
@@ -505,6 +553,14 @@ class Client:
     def validate_map(self, body: Any, *, teams: Any = None, moles_per_team: Any = None, idempotency_key: Optional[str] = None) -> MapVerdict:
         """ (`POST /maps/validate`)"""
         return self._request("POST", f"/maps/validate", query={"teams": teams, "moles_per_team": moles_per_team}, json_body=body, idempotency_key=idempotency_key)
+
+    def validate_recipes(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
+        """ (`POST /recipes/validate`)"""
+        return self._request("POST", f"/recipes/validate", json_body=body, idempotency_key=idempotency_key)
+
+    def validate_salvage(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
+        """ (`POST /salvage/validate`)"""
+        return self._request("POST", f"/salvage/validate", json_body=body, idempotency_key=idempotency_key)
 
     def validate_schemes(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
         """ (`POST /schemes/validate`)"""
