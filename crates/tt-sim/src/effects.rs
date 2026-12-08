@@ -497,6 +497,8 @@ fn poison(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, s: &StatusSpec<Fx>) {
 
 /// Freeze worms in the radius for `turns` of their own turns (they skip them).
 fn freeze(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, s: &StatusSpec<Fx>) {
+    // Water round the strike ices over (#689).
+    crate::elements::freeze_water(world, at);
     let turns = s.turns.max(1);
     for id in worms_near(world, ctx, at, s.radius_px) {
         if let Some(w) = world.worms.get_mut(id) {
@@ -558,6 +560,8 @@ fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
             worm::damage(w, id, total, ctx.source(), &mut world.events);
         }
     }
+    // Lightning runs on through water and metal it ends beside (#689).
+    crate::elements::conduct(world, end, total, ctx.source(), source);
     // Where it struck (lights, sound, sparks).
     world.events.push(SimEvent::Explosion {
         pos: end,

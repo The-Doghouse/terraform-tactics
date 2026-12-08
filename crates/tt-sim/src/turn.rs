@@ -391,7 +391,7 @@ impl World {
             && self.projectiles.iter().all(|(_, p)| p.weather)
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
-            && self.fires.is_empty()
+            && self.fires.iter().all(|(_, f)| f.spread)
             && self.worms.iter().all(|(_, w)| {
                 matches!(
                     w.motion.mode,
@@ -570,7 +570,7 @@ impl World {
             && self.vehicles_quiet()
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
-            && self.fires.is_empty()
+            && self.fires.iter().all(|(_, f)| f.spread)
             && self.worms.iter().all(|(id, w)| {
                 matches!(
                     w.motion.mode,

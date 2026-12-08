@@ -326,6 +326,9 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
         }
     };
     let mut speech: Vec<(u8, SpeechCue)> = Vec::new();
+    // One sound per kind of element reaction a frame (#689): a burning house reports every
+    // flame.
+    let mut reacted: Vec<tt_proto::Reaction> = Vec::new();
     let mut hits: Vec<WeaponId> = Vec::new();
     for e in events {
         if let SimEvent::Damaged {
@@ -400,6 +403,20 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             // The motor lights as it locks on (#500).
             SimEvent::HomingLocked { pos, .. } => sfx(&mut out, "fire/rocket", *pos, 0.0),
             SimEvent::Splash { pos, .. } => sfx(&mut out, "splash", *pos, 0.0),
+            // Elements reacting with the world (#689).
+            SimEvent::Reacted { kind, points, .. } if !reacted.contains(kind) => {
+                reacted.push(*kind);
+                if let Some(p) = points.first() {
+                    let (cue, db) = match kind {
+                        tt_proto::Reaction::Burn => ("fire/flamethrower", -12.0),
+                        tt_proto::Reaction::Melt => ("splash", -16.0),
+                        tt_proto::Reaction::Quench => ("splash", -12.0),
+                        tt_proto::Reaction::Freeze => ("impact/ice", 0.0),
+                        tt_proto::Reaction::Conduct => ("fire/zap", 2.0),
+                    };
+                    sfx(&mut out, cue, Vec2Fx::from_ints(p.x, p.y), db);
+                }
+            }
             SimEvent::Quake { .. } => out.push(PlayRequest {
                 bus: Bus::Sfx,
                 cue: QUAKE_CUE.into(),

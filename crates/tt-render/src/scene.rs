@@ -1867,6 +1867,83 @@ impl SceneState {
             .collect();
     }
 
+    /// An element reacted with the world (#689): burning wood throws embers and smoke,
+    /// melting ice steams, a quenched flame hisses up steam, a freeze throws frost, and
+    /// lightning crackles along the water and metal it ran through.
+    fn on_reacted(&mut self, kind: tt_proto::Reaction, points: &[tt_proto::IVec2], hit: u8) {
+        use tt_proto::Reaction as R;
+        let at = |p: &tt_proto::IVec2| Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
+        match kind {
+            R::Burn => {
+                for p in points.iter().step_by(3) {
+                    self.burst(
+                        ParticleKind::Spark,
+                        at(p),
+                        2,
+                        (20.0, 60.0),
+                        (0.3, 0.7),
+                        (1.0, 2.0),
+                        [3.0, 1.4, 0.4, 1.0],
+                        Vec2::new(0.0, -50.0),
+                    );
+                    self.burst(
+                        ParticleKind::Smoke,
+                        at(p),
+                        1,
+                        (5.0, 15.0),
+                        (1.0, 2.0),
+                        (6.0, 11.0),
+                        [0.25, 0.22, 0.2, 0.45],
+                        Vec2::new(0.0, -30.0),
+                    );
+                }
+            }
+            R::Melt | R::Quench => {
+                for p in points.iter().step_by(4) {
+                    self.burst(
+                        ParticleKind::Smoke,
+                        at(p),
+                        1,
+                        (5.0, 20.0),
+                        (0.6, 1.2),
+                        (5.0, 9.0),
+                        [0.92, 0.94, 0.97, 0.4],
+                        Vec2::new(0.0, -40.0),
+                    );
+                }
+            }
+            R::Freeze => {
+                for p in points.iter().step_by(2) {
+                    self.burst(
+                        ParticleKind::Spark,
+                        at(p),
+                        1,
+                        (10.0, 40.0),
+                        (0.3, 0.6),
+                        (1.0, 2.0),
+                        [1.6, 2.2, 2.8, 1.0],
+                        Vec2::new(0.0, -20.0),
+                    );
+                }
+            }
+            R::Conduct => {
+                let strength = 1.0 + hit as f32 * 0.5;
+                for p in points {
+                    self.burst(
+                        ParticleKind::Spark,
+                        at(p),
+                        2,
+                        (40.0, 120.0),
+                        (0.08, 0.2),
+                        (1.0, 2.0),
+                        [2.0 * strength, 2.6 * strength, 3.4 * strength, 1.0],
+                        Vec2::ZERO,
+                    );
+                }
+            }
+        }
+    }
+
     /// A ray's tracer and the puff where it stopped (#511).
     fn on_ray(&mut self, weapon: tt_proto::WeaponId, from: Vec2, to: Vec2, end: tt_proto::RayEnd) {
         use crate::tracers::{Impact, Tracer, TracerStyle};
@@ -3446,6 +3523,8 @@ impl SceneState {
                         d * 40.0,
                     );
                 }
+                // Elements reacting with the world (#689).
+                SimEvent::Reacted { kind, points, hit } => self.on_reacted(*kind, points, *hit),
                 SimEvent::Dug {
                     worm,
                     at,

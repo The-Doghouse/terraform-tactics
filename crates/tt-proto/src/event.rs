@@ -43,6 +43,25 @@ pub enum DamageSource {
     Crush,
 }
 
+/// Most points a [`SimEvent::Reacted`] carries.
+pub const MAX_REACTION_POINTS: usize = 32;
+
+/// An element's reaction with the world (#689).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reaction {
+    /// Fire burned wood away (and may have spread).
+    Burn,
+    /// Fire melted ice or snow into water.
+    Melt,
+    /// Water put a flame out.
+    Quench,
+    /// A freeze iced water over.
+    Freeze,
+    /// Lightning ran through water and metal.
+    Conduct,
+}
+
 /// Category of a speech line; speech banks (`content/teams/*/speech.ron`) map cues to clips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -265,6 +284,18 @@ pub enum SimEvent {
         material: MaterialId,
         /// Grains that moved in all.
         moved: u32,
+    },
+    /// An element reacted with the world (#689): fire burned wood or melted ice and snow,
+    /// water put a flame out, a freeze iced water over, or lightning ran through water and
+    /// metal. `points` samples where (at most [`MAX_REACTION_POINTS`]); for a conduction,
+    /// the path it took.
+    Reacted {
+        /// What happened.
+        kind: Reaction,
+        /// Where, world px.
+        points: Vec<IVec2>,
+        /// Moles it hurt (conduction).
+        hit: u8,
     },
     /// A falling body of terrain hit the ground hard (#520): dust, rubble, a thump.
     DebrisLanded {

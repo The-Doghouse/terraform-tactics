@@ -35,6 +35,7 @@ pub mod crafting;
 pub mod crates;
 pub mod crush;
 pub mod effects;
+pub mod elements;
 pub mod entities;
 pub mod environment;
 pub mod fires;
