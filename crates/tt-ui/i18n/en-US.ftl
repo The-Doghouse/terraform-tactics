@@ -65,6 +65,7 @@ settings-show-intro = Play the intro at start-up
 settings-fullscreen = Fullscreen (F11)
 settings-pointer-aim = Aim with the mouse or the right stick; the left button fires
 settings-rumble = Pad rumble
+settings-shake = Screen shake
 settings-back = Back
 settings-save = Save
 

@@ -165,6 +165,7 @@ fn shoot(
         {
             fired_at = Some(t);
         }
+        r.scene().state.read_terrain(&events, &world.terrain);
         r.scene().state.on_events(&events);
         let cur = SceneSnapshot::capture(&world, content);
         r.sync_terrain(gpu, &world.terrain);

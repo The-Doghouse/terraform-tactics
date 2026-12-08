@@ -37,6 +37,15 @@ use tt_sim::turn::TurnPhase;
 use tt_sim::{Content, World, CHECKSUM_INTERVAL, TICKS_PER_SECOND};
 use tt_ui::input::{CursorMode, InputMapper, MapContext, Settings, UiAction};
 
+/// Blasts at least this strong (`ExplosionSpec::shake`) flash the screen for a frame or two
+/// when on screen (#590).
+const FLASH_SHAKE: f32 = 0.7;
+/// How long an impact flash takes to fade, s.
+const FLASH_S: f64 = 0.12;
+
+/// A landing faster than this (px/tick) bumps the camera (#590): a big drop or a throw.
+const HARD_LANDING: f32 = 4.5;
+
 /// Emotes go round the chat relay with this prefix (#516).
 const EMOTE_PREFIX: &str = "/emote ";
 /// Seconds between a player's emotes.
@@ -389,9 +398,16 @@ impl Game {
             match e {
                 // A shot hands a panned camera back to the follow (§10.4).
                 tt_proto::SimEvent::Fired { .. } => self.camera.release(),
-                tt_proto::SimEvent::Explosion { pos, shake, .. } => self
-                    .camera
-                    .on_explosion(Vec2::new(f(pos.x), f(pos.y)), f(shake)),
+                tt_proto::SimEvent::Explosion { pos, shake, .. } => {
+                    let at = Vec2::new(f(pos.x), f(pos.y));
+                    self.camera.on_explosion(at, f(shake));
+                    // An impact frame for a big blast on screen (#590): a brief flash.
+                    let (min, max) = self.camera.camera.visible_rect(0.0);
+                    if f(shake) >= FLASH_SHAKE && at.cmpge(min).all() && at.cmple(max).all() {
+                        let k = ((f(shake) - FLASH_SHAKE) / (1.0 - FLASH_SHAKE)).clamp(0.0, 1.0);
+                        self.flash = (self.time, self.flash.1.max(0.12 + 0.18 * k));
+                    }
+                }
                 tt_proto::SimEvent::Quake { strength } => {
                     self.camera.add_trauma((f(strength) * 0.12).min(0.5))
                 }
@@ -414,6 +430,7 @@ impl Game {
         let r = f(self.world.rules.movement.radius);
         let t = &self.world.terrain;
         let mut seen = Vec::with_capacity(self.world.worms.len());
+        let mut thumps: f32 = 0.0;
         for (id, w) in self.world.worms.iter() {
             if !w.is_present() {
                 continue;
@@ -452,6 +469,14 @@ impl Game {
                     let db = (-10.0 + 4.0 * fall).min(2.0);
                     self.foley.push(("foley/land", pos, db));
                 }
+                // A hard landing on screen bumps the view (#590).
+                if fall > HARD_LANDING {
+                    let (min, max) = self.camera.camera.visible_rect(0.0);
+                    let p = Vec2::from(pos);
+                    if p.cmpge(min).all() && p.cmple(max).all() {
+                        thumps = thumps.max((fall - HARD_LANDING) / 6.0);
+                    }
+                }
                 walked = 0.0;
             } else if !grounded && was_grounded && f(w.vel.y) < -1.0 {
                 self.foley.push(("foley/jump", pos, -6.0));
@@ -460,6 +485,9 @@ impl Game {
             seen.push((id, grounded, pos[0], walked, v));
         }
         self.feet = seen;
+        if thumps > 0.0 {
+            self.camera.thump(thumps.min(1.0));
+        }
     }
 
     /// Jump a watched replay to `tick` (#362). The terrain is replaced wholesale, so the
@@ -879,6 +907,8 @@ pub struct Game {
     pub snapshots: (SceneSnapshot, SceneSnapshot),
     /// Sim events from this frame's ticks, for the renderer and audio.
     pub frame_events: Vec<tt_proto::SimEvent>,
+    /// The last impact flash (#590): when, and how bright at its start (alpha).
+    flash: (f64, f32),
     /// HUD animation state and this frame's HUD (§11.2).
     pub hud: (tt_ui::hud::HudState, tt_render::hud::HudBatch),
     /// The Tab weapon grid (§11.2).
@@ -1366,6 +1396,7 @@ impl Game {
             input: InputMapper::new(settings),
             snapshots: Default::default(),
             frame_events: Vec::new(),
+            flash: (f64::NEG_INFINITY, 0.0),
             hud: Default::default(),
             grid: Default::default(),
             last_dt: 0.0,
@@ -1655,6 +1686,7 @@ impl Game {
 
     /// Advance wall-clock time by `dt` seconds: run whole sim ticks, update the camera.
     pub fn update(&mut self, dt: f64) -> FrameStats {
+        self.camera.shake_strength = self.input.settings.shake.clamp(0.0, 1.0);
         if self.playback.is_some() {
             return self.update_playback(dt);
         }
@@ -4070,6 +4102,14 @@ impl Game {
         };
         let arc = self.trajectory();
         let preview = self.cursor_preview();
+        // The impact flash (#590), first, so the HUD draws over it; faded by the player's
+        // shake setting.
+        let age = self.time - self.flash.0;
+        let flash = (0.0..FLASH_S).contains(&age).then(|| {
+            self.flash.1
+                * (1.0 - (age / FLASH_S) as f32)
+                * self.input.settings.shake.clamp(0.0, 1.0)
+        });
         let (state, batch) = &mut self.hud;
         let (prev, cur) = &self.snapshots;
         state.build(
@@ -4087,6 +4127,16 @@ impl Game {
                 health: self.input.settings.health_display,
             },
         );
+        if let Some(a) = flash {
+            batch.items.insert(
+                0,
+                tt_render::hud::HudItem::Rect {
+                    min: Vec2::ZERO,
+                    size: camera.viewport,
+                    color: [1.0, 0.94, 0.82, a],
+                },
+            );
+        }
         // Cursor weapon preview (#262): paint footprint or strike drop lines.
         for (min, size, c) in &preview {
             let a = camera.world_to_screen(*min);
@@ -6631,6 +6681,67 @@ pub(crate) mod tests {
         for c in &heard {
             assert!(tt_audio::engine::has_cue(c), "{c}");
         }
+    }
+
+    #[test]
+    fn shake_never_moves_the_hud() {
+        // #590: screen-space HUD ignores the shake; world-anchored items (nameplates,
+        // markers) move exactly with the world.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        for _ in 0..90 {
+            g.update(STEP_S);
+        }
+        let build = |g: &Game, cam: &tt_render::camera::Camera| {
+            let mut state = tt_ui::hud::HudState::default();
+            let mut b = tt_render::hud::HudBatch::default();
+            state.build(
+                &mut b,
+                &g.snapshots.0,
+                &g.snapshots.1,
+                1.0,
+                cam,
+                None,
+                1.0,
+                0.0,
+                tt_ui::hud::HudStyle::default(),
+            );
+            b.items
+        };
+        let calm = g.camera.camera;
+        let shift = Vec2::new(9.0, -6.0); // world px
+        let shaken = tt_render::camera::Camera {
+            center: calm.center + shift,
+            ..calm
+        };
+        let pos = |i: &tt_render::hud::HudItem| match i {
+            tt_render::hud::HudItem::Rect { min, .. }
+            | tt_render::hud::HudItem::Panel { min, .. } => *min,
+            tt_render::hud::HudItem::Icon { center, .. } => *center,
+            tt_render::hud::HudItem::Text { pos, .. } => *pos,
+            #[allow(unreachable_patterns)]
+            _ => Vec2::ZERO,
+        };
+        let a = build(&g, &calm);
+        let b = build(&g, &shaken);
+        assert_eq!(a.len(), b.len());
+        let world = -shift * calm.zoom;
+        let mut still = 0;
+        for (x, y) in a.iter().zip(&b) {
+            let d = pos(y) - pos(x);
+            let ok = d.length() < 0.01 || (d - world).length() < 0.01;
+            assert!(
+                ok,
+                "an item moved by {d}, neither 0 nor the world's {world}"
+            );
+            still += usize::from(d.length() < 0.01);
+        }
+        assert!(
+            still > 10,
+            "the screen-space HUD is there and stayed put: {still}"
+        );
     }
 
     #[test]

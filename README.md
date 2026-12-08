@@ -379,6 +379,8 @@ volumes. Any part you leave out keeps its default, so a file can be as small as:
     pointer_aim: true,
     // Pad rumble, 0.0 (off) to 1.0.
     rumble: 1.0,
+    // Screen shake from blasts and heavy landings, 0.0 (off) to 1.0.
+    shake: 1.0,
     // Health over each mole: BarAndNumber, Bar or Number.
     health_display: BarAndNumber,
 )

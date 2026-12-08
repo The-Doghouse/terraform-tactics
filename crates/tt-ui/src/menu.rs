@@ -995,6 +995,14 @@ impl Menu {
         let mut intro = !self.settings.skip_intro;
         ui.checkbox(&mut intro, t("settings-show-intro"));
         self.settings.skip_intro = !intro;
+        ui.horizontal(|ui| {
+            ui.label(t("settings-shake"));
+            ui.add(
+                egui::Slider::new(&mut self.settings.shake, 0.0..=1.0)
+                    .step_by(0.1)
+                    .fixed_decimals(1),
+            );
+        });
         ui.add_space(12.0);
         ui.label(RichText::new(t("settings-controls")).strong());
         // Aim by pointing and pad rumble (#522).
