@@ -1474,6 +1474,27 @@ fn hud_and_particles(items: &mut Vec<Item>) {
         |_, _| hex(0xffffff),
     );
     items.push(tinted(item("hud/arrow", arrow, [10, 8])));
+    // The HUD redesign (#579): a soft-edged disc (dial faces, pips, badges), a ring, and a
+    // chevron (the wind gauge), all white to be tinted.
+    let mut disc = canvas(32, 32);
+    disc.fill(circle(16.0, 16.0, 15.0), |_, _| hex(0xffffff));
+    items.push(tinted(item("hud/disc", disc, [16, 16])));
+    let mut ring = canvas(32, 32);
+    ring.fill(
+        |px, py| circle(16.0, 16.0, 14.0)(px, py).abs() - 1.6,
+        |_, _| hex(0xffffff),
+    );
+    items.push(tinted(item("hud/ring", ring, [16, 16])));
+    let mut chevron = canvas(12, 16);
+    chevron.fill(
+        |px, py| {
+            // A ">" stroke: the distance to a bent line, 2.2 px thick.
+            let d = ((py - 8.0).abs() * 0.75 + px - 8.0).abs() / 1.25;
+            d.max(1.0 - px).max(px - 11.0) - 1.4
+        },
+        |_, _| hex(0xffffff),
+    );
+    items.push(tinted(item("hud/chevron", chevron, [6, 8])));
 
     // A soft contact shadow (#438): a blurred black ellipse, drawn under things on the
     // ground and stretched to their width.
