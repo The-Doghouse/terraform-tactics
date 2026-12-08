@@ -2588,6 +2588,21 @@ mod tests {
             enc.set_depth(png::BitDepth::Eight);
             enc.write_header().expect("header").write_image_data(&px).expect("png");
         }
+        // A laptop's window (#571): the long screens fit, scrolling their bodies.
+        let small = (1280u32, 720u32);
+        for (name, screen) in [("settings", Screen::Settings), ("play", Screen::Play)] {
+            menu.screen = screen;
+            let px = render_menu(&gpu, &mut menu, small);
+            let file =
+                std::fs::File::create(dir.join(format!("menu-{name}-720.png"))).expect("create");
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), small.0, small.1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .expect("header")
+                .write_image_data(&px)
+                .expect("png");
+        }
         // The intro (#422) as the mole pops up, over a faded-out menu.
         let ctx = egui::Context::default();
         let mut sp = splash::Splash::new(&ctx, files::splash_images());

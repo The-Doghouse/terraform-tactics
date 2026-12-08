@@ -450,6 +450,39 @@ impl Menu {
                 }
                 return;
             }
+            // Settings keeps Back and Save under its scrolling body (#571).
+            if self.screen == Screen::Settings {
+                let can_save = self.settings.bindings.conflicts().is_empty();
+                let (back, save) = (
+                    self.strings.get("settings-back"),
+                    self.strings.get("settings-save"),
+                );
+                let (mut go_back, mut do_save) = (false, false);
+                card_with_footer(
+                    ui,
+                    backdrop,
+                    760.0,
+                    |ui| self.settings_screen(ui),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            go_back = ui.button(back).clicked();
+                            do_save = ui
+                                .add_enabled(
+                                    can_save,
+                                    egui::Button::new(RichText::new(save).strong()),
+                                )
+                                .clicked();
+                        });
+                    },
+                );
+                if do_save {
+                    action = Some(MenuAction::SaveSettings(self.settings.clone()));
+                }
+                if go_back || do_save {
+                    self.screen = Screen::Main;
+                }
+                return;
+            }
             // Forms sit in a centred column, not against the window's edge.
             card(ui, backdrop, 760.0, |ui| match self.screen.clone() {
                 Screen::Main | Screen::MapEditor => {}
@@ -467,7 +500,7 @@ impl Menu {
                 },
                 Screen::Play | Screen::Host => self.setup_screen(ui, &mut action),
                 Screen::Join => self.join(ui, &mut action),
-                Screen::Settings => self.settings_screen(ui, &mut action),
+                Screen::Settings => {}
                 Screen::Replays => self.replays_screen(ui, &mut action),
                 Screen::Lobby {
                     status,
@@ -694,22 +727,19 @@ impl Menu {
         if self.replays.is_empty() {
             ui.label(t("replays-empty"));
         }
-        egui::ScrollArea::vertical()
-            .max_height(420.0)
-            .show(ui, |ui| {
-                for (i, (label, path)) in self.replays.iter().enumerate() {
-                    let b = ui.add_sized(
-                        egui::vec2(ui.available_width(), 32.0),
-                        egui::Button::new(label),
-                    );
-                    if i == 0 && ui.memory(|m| m.focused().is_none()) {
-                        b.request_focus();
-                    }
-                    if b.clicked() {
-                        *action = Some(MenuAction::WatchReplay(path.clone()));
-                    }
-                }
-            });
+        // The card scrolls a long list (#571).
+        for (i, (label, path)) in self.replays.iter().enumerate() {
+            let b = ui.add_sized(
+                egui::vec2(ui.available_width(), 32.0),
+                egui::Button::new(label),
+            );
+            if i == 0 && ui.memory(|m| m.focused().is_none()) {
+                b.request_focus();
+            }
+            if b.clicked() {
+                *action = Some(MenuAction::WatchReplay(path.clone()));
+            }
+        }
         ui.add_space(8.0);
         ui.weak(t("replays-hint"));
         ui.add_space(8.0);
@@ -898,7 +928,7 @@ impl Menu {
         });
     }
 
-    fn settings_screen(&mut self, ui: &mut egui::Ui, action: &mut Option<MenuAction>) {
+    fn settings_screen(&mut self, ui: &mut egui::Ui) {
         let st = &self.strings;
         let t = |k: &str| st.get(k);
         ui.label(RichText::new(t("settings-sound")).strong());
@@ -970,43 +1000,40 @@ impl Menu {
         let mut remove: Option<(Action, usize)> = None;
         let mut start: Option<(Action, Option<usize>)> = None;
         let capture = self.capture;
-        egui::ScrollArea::vertical()
-            .max_height(300.0)
+        // The card scrolls the long list of bindings (#571).
+        egui::Grid::new("keys")
+            .num_columns(2)
+            .striped(true)
             .show(ui, |ui| {
-                egui::Grid::new("keys")
-                    .num_columns(2)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (act, keys) in self.settings.bindings.0.iter() {
-                            ui.label(format!("{act:?}"));
-                            ui.horizontal_wrapped(|ui| {
-                                for (i, k) in keys.iter().enumerate() {
-                                    let waiting = capture == Some((*act, Some(i)));
-                                    let text = if waiting {
-                                        t("settings-press-key")
-                                    } else {
-                                        crate::hud::key_label(&k.0)
-                                    };
-                                    if ui.button(text).clicked() {
-                                        start = Some((*act, Some(i)));
-                                    }
-                                    if ui.small_button("x").clicked() {
-                                        remove = Some((*act, i));
-                                    }
-                                }
-                                let adding = capture == Some((*act, None));
-                                let plus = if adding {
-                                    t("settings-press-key")
-                                } else {
-                                    "+".into()
-                                };
-                                if ui.small_button(plus).clicked() {
-                                    start = Some((*act, None));
-                                }
-                            });
-                            ui.end_row();
+                for (act, keys) in self.settings.bindings.0.iter() {
+                    ui.label(format!("{act:?}"));
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, k) in keys.iter().enumerate() {
+                            let waiting = capture == Some((*act, Some(i)));
+                            let text = if waiting {
+                                t("settings-press-key")
+                            } else {
+                                crate::hud::key_label(&k.0)
+                            };
+                            if ui.button(text).clicked() {
+                                start = Some((*act, Some(i)));
+                            }
+                            if ui.small_button("x").clicked() {
+                                remove = Some((*act, i));
+                            }
+                        }
+                        let adding = capture == Some((*act, None));
+                        let plus = if adding {
+                            t("settings-press-key")
+                        } else {
+                            "+".into()
+                        };
+                        if ui.small_button(plus).clicked() {
+                            start = Some((*act, None));
                         }
                     });
+                    ui.end_row();
+                }
             });
         if let Some(s) = start {
             self.capture = Some(s);
@@ -1036,21 +1063,6 @@ impl Menu {
                 ),
             );
         }
-        let can_save = conflicts.is_empty();
-        ui.add_space(12.0);
-        let (back, save) = (t("settings-back"), t("settings-save"));
-        ui.horizontal(|ui| {
-            if ui.button(back).clicked() {
-                self.screen = Screen::Main;
-            }
-            if ui
-                .add_enabled(can_save, egui::Button::new(RichText::new(save).strong()))
-                .clicked()
-            {
-                *action = Some(MenuAction::SaveSettings(self.settings.clone()));
-                self.screen = Screen::Main;
-            }
-        });
         // A new language shows at once.
         if language != self.settings.language {
             self.settings.language = language;
@@ -1688,23 +1700,60 @@ fn title(ui: &mut egui::Ui, version: bool) {
 }
 
 /// A screen's content in a centred column `width` wide: on a translucent card over the
-/// backdrop (#412), else as is.
+/// backdrop (#412), else as is. The body scrolls when it's taller than the window (#571).
 fn card<R>(
     ui: &mut egui::Ui,
     backdrop: bool,
     width: f32,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    card_with_footer(ui, backdrop, width, add, |_| {})
+}
+
+/// The height kept for a card's footer row (Back, Save, …), px.
+const FOOTER_H: f32 = 52.0;
+
+/// Where the last card's bottom edge was drawn, in screen points: tests check every screen
+/// fits the window (#571).
+pub const CARD_BOTTOM: &str = "menu.card_bottom";
+
+/// [`card`] with a footer row that stays on screen under the scrolling body (#571), so a
+/// long screen's Back and Save never fall off a laptop's window.
+fn card_with_footer<R>(
+    ui: &mut egui::Ui,
+    backdrop: bool,
+    width: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+    footer: impl FnOnce(&mut egui::Ui),
+) -> R {
     let pad = if backdrop { 20.0 } else { 0.0 };
     let width = width.min(ui.available_width() - 2.0 * pad).max(100.0);
     let margin = ((ui.available_width() - width - 2.0 * pad) / 2.0).max(0.0);
-    ui.horizontal_top(|ui| {
+    // The card stops 8 px above the window's bottom edge (its shadow shows under it).
+    let height = (ui.available_height() - 2.0 * pad - 8.0).max(120.0);
+    let out = ui.horizontal_top(|ui| {
         ui.add_space(margin);
         let column = |ui: &mut egui::Ui| {
             ui.vertical(|ui| {
                 ui.set_min_width(width);
                 ui.set_max_width(width);
-                add(ui)
+                let body_h = height - FOOTER_H;
+                let r = egui::ScrollArea::vertical()
+                    .id_salt("card-body")
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                    )
+                    .max_height(body_h.max(60.0))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_min_width(width - 12.0);
+                        ui.set_max_width(width - 12.0);
+                        add(ui)
+                    })
+                    .inner;
+                ui.add_space(6.0);
+                footer(ui);
+                r
             })
             .inner
         };
@@ -1724,8 +1773,11 @@ fn card<R>(
             .inner_margin(egui::Margin::same(pad as i8))
             .show(ui, column)
             .inner
-    })
-    .inner
+    });
+    let bottom = out.response.rect.bottom();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique(CARD_BOTTOM), bottom));
+    out.inner
 }
 
 /// The menus' look: dark slate panels, the orange accent, rounded widgets, and large
@@ -1894,6 +1946,57 @@ mod tests {
                 modifiers: m,
             },
         ]
+    }
+
+    #[test]
+    fn every_screen_fits_a_laptop_window() {
+        // #571: the Settings screen ran off the owner's laptop. Each card stops inside the
+        // window at common laptop sizes, with or without the backdrop.
+        for (w, h) in [(1280.0, 720.0), (1366.0, 768.0), (1600.0, 900.0)] {
+            for backdrop in [false, true] {
+                for screen in [
+                    Screen::Main,
+                    Screen::Play,
+                    Screen::Multiplayer,
+                    Screen::Workshop,
+                    Screen::Host,
+                    Screen::Join,
+                    Screen::Settings,
+                    Screen::Replays,
+                    Screen::SchemeEditor,
+                ] {
+                    let ctx = egui::Context::default();
+                    apply_style(&ctx);
+                    let mut m = Menu::new(catalog(), Settings::default());
+                    m.backdrop = backdrop;
+                    if screen == Screen::SchemeEditor {
+                        m.open_editor();
+                    } else {
+                        m.screen = screen.clone();
+                    }
+                    for _ in 0..3 {
+                        let input = egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(w, h),
+                            )),
+                            ..Default::default()
+                        };
+                        let mut full = ctx.run_ui(input, |ui| {
+                            let _ = m.show(ui);
+                        });
+                        full.textures_delta.clear();
+                    }
+                    let bottom: f32 = ctx
+                        .data(|d| d.get_temp(egui::Id::unique(CARD_BOTTOM)))
+                        .expect("a card was drawn");
+                    assert!(
+                        bottom <= h,
+                        "{screen:?} at {w}x{h} (backdrop {backdrop}) ends at {bottom}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

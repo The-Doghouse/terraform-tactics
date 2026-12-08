@@ -1165,6 +1165,9 @@ The menu experience (`tt-app`):
   paints with a round material brush (mouse or keyboard), validates the grid as an
   `imported` map, imports content maps or PNGs in `PALETTE`, and saves `content/maps/<id>.*`
   only after a passing check. This is why `tt-ui` may depend on `tt-mapgen`.
+- **Fits any window** (#571): a screen's card stops inside the window and scrolls its body
+  (`menu::card`); Settings keeps Back and Save in a footer under it (`card_with_footer`).
+  `every_screen_fits_a_laptop_window` checks every screen at 1280 × 720 and 1366 × 768.
 - **Tests:** keyboard-only navigation runs headlessly in `tt-ui`;
   `every_menu_screen_renders_offscreen` and `pause_card_and_end_screen_render_offscreen`
   (tt-app) write `target/screenshots/*.png` for review.
