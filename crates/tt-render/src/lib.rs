@@ -46,6 +46,7 @@ pub mod terrain_sdf;
 mod timing;
 pub mod tracers;
 mod uniforms;
+pub mod vehicle_rig;
 
 pub use background::{BackgroundTheme, LayerShape, ParallaxLayer};
 pub use frame::{FrameParams, PassId, Renderer, HDR_FORMAT};

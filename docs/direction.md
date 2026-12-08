@@ -153,6 +153,8 @@ Look at the game before and after every visual change; descriptions aren't enoug
   `--example terrain_showcase` writes close-ups of the terrain.
 - `cargo run -p tt-render --example mole_motion` writes a contact sheet of a mole walking,
   jumping, landing and aiming: check that its motion is smooth.
+- `cargo run -p tt-render --example vehicle_motion` and `--example gadget_gallery` write
+  every vehicle in motion and the gadgets (mines, charges, the jetpack, thrown rounds).
 - `cargo run -p tt-render --example map_gallery -- wildlands 2` renders whole generated maps
   for every theme in the engine (`map-<type>-<theme>-<seed>.png`, #471).
 - `cargo run -p tt-render --example weather_gallery` writes every theme's weather motes,
