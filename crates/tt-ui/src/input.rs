@@ -103,6 +103,8 @@ pub enum Action {
     Help,
     /// Play the next emote (#516): a wave, a laugh, a point, a dance.
     Emote,
+    /// Open the weapon pane on its Craft tab (ADR 0005, #609).
+    Craft,
 }
 
 impl Action {
@@ -112,7 +114,7 @@ impl Action {
         match self {
             WalkLeft | WalkRight | AimUp | AimDown | Fine | Jump | BackJump => Group::Movement,
             WeaponGrid | Category(_) | QuickSlot(_) | PrevWeapon | NextWeapon | CycleVariant
-            | LastWeapon | WeaponWheel => Group::Weapons,
+            | LastWeapon | WeaponWheel | Craft => Group::Weapons,
             Fire | Fuse(_) => Group::Firing,
             Cursor | ConfirmTarget => Group::Targeting,
             ToggleVehicle | VehicleUp | VehicleDown | VehicleLeft | VehicleRight => Group::Vehicles,
@@ -184,6 +186,10 @@ pub enum UiAction {
     GridConfirm,
     /// Weapon grid open: close it (Esc).
     GridClose,
+    /// Weapon pane open: switch between its Weapons and Craft tabs (Q/E, #609).
+    GridTab(i8),
+    /// Open the weapon pane on its Craft tab (#609).
+    CraftPane,
 }
 
 /// Action → keys.
@@ -253,6 +259,7 @@ impl Default for Bindings {
         bind(Bookmark, &["F5"]);
         bind(Chat, &["KeyT"]);
         bind(Emote, &["KeyG"]);
+        bind(Craft, &["KeyK"]);
         bind(ZoomIn, &["Equal", "NumpadAdd"]);
         bind(ZoomOut, &["Minus", "NumpadSubtract"]);
         bind(MapView, &["KeyV"]);
@@ -549,6 +556,13 @@ impl Settings {
             let taken = m.values().flatten().any(|k| *k == KeyName::from("KeyG"));
             if !taken {
                 m.insert(Action::Emote, keys(&["KeyG"]));
+            }
+        }
+        // Saves from before #609 lack the craft key: give it its default if free.
+        if !m.contains_key(&Action::Craft) {
+            let taken = m.values().flatten().any(|k| *k == KeyName::from("KeyK"));
+            if !taken {
+                m.insert(Action::Craft, keys(&["KeyK"]));
             }
         }
         // F11 and F12 were quick slots before F11 became fullscreen (#425).
@@ -851,6 +865,9 @@ impl InputMapper {
                         Some(UiAction::GridConfirm)
                     }
                     Action::Pause => Some(UiAction::GridClose),
+                    Action::PrevWeapon => Some(UiAction::GridTab(-1)),
+                    Action::NextWeapon => Some(UiAction::GridTab(1)),
+                    Action::Craft => Some(UiAction::GridTab(1)),
                     _ => None,
                 };
                 if let Some(g) = grid {
@@ -917,6 +934,7 @@ impl InputMapper {
                 Action::MapView => ui.push(UiAction::MapView),
                 Action::Help => ui.push(UiAction::Help),
                 Action::Emote => ui.push(UiAction::Emote),
+                Action::Craft => ui.push(UiAction::CraftPane),
                 Action::ConfirmTarget => ui.push(UiAction::ConfirmTarget),
                 _ => {}
             }

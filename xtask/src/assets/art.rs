@@ -1368,6 +1368,7 @@ fn objects(items: &mut Vec<Item>) {
     // above (so they line up at rest), each pivoting where it turns. Joints are listed in
     // `tt_render::vehicle_rig`; keep them in step.
     vehicle_parts(items);
+    salvage_items(items);
     let mut gs = canvas(20, 26);
     gs.shape(
         |x, y| rbox(10.0, 15.0, 7.5, 10.0, 1.0)(x, y).min(circle(10.0, 9.0, 7.5)(x, y)),
@@ -2092,6 +2093,147 @@ pub fn terrain_tiles() -> Vec<Item> {
 
 /// Theme ids covered by [`terrain_tiles`] (must match `tt_render::background::BUILTIN_THEMES`).
 /// Vehicle rig parts (#589), facing right, in each kind's whole-sprite frame.
+/// Crafting salvage (ADR 0005, #609): one small piece per kind, drawn in the world where a
+/// drop lies and as its icon in the Craft tab. Pivot at the centre.
+fn salvage_items(items: &mut Vec<Item>) {
+    const C: f32 = 5.0;
+    let new = || canvas(10, 10);
+    // Scrap: a bent plate with rivets.
+    let mut c = new();
+    c.shape(
+        rotate(rbox(C, C, 3.6, 2.4, 0.6), C, C, -0.35),
+        INK,
+        0.8,
+        lit(hex(0xb8c2cc), hex(0x5a646e), 2.0, 8.0),
+    );
+    c.fill(
+        rotate(rbox(C, C + 1.2, 3.0, 0.3, 0.1), C, C, -0.35),
+        |_, _| hex(0x48525c),
+    );
+    for (x, y) in [(3.0, 4.6), (6.8, 3.4), (3.6, 6.6), (7.2, 5.4)] {
+        c.fill(circle(x, y, 0.45), |_, _| hex(0xe8eef2));
+    }
+    items.push(item_f("salvage/scrap", c, [C, C]));
+    // Powder: a tied sack with a black spill.
+    let mut c = new();
+    c.shape(
+        |x, y| circle(C, 6.0, 3.2)(x, y).min(rbox(C, 2.6, 1.0, 1.0, 0.4)(x, y)),
+        INK,
+        0.8,
+        lit(hex(0xd8bc84), hex(0x8a6a3a), 2.0, 9.0),
+    );
+    c.fill(rbox(C, 3.4, 1.6, 0.35, 0.2), |_, _| hex(0x6a3a20));
+    c.fill(circle(7.6, 8.6, 1.2), |_, _| hex(0x24201c));
+    c.fill(circle(8.8, 8.9, 0.6), |_, _| hex(0x24201c));
+    items.push(item_f("salvage/powder", c, [C, C]));
+    // Stone: a rounded grey chunk.
+    let mut c = new();
+    c.shape(
+        poly(&[
+            (1.6, 6.2),
+            (2.8, 2.8),
+            (6.0, 1.8),
+            (8.6, 4.0),
+            (8.4, 7.6),
+            (4.4, 8.6),
+        ]),
+        INK,
+        0.8,
+        lit(hex(0xb0aa9e), hex(0x5e584e), 2.0, 8.5),
+    );
+    c.fill(circle(4.0, 4.2, 0.6), |_, _| hex(0xd4cec2));
+    items.push(item_f("salvage/stone", c, [C, C]));
+    // Wire: a spool, dark flanges either side of copper windings, a loose end.
+    let mut c = new();
+    c.fill(capsule(7.4, 6.6, 9.4, 8.8, 0.35), |_, _| hex(0xe0904a));
+    c.shape(
+        rbox(C, C, 2.6, 2.9, 0.6),
+        INK,
+        0.6,
+        lit(hex(0xf0a860), hex(0xa0521e), 2.0, 8.0),
+    );
+    let mut y = 2.6;
+    while y < 7.6 {
+        c.fill(rbox(C, y, 2.5, 0.16, 0.1), |_, _| hex(0x8a4418));
+        y += 0.9;
+    }
+    for x in [1.9, 8.1] {
+        c.shape(
+            rbox(x, C, 0.8, 4.0, 0.4),
+            INK,
+            0.6,
+            lit(hex(0x6a6e74), hex(0x34363a), 1.0, 9.0),
+        );
+    }
+    items.push(item_f("salvage/wire", c, [C, C]));
+    // Crystal: a violet cluster with a bright facet.
+    let mut c = new();
+    c.shape(
+        or2(
+            poly(&[(3.6, 9.0), (2.4, 4.0), (4.4, 0.8), (6.2, 4.0), (5.6, 9.0)]),
+            poly(&[(5.4, 9.0), (6.4, 5.2), (8.2, 3.6), (8.8, 6.0), (7.6, 9.0)]),
+        ),
+        INK,
+        0.7,
+        lit(hex(0xd8a8ff), hex(0x6a3aa8), 1.0, 9.0),
+    );
+    c.fill(
+        poly(&[(3.6, 8.0), (3.0, 4.2), (4.4, 1.8), (4.2, 8.0)]),
+        |_, _| hex(0xf4e4ff),
+    );
+    items.push(item_f("salvage/crystal", c, [C, C]));
+    // Ice shard: a pale splinter.
+    let mut c = new();
+    c.shape(
+        poly(&[(2.0, 8.6), (3.4, 3.0), (6.6, 0.8), (8.2, 4.4), (5.0, 9.2)]),
+        INK,
+        0.7,
+        lit(hex(0xeaf8ff), hex(0x6aa8d0), 1.0, 9.0),
+    );
+    c.fill(
+        poly(&[(3.4, 7.6), (4.2, 3.6), (6.2, 2.0), (4.6, 7.8)]),
+        |_, _| hex(0xffffff),
+    );
+    items.push(item_f("salvage/ice_shard", c, [C, C]));
+    // Lava rock: dark basalt with glowing cracks.
+    let mut c = new();
+    c.shape(
+        poly(&[
+            (1.4, 6.6),
+            (2.6, 2.6),
+            (6.4, 1.6),
+            (8.8, 4.6),
+            (8.0, 8.2),
+            (3.8, 8.8),
+        ]),
+        INK,
+        0.8,
+        lit(hex(0x5a4a44), hex(0x241c1a), 2.0, 8.5),
+    );
+    c.fill(capsule(3.0, 4.0, 5.4, 6.0, 0.35), |_, _| hex(0xffa040));
+    c.fill(capsule(5.4, 6.0, 7.6, 4.8, 0.3), |_, _| hex(0xff7a20));
+    c.fill(capsule(5.4, 6.0, 5.0, 8.2, 0.28), |_, _| hex(0xff7a20));
+    items.push(item_f("salvage/lava_rock", c, [C, C]));
+    // Alien alloy: a green-sheened hex nut.
+    let mut c = new();
+    let hexa: Vec<(f32, f32)> = (0..6)
+        .map(|k| {
+            let t = k as f32 * TAU / 6.0 + PI / 6.0;
+            (C + t.cos() * 4.0, C + t.sin() * 4.0)
+        })
+        .collect();
+    let hexa: &'static [(f32, f32)] = Box::leak(hexa.into_boxed_slice());
+    c.shape(
+        poly(hexa),
+        INK,
+        0.8,
+        lit(hex(0x9af0c8), hex(0x2a7a6a), 1.0, 9.0),
+    );
+    c.fill(circle(C, C, 1.5), |_, _| hex(0x103a34));
+    c.fill(capsule(2.6, 3.8, 4.4, 2.6, 0.35), |_, _| hex(0xe4fff4));
+    items.push(item_f("salvage/alien_alloy", c, [C, C]));
+}
+
 fn vehicle_parts(items: &mut Vec<Item>) {
     let track_dark = |c: &mut Canvas, cx: f32, cy: f32, hx: f32, hy: f32| {
         c.shape(

@@ -77,6 +77,7 @@ pub fn controls_card(b: &Bindings) -> Vec<(&'static str, String)> {
         ("Trajectory hint (some schemes)", one(ToggleTrajectory)),
         ("Chat", one(Chat)),
         ("Emote: wave, laugh, point, dance", one(Emote)),
+        ("Craft from your materials", one(Craft)),
         ("Bookmark the replay", one(Bookmark)),
         ("Pause", one(Pause)),
         ("This card", one(Help)),

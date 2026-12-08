@@ -1263,7 +1263,7 @@ The menu experience (`tt-app`):
 | Wind (bottom centre) | arrow, magnitude bar, quarter ticks, signed value | colour-shifts at extremes |
 | Turn timer (top right) | seconds, retreat timer, "..." while a shot plays out | pulses red under 5 s |
 | Held weapon | the selected round in the worm's hands along the aim | Overlay layer |
-| Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name and description | keyboard and mouse; slides in from the right like a pane (0.2 s, a small overshoot, rows a beat apart, the world dimming; out in 0.14 s) with `ui/open` / `ui/close` swishes (#588, `WeaponGrid::animate`); input works from the first frame |
+| Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name and description; with crafting, a Craft tab (K, or Q / E in the pane): the team's materials and a card per recipe with its inputs as owned / needed, lit green when craftable (#609) | keyboard and mouse; slides in from the right like a pane (0.2 s, a small overshoot, rows a beat apart, the world dimming; out in 0.14 s) with `ui/open` / `ui/close` swishes (#588, `WeaponGrid::animate`); input works from the first frame |
 | Aim panel | weapon and ammo, angle (0.1° with fine aim), fuse, shots left, power bar, a hint quoting the player's own keys; a dotted aim line with a power wedge; the optional arc (C) | no hints on others' turns |
 | Action prompt (#575) | under the turn's mole, a keycap and a verb for what to press now (`HudState::action_prompt`: "Enter / Click hold to charge", "release to fire", "Space let go", "Click choose where", "detonate"), naming the click when `pointer_aim` is on | loud for `PROMPT_LOUD_S` (4 s) after the turn starts or a weapon comes to hand, then quiet (45%); only on this player's turn |
 | Power ring (#575) | while charging, 32 dots round the mole fill clockwise from the top, yellow to orange, a white notch where the team last let go; the prompt moves below it | the eye stays on the mole |
@@ -1314,6 +1314,7 @@ Weapons         Tab           weapon grid
                 Q / E         previous / next weapon in the category
                 `             swap back to the weapon held before (#501)
                 R             cycle variant (vehicle weapons when riding; bounce; girder angle)
+                K             craft (the weapon pane's Craft tab; Q / E switch tabs there)
                 right-click   weapon wheel (pad: right-stick click, #522)
 Firing          Enter, F      hold to charge, release to fire; tap for fixed power (#407)
                 Space         while charging: cancel (#491)
@@ -1749,8 +1750,14 @@ In the sim (#608, `tt_sim::crafting`, `World::craft`):
   decides it; a refused craft costs nothing. A craft spends the inputs, applies the output
   (ammo, a heal that cures poison, the team shield, a boon), counts `TurnState::crafts`
   against `perTurn` and emits `SimEvent::Crafted`. It isn't a shot.
-- The HUD floats "+N materials" and "Crafted!", and both play `pickup`. The Craft tab is
-  #609; the AI #610.
+- The HUD floats "+N materials" and "Crafted!", and both play `pickup`.
+
+Presentation (#609): drops draw their kind's `salvage/<id>` art (`DropSnap`), tumbling in
+flight, then bobbing with a glint every couple of seconds at rest. The weapon pane's Craft
+tab (`weapon_grid::Tab::Craft`, `CraftView` built by `Game::craft_view`) lists the pouch and
+every allowed recipe; arrows, Enter or a click craft (`WeaponGrid::handle_craft`,
+`craft_selected`), refusals say what's missing. The pane may stay open on it through Ready
+and Retreat. The AI is #610.
 
 ## 15. Replays & persistence
 

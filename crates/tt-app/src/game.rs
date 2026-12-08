@@ -3197,6 +3197,15 @@ impl Game {
             if let Some(c) = self.grid_cell_at(screen) {
                 self.grid.cursor = c;
             }
+            let view = self.craft_view();
+            let entries = self.grid_entries();
+            let scale = self.input.settings.hud_scale.clamp(1.0, 2.0);
+            if let Some(i) =
+                self.grid
+                    .craft_at(&entries, &view, self.camera.camera.viewport, scale, screen)
+            {
+                self.grid.craft_cursor = i;
+            }
             return;
         }
         let w = self.camera.render_camera().screen_to_world(screen);
@@ -3362,6 +3371,29 @@ impl Game {
         // An open weapon grid takes the click: a cell selects its weapon, as Enter does
         // (#345); a click elsewhere is used up.
         if self.grid.open {
+            let scale = self.input.settings.hud_scale.clamp(1.0, 2.0);
+            let vp = self.camera.camera.viewport;
+            let entries = self.grid_entries();
+            if let Some(tab) = self.grid.tab_at(&entries, vp, scale, screen) {
+                if tab != self.grid.tab {
+                    self.grid.tab = tab;
+                    self.ui_sounds.push("ui/click");
+                }
+                return true;
+            }
+            let view = self.craft_view();
+            if let Some(i) = self.grid.craft_at(&entries, &view, vp, scale, screen) {
+                self.grid.craft_cursor = i;
+                match self.grid.craft_selected(&view) {
+                    tt_ui::weapon_grid::CraftOutcome::Craft(recipe) => {
+                        self.input.push_command(Command::Craft { recipe })
+                    }
+                    tt_ui::weapon_grid::CraftOutcome::Refused(why) => self.refuse(why),
+                    tt_ui::weapon_grid::CraftOutcome::None => {}
+                }
+                self.input.set_grid_open(self.grid.open);
+                return true;
+            }
             if let Some(c) = self.grid_cell_at(screen) {
                 self.grid.cursor = c;
                 let entries = self.grid_entries();
@@ -3400,7 +3432,16 @@ impl Game {
         let can_pick = self.world.active.is_some()
             && self.world.turn.phase == TurnPhase::Aim
             && self.world.turn.shots == 0;
-        if !can_pick {
+        // Crafting (#609) is allowed in Ready, Aim and Retreat, so the pane may stay open on
+        // its Craft tab after a shot.
+        let can_craft = self.world.rules.craft.enabled
+            && self.world.active.is_some()
+            && matches!(
+                self.world.turn.phase,
+                TurnPhase::Ready { .. } | TurnPhase::Aim | TurnPhase::Retreat { .. }
+            );
+        self.grid.craft_on = self.world.rules.craft.enabled;
+        if !(can_pick || (can_craft && self.grid.tab == tt_ui::weapon_grid::Tab::Craft)) {
             self.grid.open = false;
         }
         if !(can_pick && self.local_human_active()) {
@@ -3467,6 +3508,61 @@ impl Game {
                     false
                 }
                 _ => true,
+            });
+        }
+        // The Craft tab takes its own keys first (#609).
+        if can_craft && self.local_human_active() {
+            let view = self.craft_view();
+            let entries = self.grid_entries();
+            let was_open = self.grid.open;
+            actions.retain(|a| {
+                use tt_ui::weapon_grid::{CraftOutcome, Tab};
+                let craft_tab = self.grid.open && self.grid.tab == Tab::Craft;
+                match *a {
+                    UiAction::CraftPane | UiAction::GridTab(_) => {
+                        let before = self.grid.tab;
+                        self.grid.handle(*a, &entries, self.world.turn.weapon);
+                        if self.grid.tab != before {
+                            self.ui_sounds.push("ui/hover");
+                        }
+                        false
+                    }
+                    UiAction::GridClose if craft_tab => {
+                        self.grid.open = false;
+                        false
+                    }
+                    UiAction::GridMove(..) | UiAction::GridConfirm if craft_tab => {
+                        let before = self.grid.craft_cursor;
+                        match self.grid.handle_craft(*a, &view) {
+                            CraftOutcome::Craft(recipe) => {
+                                self.input.push_command(Command::Craft { recipe })
+                            }
+                            CraftOutcome::Refused(why) => self.refuse(why),
+                            CraftOutcome::None => {
+                                if self.grid.craft_cursor != before {
+                                    self.ui_sounds.push("ui/hover");
+                                }
+                            }
+                        }
+                        false
+                    }
+                    _ => true,
+                }
+            });
+            if self.grid.open != was_open {
+                self.ui_sounds.push(if self.grid.open {
+                    "ui/open"
+                } else {
+                    "ui/close"
+                });
+            }
+            self.input
+                .set_grid_open(self.grid.open || self.wheel.is_open());
+        } else if actions.contains(&UiAction::CraftPane) && self.local_active_team().is_some() {
+            self.refuse(if self.world.rules.craft.enabled {
+                "Can't craft now"
+            } else {
+                "No crafting in this match"
             });
         }
         if can_pick {
@@ -3650,6 +3746,121 @@ impl Game {
                 })
             })
             .collect()
+    }
+
+    /// What the weapon pane's Craft tab shows (#609): the turn's team's materials and every
+    /// recipe the match allows, each with why it can't be crafted now, if it can't.
+    pub fn craft_view(&self) -> tt_ui::weapon_grid::CraftView {
+        use tt_content::craft::{RecipeBoon, RecipeOutput};
+        use tt_sim::crafting::RecipeStatus;
+        use tt_ui::weapon_grid::{CraftEntry, CraftInput, CraftView, PouchItem};
+        let Some(team) = self
+            .world
+            .turn
+            .team
+            .filter(|_| self.world.rules.craft.enabled)
+        else {
+            return CraftView::default();
+        };
+        let craft = &self.content.craft;
+        let kind = |k: tt_proto::SalvageId| craft.salvage.get(k.0 as usize);
+        let weapon_icon = |id: &str| {
+            self.content
+                .weapons
+                .id_of(id)
+                .and_then(|w| self.content.weapons.get(w))
+                .map_or_else(|| "crate/utility".to_string(), |w| w.icon.clone())
+        };
+        let pouch = craft
+            .salvage
+            .iter()
+            .enumerate()
+            .map(|(i, s)| PouchItem {
+                icon: s.icon.clone(),
+                name: s.name.clone(),
+                count: self.world.salvage_of(team, tt_proto::SalvageId(i as u16)),
+            })
+            .collect();
+        let entries = craft
+            .recipes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let id = tt_proto::RecipeId(i as u16);
+                let status = self.world.recipe_status(&self.content, team, id);
+                if status == RecipeStatus::Barred || status == RecipeStatus::Off {
+                    return None;
+                }
+                let (output, icon) = match &r.output {
+                    RecipeOutput::Ammo { weapon, count } => {
+                        let w = self.content.weapons.get(*weapon);
+                        let name = w.map_or("weapon", |w| w.name.as_str());
+                        // "Dynamite x1", not "Dynamite +1 Dynamite".
+                        let same = r.name.to_lowercase().contains(&name.to_lowercase());
+                        (
+                            if same {
+                                format!("x{count}")
+                            } else {
+                                format!("x{count} {name}")
+                            },
+                            w.map_or_else(|| "crate/weapon".to_string(), |w| w.icon.clone()),
+                        )
+                    }
+                    RecipeOutput::Heal { hp } => {
+                        (format!("heals {hp} HP"), weapon_icon("health_boost"))
+                    }
+                    RecipeOutput::Shield { percent, turns } => (
+                        format!(
+                            "{percent}% damage, {turns} turn{}",
+                            if *turns == 1 { "" } else { "s" }
+                        ),
+                        weapon_icon("team_shield"),
+                    ),
+                    RecipeOutput::Boon { boon } => match boon {
+                        RecipeBoon::CrateSpy => {
+                            ("see inside crates".to_string(), weapon_icon("crate_spy"))
+                        }
+                        RecipeBoon::ExtraTime => (
+                            format!("+{} s this turn", tt_proto::EXTRA_TIME_S),
+                            "crate/utility".to_string(),
+                        ),
+                    },
+                };
+                let inputs: Vec<CraftInput> = r
+                    .inputs
+                    .iter()
+                    .map(|(k, n)| CraftInput {
+                        icon: kind(*k).map_or_else(String::new, |s| s.icon.clone()),
+                        name: kind(*k).map_or_else(String::new, |s| s.name.clone()),
+                        need: *n,
+                        have: self.world.salvage_of(team, *k),
+                    })
+                    .collect();
+                let refusal = match status {
+                    RecipeStatus::Ready => None,
+                    RecipeStatus::NotNow => Some("not now".to_string()),
+                    RecipeStatus::Spent => Some("no more crafting this turn".to_string()),
+                    _ => Some(format!(
+                        "needs {}",
+                        inputs
+                            .iter()
+                            .filter(|i| i.have < u16::from(i.need))
+                            .map(|i| format!("{} more {}", u16::from(i.need) - i.have, i.name))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                };
+                Some(CraftEntry {
+                    recipe: id,
+                    name: r.name.clone(),
+                    output,
+                    icon,
+                    inputs,
+                    refusal,
+                })
+            })
+            .collect();
+        CraftView { entries, pouch }
     }
 
     /// What audio needs from this match: weapon fire cues (by `WeaponId`) and worm → team.
@@ -3851,10 +4062,11 @@ impl Game {
         );
         let echo = self.echo();
         let camera = self.camera.render_camera();
-        let entries = if self.grid.open {
-            self.grid_entries()
+        // While it slides away the pane still draws, so it keeps its contents.
+        let (entries, craft) = if self.grid.visible() {
+            (self.grid_entries(), self.craft_view())
         } else {
-            Vec::new()
+            (Vec::new(), Default::default())
         };
         let arc = self.trajectory();
         let preview = self.cursor_preview();
@@ -3898,6 +4110,7 @@ impl Game {
         self.grid.draw(
             batch,
             &entries,
+            Some(&craft),
             self.world.turn.weapon,
             camera.viewport,
             self.input.settings.hud_scale.clamp(1.0, 2.0),
@@ -5449,7 +5662,7 @@ pub(crate) mod tests {
         let bazooka = g.content.weapons.id_of("bazooka");
         grid.handle(UiAction::WeaponGrid, &entries, bazooka);
         let mut b = tt_render::hud::HudBatch::default();
-        grid.draw(&mut b, &entries, None, Vec2::new(1920.0, 1080.0), 1.0);
+        grid.draw(&mut b, &entries, None, None, Vec2::new(1920.0, 1080.0), 1.0);
         let shown = b.items.iter().any(|i| {
             matches!(i, tt_render::hud::HudItem::Text { text, .. } if text.starts_with("Rocket that explodes"))
         });
@@ -5625,6 +5838,68 @@ pub(crate) mod tests {
             g.save_replay().unwrap().is_some_and(|p| p == path),
             "nothing new is saved"
         );
+    }
+
+    #[test]
+    fn the_craft_tab_crafts_from_the_keyboard_and_says_why_not() {
+        // #609: K opens the pane on its Craft tab; Enter crafts the highlighted recipe, or
+        // says why it can't.
+        let mut g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
+            g.update(STEP_S);
+        }
+        assert!(g.world.rules.craft.enabled, "intermediate has crafting");
+        let team = g.world.turn.team.unwrap();
+        let recipe = g.content.craft.recipe_id("dynamite").unwrap();
+        let dynamite = g.content.weapons.id_of("dynamite").unwrap();
+        let at = |g: &Game| {
+            g.craft_view()
+                .entries
+                .iter()
+                .position(|e| e.recipe == recipe)
+                .unwrap()
+        };
+        for t in &mut g.world.teams {
+            t.salvage.clear();
+        }
+        key(&mut g, "KeyK", 1);
+        assert!(g.grid.open && g.grid.tab == tt_ui::weapon_grid::Tab::Craft);
+        g.grid.craft_cursor = at(&g);
+        g.ui_sounds.clear();
+        key(&mut g, "Enter", 1);
+        let toast = g.toast().unwrap_or_default().to_owned();
+        assert!(toast.contains("needs"), "{toast}");
+        assert!(g.ui_sounds.contains(&"ui/deny"));
+        assert!(g.grid.open, "a refusal leaves the pane open");
+        // With the materials it crafts: one more dynamite.
+        let k = g.world.rules.craft.kinds;
+        let t = &mut g.world.teams[team.0 as usize];
+        t.salvage.resize(g.content.craft.salvage.len(), 0);
+        t.salvage[k.powder.unwrap().0 as usize] = 3;
+        t.salvage[k.wire.unwrap().0 as usize] = 1;
+        let before = g.world.ammo(&g.content, team, dynamite);
+        assert!(g.craft_view().entries[at(&g)].refusal.is_none());
+        key(&mut g, "Enter", 1);
+        assert!(!g.grid.open, "crafting closes the pane");
+        let mut crafted = false;
+        for _ in 0..30 {
+            g.update(STEP_S);
+            crafted |= g
+                .frame_events
+                .iter()
+                .any(|e| matches!(e, tt_proto::SimEvent::Crafted { .. }));
+        }
+        assert!(crafted);
+        assert_eq!(
+            g.world.ammo(&g.content, team, dynamite),
+            before.map(|n| n + 1)
+        );
+        assert_eq!(g.world.salvage_of(team, k.powder.unwrap()), 0);
+        assert_eq!(g.world.turn.phase, TurnPhase::Aim, "crafting isn't a shot");
+        // Q / E switch tabs while the pane is open.
+        key(&mut g, "KeyK", 1);
+        key(&mut g, "KeyQ", 1);
+        assert_eq!(g.grid.tab, tt_ui::weapon_grid::Tab::Weapons);
     }
 
     #[test]
@@ -6359,6 +6634,64 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_craft_tab_fits_on_a_laptop_screen() {
+        // #609, with #571's laptop sizes: every card and the tabs stay on screen.
+        let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let entries = g.grid_entries();
+        let mut view = g.craft_view();
+        if view.entries.is_empty() {
+            // Before the first turn: list every recipe as if it were the team's.
+            view = tt_ui::weapon_grid::CraftView {
+                entries: g
+                    .content
+                    .craft
+                    .recipes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| tt_ui::weapon_grid::CraftEntry {
+                        recipe: tt_proto::RecipeId(i as u16),
+                        name: r.name.clone(),
+                        output: "x1".into(),
+                        icon: "crate/weapon".into(),
+                        inputs: Vec::new(),
+                        refusal: None,
+                    })
+                    .collect(),
+                pouch: Vec::new(),
+            };
+        }
+        assert!(view.entries.len() >= 10);
+        let mut grid = tt_ui::weapon_grid::WeaponGrid {
+            craft_on: true,
+            ..Default::default()
+        };
+        grid.handle(tt_ui::input::UiAction::CraftPane, &entries, None);
+        grid.animate(1.0);
+        for vp in [
+            Vec2::new(1280.0, 720.0),
+            Vec2::new(1366.0, 768.0),
+            Vec2::new(1920.0, 1080.0),
+        ] {
+            let mut b = tt_render::hud::HudBatch::default();
+            grid.draw(&mut b, &entries, Some(&view), None, vp, 1.0);
+            for i in &b.items {
+                if let tt_render::hud::HudItem::Rect { min, size, .. }
+                | tt_render::hud::HudItem::Panel { min, size, .. } = i
+                {
+                    let max = *min + *size;
+                    assert!(
+                        min.x >= 0.0 && min.y >= 0.0 && max.x <= vp.x && max.y <= vp.y,
+                        "{vp}: {min} {max}"
+                    );
+                }
+            }
+            // Every card can be found under the mouse where it's drawn.
+            let c = grid.craft_at(&entries, &view, vp, 1.0, vp / 2.0 - Vec2::new(40.0, 0.0));
+            assert!(c.is_some(), "{vp}: a card at the centre");
+        }
+    }
+
+    #[test]
     fn weapon_grid_fits_on_screen_with_every_weapon() {
         let g = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
         let entries = g.grid_entries();
@@ -6367,7 +6700,7 @@ pub(crate) mod tests {
         grid.animate(1.0); // slid all the way in (#588)
         for vp in [Vec2::new(1600.0, 900.0), Vec2::new(1920.0, 1080.0)] {
             let mut b = tt_render::hud::HudBatch::default();
-            grid.draw(&mut b, &entries, None, vp, 1.0);
+            grid.draw(&mut b, &entries, None, None, vp, 1.0);
             for i in &b.items {
                 if let tt_render::hud::HudItem::Rect { min, size, .. }
                 | tt_render::hud::HudItem::Panel { min, size, .. } = i

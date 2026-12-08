@@ -2563,6 +2563,61 @@ mod tests {
             &dir.join("charge.png"),
         )
         .expect("png");
+        // Crafting (#609): salvage lying by the mole, then the Craft tab, in a fresh match.
+        let mut game = Game::new(&args.match_config(), vp).expect("game");
+        game.input.settings.seen_controls = true;
+        game.input.settings.tutorial_done = true;
+        frame(&mut game, &mut renderer, 60);
+        game.input.key_down(tt_ui::input::KeyName::from("KeyW"));
+        frame(&mut game, &mut renderer, 3);
+        game.input.key_up(&tt_ui::input::KeyName::from("KeyW"));
+        frame(&mut game, &mut renderer, 30);
+        let team = game.world.turn.team.expect("a turn");
+        let kinds = game.content.craft.salvage.len();
+        let t = &mut game.world.teams[team.0 as usize];
+        t.salvage = (0..kinds)
+            .map(|i| [4, 1, 0, 3, 2, 0, 1, 5][i % 8])
+            .collect();
+        let feet = game
+            .world
+            .worms
+            .get(game.world.active.expect("active").worm)
+            .expect("mole")
+            .pos;
+        for i in 0..kinds {
+            game.world
+                .craft
+                .drops
+                .insert(tt_sim::crafting::SalvageDrop {
+                    pos: feet + tt_proto::Vec2Fx::from_ints(20 + 9 * i as i32, -30),
+                    vel: tt_proto::Vec2Fx::ZERO,
+                    resting: false,
+                    salvage: tt_proto::SalvageId(i as u16),
+                    count: 1 + (i % 2) as u8,
+                    born: 0,
+                });
+        }
+        frame(&mut game, &mut renderer, 90);
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("salvage.png"),
+        )
+        .expect("png");
+        game.input.key_down(tt_ui::input::KeyName::from("KeyK"));
+        game.ui_actions();
+        frame(&mut game, &mut renderer, 1);
+        game.input.key_up(&tt_ui::input::KeyName::from("KeyK"));
+        frame(&mut game, &mut renderer, 30);
+        assert!(game.grid.open, "K opens the Craft tab");
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("craft.png"),
+        )
+        .expect("png");
     }
 
     #[test]
