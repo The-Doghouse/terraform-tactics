@@ -6243,6 +6243,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn every_fired_weapon_lets_the_turn_move_on() {
+        // #660: a carpet bomb's bomb that came to rest never went off and held the turn in
+        // Flight until the cap, the clock running down with nothing happening. Every
+        // weapon, fired by a human tap, must let Flight end within 20 s.
+        let probe = Game::new(&cfg(false), Vec2::new(1280.0, 720.0)).unwrap();
+        let mut g0 = probe;
+        while g0.world.active.is_none() || g0.world.turn.phase != TurnPhase::Aim {
+            g0.update(STEP_S);
+        }
+        for e in g0.grid_entries() {
+            let (mut g, fired, _) = tap("intermediate", e.weapon);
+            if !fired {
+                continue;
+            }
+            let id = g
+                .content
+                .weapons
+                .get(e.weapon)
+                .map_or("?", |w| w.id.as_str())
+                .to_owned();
+            let mut t = 0.0;
+            while g.world.turn.phase == TurnPhase::Flight {
+                assert!(t < 20.0, "{id}: still in Flight after 20 s");
+                g.update(STEP_S);
+                t += STEP_S;
+            }
+        }
+    }
+
+    #[test]
     fn every_listed_weapon_answers_a_human_tap() {
         // #348: tests used AI-shaped input (hold FIRE|UP together, vehicle schemes), so the
         // jetpack and call-in bugs reached players. Every weapon the grid lists, under the
