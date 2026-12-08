@@ -293,7 +293,7 @@ mod tests {
         for x in 96..164 {
             for y in 66..104 {
                 let wall = !(100..160).contains(&x) || !(70..100).contains(&y);
-                let door = !(100..160).contains(&x) && y >= 76 && y < 100;
+                let door = !(100..160).contains(&x) && (76..100).contains(&y);
                 if wall && !door {
                     t.set(x, y, tt_terrain::materials::BRICK);
                 }
