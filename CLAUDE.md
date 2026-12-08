@@ -1205,8 +1205,10 @@ Rules:
   posterize; mono uses classic), falling back to classic (`GraphicsStyle::atlas_dirs`).
 - **The HUD follows the style** but keeps §11.4 in every style: 14 px minimum text,
   glyph-plus-colour team identity, colour-blind-safe contrast.
-- **Selection:** `settings.ron` `graphics: (style, mono_tint)`, and F9 in debug builds. (A
-  Settings picker is still to come.)
+- **Selection:** `settings.ron` `graphics: (style, mono_tint)`, picked on the Settings
+  screen's Graphics tab (#556: a card per style with a line on its look, five mono tints),
+  applied live on Save (`apply_style`: renderer, atlas, music voicing), and F9 in debug
+  builds.
 - **pixel8** is mostly tonemap: one HDR sample per block (`pixel8::block_px`, 3 px at 1080p)
   with the camera snapped to blocks; `pixel8::palette` gives 32 colours per theme (16 fixed,
   including the 8 team colours, then sky and material colours); the HUD samples on a
@@ -1247,8 +1249,10 @@ The menu experience (`tt-app`):
   `ui/hover` on entering a clickable or moving focus and `ui/click` on activation. The Lobby
   card shows a spinner and one of `TIPS` loading tips (`tip-<n>`).
 - **Screens:** the hub (`Screen::Main`), Custom match (`Screen::Play`, shows the scheme's
-  description), Multiplayer, Workshop, Host, Join, Replays, Settings (volumes, HUD size,
-  language, fullscreen, intro, controls card, key bindings), the scheme and map editors, and
+  description), Multiplayer, Workshop, Host, Join, Replays, Settings (#556: tabs Sound,
+  Display, Graphics, Controls, fixed above the scrolling body; volumes as percentages in
+  one column; the style picker; bindings grouped by `Group` with translated names
+  (`Action::label_key`) and keys as chips with a × on hover), the scheme and map editors, and
   Lobby. Esc and Back go to `Screen::parent`: Host and Join to Multiplayer, the editors to
   Workshop, the rest to the hub.
 - **Hub (#534):** large tiles (`menu::tile`, icons drawn as shapes) that lift and light
