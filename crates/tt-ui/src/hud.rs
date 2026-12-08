@@ -1,15 +1,19 @@
 //! In-match HUD layout (CLAUDE.md §11.2), drawn through `tt_render::hud`.
 //!
 //! Phase 2 overlays:
-//! - **Team bar** (top centre): per-team health bar, colour, shape glyph and name. Bars ease
-//!   towards the real value when a team takes damage.
+//! - **Team bar** (top centre): a plate per team with its glyph on a badge ringed in its
+//!   colour, name, a lit health bar and the number. A hit drops the fill at once and leaves
+//!   a pale ghost that holds, then drains (#579); the playing team's plate is outlined in
+//!   gold, breathing, with a chevron.
 //! - **Worm nameplates**: name and health in team colour with the team glyph, above each
 //!   living worm. They fade when zoomed far out and hide while projectiles fly.
-//! - **Wind** (bottom centre): arrow plus magnitude bar. It turns orange, then red, near the
-//!   extremes.
-//! - **Turn timer** (top right): whole seconds, retreat time, and a red pulse under 5 s.
-//! - **Weapon/aim panel** (bottom left): weapon, aim angle, fuse, and the power bar while
-//!   charging.
+//! - **Wind** (bottom centre): eight segments either side of the centre, lit by strength
+//!   from blue through orange to red, with chevrons streaming the way it blows.
+//! - **Turn timer** (top right): a dial whose ring of pips empties as the clock runs, gold
+//!   for retreat, pulsing red under 5 s; a pip circling while a shot plays out.
+//! - **Weapon/aim panel** (bottom left): the weapon's icon in a well, its name, settings
+//!   as chips (aim, fuse, bounce, angle, shots), the hint and the power bar. It slides in
+//!   like a pane as a weapon comes to hand and out when the turn moves on.
 //! - **Match over** banner.
 //!
 //! Team identity is always colour **and** glyph (§11.4). Text never drops below 14 px at 1080p
@@ -127,6 +131,22 @@ pub struct HudState {
     /// Where each team last let go of each charged weapon, `(team, weapon, charge)`: the
     /// power bar marks it, so a good shot can be repeated (#491).
     last_charge: Vec<(Option<u8>, String, f32)>,
+    /// Each team's ghost on the team bar (#579): it holds where the health was, then
+    /// drains down to it, so a hit reads as a chunk taken.
+    team_ghost: Vec<f32>,
+    /// When each team was last hurt (the ghost holds, the plate flashes).
+    team_hit_at: Vec<f32>,
+    /// How lit each team's plate is as the playing team, eased 0..1.
+    team_lit: Vec<f32>,
+    /// The timer dial's full turn: `(what it counts, its longest value)`, so the ring of
+    /// pips empties as the clock runs (#579).
+    dial: (Option<(u8, bool)>, f32),
+    /// How far the weapon panel has slid in, 0..1 (None before the first frame: it starts
+    /// where it should be).
+    panel_in: Option<f32>,
+    /// The wind gauge's shown value, eased toward the real one, and its chevrons' phase.
+    wind_shown: Option<f32>,
+    wind_phase: f32,
 }
 
 /// A mole's health bar between frames (#572): the most it has had, and the lagging
@@ -158,6 +178,33 @@ const PROMPT_QUIET: f32 = 0.45;
 const EQUIP_FLASH_S: f32 = 0.45;
 /// How long a heal's green flash lasts, s.
 const HEAL_FLASH_S: f32 = 0.7;
+/// The weapon panel slides in over this long, and out faster (#579).
+const PANEL_IN_S: f32 = 0.28;
+const PANEL_OUT_S: f32 = 0.16;
+/// Pips round the timer dial.
+const DIAL_PIPS: usize = 24;
+/// Lit segments either side of the wind gauge's centre.
+const WIND_SEGS: usize = 8;
+/// The playing team's plate outline (#579).
+const ACTIVE: Rgba = [1.0, 0.78, 0.3, 1.0];
+
+/// Overshooting ease-out (a pane landing), 0..1 → 0..~1.08..1.
+fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0) - 1.0;
+    let c = 1.6;
+    1.0 + (c + 1.0) * t * t * t + c * t * t
+}
+
+/// Lerp two colours.
+fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    ]
+}
 
 impl HealthBar {
     fn new(health: f32) -> Self {
@@ -978,14 +1025,41 @@ impl HudState {
         let col_dx = bar_w + 200.0 * u;
         let bar_bottom = y0 + per_col as f32 * (row_h + 4.0 * u);
         let max_all = self.max_health.iter().cloned().fold(1.0, f32::max);
+        if self.team_ghost.len() != cur.teams.len() {
+            self.team_ghost = cur.teams.iter().map(|t| t.health).collect();
+            self.team_hit_at = vec![f32::NEG_INFINITY; cur.teams.len()];
+            self.team_lit = cur
+                .teams
+                .iter()
+                .map(|t| f32::from(u8::from(cur.turn.team == Some(t.palette))))
+                .collect();
+        }
         for (i, t) in cur.teams.iter().enumerate() {
             self.max_health[i] = self.max_health[i].max(t.health);
             let shown = &mut self.shown_health[i];
             let k = (dt * 3.0).clamp(0.0, 1.0);
-            *shown += (t.health - *shown) * k;
-            if (t.health - *shown).abs() < 0.5 {
-                *shown = t.health;
+            if t.health < *shown - 0.5 && self.team_ghost[i] <= *shown + 0.5 {
+                self.team_hit_at[i] = time;
             }
+            // The fill drops at once; the ghost holds, then drains after it (#579).
+            if t.health < *shown {
+                *shown = t.health;
+            } else {
+                *shown += (t.health - *shown) * k;
+                if (t.health - *shown).abs() < 0.5 {
+                    *shown = t.health;
+                }
+            }
+            let ghost = &mut self.team_ghost[i];
+            if *ghost < *shown {
+                *ghost = *shown;
+            } else if time - self.team_hit_at[i] > GHOST_HOLD_S {
+                *ghost = (*ghost - max_all * GHOST_DRAIN * dt.max(0.0)).max(*shown);
+            }
+            let playing = cur.turn.team == Some(t.palette);
+            let lit = &mut self.team_lit[i];
+            *lit = (*lit + if playing { dt } else { -dt } * 6.0).clamp(0.0, 1.0);
+            let lit = *lit;
             let (col, row) = (i / per_col, i % per_col);
             let x0 = vp.x / 2.0 - bar_w / 2.0
                 + if n_teams > 4 {
@@ -995,50 +1069,98 @@ impl HudState {
                 };
             let y = y0 + row as f32 * (row_h + 4.0 * u);
             let a = if t.alive { 1.0 } else { 0.35 };
+            let tc = team_color(t.palette, a, style.graphics);
             let name = team_label(cur, t.palette);
             let name_w = HudBatch::text_width(&name, small);
-            // A plate behind the marker, name, glyph and health, so the bar reads over bright
-            // cloud (#267, seen on arctic in #259).
-            batch.panel(
-                Vec2::new(x0 - name_w - 52.0 * u, y - 1.0 * u),
-                Vec2::new(name_w + 52.0 * u + bar_w + 64.0 * u, row_h + 2.0 * u),
-                [PLATE[0], PLATE[1], PLATE[2], 0.55],
+            // A plate behind the badge, name, bar and health, so the bar reads over bright
+            // cloud (#267); the playing team's is outlined in gold and slides out a touch.
+            let nudge = 6.0 * u * ease_out_back(lit);
+            let plate_min = Vec2::new(x0 - name_w - 58.0 * u - nudge, y - 1.0 * u);
+            let plate_size = Vec2::new(
+                name_w + 58.0 * u + bar_w + 64.0 * u + nudge,
+                row_h + 2.0 * u,
             );
-            batch.text(
-                &name,
-                Vec2::new(x0 - name_w - 30.0 * u, y + 4.0 * u),
-                small,
-                [1.0, 1.0, 1.0, a],
-            );
-            batch.icon(
-                &format!("glyph/{}", t.palette % 8),
-                Vec2::new(x0 - 14.0 * u, y + row_h / 2.0),
-                Vec2::splat(row_h * 0.85),
-                false,
-                team_color(t.palette, a, style.graphics),
-            );
-            batch.rect(Vec2::new(x0, y), Vec2::new(bar_w, row_h), PANEL);
-            let frac = (*shown / max_all).clamp(0.0, 1.0);
-            batch.rect(
-                Vec2::new(x0 + 2.0 * u, y + 2.0 * u),
-                Vec2::new((bar_w - 4.0 * u) * frac, row_h - 4.0 * u),
-                team_color(t.palette, a, style.graphics),
-            );
-            if cur.turn.team == Some(t.palette) {
-                // Active-team marker, left of the name.
-                batch.text(
-                    ">",
-                    Vec2::new(x0 - name_w - 46.0 * u, y + 4.0 * u),
-                    small,
-                    [1.0, 0.85, 0.3, 1.0],
+            if lit > 0.0 {
+                let breathe = 0.75 + 0.25 * (time * 3.0).sin();
+                let g = 2.0 * u;
+                batch.panel(
+                    plate_min - Vec2::splat(g),
+                    plate_size + Vec2::splat(2.0 * g),
+                    [ACTIVE[0], ACTIVE[1], ACTIVE[2], 0.9 * lit * breathe],
                 );
             }
+            let hit = (1.0 - (time - self.team_hit_at[i]) / 0.35).clamp(0.0, 1.0);
+            batch.panel(
+                plate_min,
+                plate_size,
+                mix(
+                    [PLATE[0], PLATE[1], PLATE[2], 0.62 + 0.2 * lit],
+                    [0.55, 0.12, 0.08, 0.85],
+                    hit * 0.6,
+                ),
+            );
+            if lit > 0.0 {
+                batch.icon(
+                    "hud/chevron",
+                    Vec2::new(plate_min.x + 9.0 * u, y + row_h / 2.0),
+                    Vec2::new(9.0 * u, 13.0 * u),
+                    false,
+                    [ACTIVE[0], ACTIVE[1], ACTIVE[2], lit],
+                );
+            }
+            batch.text(
+                &name,
+                Vec2::new(x0 - name_w - 36.0 * u, y + 4.0 * u),
+                small,
+                mix([0.85, 0.83, 0.78, a], [1.0, 0.95, 0.8, a], lit),
+            );
+            // The glyph on a dark badge, ringed in the team's colour.
+            let badge = Vec2::new(x0 - 14.0 * u, y + row_h / 2.0);
+            batch.icon(
+                "hud/disc",
+                badge,
+                Vec2::splat(row_h * 1.05),
+                false,
+                [0.05, 0.04, 0.03, 0.9 * a],
+            );
+            batch.icon("hud/ring", badge, Vec2::splat(row_h * 1.05), false, tc);
+            batch.icon(
+                &format!("glyph/{}", t.palette % 8),
+                badge,
+                Vec2::splat(row_h * 0.7),
+                false,
+                tc,
+            );
+            batch.rect(Vec2::new(x0, y), Vec2::new(bar_w, row_h), PANEL);
+            let inner = Vec2::new(x0 + 2.0 * u, y + 2.0 * u);
+            let full = Vec2::new(bar_w - 4.0 * u, row_h - 4.0 * u);
+            let frac = (*shown / max_all).clamp(0.0, 1.0);
+            let gfrac = (*ghost / max_all).clamp(0.0, 1.0);
+            if gfrac > frac {
+                batch.rect(
+                    Vec2::new(inner.x + full.x * frac, inner.y),
+                    Vec2::new(full.x * (gfrac - frac), full.y),
+                    [1.0, 0.96, 0.88, 0.85 * a],
+                );
+            }
+            batch.rect(inner, Vec2::new(full.x * frac, full.y), tc);
+            // A sheen along the top third, and a darker foot: a lit, rounded bar.
+            batch.rect(
+                inner,
+                Vec2::new(full.x * frac, full.y * 0.32),
+                [1.0, 1.0, 1.0, 0.22 * a],
+            );
+            batch.rect(
+                Vec2::new(inner.x, inner.y + full.y * 0.75),
+                Vec2::new(full.x * frac, full.y * 0.25),
+                [0.0, 0.0, 0.0, 0.18 * a],
+            );
             let hp = format!("{}", t.health.round() as i32);
             batch.text(
                 &hp,
                 Vec2::new(x0 + bar_w + 10.0 * u, y + 4.0 * u),
                 small,
-                [1.0, 1.0, 1.0, a],
+                mix([1.0, 1.0, 1.0, a], [1.0, 0.45, 0.35, a], hit),
             );
         }
 
@@ -1198,110 +1320,208 @@ impl HudState {
             }
         }
 
-        // --- Wind ---
-        let ww = 260.0 * u;
-        let wh = 18.0 * u;
+        // --- Wind (#579): lit segments either side of the centre, coloured by strength,
+        // with chevrons streaming the way it blows ---
+        let ww = 300.0 * u;
+        let wh = 16.0 * u;
         let wc = Vec2::new(vp.x / 2.0, vp.y - 34.0 * u);
+        let range = cur.wind_range.max(1e-3);
+        let shown = self.wind_shown.get_or_insert(cur.wind);
+        *shown += (cur.wind - *shown) * (dt.max(0.0) * 5.0).min(1.0);
+        let wind = *shown;
+        let mag = (wind.abs() / range).clamp(0.0, 1.0);
+        let right = wind >= 0.0;
         batch.panel(
-            wc - Vec2::new(ww / 2.0 + 4.0 * u, wh / 2.0 + 4.0 * u),
-            Vec2::new(ww + 8.0 * u, wh + 8.0 * u),
-            PANEL,
+            wc - Vec2::new(ww / 2.0 + 8.0 * u, wh / 2.0 + 6.0 * u),
+            Vec2::new(ww + 16.0 * u, wh + 12.0 * u),
+            [PLATE[0], PLATE[1], PLATE[2], 0.72],
         );
-        let mag = (cur.wind.abs() / cur.wind_range.max(1e-3)).clamp(0.0, 1.0);
-        let wcol: Rgba = if mag > 0.85 {
-            [0.95, 0.25, 0.2, 1.0]
-        } else if mag > 0.6 {
-            [0.95, 0.6, 0.15, 1.0]
-        } else {
-            [0.55, 0.8, 1.0, 1.0]
-        };
-        let len = ww / 2.0 * mag;
-        let right = cur.wind >= 0.0;
-        let start = if right { wc.x } else { wc.x - len };
-        batch.rect(Vec2::new(start, wc.y - wh / 2.0), Vec2::new(len, wh), wcol);
+        let seg_w = ww / 2.0 / WIND_SEGS as f32;
+        let calm: Rgba = [0.55, 0.8, 1.0, 1.0];
+        let strong: Rgba = [0.95, 0.6, 0.15, 1.0];
+        let gale: Rgba = [0.95, 0.25, 0.2, 1.0];
+        for k in 0..WIND_SEGS {
+            let f = (k as f32 + 1.0) / WIND_SEGS as f32;
+            let tone = if f > 0.85 {
+                gale
+            } else if f > 0.6 {
+                mix(strong, gale, (f - 0.6) / 0.25)
+            } else {
+                mix(calm, strong, (f - 0.3).max(0.0) / 0.3)
+            };
+            // How lit this segment is: the last one partly, so the gauge moves smoothly.
+            let fill = ((mag * WIND_SEGS as f32) - k as f32).clamp(0.0, 1.0);
+            for side in [-1.0f32, 1.0] {
+                let x = if side > 0.0 {
+                    wc.x + k as f32 * seg_w + 1.5 * u
+                } else {
+                    wc.x - (k as f32 + 1.0) * seg_w + 1.5 * u
+                };
+                let on = (side > 0.0) == right;
+                let min = Vec2::new(x, wc.y - wh / 2.0);
+                let size = Vec2::new(seg_w - 3.0 * u, wh);
+                batch.rect(min, size, [1.0, 1.0, 1.0, 0.07]);
+                if on && fill > 0.0 {
+                    // The last lit segment fills by width, from the centre out.
+                    let w = size.x * fill;
+                    let min = if right {
+                        min
+                    } else {
+                        Vec2::new(min.x + size.x - w, min.y)
+                    };
+                    batch.rect(min, Vec2::new(w, size.y), tone);
+                    batch.rect(min, Vec2::new(w, size.y * 0.35), [1.0, 1.0, 1.0, 0.2]);
+                }
+            }
+        }
+        // Chevrons stream through the lit part, faster in a stronger wind.
+        self.wind_phase = (self.wind_phase + dt.max(0.0) * (0.4 + 1.6 * mag)).fract();
+        let lit_len = ww / 2.0 * mag;
+        if lit_len > 12.0 * u {
+            let n = 3;
+            for c in 0..n {
+                let t = (self.wind_phase + c as f32 / n as f32).fract();
+                let d = t * lit_len;
+                let x = if right { wc.x + d } else { wc.x - d };
+                let fade = (t * 4.0).min(1.0) * ((1.0 - t) * 4.0).min(1.0);
+                batch.icon(
+                    "hud/chevron",
+                    Vec2::new(x, wc.y),
+                    Vec2::new(8.0 * u, 12.0 * u),
+                    !right,
+                    [0.08, 0.06, 0.05, 0.55 * fade],
+                );
+            }
+        }
         batch.rect(
-            Vec2::new(wc.x - u, wc.y - wh / 2.0 - 3.0 * u),
-            Vec2::new(2.0 * u, wh + 6.0 * u),
-            WHITE,
+            Vec2::new(wc.x - u, wc.y - wh / 2.0 - 4.0 * u),
+            Vec2::new(2.0 * u, wh + 8.0 * u),
+            CREAM,
         );
-        if mag > 0.02 {
-            let tip = if right { wc.x + len } else { wc.x - len };
-            batch.icon(
-                "hud/arrow",
-                Vec2::new(tip, wc.y),
-                Vec2::new(20.0 * u, 16.0 * u),
-                !right,
-                wcol,
-            );
-        }
-        // Ticks at every quarter of the range, and the signed value (#267).
-        for k in -4..=4 {
-            let x = wc.x + ww / 2.0 * k as f32 / 4.0;
-            let h = if k == 0 { wh } else { wh * 0.4 };
-            batch.rect(
-                Vec2::new(x - 0.75 * u, wc.y + wh / 2.0 - h),
-                Vec2::new(1.5 * u, h),
-                [1.0, 1.0, 1.0, 0.35],
-            );
-        }
         batch.text_centered(
             &wind_label(cur.wind),
             wc.x,
-            wc.y - wh / 2.0 - small - 8.0 * u,
+            wc.y - wh / 2.0 - small - 10.0 * u,
             small,
-            WHITE,
+            CREAM,
         );
 
-        // --- Turn timer ---
-        let tx = vp.x - 24.0 * u;
-        if let Some(s) = cur.turn.seconds_left {
-            let n = s.ceil() as i32;
-            let urgent = s < 5.0;
+        // --- Turn timer (#579): a dial whose ring of pips empties as the clock runs ---
+        let dial_r = 38.0 * u;
+        let dc = Vec2::new(vp.x - 20.0 * u - dial_r, 12.0 * u + dial_r);
+        let counting = cur
+            .turn
+            .seconds_left
+            .map(|s| (s, false))
+            .or(cur.turn.retreat_left.map(|r| (r, true)));
+        let key = cur.turn.team.zip(counting.map(|c| c.1));
+        if let Some((v, _)) = counting {
+            if self.dial.0 != key || v > self.dial.1 {
+                self.dial = (key, v.max(1.0));
+            }
+        } else {
+            self.dial.0 = None;
+        }
+        if let Some((v, retreat)) = counting {
+            let urgent = !retreat && v < 5.0;
             let pulse = if urgent {
                 0.5 + 0.5 * (time * 8.0).sin().abs()
             } else {
-                1.0
+                0.0
             };
-            let col = if urgent {
-                [1.0, 0.3 * pulse, 0.25 * pulse, 1.0]
-            } else {
-                WHITE
-            };
-            let label = format!("{n}");
-            let big = text * 2.2 * if urgent { 1.0 + 0.08 * pulse } else { 1.0 };
-            let w = HudBatch::text_width(&label, big);
-            batch.panel(
-                Vec2::new(tx - w - 16.0 * u, 10.0 * u),
-                Vec2::new(w + 16.0 * u, big + 14.0 * u),
-                PANEL,
+            let r = dial_r * (1.0 + 0.06 * pulse);
+            batch.icon(
+                "hud/disc",
+                dc,
+                Vec2::splat(r * 2.0),
+                false,
+                [PLATE[0], PLATE[1], PLATE[2], 0.88],
             );
-            batch.text(&label, Vec2::new(tx - w - 8.0 * u, 17.0 * u), big, col);
+            let rim = if retreat {
+                ACTIVE
+            } else if urgent {
+                mix([0.75, 0.2, 0.15, 1.0], [1.0, 0.35, 0.25, 1.0], pulse)
+            } else {
+                [0.85, 0.68, 0.38, 1.0]
+            };
+            batch.icon("hud/ring", dc, Vec2::splat(r * 2.0), false, rim);
+            let frac = (v / self.dial.1).clamp(0.0, 1.0);
+            let lit_col = if retreat {
+                ACTIVE
+            } else if urgent {
+                [1.0, 0.3 + 0.2 * pulse, 0.25, 1.0]
+            } else {
+                mix(
+                    [1.0, 0.62, 0.25, 1.0],
+                    CREAM,
+                    ((v - 5.0) / 10.0).clamp(0.0, 1.0),
+                )
+            };
+            for k in 0..DIAL_PIPS {
+                // Clockwise from the top; the pips run out anticlockwise, like a clock hand.
+                let f = k as f32 / DIAL_PIPS as f32;
+                let ang = f * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                let at = dc + Vec2::new(ang.cos(), ang.sin()) * (r - 9.0 * u);
+                let lit = f < frac;
+                batch.icon(
+                    "hud/disc",
+                    at,
+                    Vec2::splat(if lit { 6.0 } else { 3.5 } * u),
+                    false,
+                    if lit { lit_col } else { [1.0, 1.0, 1.0, 0.14] },
+                );
+            }
+            let n = v.ceil() as i32;
+            let label = format!("{n}");
+            let big = text * 1.3 * (1.0 + 0.1 * pulse);
+            batch.text_centered(
+                &label,
+                dc.x,
+                dc.y - big * 0.55,
+                big,
+                if urgent { lit_col } else { CREAM },
+            );
+            if retreat {
+                let label = format!("RETREAT {n}");
+                batch.text_centered(&label, dc.x, dc.y + r + 6.0 * u, small, ACTIVE);
+            }
         }
-        // Waiting on a shot (Flight, Settle): a quiet "..." where the clock was (#267).
-        if cur.turn.seconds_left.is_none() && cur.turn.retreat_left.is_none() && cur.turn.waiting {
+        // Waiting on a shot (Flight, Settle): the dial, quiet, with a pip going round and
+        // "..." where the clock was (#267).
+        if counting.is_none() && cur.turn.waiting {
+            batch.icon(
+                "hud/disc",
+                dc,
+                Vec2::splat(dial_r * 2.0),
+                false,
+                [PLATE[0], PLATE[1], PLATE[2], 0.7],
+            );
+            batch.icon(
+                "hud/ring",
+                dc,
+                Vec2::splat(dial_r * 2.0),
+                false,
+                [0.6, 0.55, 0.48, 0.8],
+            );
+            let ang = time * 4.0 - std::f32::consts::FRAC_PI_2;
+            for tail in 0..5 {
+                let a = ang - tail as f32 * 0.22;
+                batch.icon(
+                    "hud/disc",
+                    dc + Vec2::new(a.cos(), a.sin()) * (dial_r - 8.0 * u),
+                    Vec2::splat((4.5 - 0.6 * tail as f32) * u),
+                    false,
+                    [CREAM[0], CREAM[1], CREAM[2], 0.9 - 0.17 * tail as f32],
+                );
+            }
             let dots = ".".repeat(1 + (time * 3.0) as usize % 3);
             let label = format!("{dots:<3}");
-            let w = HudBatch::text_width("...", text * 1.4);
-            batch.panel(
-                Vec2::new(tx - w - 16.0 * u, 10.0 * u),
-                Vec2::new(w + 16.0 * u, text * 1.4 + 14.0 * u),
-                PANEL,
-            );
-            batch.text(
+            batch.text_centered(
                 &label,
-                Vec2::new(tx - w - 8.0 * u, 17.0 * u),
-                text * 1.4,
+                dc.x,
+                dc.y - text * 0.75,
+                text * 1.2,
                 [0.8, 0.8, 0.8, 1.0],
-            );
-        }
-        if let Some(r) = cur.turn.retreat_left {
-            let label = format!("RETREAT {}", r.ceil() as i32);
-            let w = HudBatch::text_width(&label, text);
-            batch.text(
-                &label,
-                Vec2::new(tx - w, 20.0 * u),
-                text,
-                [1.0, 0.85, 0.3, 1.0],
             );
         }
 
@@ -1325,8 +1545,17 @@ impl HudState {
             self.equipped = (cur.turn.weapon.clone(), time);
         }
         let flash = (1.0 - (time - self.equipped.1) / EQUIP_FLASH_S).clamp(0.0, 1.0);
-        if cur.turn.weapon.is_some() {
-            let x = 20.0 * u;
+        // The panel slides in from the left as a weapon comes to hand and out when the
+        // turn moves on (#579), easing like a pane.
+        let has_weapon = cur.turn.weapon.is_some();
+        let slide = self.panel_in.get_or_insert(f32::from(u8::from(has_weapon)));
+        *slide = if has_weapon {
+            (*slide + dt.max(0.0) / PANEL_IN_S).min(1.0)
+        } else {
+            (*slide - dt.max(0.0) / PANEL_OUT_S).max(0.0)
+        };
+        let slide = ease_out_back(*slide);
+        if has_weapon {
             // Angle and power only mean something for angle-aimed and charged weapons; cursor
             // weapons aim with the target cursor instead.
             let aim = aim_deg
@@ -1344,57 +1573,117 @@ impl HudState {
             if self.others_turn {
                 lines.truncate(1);
             }
-            // Bottom-anchored, and never past the window's bottom edge (#411: short windows
-            // hit the 14 px text floor, so the panel outgrew its slot).
-            let panel_h = lines.len() as f32 * (small + 6.0 * u) + 30.0 * u;
-            // It hops and settles a few px as the weapon comes to hand (upward, so it never
-            // crosses the window's bottom edge).
-            let y = (vp.y - 96.0 * u).min(vp.y - 10.0 * u - panel_h + 8.0 * u)
-                - 8.0 * u * flash * flash;
-            let w = lines
+            // The settings read as chips in a row under the name; the rest as lines.
+            let is_chip = |l: &str| {
+                ["AIM ", "FUSE ", "ANGLE ", "BOUNCE ", "SHOTS LEFT "]
+                    .iter()
+                    .any(|p| l.starts_with(p))
+            };
+            let name = lines.first().cloned().unwrap_or_default();
+            let chips: Vec<&String> = lines.iter().skip(1).filter(|l| is_chip(l)).collect();
+            let rest: Vec<&String> = lines.iter().skip(1).filter(|l| !is_chip(l)).collect();
+            let pad = 10.0 * u;
+            let icon = 52.0 * u;
+            let line_h = small + 6.0 * u;
+            let chip_h = small + 8.0 * u;
+            let chip_w = |l: &str| HudBatch::text_width(l, small) + 14.0 * u;
+            let chips_w: f32 = chips.iter().map(|l| chip_w(l) + 6.0 * u).sum();
+            let text_w = rest
                 .iter()
                 .map(|l| HudBatch::text_width(l, small))
-                .fold(0.0, f32::max)
-                .max(160.0 * u);
-            let size = Vec2::new(
-                w + 16.0 * u,
-                lines.len() as f32 * (small + 6.0 * u) + 30.0 * u,
-            );
+                .fold(HudBatch::text_width(&name, text), f32::max)
+                .max(chips_w)
+                .max(150.0 * u);
+            let bar_h = if cur.turn.charges { 16.0 * u } else { 0.0 };
+            let body_h = text
+                + 6.0 * u
+                + if chips.is_empty() {
+                    0.0
+                } else {
+                    chip_h + 6.0 * u
+                }
+                + rest.len() as f32 * line_h
+                + bar_h;
+            let size = Vec2::new(pad * 3.0 + icon + text_w, body_h.max(icon) + 2.0 * pad);
+            // Bottom-anchored, and never past the window's bottom edge (#411); it hops a few
+            // px as the weapon comes to hand (upward).
+            let x = 12.0 * u - (1.0 - slide) * (size.x + 24.0 * u);
+            let y = vp.y - 14.0 * u - size.y - 8.0 * u * flash * flash;
+            let at = Vec2::new(x, y);
             if flash > 0.0 {
                 // A warm glow round it, fading.
                 let g = (2.0 + 6.0 * flash) * u;
                 batch.panel(
-                    Vec2::new(x - 8.0 * u, y - 8.0 * u) - Vec2::splat(g),
+                    at - Vec2::splat(g),
                     size + Vec2::splat(2.0 * g),
                     [1.0, 0.78, 0.35, 0.55 * flash],
                 );
             }
-            batch.panel(
-                Vec2::new(x - 8.0 * u, y - 8.0 * u),
-                size,
-                // Near-opaque, like nameplates: it sits over snow and sky alike (#267).
-                [PLATE[0], PLATE[1], PLATE[2], 0.8],
-            );
-            for (k, l) in lines.iter().enumerate() {
-                let c = if k == 0 {
-                    // The name flashes gold, then settles to white.
-                    [1.0, 1.0 - 0.2 * flash, 1.0 - 0.6 * flash, 1.0]
-                } else {
-                    [0.85, 0.85, 0.85, 1.0]
-                };
-                batch.text(l, Vec2::new(x, y + k as f32 * (small + 6.0 * u)), small, c);
+            // Near-opaque, like nameplates: it sits over snow and sky alike (#267).
+            batch.panel(at, size, [PLATE[0], PLATE[1], PLATE[2], 0.84]);
+            // The weapon's icon in a well.
+            let well = at + Vec2::splat(pad);
+            batch.panel(well, Vec2::splat(icon), [0.0, 0.0, 0.0, 0.35]);
+            if let Some(id) = &cur.turn.weapon_id {
+                let bob = 1.0 + 0.12 * flash;
+                batch.icon(
+                    &format!("weapons/{id}"),
+                    well + Vec2::splat(icon / 2.0),
+                    Vec2::splat(icon * 1.05 * bob),
+                    false,
+                    WHITE,
+                );
             }
-            let py = y + lines.len() as f32 * (small + 6.0 * u) + 4.0 * u;
+            let tx = well.x + icon + pad;
+            let mut ty = well.y;
+            // The name flashes gold, then settles to cream.
+            batch.text(
+                &name,
+                Vec2::new(tx, ty),
+                text,
+                mix(CREAM, [1.0, 0.8, 0.35, 1.0], flash),
+            );
+            ty += text + 6.0 * u;
+            if !chips.is_empty() {
+                let mut cx = tx;
+                for l in &chips {
+                    let w = chip_w(l);
+                    batch.panel(
+                        Vec2::new(cx, ty),
+                        Vec2::new(w, chip_h),
+                        [0.95, 0.8, 0.5, 0.16],
+                    );
+                    batch.text(
+                        l,
+                        Vec2::new(cx + 7.0 * u, ty + 4.0 * u),
+                        small,
+                        [0.98, 0.9, 0.72, 1.0],
+                    );
+                    cx += w + 6.0 * u;
+                }
+                ty += chip_h + 6.0 * u;
+            }
+            for l in &rest {
+                let c = if l.starts_with("RETREAT") {
+                    ACTIVE
+                } else {
+                    [0.85, 0.84, 0.8, 1.0]
+                };
+                batch.text(l, Vec2::new(tx, ty), small, c);
+                ty += line_h;
+            }
             if cur.turn.charges {
+                let py = ty + 3.0 * u;
+                let w = text_w;
                 batch.rect(
-                    Vec2::new(x, py),
+                    Vec2::new(tx, py),
                     Vec2::new(w, 10.0 * u),
                     [1.0, 1.0, 1.0, 0.15],
                 );
                 if let Some(c) = cur.turn.charge {
                     let c = c.clamp(0.0, 1.0);
                     batch.rect(
-                        Vec2::new(x, py),
+                        Vec2::new(tx, py),
                         Vec2::new(w * c, 10.0 * u),
                         [1.0, 0.35 + 0.5 * (1.0 - c), 0.1, 1.0],
                     );
@@ -1402,7 +1691,7 @@ impl HudState {
                 // The last shot's power with this weapon, a notch to aim the release at.
                 if let Some(c) = self.last_charge(&cur.turn) {
                     batch.rect(
-                        Vec2::new(x + w * c - 1.5 * u, py - 3.0 * u),
+                        Vec2::new(tx + w * c - 1.5 * u, py - 3.0 * u),
                         Vec2::new(3.0 * u, 16.0 * u),
                         [1.0, 1.0, 1.0, 0.9],
                     );
@@ -1994,22 +2283,26 @@ mod tests {
 
     #[test]
     fn health_bars_ease_after_damage() {
+        // #579: the fill drops at once; a ghost holds where it was, then drains down.
         let mut st = HudState::default();
         let cam = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         let s = snap();
         frame(&mut st, &s, &cam, None, 0.0);
         let mut hurt = s.clone();
         hurt.teams[0].health = 100.0;
-        frame(&mut st, &hurt, &cam, None, 0.0);
-        assert!(
-            st.shown_health[0] < 400.0 && st.shown_health[0] > 100.0,
-            "{}",
-            st.shown_health[0]
-        );
-        for _ in 0..200 {
-            frame(&mut st, &hurt, &cam, None, 0.0);
-        }
+        frame(&mut st, &hurt, &cam, None, 0.1);
         assert_eq!(st.shown_health[0], 100.0);
+        assert_eq!(st.team_ghost[0], 400.0, "the ghost holds");
+        frame(&mut st, &hurt, &cam, None, 0.1 + GHOST_HOLD_S + 0.2);
+        let g = st.team_ghost[0];
+        assert!(g < 400.0 && g > 100.0, "then drains: {g}");
+        for k in 0..200 {
+            frame(&mut st, &hurt, &cam, None, 1.0 + k as f32 * 0.016);
+        }
+        assert_eq!(st.team_ghost[0], 100.0);
+        // Healing eases the fill back up.
+        frame(&mut st, &s, &cam, None, 5.0);
+        assert!(st.shown_health[0] > 100.0 && st.shown_health[0] < 400.0);
     }
 
     #[test]

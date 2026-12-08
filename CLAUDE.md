@@ -1344,13 +1344,13 @@ The menu experience (`tt-app`):
 
 | Overlay | Content | Behaviour |
 | --- | --- | --- |
-| Team bar (top) | per-team health bars, colour, glyph, name (two columns past four teams) | animates on damage |
+| Team bar (top) | a plate per team: glyph on a badge ringed in its colour, name, a lit health bar, the number (two columns past four teams) | a hit drops the fill and leaves a ghost that holds 0.5 s then drains; the playing team's plate is outlined in gold, breathing, with a chevron (#579) |
 | Nameplates | name, a health bar in the team's colour and the number on a plate (`hud::PLATE`), team glyph above each living worm; a hit leaves a white ghost that drains after 0.5 s, a heal flashes green, low health pulses (#572; `settings.ron` `health_display`: `BarAndNumber`, `Bar`, `Number`) | fade by on-screen worm size and during flight; stack when they overlap |
-| Wind (bottom centre) | arrow, magnitude bar, quarter ticks, signed value | colour-shifts at extremes |
-| Turn timer (top right) | seconds, retreat timer, "..." while a shot plays out | pulses red under 5 s |
+| Wind (bottom centre) | eight segments each side lit by strength (blue, orange, red), the signed value | chevrons stream the way it blows, faster when strong; the gauge eases (#579) |
+| Turn timer (top right) | a dial: the seconds inside a ring of pips that empties as the clock runs; gold with RETREAT under it in retreat; a circling pip and "..." while a shot plays out | pulses red under 5 s (#579) |
 | Held weapon | the selected round in the worm's hands along the aim | Overlay layer |
 | Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name, description and a how-to line quoting the player's keys (`weapon_grid::how_to`, #575; the pane widens to fit it); with crafting, a Craft tab (K, or Q / E in the pane): the team's materials and a card per recipe with its inputs as owned / needed, lit green when craftable (#609) | keyboard and mouse; slides in from the right like a pane (0.2 s, a small overshoot, rows a beat apart, the world dimming; out in 0.14 s) with `ui/open` / `ui/close` swishes (#588, `WeaponGrid::animate`); input works from the first frame |
-| Aim panel | weapon and ammo, angle (0.1° with fine aim), fuse, shots left, power bar, a hint quoting the player's own keys; a dotted aim line with a power wedge; the optional arc (C) | no hints on others' turns |
+| Aim panel | the weapon's icon in a well, name and ammo, settings as chips (angle, 0.1° with fine aim; fuse; bounce; girder angle; shots left), a hint quoting the player's own keys, the power bar; a dotted aim line with a power wedge; the optional arc (C) | slides in like a pane as a weapon comes to hand, out when the turn moves on (#579); no hints on others' turns |
 | Action prompt (#575) | under the turn's mole, a keycap and a verb for what to press now (`HudState::action_prompt`: "Enter / Click hold to charge", "release to fire", "Space let go", "Click choose where", "detonate"), naming the click when `pointer_aim` is on | loud for `PROMPT_LOUD_S` (4 s) after the turn starts or a weapon comes to hand, then quiet (45%); only on this player's turn |
 | Power ring (#575) | while charging, 32 dots round the mole fill clockwise from the top, yellow to orange, a white notch where the team last let go; the prompt moves below it | the eye stays on the mole |
 | Crate ping | off-screen crates as edge markers (`hud::edge_marker`) | |
