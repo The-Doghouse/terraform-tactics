@@ -1241,7 +1241,7 @@ through `gpu::color_pass`.
   - Teams wear hats (#518): team content names one of `tt_content::team::HATS` (`hat`), drawn
     as `hat/<id>` on the head's pivot over the face (`scene::head_wear`; on whole frames in
     pixel8), turning with the head; the team marker and nameplate rise over it
-    (`scene::hat_lift`). Every shipped team but Classic wears its own (knights' helmets,
+    (`scene::hat_lift`). Every shipped team wears its own (Classic olive steel helmets, #673; knights' helmets,
     ninjas' headbands, pirates' tricorns, chefs' toques, astronauts' helmets, vikings' horns,
     robots' antennae). `cargo run -p tt-render --example hat_gallery [-- <style>]` writes a
     sheet.
@@ -1355,7 +1355,10 @@ through `gpu::color_pass`.
   the sun's colour (#460). Clouds are domain-warped cumulus lit on the sun's side with
   shaded bellies; slopes are lit by the silhouette's slope (mountains add ridged gullies and,
   in grassland and arctic, snow on the peaks), with a broad brush texture. Classic's tonemap adds a light split
-  tone (cool shadows, warm highlights) and a soft vignette.
+  tone (cool shadows, warm highlights) and a soft vignette, and a field-worn grade (#673):
+  colour pulled back a fifth below the highlights, shadows toward a smoky olive, a firmer
+  mid-tone contrast, a stronger vignette and faint moving film grain. Grassland's palette is
+  field olive and khaki under a steel sky.
 - **Weather motes** (#440, `tt_render::motes`): the theme's motes (leaves, snow, sand,
   embers, dust, spores, bubbles) drift with the snapshot's wind, drawn procedurally by
   `motes.wgsl` from a scroll offset per depth layer (no particles, no RNG). Two layers sit

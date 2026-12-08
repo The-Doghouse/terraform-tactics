@@ -135,8 +135,22 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
         let l = luma(c);
         let split = mix(vec3<f32>(0.97, 0.99, 1.04), vec3<f32>(1.03, 1.0, 0.96), smoothstep(0.05, 0.6, l));
         c = c * split;
+        // A field-worn grade (#673): colour pulled back a fifth, shadows drawn toward a
+        // smoky olive, a firmer mid-tone contrast, so the diorama reads as a battlefield
+        // rather than a toy box. Lights and blasts (bright, saturated) keep their punch.
+        let l2 = luma(c);
+        let worn = 0.2 * (1.0 - smoothstep(0.7, 1.4, l2));
+        c = mix(c, vec3<f32>(l2), worn);
+        let olive = vec3<f32>(1.0, 1.02, 0.9);
+        c = c * mix(olive, vec3<f32>(1.0), smoothstep(0.02, 0.35, l2));
+        let pe = sqrt(max(c, vec3<f32>(0.0)));
+        let curved = pe + (pe - 0.5) * 0.12 * (1.0 - abs(pe - 0.5) * 2.0);
+        c = curved * curved;
         let v = in.uv - 0.5;
-        c = c * (1.0 - 0.22 * smoothstep(0.25, 0.75, dot(v, v) * 2.2));
+        c = c * (1.0 - 0.32 * smoothstep(0.2, 0.75, dot(v, v) * 2.2));
+        // Film grain, faint and moving, strongest in the mid-tones.
+        let gr = ign(in.pos.xy + vec2<f32>(fract(g.time * 7.3) * 113.0, fract(g.time * 3.1) * 71.0)) - 0.5;
+        c = c * (1.0 + gr * 0.05 * (1.0 - abs(luma(c) - 0.4)));
     }
     if (is_mono()) {
         c = mono_map(c, 1.15);

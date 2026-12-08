@@ -185,12 +185,12 @@ fn builtin_layers(id: &str) -> &'static [LayerRow] {
             (
                 Mountains, 0x94abc6, 0.3, 1.0, 0.14, -10.0, 220.0, 460.0, 23, 0.0,
             ),
-            (Hills, 0x7a9e88, 0.2, 1.0, 0.22, 70.0, 170.0, 380.0, 37, 0.0),
+            (Hills, 0x7d8e80, 0.2, 1.0, 0.22, 70.0, 170.0, 380.0, 37, 0.0),
             (
-                Forest, 0x5a8458, 0.12, 1.0, 0.31, 120.0, 150.0, 420.0, 39, 0.0,
+                Forest, 0x5a6e4f, 0.12, 1.0, 0.31, 120.0, 150.0, 420.0, 39, 0.0,
             ),
             (
-                Hills, 0x4f7d4a, 0.05, 1.0, 0.42, 170.0, 130.0, 300.0, 41, 0.0,
+                Hills, 0x4e6445, 0.05, 1.0, 0.42, 170.0, 130.0, 300.0, 41, 0.0,
             ),
         ],
         "desert" => &[
@@ -333,7 +333,7 @@ impl BackgroundTheme {
         // horizon, sun colour and sun position. The layers are `builtin_layers`.
         type Row = (u32, u32, u32, [f32; 2]);
         let (top, bottom, sun, sun_pos): Row = match id {
-            "grassland" => (0x3b6db3, 0xf1d9a8, 0xfff1c9, [0.78, 0.22]),
+            "grassland" => (0x4f6a8c, 0xddcca8, 0xfff1c9, [0.78, 0.22]),
             "desert" => (0x3d6fb3, 0xf7d7a0, 0xfff0c2, [0.22, 0.26]),
             "arctic" => (0x203a68, 0xf0c8b8, 0xffe0c8, [0.7, 0.42]),
             "volcanic" => (0x1d1220, 0xd9612c, 0xffb760, [0.3, 0.42]),

@@ -3,4 +3,6 @@ TeamDef(
     id: "classic",
     name: "Classic",
     mole_names: ["Ada", "Boris", "Cleo", "Dax", "Edda", "Finn", "Gus", "Hana"],
+    // Steel helmets (#673): the default team is dressed for war.
+    hat: Some("army"),
 )
