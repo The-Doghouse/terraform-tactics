@@ -2089,16 +2089,48 @@ and Retreat. The AI crafts too (§9.4).
   each; `spot/calls`, `spot/thump`, `spot/horn`) at random gaps (birds 3–11 s, sometimes
   answered from the other side), with a random take (never twice running), pan, level and
   ±6% pitch, so the soundscape never repeats.
-- **Music** (#408, `music`): one track per theme plus `menu`, each a small song (tempo,
-  scale, chords, bass, drum and chord patterns, instruments, and a seeded melody in four-bar
-  sections, #454: A is a motif and its answer ending on the dominant, A' ornamented and
-  closing on the tonic, B a contrasting idea over its own progression with the climax and a
-  lighter kit, drum fills into B and the loop point)
-  rendered to a seamless 30–45 s stereo loop with reverb. Rendering takes 150–400 ms, so
-  natively a worker thread does it; `set_music` cross-fades over 2 s and `update` starts a
-  track once ready. `music::sting` renders the `ui/intro` and `ui/fanfare` stings with the
-  same instruments. `cargo run --release -p tt-audio --example music_wav -- DIR` writes WAVs
-  in every voicing; `--example sound_check` auditions the rest.
+- **Music** (#408, `music`): one track per theme plus `menu`, each a small song: tempo,
+  scale, chords, bass, drum and chord patterns, instruments, and a seeded melody.
+  - **Form** (#454, #650, `form_for`): an intro, then two or three passes of A A' B A''
+    with a bridge between passes (a breakdown, then a build), then an outro leading back
+    into the intro. That's 2–3 minutes before it repeats (one pass in the browser, which
+    renders on the main thread). The loop is seamless: every note and the reverb's tail
+    wrap round its end.
+  - **Melody** (`compose`): each four-bar section is a question and an answer. A is a
+    motif and its answer ending on the dominant, A' ornamented and closing on the tonic,
+    B a contrasting idea over its own progression with the climax, A'' home. The motif
+    returns unchanged every pass; the answers are new each time, and the last pass
+    climbs higher.
+  - **Arrangement** (#650, `level`, `drum_level`, `drums`): each pass is fuller and every
+    phrase swells. The counter-melody (`counter`, a flute or a horn an octave under the
+    lead, chord tones in contrary motion, never above the lead) enters on the second pass
+    and carries the breakdown. The breakdown drops the drums to the light ones. The build
+    climbs back in over the B progression with a roll into a crash. Songs written without
+    a bed get strings from the second pass (`AUTO_BED`). Chords are voice-led
+    (`voice_lead`, the nearest inversion). There are fills into B, the bridges and the
+    outro.
+  - **Mix and master** (#650, `master`): everything but the bass is high-passed (by role,
+    140–190 Hz); the hall reverb follows; then a 2:1 glue compressor, loudness to
+    `TRACK_LUFS` (−16 LUFS, BS.1770) and a look-ahead limiter to −1 dBFS. `glue` and
+    `limit` run circularly, so the loop stays seamless. The engine plays it 1.5 dB under
+    (`MUSIC_TRIM_DB`), where the old tracks sat against the effects.
+  - **Dynamic music** (#650, `music::score`, `AudioEngine::set_intensity`): two four-bar
+    layers on the tonic loop in time with the track, started on the same `kira` clock
+    tick. The tension layer (an ostinato, a pedal, taiko, toms and ticking hats) comes in
+    over a turn's last ten seconds and the round's last minute. The dread layer (a drone
+    with the minor second creeping in, a heartbeat, a toll) plays through sudden death
+    over the track ducked 6 dB. `Game::music_intensity` reads them from the world each
+    frame.
+  - **Rendering:** a track and its layers take 0.2–1.1 s, so natively a worker thread
+    does it; `set_music` cross-fades over 2 s and `update` starts a track once ready. The
+    engine keeps the menu's track and the current one.
+  - **Stings:** `music::sting` renders the `ui/intro`, `ui/fanfare`, `ui/defeat`,
+    `ui/warning` and `ui/sudden` stings with the same instruments. At a match's end the
+    fanfare (or, when the local players lost, the defeat) plays in the track's key
+    (`sting_in`).
+  - **Review:** `cargo run --release -p tt-audio --example music_wav -- DIR` writes every
+    track, its layers and its stings as WAVs in every voicing; `--example sound_check`
+    auditions the rest.
 - **Voicing follows the graphics style** (#441, `music::Voicing::for_style`). The same song
   plays in each:
   - classic and mono: `Orchestral` (#457: modelled instruments, a string section of drifting

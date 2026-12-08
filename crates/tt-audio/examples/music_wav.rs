@@ -1,6 +1,8 @@
 //! Write every music track (#408) as a WAV file in every voicing (#441), to listen to without
 //! a sound device in the loop: `cargo run --release -p tt-audio --example music_wav -- OUT_DIR
-//! [TRACK...]`. Files are `<track>-<voicing>.wav`.
+//! [TRACK...]`. Files are `<track>-<voicing>.wav`, with the game's layers (#650) beside each
+//! as `<track>-<voicing>-tension.wav` and `-dread.wav` (four bars, to loop over the track),
+//! and its stings in key as `-victory.wav` and `-defeat.wav`.
 
 use std::io::Write;
 use tt_audio::music;
@@ -20,11 +22,16 @@ fn main() -> std::io::Result<()> {
             ("chip", music::Voicing::Chip),
             ("synth", music::Voicing::Synth),
         ] {
-            let Some(s) = music::render(id, v) else {
+            let Some(sc) = music::score(id, v) else {
                 continue;
             };
-            let path = out.join(format!("{id}-{name}.wav"));
-            write_wav(&path, &s)?;
+            write_wav(&out.join(format!("{id}-{name}.wav")), &sc.main)?;
+            write_wav(&out.join(format!("{id}-{name}-tension.wav")), &sc.tension)?;
+            write_wav(&out.join(format!("{id}-{name}-dread.wav")), &sc.dread)?;
+            for (sting, mono) in [("victory", &sc.victory), ("defeat", &sc.defeat)] {
+                let st: Vec<music::Stereo> = mono.iter().map(|&v| [v, v]).collect();
+                write_wav(&out.join(format!("{id}-{name}-{sting}.wav")), &st)?;
+            }
         }
     }
     Ok(())
