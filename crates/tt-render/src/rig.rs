@@ -345,6 +345,8 @@ pub struct Frame {
     /// Hit points (#516): under [`HURT_HP`] it wears a bandage and stoops, under
     /// [`WEAK_HP`] it trembles.
     pub hp: f32,
+    /// Its health ran out and it waits for the Reckoning (#567): x-eyed, shaking hard.
+    pub doomed: bool,
 }
 
 /// Under this many hit points a mole wears a bandage and stoops when idle (#516).
@@ -385,6 +387,7 @@ pub fn pose(st: &mut RigState, f: Frame) -> Vec<Part> {
         index,
         look,
         hp,
+        doomed,
     } = f;
     // Some reactions direct the gaze themselves.
     let look = match kind {
@@ -778,6 +781,10 @@ pub fn pose(st: &mut RigState, f: Frame) -> Vec<Part> {
     if alive && hp < WEAK_HP {
         tremble = tremble.max(0.25);
     }
+    if alive && doomed {
+        eyes = Eyes::Cross;
+        tremble = tremble.max(0.55);
+    }
     st.lean.step(lean, 16.0, 0.9, dt);
     st.squash.step(stretch, 22.0, 0.35, dt);
 
@@ -919,7 +926,37 @@ mod tests {
             index: 0,
             look: None,
             hp: 100.0,
+            doomed: false,
         }
+    }
+
+    #[test]
+    fn a_doomed_mole_is_x_eyed_and_shakes() {
+        // #567: x-eyes and a hard tremble while it waits for the Reckoning.
+        let mut st = RigState::default();
+        let mut xs = Vec::new();
+        for i in 0..30 {
+            let p = pose(
+                &mut st,
+                Frame {
+                    doomed: true,
+                    ..frame(PoseKind::Idle, 0.0, i as f32 / 60.0)
+                },
+            );
+            assert!(p.iter().any(|p| p.name == "mole/eyes/cross"), "x-eyed");
+            assert!(
+                !p.iter().any(|p| p.name == "mole/pupils"),
+                "no pupils behind the x"
+            );
+            xs.push(
+                p.iter()
+                    .find(|p| p.name == "mole/body")
+                    .map_or(0.0, |b| b.at.x),
+            );
+        }
+        let span = xs.iter().cloned().fold(f32::MIN, f32::max)
+            - xs.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(span > 0.6, "it shakes: {span}");
     }
 
     #[test]

@@ -271,7 +271,9 @@ EndTurn → [Reckoning] → SuddenDeathCheck → CrateDrop → EnvironmentalTick
   (`Died` with the original source, so kills are credited) and goes off with the
   `death_blast` weapon (25 HP, 30 px, a 20 px crater), then the world settles. Moles doomed
   by a death blast join the queue (chain reactions); each dies once. Off (`beginner`,
-  `artillery`, scheme-less matches), moles die the moment their health runs out.
+  `artillery`, scheme-less matches), moles die the moment their health runs out. A doomed
+  mole is x-eyed and shaking, fizzing sparks and smoke off its head (`rig::Frame::doomed`;
+  pixel8 shows `worm/die/0`), and its plate ends on a skull once the tally (§11.2) reaches 0.
 - **Sudden death** (`tt_sim::sudden_death`) starts after `trigger_turn` turns or
   `round_time_limit_min` minutes of match ticks, telegraphed three turns ahead. `HealthTo1`
   drops every worm to 1 HP, `Doomsday` starts the `doomsday` event each turn, and in every
@@ -1381,7 +1383,7 @@ The menu experience (`tt-app`):
 | Overlay | Content | Behaviour |
 | --- | --- | --- |
 | Team bar (top) | a plate per team: glyph on a badge ringed in its colour, name, a lit health bar, the number (two columns past four teams) | a hit drops the fill and leaves a ghost that holds 0.5 s then drains; the playing team's plate is outlined in gold, breathing, with a chevron (#579) |
-| Nameplates | name, a health bar in the team's colour and the number on a plate (`hud::PLATE`), team glyph above each living worm; a hit leaves a white ghost that drains after 0.5 s, a heal flashes green, low health pulses (#572; `settings.ron` `health_display`: `BarAndNumber`, `Bar`, `Number`) | fade by on-screen worm size and during flight; stack when they overlap |
+| Nameplates | name, a health bar in the team's colour and the number on a plate (`hud::PLATE`), team glyph above each living worm; damage tallies (#567): number and fill hold while a shot plays out or the Reckoning runs (`TurnSnap::waiting`, `reckoning`), then count down with `ui/tally` ticks every 5 HP; the white ghost waits 0.5 s after the count, then drains; a heal shows and flashes green at once; low health pulses; a doomed mole (`WormSnap::doomed`) ends on a pulsing skull (`hud/skull`) (#572; `settings.ron` `health_display`: `BarAndNumber`, `Bar`, `Number`) | fade by on-screen worm size and during flight; stack when they overlap |
 | Wind (bottom centre) | eight segments each side lit by strength (blue, orange, red), the signed value | chevrons stream the way it blows, faster when strong; the gauge eases (#579) |
 | Turn timer (top right) | a dial: the seconds inside a ring of pips that empties as the clock runs; gold with RETREAT under it in retreat; a circling pip and "..." while a shot plays out | pulses red under 5 s (#579) |
 | Held weapon | the selected round in the worm's hands along the aim | Overlay layer |
@@ -1394,7 +1396,7 @@ The menu experience (`tt-app`):
 | Chat | bottom left | T opens, Enter sends, Esc cancels; lines fade after 12 s |
 | Net status | waiting/dropping peers (amber), desync (red), online `PING · DELAY · BEHIND` | `Game::net_status`/`net_stats`; `settings.ron` `net_stats` |
 | Turn banner, marker | "TEAM 2 - Boris (AI)" for 1.5 s, an arrow over the worm while it can act, "NEXT: TEAM" in the Interlude | `HudState::announce_turn` |
-| Floating text | damage numbers (merged within 0.3 s, rising eased), pickups, heals, status changes | `HudState::on_events` |
+| Floating text | damage numbers (one per mole for what it took while the shot played out, popping as the tally starts, #567; else merged within 0.3 s; rising eased), pickups, heals, status changes | `HudState::on_events` |
 | Kill feed | last 3 deaths with glyphs, 4 s | under the chat |
 | End screen | winner banner in its colour with glyph, a stats card (damage, kills, turns, best shot; winner's row lit), key caps; confetti, fanfare, hopping winners | Enter next seed · R rematch · Esc menu |
 | Pause | a card of key caps: Esc resume, Q Q quit, R R restart, S S surrender, O tips off | local matches stop; online plays on |
@@ -1978,7 +1980,8 @@ and Retreat. The AI crafts too (§9.4).
   re-rendered track; the app sets it at start and on a style change.
 - **Interface cues** (#261, `Game::ui_audio` → `play_ui`): `ui/turn`, the last 5 s
   `ui/tick`s, `ui/select`, `ui/deny`, `ui/crate`, the end `ui/fanfare`, menu
-  `ui/hover`/`ui/click`, and a rising `fire/charge` whine while charging.
+  `ui/hover`/`ui/click`, a rising `fire/charge` whine while charging, and `ui/tally` ticks
+  as health counts down (#567).
 - **Responsive** (#586): picking a weapon up sounds like it, by how the mole holds it
   (`game::equip_cue` from `scene::hold_of`): `equip/gun` racks a slide, `shoulder` clunks
   and latches, `throw` pings a pin, `swing` swishes, `plant` sets down and ticks, `radio`

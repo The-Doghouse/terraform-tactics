@@ -2218,6 +2218,10 @@ impl Game {
     /// Interface sounds from this frame's state (#261): the turn chime, a tick for each of
     /// the last 5 seconds, a click on weapon select, the charging whine and the win sting.
     fn ui_audio(&mut self) {
+        // The health tally ticks as it counts down (#567), once a frame at most.
+        if self.hud.0.take_tally_ticks() > 0 {
+            self.ui_sounds.push("ui/tally");
+        }
         // The weapon pane slides open and shut with a swish and a latch (#588).
         if self.grid.open != self.grid_was_open {
             self.grid_was_open = self.grid.open;

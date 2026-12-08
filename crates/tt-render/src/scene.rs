@@ -184,6 +184,8 @@ pub struct WormSnap {
     pub flung: bool,
     /// Wearing a lit jetpack (#600), flying or parked: drawn on its back, with flames.
     pub jetpack: bool,
+    /// Its health ran out and it waits for the Reckoning (#519, #567): x-eyed, fizzing.
+    pub doomed: bool,
 }
 
 /// One flame as the renderer sees it (#551).
@@ -479,6 +481,8 @@ pub struct TurnSnap {
     pub jet_fuel: Option<f32>,
     /// A shot is playing out (Fire, Flight, Settle): the HUD shows it's waiting (#267).
     pub waiting: bool,
+    /// The Reckoning is on (#519): doomed moles are going off one by one (#567).
+    pub reckoning: bool,
     /// The sprite of the selected weapon's projectile, drawn in the worm's hands (#267).
     pub held: Option<String>,
     /// The selected weapon's id, for its in-hand sprite (`held/<id>`) or icon (#516).
@@ -599,6 +603,7 @@ impl SceneSnapshot {
                     .flatten(),
                 flung: w.motion.flung != tt_sim::worm::Fling::No,
                 jetpack: matches!(w.motion.tool, tt_sim::worm::Tool::Jetpack { .. }),
+                doomed: w.doom.is_some() && w.motion.mode != MovementMode::Dead,
                 crouch: match w.motion.windup {
                     0 => 0.0,
                     left => {
@@ -757,6 +762,7 @@ impl SceneSnapshot {
                 world.turn.phase,
                 TurnPhase::Fire | TurnPhase::Flight | TurnPhase::Settle { .. }
             ),
+            reckoning: matches!(world.turn.phase, TurnPhase::Reckoning { .. }),
             ready: match world.turn.phase {
                 TurnPhase::Ready { ticks_left } => Some(ticks_left as f32 / tps),
                 _ => None,
@@ -3500,6 +3506,11 @@ impl SceneState {
                     .filter(|d| d.length() > 6.0)
                     .map(|d| Vec2::new(d.x * facing, d.y))
             };
+            // pixel8's frames (#567): a doomed mole shows the stunned first frame of its
+            // death, x-eyed, until the Reckoning comes for it.
+            if w.doomed && !rigged && atlas.has("worm/die/0") {
+                region = atlas.region("worm/die/0");
+            }
             // The rig (#442): posed every frame, springs and all.
             let rig_parts = rigged.then(|| {
                 crate::rig::pose(
@@ -3512,6 +3523,7 @@ impl SceneState {
                         index: w.id.0.index,
                         look,
                         hp: w.health,
+                        doomed: w.doomed,
                     },
                 )
             });
@@ -3571,6 +3583,35 @@ impl SceneState {
                     [0.8, 0.92, 1.0, 0.85],
                     Vec2::new(-25.0 * facing, -30.0),
                 );
+            }
+            // A doomed mole fizzes (#567): sparks crackle off its head and a wisp of smoke
+            // rises, like a fuse burning down to the Reckoning.
+            if w.doomed && w.mode != MovementMode::Dead {
+                let top = pos - Vec2::new(0.0, cur.worm_radius * 3.2);
+                if self.rng.unit() < 0.45 {
+                    self.burst(
+                        ParticleKind::Spark,
+                        top,
+                        2,
+                        (40.0, 110.0),
+                        (0.15, 0.35),
+                        (1.0, 2.0),
+                        [3.0, 1.9, 0.6, 1.0],
+                        Vec2::new(0.0, -60.0),
+                    );
+                }
+                if self.rng.unit() < 0.08 {
+                    self.burst(
+                        ParticleKind::Smoke,
+                        top,
+                        1,
+                        (4.0, 12.0),
+                        (0.8, 1.4),
+                        (4.0, 7.0),
+                        [0.35, 0.33, 0.32, 0.5],
+                        Vec2::new(0.0, -25.0),
+                    );
+                }
             }
             if let Some(b) = bubble {
                 self.burst(
