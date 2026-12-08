@@ -205,6 +205,10 @@ pub struct Physics {
     /// Fall damage multiplier (0 = no fall damage).
     #[serde(alias = "fall_damage_scale")]
     pub fall_damage_scale: f64,
+    /// Knockback multiplier: how far blasts and pushes throw moles, crates and objects
+    /// (#574; 1 = standard, 0 = nothing is thrown).
+    #[serde(alias = "knockback_scale")]
+    pub knockback_scale: f64,
     /// Highest step a walking worm climbs, px.
     #[serde(alias = "max_step_px")]
     pub max_step_px: u8,
@@ -220,6 +224,7 @@ impl Default for Physics {
             wind_range: 1.0,
             wind_drift: 0.0,
             fall_damage_scale: 1.0,
+            knockback_scale: 1.0,
             max_step_px: 7,
             friction_scale: 1.0,
         }
@@ -834,6 +839,8 @@ pub struct SchemeRules {
     pub wind_drift: Fx,
     /// Fall damage multiplier.
     pub fall_damage_scale: Fx,
+    /// Knockback multiplier (#574).
+    pub knockback_scale: Fx,
     /// Step height, px.
     pub max_step_px: u8,
     /// Mine fuse once triggered, ticks.
@@ -917,6 +924,11 @@ impl Scheme {
             fall_damage_scale: fx(
                 &format!("{id}.physics.fallDamageScale"),
                 self.physics.fall_damage_scale,
+                &mut r,
+            ),
+            knockback_scale: fx(
+                &format!("{id}.physics.knockbackScale"),
+                self.physics.knockback_scale,
                 &mut r,
             ),
             max_step_px: self.physics.max_step_px,
@@ -1028,6 +1040,7 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
     e.range("physics.windRange", p.wind_range, 0.0, 1.0);
     e.range("physics.windDrift", p.wind_drift, 0.0, 1.0);
     e.range("physics.fallDamageScale", p.fall_damage_scale, 0.0, 10.0);
+    e.range("physics.knockbackScale", p.knockback_scale, 0.0, 5.0);
     e.range("physics.maxStepPx", p.max_step_px as f64, 0.0, 32.0);
     e.range("physics.frictionScale", p.friction_scale, 0.0, 10.0);
     let c = &s.crates;

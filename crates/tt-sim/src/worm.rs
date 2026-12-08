@@ -71,9 +71,10 @@ pub struct MovementParams {
     pub air_steer: Fx,
     /// Fastest a high jump is steered sideways, px/tick.
     pub air_steer_max: Fx,
-    /// Drops shorter than this are free, px.
-    pub fall_threshold_px: Fx,
-    /// HP per px beyond the threshold (`scheme.fall_damage_scale`).
+    /// Landings slower than this into the ground are free, px/tick (#574).
+    pub fall_safe_speed: Fx,
+    /// HP per px/tick of landing speed beyond [`MovementParams::fall_safe_speed`]
+    /// (× `physics.fallDamageScale`).
     pub fall_damage_scale: Fx,
     /// Maximum fall damage, HP.
     pub fall_damage_cap: Fx,
@@ -84,13 +85,42 @@ pub struct MovementParams {
     pub anti_sink: bool,
     /// `misc.moleCollision` (#573): moles bump into each other ([`collide`]).
     pub collide: bool,
+    /// `physics.knockbackScale` (#574): every blast and push throws this much harder.
+    pub knockback_scale: Fx,
+}
+
+impl MovementParams {
+    /// The tallest drop that lands under [`MovementParams::fall_safe_speed`] at this
+    /// gravity, px: what walking off a ledge may risk without hurting (the AI's
+    /// `safe_walk`). A fall from rest reaches `v` after `v² / 2g`.
+    pub fn safe_drop_px(&self) -> Fx {
+        if self.gravity <= Fx::ZERO {
+            return Fx::from_int(4096);
+        }
+        self.fall_safe_speed * self.fall_safe_speed / (self.gravity * 2)
+    }
+
+    /// Fall damage for landing at `into` px/tick into the ground (#574): nothing up to
+    /// [`MovementParams::fall_safe_speed`], then [`MovementParams::fall_damage_scale`] HP
+    /// per px/tick beyond it, capped at [`MovementParams::fall_damage_cap`].
+    pub fn fall_damage(&self, into: Fx) -> Fx {
+        if into <= self.fall_safe_speed {
+            return Fx::ZERO;
+        }
+        ((into - self.fall_safe_speed) * self.fall_damage_scale)
+            .floor()
+            .min(self.fall_damage_cap)
+    }
 }
 
 /// How far either side anti-sink looks for land to put a sinking mole on, px (#523).
 pub const ANTI_SINK_REACH: i32 = 1024;
 
-/// Fall height (px, from the highest point of the fall) a mole takes no damage from (#561).
-pub const FALL_THRESHOLD_PX: i32 = 150;
+/// Landing speed a mole takes no damage from, px/tick (#561, #574): what a 150 px drop
+/// reaches under standard gravity (about twice the high jump, so jumps and hops down a step
+/// never hurt). Damage goes by the speed into the ground, not the height, so a fall under low
+/// gravity is gentler and a slam off a fast rope swing hurts.
+pub const FALL_SAFE_SPEED: Fx = Fx::from_int(6);
 
 impl Default for MovementParams {
     fn default() -> Self {
@@ -109,13 +139,15 @@ impl Default for MovementParams {
             air_steer: r(1, 20),
             air_steer_max: r(1, 2),
             // About twice the high jump (#561): jumps and hops never hurt, even down a step a
-            // couple of moles tall; a drop of a third of the screen does.
-            fall_threshold_px: Fx::from_int(FALL_THRESHOLD_PX),
-            fall_damage_scale: r(1, 4),
+            // couple of moles tall; a drop of a third of the screen does. 12 HP per px/tick
+            // beyond (#574): a 200 px drop costs about 11 HP, 300 px hits the cap.
+            fall_safe_speed: FALL_SAFE_SPEED,
+            fall_damage_scale: Fx::from_int(12),
             fall_damage_cap: Fx::from_int(30),
             wall_restitution: r(1, 4),
             anti_sink: false,
             collide: true,
+            knockback_scale: Fx::ONE,
         }
     }
 }
@@ -831,6 +863,7 @@ fn hurt(
 fn land(
     worm: &mut crate::entities::Worm,
     id: WormId,
+    into: Fx,
     t: &Terrain,
     p: &MovementParams,
     events: &mut EventQueue,
@@ -865,11 +898,8 @@ fn land(
     let fresh = worm.motion.flung == Fling::Fresh;
     worm.motion.flung = Fling::No;
     worm.motion.skid = 0;
-    let drop = worm.pos.y - worm.motion.peak_y;
-    if drop > p.fall_threshold_px && !fresh {
-        let dmg = ((drop - p.fall_threshold_px) * p.fall_damage_scale)
-            .floor()
-            .min(p.fall_damage_cap);
+    let dmg = p.fall_damage(into);
+    if dmg > Fx::ZERO && !fresh {
         damage(worm, id, dmg, DamageSource::Fall, events);
     }
 }
@@ -1199,7 +1229,9 @@ pub fn step(
                         return;
                     }
                 }
-                land(worm, id, t, p, events);
+                // How hard it hit: the speed into the surface (#574).
+                let into = n.map_or(v.y, |n| -v.dot(n)).max(Fx::ZERO);
+                land(worm, id, into, t, p, events);
                 return;
             }
             // Pinned against a wall it can't slide down (pixel centres a hair inside the
@@ -1314,15 +1346,13 @@ fn skid(
     p: &MovementParams,
     events: &mut EventQueue,
 ) -> Option<Vec2Fx> {
-    // The first touch after a blast is free; later ones hurt by the fall since the last.
+    let into = -v.dot(n); // speed into the ground
+                          // The first touch after a blast is free; later ones hurt by how hard they hit (#574).
     if worm.motion.flung == Fling::Fresh {
         worm.motion.flung = Fling::Touched;
     } else {
-        let drop = worm.pos.y - worm.motion.peak_y;
-        if drop > p.fall_threshold_px {
-            let dmg = ((drop - p.fall_threshold_px) * p.fall_damage_scale)
-                .floor()
-                .min(p.fall_damage_cap);
+        let dmg = p.fall_damage(into);
+        if dmg > Fx::ZERO {
             damage(worm, id, dmg, DamageSource::Fall, events);
             if !worm.is_present() {
                 return Some(Vec2Fx::ZERO);
@@ -1331,7 +1361,6 @@ fn skid(
     }
     worm.motion.peak_y = worm.pos.y;
     worm.motion.skid = worm.motion.skid.saturating_add(1);
-    let into = -v.dot(n); // speed into the ground
     let e = if into > BOUNCE_MIN {
         RESTITUTION
     } else {
@@ -1984,14 +2013,47 @@ mod tests {
     }
 
     #[test]
+    fn fall_damage_goes_by_landing_speed() {
+        // #574: free up to the safe speed (a 150 px drop at standard gravity), then 12 HP
+        // per px/tick, capped.
+        let p = MovementParams::default();
+        assert_eq!(p.fall_damage(Fx::from_int(5)), Fx::ZERO);
+        assert_eq!(p.fall_damage(FALL_SAFE_SPEED), Fx::ZERO);
+        assert_eq!(p.fall_damage(Fx::from_int(7)), Fx::from_int(12));
+        assert_eq!(p.fall_damage(Fx::from_int(12)), p.fall_damage_cap);
+        assert_eq!(p.safe_drop_px().round_int(), 150);
+    }
+
+    #[test]
+    fn the_same_drop_hurts_less_under_low_gravity() {
+        // #574: by speed, not height. 260 px at standard gravity hurts; at half, it's gentle.
+        let t = cliff(0);
+        let drop = 260;
+        let mut w = worm_at(30, 200 - drop);
+        run(&mut w, &t, 300, |_| Buttons::empty());
+        let normal = 100 - w.health.floor_int();
+        let mut w = worm_at(30, 200 - drop);
+        let mut p = MovementParams::default();
+        p.gravity /= 2;
+        run_with(&mut w, &t, 400, &p, |_| Buttons::empty());
+        let low = 100 - w.health.floor_int();
+        assert!(normal >= 15, "standard gravity: {normal}");
+        assert_eq!(low, 0, "half gravity: {low}");
+    }
+
+    #[test]
     fn long_falls_hurt_and_are_capped() {
         let t = cliff(0);
         let p = MovementParams::default();
         let drop = 190;
         let mut w = worm_at(30, 200 - drop);
         let ev = run(&mut w, &t, 200, |_| Buttons::empty());
-        let want = ((drop - FALL_THRESHOLD_PX) as i64 / 4).min(30);
-        assert_eq!(w.health, Fx::from_int(100 - want as i32), "{:?}", w.health);
+        // The speed it lands at (v² = 2gh, one tick's worth of discretisation either way).
+        let lost = 100 - w.health.floor_int();
+        assert!(
+            (4..=9).contains(&lost),
+            "a 190 px drop costs a few HP: {lost}"
+        );
         let dmg: Vec<_> = ev.clone().drain().collect();
         assert!(matches!(
             dmg[0],

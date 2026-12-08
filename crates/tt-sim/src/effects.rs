@@ -263,6 +263,8 @@ pub(crate) fn blast(
     immune: Option<WormId>,
 ) {
     let r_worm = world.rules.movement.radius;
+    // `physics.knockbackScale` (#574): everything is thrown that much harder.
+    let knockback = knockback * world.rules.movement.knockback_scale;
     let ids: Vec<WormId> = world.worms.iter().map(|(id, _)| id).collect();
     // Friendly fire off: teammates still get knocked about, but take no damage.
     let spared: Vec<WormId> = ids
@@ -706,6 +708,40 @@ mod tests {
             None,
         );
         (w, c, id)
+    }
+
+    #[test]
+    fn the_scheme_scales_knockback() {
+        // #574: physics.knockbackScale.
+        let speed = |scale: Fx| {
+            let c = content(&[]);
+            let mut w = world(&c);
+            w.rules.movement.knockback_scale = scale;
+            let id = w.spawn_worm(TeamId(0), IVec2::new(400, 299), Fx::from_int(100));
+            run(&mut w, &c, 5);
+            let at = w.worms.get(id).expect("w").pos + Vec2Fx::from_ints(-6, 2);
+            let r = Fx::from_int(40);
+            let dmg = Fx::from_int(30);
+            blast(
+                &mut w,
+                at,
+                r,
+                Falloff::Linear,
+                dmg,
+                Fx::ONE,
+                None,
+                DamageSource::Environment,
+                None,
+            );
+            w.worms.get(id).expect("w").vel.length()
+        };
+        let (one, two) = (speed(Fx::ONE), speed(Fx::from_int(2)));
+        let ratio = two / one;
+        assert!(
+            ratio > Fx::from_ratio(19, 10) && ratio < Fx::from_ratio(21, 10),
+            "{ratio:?}"
+        );
+        assert_eq!(speed(Fx::ZERO), Fx::ZERO, "nothing is thrown");
     }
 
     #[test]
