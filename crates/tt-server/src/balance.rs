@@ -110,6 +110,33 @@ pub struct MatchStats {
     pub deaths: BTreeMap<Cause, u32>,
     /// Per weapon, by base id (a `~parent/child` copy counts for its parent).
     pub weapons: BTreeMap<String, WeaponStats>,
+    /// The team ahead in total health at each turn's start (`None` on a tie), for "does
+    /// the leader at mid-match win" (#695).
+    pub leaders: Vec<Option<TeamId>>,
+    /// Turns started after sudden death began (#695: no match should run long past it).
+    pub turns_after_sudden_death: u32,
+}
+
+impl MatchStats {
+    /// The team ahead at the match's middle turn, if one was.
+    pub fn mid_leader(&self) -> Option<TeamId> {
+        self.leaders.get(self.leaders.len() / 2).copied().flatten()
+    }
+}
+
+/// The team with the most total health among living moles; `None` on a tie.
+fn leader(world: &World) -> Option<TeamId> {
+    let mut totals: BTreeMap<u8, i64> = BTreeMap::new();
+    for (_, w) in world.worms.iter().filter(|(_, w)| w.is_alive()) {
+        *totals.entry(w.team.0).or_default() += w.health.raw();
+    }
+    let mut v: Vec<(u8, i64)> = totals.into_iter().collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.1));
+    match v.as_slice() {
+        [a, b, ..] if a.1 == b.1 => None,
+        [a, ..] => Some(TeamId(a.0)),
+        [] => None,
+    }
 }
 
 /// The id a weapon is reported under: a private copy `~parent/child` counts for `parent`.
@@ -166,6 +193,10 @@ pub fn observe(
             match ev {
                 SimEvent::TurnStarted { team: t, .. } => {
                     m.turns += 1;
+                    m.leaders.push(leader(&world));
+                    if m.sudden_death {
+                        m.turns_after_sudden_death += 1;
+                    }
                     m.first.get_or_insert(t);
                     team = Some(t);
                     picked = false;
@@ -279,6 +310,13 @@ pub struct Targets {
     pub min_vehicle_share: f64,
     /// Largest first-player win rate off 50%.
     pub max_first_player_edge: f64,
+    /// Most of the decided matches the team ahead at mid-match may win (#695).
+    #[serde(default = "default_leader_wins")]
+    pub max_leader_wins: f64,
+}
+
+fn default_leader_wins() -> f64 {
+    0.75
 }
 
 impl Default for Targets {
@@ -293,6 +331,7 @@ impl Default for Targets {
             min_event_share: 0.9,
             min_vehicle_share: 0.4,
             max_first_player_edge: 0.1,
+            max_leader_wins: default_leader_wins(),
         }
     }
 }
@@ -331,6 +370,10 @@ pub struct Summary {
     pub median_turns: u32,
     /// Share of matches reaching sudden death.
     pub sudden_death_share: f64,
+    /// Share of decided matches with a leader at mid-match that the leader won (#695).
+    pub leader_wins: f64,
+    /// Most turns any match ran after sudden death began (#695).
+    pub max_turns_after_sudden_death: u32,
 }
 
 impl Report {
@@ -396,6 +439,12 @@ impl Report {
         let decided: Vec<_> = self.matches.iter().filter(|m| m.winner.is_some()).collect();
         let first = decided.iter().filter(|m| m.winner == m.first).count() as f64
             / decided.len().max(1) as f64;
+        let led: Vec<_> = decided
+            .iter()
+            .filter(|m| m.mid_leader().is_some())
+            .collect();
+        let leader_wins = led.iter().filter(|m| m.winner == m.mid_leader()).count() as f64
+            / led.len().max(1) as f64;
         let mut turns: Vec<u32> = self.matches.iter().map(|m| m.turns).collect();
         turns.sort_unstable();
         Summary {
@@ -410,6 +459,13 @@ impl Report {
             first_player_wins: first,
             median_turns: turns.get(turns.len() / 2).copied().unwrap_or(0),
             sudden_death_share: share(&|m| m.sudden_death),
+            leader_wins,
+            max_turns_after_sudden_death: self
+                .matches
+                .iter()
+                .map(|m| m.turns_after_sudden_death)
+                .max()
+                .unwrap_or(0),
         }
     }
 
@@ -457,6 +513,13 @@ impl Report {
                 "{:.0}% of matches see a vehicle (target ≥ {:.0}%)",
                 s.vehicle_share * 100.0,
                 t.min_vehicle_share * 100.0
+            ));
+        }
+        if s.leader_wins > t.max_leader_wins {
+            out.push(format!(
+                "the team ahead at mid-match wins {:.0}% of decided matches (target ≤ {:.0}%)",
+                s.leader_wins * 100.0,
+                t.max_leader_wins * 100.0
             ));
         }
         if (s.first_player_wins - 0.5).abs() > t.max_first_player_edge {
@@ -537,8 +600,19 @@ impl Report {
         let _ = writeln!(o, "| Median turns | {} | |", s.median_turns);
         let _ = writeln!(
             o,
-            "| Reached sudden death | {:.0}% | |\n",
+            "| Reached sudden death | {:.0}% | |",
             s.sudden_death_share * 100.0
+        );
+        let _ = writeln!(
+            o,
+            "| Leader at mid-match wins | {:.0}% | ≤ {:.0}% |",
+            s.leader_wins * 100.0,
+            t.max_leader_wins * 100.0
+        );
+        let _ = writeln!(
+            o,
+            "| Most turns past sudden death | {} | |\n",
+            s.max_turns_after_sudden_death
         );
         let mut deaths: BTreeMap<Cause, u32> = BTreeMap::new();
         for m in &self.matches {

@@ -572,6 +572,11 @@ pub struct TurnSnap {
     pub digging: bool,
     /// How far the match is from sudden death (#647); `None` when it never comes.
     pub round: Option<RoundClock>,
+    /// The match's act (#695): 1 the opening, 2 the midgame, 3 the endgame (the last third
+    /// before sudden death), 4 sudden death; 0 when the match has no sudden death.
+    pub act: u8,
+    /// How far the sudden-death storm has closed in from each side, px (#695).
+    pub storm_px: f32,
 }
 
 /// The match's clock to sudden death (#647).
@@ -605,6 +610,27 @@ impl RoundClock {
             });
         }
         tt_sim::sudden_death::turns_until(world).map(RoundClock::Turns)
+    }
+
+    /// The match's act (#695): thirds of the way to sudden death, by the round's time if
+    /// it has a limit, else by turns; 4 once sudden death is on; 0 without one.
+    pub fn act(world: &World) -> u8 {
+        let r = &world.rules.sudden_death;
+        if r.mode.is_none() {
+            return 0;
+        }
+        if world.turn.sudden_death {
+            return 4;
+        }
+        let third = match (
+            world.tick.saturating_mul(3).checked_div(r.round_ticks),
+            (world.turn.turn_number.saturating_sub(1) as u64 * 3)
+                .checked_div(r.trigger_turn as u64),
+        ) {
+            (Some(t), _) | (None, Some(t)) => t,
+            (None, None) => return 0,
+        };
+        third.min(2) as u8 + 1
     }
 }
 
@@ -890,6 +916,8 @@ impl SceneSnapshot {
                 _ => None,
             }),
             round: RoundClock::of(world),
+            act: RoundClock::act(world),
+            storm_px: tt_sim::sudden_death::storm_px(world) as f32,
             digging: world
                 .turn
                 .dig
@@ -1695,6 +1723,10 @@ pub struct SceneState {
     /// The world rectangle in view (with a margin), for culling decoration; `None` draws
     /// it all.
     pub view: Option<(Vec2, Vec2)>,
+    /// The map's size, px (from [`SceneState::read_terrain`]).
+    map: Vec2,
+    /// The storm's edge as drawn (#695), eased toward the snapshot's.
+    storm: f32,
     /// Tracers on screen (#511).
     tracers: Vec<crate::tracers::Tracer>,
     /// Each ray weapon's tracer look (#511); [`SceneState::set_weapons`] fills it.
@@ -1817,6 +1849,8 @@ impl Default for SceneState {
             motes: Default::default(),
             decor: Default::default(),
             view: None,
+            map: Vec2::ZERO,
+            storm: 0.0,
             tracers: Vec::new(),
             tracer_styles: BTreeMap::new(),
             hits: Vec::new(),
@@ -2458,6 +2492,187 @@ impl SceneState {
                 [3.0, 2.0, 0.8, 1.0],
                 Vec2::new(0.0, -30.0),
             );
+        }
+    }
+
+    /// The sudden-death storm (#695): a dark wall of churning cloud over each side of the
+    /// map up to where it has closed in, billowing at its inner edge, lit from inside by
+    /// lightning, rain driving through it. It eases in over a second as it advances.
+    fn draw_storm(&mut self, atlas: &GpuAtlas, target: f32, dt: f32, time: f32) {
+        if target <= 0.0 {
+            self.storm = 0.0;
+            return;
+        }
+        self.storm += (target - self.storm) * (1.0 - (-dt * 2.5).exp());
+        if !atlas.has("hud/white") || self.map.x <= 0.0 {
+            return;
+        }
+        let edge = self.storm;
+        let top = -1024.0;
+        let h = self.map.y + 2048.0;
+        let white = atlas.region("hud/white");
+        let smoke = atlas.has("fx/smoke").then(|| atlas.region("fx/smoke"));
+        let glow = atlas.has("fx/glow").then(|| atlas.region("fx/glow"));
+        let streak = atlas.has("fx/streak").then(|| atlas.region("fx/streak"));
+        let hash = |a: f32| ((a * 12.9898).sin() * 43_758.547).fract().abs();
+        let cloud = [0.045, 0.04, 0.06];
+        let layer = &mut self.instances[Layer::Overlay as usize];
+        for side in [-1.0f32, 1.0] {
+            // From far past the map's side to the storm's edge; `inward` points at the eye.
+            let (outer, inner) = if side < 0.0 {
+                (-1024.0, edge)
+            } else {
+                (self.map.x + 1024.0, self.map.x - edge)
+            };
+            let inward = -side;
+            let width = (inner - outer).abs();
+            // The body: nearly opaque well inside (the sky is HDR-bright, so anything less
+            // reads as grey fog), thinning toward the edge over `FADE` px.
+            const FADE: f32 = 120.0;
+            const BANDS: usize = 24;
+            let body_w = (width - FADE).max(0.0);
+            layer.push(
+                SpriteInstance::new(
+                    white,
+                    Vec2::new(outer - inward * -body_w / 2.0, top + h / 2.0),
+                    0.0,
+                    1.0,
+                    [cloud[0], cloud[1], cloud[2], 0.95],
+                )
+                .sized(Vec2::new(body_w, h)),
+            );
+            // A smooth ramp: thin bands whose alphas compose to a smoothstep.
+            let bw = FADE / BANDS as f32;
+            let mut covered = 0.0f32;
+            for k in 0..BANDS {
+                let f = (k as f32 + 1.0) / BANDS as f32;
+                let want = 0.95 * f * f * (3.0 - 2.0 * f);
+                // This band and every band further in overlap it: draw only what's missing.
+                let a = ((want - covered) / (1.0 - covered)).clamp(0.0, 1.0);
+                covered = want;
+                let from = inner - inward * (bw * k as f32);
+                let span = FADE - bw * k as f32;
+                layer.push(
+                    SpriteInstance::new(
+                        white,
+                        Vec2::new(from - inward * span / 2.0, top + h / 2.0),
+                        0.0,
+                        1.0,
+                        [cloud[0], cloud[1], cloud[2], a],
+                    )
+                    .sized(Vec2::new(span, h)),
+                );
+            }
+            // Billows rolling along the edge and churning inside: big smoke puffs turning
+            // slowly, bobbing, swelling and shrinking.
+            if let Some(smoke) = smoke {
+                let n = ((h / 70.0) as usize).min(160);
+                for i in 0..n {
+                    let s = i as f32 + side * 0.37;
+                    let depth = hash(s) * 260.0;
+                    let r = 70.0 + hash(s + 0.5) * 90.0;
+                    let drift = (time * (0.15 + 0.2 * hash(s + 1.1))
+                        + hash(s + 2.0) * std::f32::consts::TAU)
+                        .sin();
+                    let x = inner - inward * (depth - 30.0 + 22.0 * drift);
+                    let y = top
+                        + (i as f32 + 0.5) * h / n as f32
+                        + 30.0 * (time * 0.23 + hash(s + 3.0) * std::f32::consts::TAU).cos();
+                    let swell =
+                        1.0 + 0.12 * (time * 0.6 + hash(s + 4.0) * std::f32::consts::TAU).sin();
+                    let shade = 0.6 + 0.6 * hash(s + 5.0);
+                    layer.push(
+                        SpriteInstance::new(
+                            smoke,
+                            Vec2::new(x, y),
+                            time * 0.08 * (hash(s + 6.0) - 0.5)
+                                + hash(s + 7.0) * std::f32::consts::TAU,
+                            1.0,
+                            [
+                                cloud[0] * shade * 2.2,
+                                cloud[1] * shade * 2.2,
+                                cloud[2] * shade * 2.6,
+                                0.9,
+                            ],
+                        )
+                        .sized(Vec2::splat(2.0 * r * swell)),
+                    );
+                }
+            }
+            // Lightning: now and then a flash inside the cloud and a bolt down its edge.
+            let beat = time * 0.45 + if side < 0.0 { 0.0 } else { 0.5 };
+            let phase = beat.fract();
+            if phase < 0.09 {
+                let n = beat.floor();
+                let fade = 1.0 - phase / 0.09;
+                let flicker = if (phase * 60.0) as i32 % 3 == 1 {
+                    0.35
+                } else {
+                    1.0
+                };
+                let y = top + 1024.0 + hash(n * 3.3 + side) * (self.map.y * 0.6);
+                let x = inner - inward * (40.0 + hash(n * 5.1 + side) * 180.0);
+                if let Some(glow) = glow {
+                    layer.push(
+                        SpriteInstance::new(
+                            glow,
+                            Vec2::new(x, y),
+                            0.0,
+                            1.0,
+                            [1.4, 1.3, 2.4, 0.55 * fade * flicker],
+                        )
+                        .sized(Vec2::splat(520.0)),
+                    );
+                }
+                if let Some(streak) = streak {
+                    let mut at = Vec2::new(x, y - 140.0);
+                    for seg in 0..5 {
+                        let to = at + Vec2::new((hash(n + seg as f32 * 1.7) - 0.5) * 70.0, 70.0);
+                        let d = to - at;
+                        layer.push(
+                            SpriteInstance::new(
+                                streak,
+                                (at + to) / 2.0,
+                                d.y.atan2(d.x),
+                                1.0,
+                                [3.0 * flicker, 2.9 * flicker, 4.5 * flicker, fade],
+                            )
+                            .sized(Vec2::new(d.length() + 4.0, 5.0)),
+                        );
+                        at = to;
+                    }
+                }
+            }
+            // The edge: a thin band of cold light where the cloud meets clear air.
+            let flick = 0.5 + 0.3 * ((time * 1.7 + side).sin() * (time * 5.3).cos()).abs();
+            layer.push(
+                SpriteInstance::new(
+                    white,
+                    Vec2::new(inner, top + h / 2.0),
+                    0.0,
+                    1.0,
+                    [0.5 * flick, 0.5 * flick, 0.9 * flick, 0.35],
+                )
+                .sized(Vec2::new(2.0, h)),
+            );
+            // Driving rain, slanting in toward the eye.
+            let n = (width * h / 9000.0).clamp(0.0, 700.0) as usize;
+            for i in 0..n {
+                let s = i as f32 + side * 0.61;
+                let x = outer.min(inner) + hash(s + 8.0) * width;
+                let y = top + ((hash(s + 9.0) * h + time * 1100.0) % h);
+                let a = 0.25 + 0.3 * hash(s + 10.0);
+                layer.push(
+                    SpriteInstance::new(
+                        white,
+                        Vec2::new(x, y),
+                        std::f32::consts::FRAC_PI_2 + inward * 0.3,
+                        1.0,
+                        [0.6, 0.64, 0.78, a],
+                    )
+                    .sized(Vec2::new(26.0, 1.3)),
+                );
+            }
         }
     }
 
@@ -3124,6 +3339,7 @@ impl SceneState {
         // The sea's waves (#515): sized to the map, the shore found again when the level
         // moves or a crater opens near the waterline.
         self.waves.resize(terrain.width() as f32);
+        self.map = Vec2::new(terrain.width() as f32, terrain.height() as f32);
         let level = to_f32(terrain.water_level);
         let near_line = events.iter().any(|e| {
             matches!(e, SimEvent::TerrainCarved { center, radius }
@@ -3762,6 +3978,7 @@ impl SceneState {
             }
         }
         self.draw_crusts(atlas, time);
+        self.draw_storm(atlas, cur.turn.storm_px, dt, time);
 
         // Reactions (#516): a mole's team cheers when it hurts an enemy and facepalms when it
         // hurts itself; a kill gets a fist pump. Emotes play on the sending team's moles.

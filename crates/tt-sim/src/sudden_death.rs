@@ -21,7 +21,18 @@ pub enum SuddenDeathKind {
     HealthTo1,
     /// Meteors fall every turn.
     Doomsday,
+    /// A storm closes in from both sides (#695): [`SuddenDeathRules::storm`] px a turn
+    /// (at least an eighth of the map's width), hurting every mole in it at each turn's
+    /// end, [`STORM_DAMAGE`] HP more each turn.
+    Storm,
 }
+
+/// HP the storm takes from each mole caught in it at its first turn's end; the n-th turn
+/// takes n times this.
+pub const STORM_DAMAGE: i32 = 15;
+
+/// The storm stops closing with this much of the map's middle still clear, px.
+pub const STORM_EYE_PX: i32 = 160;
 
 /// Sudden-death settings (state; from the scheme, off without one).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -36,6 +47,24 @@ pub struct SuddenDeathRules {
     pub rise: Fx,
     /// The meteor event `Doomsday` starts (`content/effects/doomsday.ron`).
     pub doomsday: Option<u16>,
+    /// How far the `Storm` closes in from each side per turn, px.
+    pub storm: Fx,
+}
+
+/// How far the storm has closed in from each side of the map, px (0 before it starts or
+/// outside `Storm`).
+pub fn storm_px(world: &World) -> i32 {
+    world.turn.storm
+}
+
+/// Whether a point at `x` is inside the storm.
+pub fn in_storm(world: &World, x: Fx) -> bool {
+    let s = world.turn.storm;
+    if s <= 0 {
+        return false;
+    }
+    let x = x.floor_int();
+    x < s as i64 || x >= world.terrain.width() as i64 - s as i64
 }
 
 /// Turns until sudden death starts: `Some(0)` once it has, `None` if it never will or the
@@ -84,6 +113,26 @@ pub(crate) fn check_phase(world: &mut World) {
     if mode == SuddenDeathKind::Doomsday {
         if let Some(event) = r.doomsday {
             crate::environment::start_now(world, event);
+        }
+    }
+    if mode == SuddenDeathKind::Storm {
+        let most = (world.terrain.width() as i32 - STORM_EYE_PX).max(0) / 2;
+        let step = (r.storm.floor_int().clamp(0, i32::MAX as i64) as i32)
+            .max(world.terrain.width() as i32 / 8);
+        world.turn.storm = (world.turn.storm + step).min(most);
+        world.turn.storm_turns = world.turn.storm_turns.saturating_add(1);
+        let hurt = Fx::from_int(STORM_DAMAGE * world.turn.storm_turns as i32);
+        let caught: alloc::vec::Vec<WormId> = world
+            .worms
+            .iter()
+            .filter(|(_, w)| w.is_alive() && in_storm(world, w.pos.x))
+            .map(|(id, _)| id)
+            .collect();
+        for id in caught {
+            if let Some(w) = world.worms.get_mut(id) {
+                // Riders aren't sheltered: the storm reaches into the hull.
+                worm::damage(w, id, hurt, DamageSource::SuddenDeath, &mut world.events);
+            }
         }
     }
     let t = &mut world.terrain;
@@ -165,6 +214,40 @@ mod tests {
         assert_eq!(turns_until(&w), Some(0));
         assert!(w.worms.iter().all(|(_, x)| x.health == Fx::ONE));
         assert!(w.terrain.water_level < sea, "the sea rises once it starts");
+    }
+
+    #[test]
+    fn the_storm_closes_in_from_both_sides_and_hurts_who_it_catches() {
+        // #695: a mole at x 100 of 512 is caught once the storm has come 101 px in.
+        let c = content("intermediate");
+        let mut w = world(&c);
+        w.rules.sudden_death.mode = Some(SuddenDeathKind::Storm);
+        w.rules.sudden_death.trigger_turn = 2;
+        w.rules.sudden_death.storm = Fx::from_int(64);
+        w.rules.sudden_death.rise = Fx::ZERO;
+        let hp = |w: &World| -> Vec<Fx> { w.worms.iter().map(|(_, x)| x.health).collect() };
+        play(&mut w, &c, 1);
+        assert_eq!(storm_px(&w), 0);
+        let before = hp(&w);
+        play(&mut w, &c, 2);
+        assert_eq!(storm_px(&w), 64, "one turn in");
+        assert_eq!(hp(&w), before, "nobody inside yet");
+        play(&mut w, &c, 3);
+        assert_eq!(storm_px(&w), 128);
+        assert!(in_storm(&w, Fx::from_int(100)) && in_storm(&w, Fx::from_int(400)));
+        assert!(!in_storm(&w, Fx::from_int(256)));
+        let after = hp(&w);
+        for (b, a) in before.iter().zip(&after) {
+            // The storm's second turn: twice the damage.
+            assert_eq!(
+                *b - *a,
+                Fx::from_int(2 * STORM_DAMAGE),
+                "{before:?} → {after:?}"
+            );
+        }
+        // It stops with the middle still clear.
+        play(&mut w, &c, 12);
+        assert_eq!(storm_px(&w), (512 - STORM_EYE_PX) / 2);
     }
 
     #[test]

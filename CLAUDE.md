@@ -279,8 +279,20 @@ EndTurn → [Reckoning] → SuddenDeathCheck → CrateDrop → EnvironmentalTick
   default, 12 `artillery`, 10 `pro`, 8 `survivor`; the turn count is a backstop),
   telegraphed three turns ahead. The HUD counts the round down (#647,
   `scene::RoundClock`). `HealthTo1`
-  drops every worm to 1 HP, `Doomsday` starts the `doomsday` event each turn, and in every
-  mode the sea then rises `water_rise_px_per_turn` px per turn.
+  drops every worm to 1 HP, `Doomsday` starts the `doomsday` event each turn, `Storm`
+  (#695, `intermediate`) closes in from both sides `storm_px_per_turn` px a turn (at
+  least ⅛ of the map's width, stopping with `STORM_EYE_PX` clear; `TurnState::storm`),
+  hurting every living mole in it 15 HP × the storm's turn at each turn's end, and in every
+  mode the sea then rises `water_rise_px_per_turn` px per turn. The storm is drawn as a
+  dark wall of churning cloud, lit by lightning, with a cold edge and driving rain
+  (`SceneState::draw_storm`; `cargo run -p tt-render --example storm_gallery`).
+- **Acts** (#695): a match is three acts, thirds of the way to sudden death by round time
+  (else turns; `RoundClock::act`, `TurnSnap::act`). The round clock leads with the act
+  (I, II, III) and a new act gets a banner and the `ui/warning` sting
+  (`HudState::watch_act`). Schemes escalate by act through `crates.tiers`,
+  `environment.ramp` and `crates.underdog` (§8.3, §9.1). `tt-server --balance` reports how
+  often the team ahead at mid-match wins (target ≤ 75%, `maxLeaderWins`) and the most turns
+  played past sudden death.
 
 ### 4.4 Worm physics
 
@@ -950,7 +962,8 @@ environment: (
 `intermediate`, `pro` and `crazy_crates` turn events on (#687: 2–4, 1–3 and 3–5 a match,
 from turn 3, every non-lethal event weighted and biased by the theme; theme bias only scales
 events the scheme lists), and `intermediate` sets `object_density` 0.25. The match's event count is rolled once on the `ENVIRONMENT` stream. Each `EnvironmentalTick`
-has a 1-in-3 chance to pick a weighted event (not before `earliestTurn`), telegraphed
+has a 1-in-3 chance to pick a weighted event (not before `earliestTurn`; with `ramp`, #695,
+the chance rises by that much per turn past it: `intermediate` 0.03, `pro` 0.02), telegraphed
 `announceTurnsAhead` turns early (`EnvAnnounced`, the HUD banner), then `EnvStarted` and
 `EnvEnded`. **Always telegraph**: surprise global damage is bad game feel and worse netcode UX.
 Weight keys must name loaded events.
@@ -970,7 +983,13 @@ Weight keys must name loaded events.
 - **Placement:** a random column's top surface above water, preferring the `ReachField` area
   holding most grounded worms (built only when the roll passes, ≤ ~17 ms on Huge maps),
   falling back after `REACH_TRIES`. It parachutes down at 1.25 px/tick from at most 240 px
-  (`DROP_HEIGHT`) under a swaying canopy.
+  (`DROP_HEIGHT`) under a swaying canopy. With `crates.underdog` (#695; `intermediate`
+  0.35, `pro` 0.25) that share of crates lands within `UNDERDOG_REACH_PX` (160) of a mole of
+  the team with the least total health (`crates::underdog_team`), on ground it can reach.
+- **Tiers** (#695): `crates.tiers` lists `(fromTurn, scale)` bands; from each band's turn on
+  the weapon weights are multiplied by its scale, by weapon id or category (`super`, `air`,
+  …; `CrateRules::weights_at`). `intermediate` drops no supers in the opening, some from
+  turn 8, and twice as many from turn 16.
 - **Play:** blasts knock it loose; any living worm touching it collects it
   (`CrateCollected`). A falling crate holds the Interlude until it lands, up to 6 s past the
   gap (#346); crates knocked loose mid-turn never hold Settle.
@@ -2031,14 +2050,16 @@ tests, benches and tools.
 ```
 match:    teams(2..8), moles_per_team(1..8), mole_health, team_health_pool, turn_time_s,
           retreat_time_s, ready_time_s, turn_gap_s, round_time_limit_min, hot_seat
-sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Doomsday|None), water_rise_px_per_turn
+sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Doomsday|Storm|None), water_rise_px_per_turn,
+          storm_px_per_turn
 physics:  gravity, wind_range, wind_drift, fall_damage_scale, knockback_scale, max_step_px,
           friction_scale
 crates:   rate, health_amount, trap_chance, vehicle_crate_chance, utility_chance,
-          fuel_chance, exclusions
+          fuel_chance, exclusions, underdog, tiers
 mines:    fuse_seconds, dud_chance, trigger_radius_px
 map:      map_type, theme, size, cavern, object_density
-environment: enabled, events_per_match, earliest_turn, weights, theme_bias, announce_turns_ahead
+environment: enabled, events_per_match, earliest_turn, weights, theme_bias, announce_turns_ahead,
+          ramp
 ai:       difficulty, think_ms, takeover_on_drop
 weapons:  per-weapon overrides (§7.4)
 vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns, overrides

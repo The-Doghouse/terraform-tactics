@@ -62,6 +62,8 @@ pub struct EnvRules {
     pub weights: Vec<(u16, Fx)>,
     /// The event definitions (content `effects`, id order).
     pub events: Vec<ResolvedEnvEvent>,
+    /// The chance of an event rises this much per turn past `earliest_turn` (#695).
+    pub ramp: Fx,
 }
 
 /// A telegraphed event.
@@ -244,7 +246,19 @@ pub(crate) fn tick_phase(world: &mut World) {
     }
     let announce = r.announce;
     let starts = next + announce;
-    if world.env.remaining.unwrap_or(0) == 0 || starts < r.earliest_turn || rng.below(3) != 0 {
+    if world.env.remaining.unwrap_or(0) == 0 || starts < r.earliest_turn {
+        return;
+    }
+    // 1 in 3 a turn, rising by `ramp` a turn once events may start (#695). Without a ramp
+    // the draw is the one it always was.
+    let skip = if r.ramp > Fx::ZERO {
+        let past = Fx::from_int((starts - r.earliest_turn).min(10_000) as i32);
+        let chance = (Fx::ONE / Fx::from_int(3) + r.ramp * past).min(Fx::ONE);
+        rng.unit() >= chance
+    } else {
+        rng.below(3) != 0
+    };
+    if skip {
         return;
     }
     let total = r.weights.iter().fold(Fx::ZERO, |a, (_, w)| a + *w);
@@ -639,6 +653,34 @@ mod tests {
             assert_eq!(*turn, aturn + 1, "one turn later");
             assert!(*turn >= 2);
         }
+    }
+
+    #[test]
+    fn a_ramp_makes_events_likelier_as_the_match_goes_on() {
+        // #695: environment.ramp.
+        let c = content("blast_zone");
+        let count = |ramp: Fx| {
+            let mut w = world(&c);
+            w.rules.env.ramp = ramp;
+            w.env.remaining = Some(1000);
+            let mut n = 0;
+            for turn in 0..40 {
+                w.turn.turn_number = turn;
+                tick_phase(&mut w);
+                n += w
+                    .events
+                    .drain()
+                    .filter(|e| matches!(e, SimEvent::EnvAnnounced { .. }))
+                    .count();
+            }
+            n
+        };
+        let flat = count(Fx::ZERO);
+        let steep = count(Fx::ONE);
+        // A ramp of 1 makes every turn past the first eligible one announce (or start the
+        // pending event): about one announcement every two turns.
+        assert!(steep >= 17, "{steep}");
+        assert!(steep > flat, "{steep} vs {flat}");
     }
 
     #[test]

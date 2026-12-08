@@ -78,6 +78,11 @@ pub struct CrateRules {
     pub jetpack: Option<WeaponId>,
     /// Donor cards (#567): a team's last mole leaves its weapons behind in a crate.
     pub donor: bool,
+    /// Chance a crate lands near the team with the least total health (#695).
+    pub underdog: Fx,
+    /// `(from turn, weights)` bands replacing `weights` from that turn on, in turn order
+    /// (`crates.tiers`, #695).
+    pub tiers: Vec<(u32, Vec<(WeaponId, Fx)>)>,
 }
 
 impl CrateRules {
@@ -102,6 +107,47 @@ impl CrateRules {
             })
             .map(|(id, w)| (id, w.crate_probability))
             .collect()
+    }
+
+    /// The scheme's crate tiers as weight tables (#695): each base weight times the
+    /// tier's scale for the weapon's id, else its category, else 1. Zero weights drop out.
+    pub fn tiers(
+        content: &Content,
+        base: &[(WeaponId, Fx)],
+        tiers: &[tt_content::scheme::CrateTier],
+    ) -> Vec<(u32, Vec<(WeaponId, Fx)>)> {
+        let mut out: Vec<(u32, Vec<(WeaponId, Fx)>)> = tiers
+            .iter()
+            .map(|t| {
+                let scale = |id: WeaponId| {
+                    let w = content.weapons.get(id);
+                    let by_id = w.and_then(|w| t.scale.get(&w.id));
+                    let by_cat = w
+                        .and_then(|w| t.scale.get(tt_content::modifier::category_name(w.category)));
+                    by_id
+                        .or(by_cat)
+                        .and_then(|v| tt_content::fixed::decimal_to_fx(*v).ok())
+                        .unwrap_or(Fx::ONE)
+                };
+                let weights = base
+                    .iter()
+                    .map(|(id, w)| (*id, *w * scale(*id)))
+                    .filter(|(_, w)| *w > Fx::ZERO)
+                    .collect();
+                (t.from_turn, weights)
+            })
+            .collect();
+        out.sort_by_key(|(from, _)| *from);
+        out
+    }
+
+    /// The weapon weights in force on turn `turn`: the last tier reached, else the base.
+    pub fn weights_at(&self, turn: u32) -> &[(WeaponId, Fx)] {
+        self.tiers
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= turn)
+            .map_or(&self.weights[..], |(_, w)| &w[..])
     }
 
     /// The first jetpack weapon (a `Movement(Jetpack)` launch), for fuel crates.
@@ -192,7 +238,8 @@ pub(crate) fn drop_phase(world: &mut World) {
     } else if health_ok && rng.below(10) < 3 {
         CrateContents::Health(rules.health.ceil_int().clamp(0, u16::MAX as i64) as u16)
     } else {
-        let total = rules.weights.iter().fold(Fx::ZERO, |a, (_, w)| a + *w);
+        let weights = rules.weights_at(world.turn.turn_number);
+        let total = weights.iter().fold(Fx::ZERO, |a, (_, w)| a + *w);
         if total <= Fx::ZERO {
             if !health_ok {
                 return;
@@ -200,8 +247,8 @@ pub(crate) fn drop_phase(world: &mut World) {
             CrateContents::Health(rules.health.ceil_int().clamp(0, u16::MAX as i64) as u16)
         } else {
             let mut pick = rng.unit() * total;
-            let mut chosen = rules.weights[rules.weights.len() - 1].0;
-            for (id, w) in &rules.weights {
+            let mut chosen = weights[weights.len() - 1].0;
+            for (id, w) in weights {
                 if pick < *w {
                     chosen = *id;
                     break;
@@ -211,7 +258,14 @@ pub(crate) fn drop_phase(world: &mut World) {
             CrateContents::Weapon(chosen)
         }
     };
-    let Some((x, top)) = landing_column(world, &mut rng) else {
+    // A way back for the team behind (#695): rolled only when the scheme asks.
+    let underdog = world.rules.crates.underdog;
+    let near = if underdog > Fx::ZERO && rng.unit() < underdog {
+        underdog_column(world, &mut rng)
+    } else {
+        None
+    };
+    let Some((x, top)) = near.or_else(|| landing_column(world, &mut rng)) else {
         return;
     };
     let y = (top - DROP_HEIGHT).max(-START_ABOVE);
@@ -224,6 +278,70 @@ pub(crate) fn drop_phase(world: &mut World) {
         contents,
     });
     world.events.push(SimEvent::CrateDropped { id, pos });
+}
+
+/// How far from a mole of the team behind an underdog crate may land, px.
+pub const UNDERDOG_REACH_PX: i32 = 160;
+
+/// The team with the least total health among those still in the game (ties to the lower
+/// id), if more than one is.
+pub fn underdog_team(world: &World) -> Option<tt_proto::TeamId> {
+    let mut totals: Vec<(tt_proto::TeamId, Fx)> = Vec::new();
+    for (_, w) in world.worms.iter().filter(|(_, w)| w.is_alive()) {
+        match totals.iter_mut().find(|(t, _)| *t == w.team) {
+            Some((_, h)) => *h += w.health,
+            None => totals.push((w.team, w.health)),
+        }
+    }
+    if totals.len() < 2 {
+        return None;
+    }
+    totals.sort_by(|a, b| a.1.cmp(&b.1).then(a.0 .0.cmp(&b.0 .0)));
+    Some(totals[0].0)
+}
+
+/// A landing column within [`UNDERDOG_REACH_PX`] of a living mole of the team behind,
+/// on ground it can reach when the field says so (#695).
+fn underdog_column(world: &World, rng: &mut tt_rng::Pcg64) -> Option<(i32, i32)> {
+    let team = underdog_team(world)?;
+    let r = world.rules.movement.radius;
+    let moles: Vec<IVec2> = world
+        .worms
+        .iter()
+        .filter(|(_, w)| w.is_alive() && w.team == team)
+        .map(|(_, w)| {
+            IVec2::new(
+                w.pos.x.floor_int() as i32,
+                (w.pos.y + r).floor_int() as i32 - 1,
+            )
+        })
+        .collect();
+    let mole = moles[rng.below(moles.len() as u64) as usize];
+    let t = &world.terrain;
+    let (w, h) = (t.width() as i32, t.height() as i32);
+    let water = t.water_level.floor_int().clamp(0, h as i64) as i32;
+    let reach = ReachRules {
+        max_step: world.rules.movement.max_step_px as u32,
+        ..ReachRules::default()
+    };
+    let field = ReachField::new(t, &reach);
+    let home = field.component_at(mole);
+    let mut fallback = None;
+    for _ in 0..REACH_TRIES {
+        let dx = rng.below(2 * UNDERDOG_REACH_PX as u64 + 1) as i32 - UNDERDOG_REACH_PX;
+        let x = (mole.x + dx).clamp(EDGE_MARGIN, w - 1 - EDGE_MARGIN);
+        let Some(top) = (0..h).find(|&y| t.is_solid(x, y)) else {
+            continue;
+        };
+        if top <= 0 || top >= water - 4 {
+            continue;
+        }
+        if home.is_none() || field.component_at(IVec2::new(x, top - 1)) == home {
+            return Some((x, top));
+        }
+        fallback.get_or_insert((x, top));
+    }
+    fallback
 }
 
 /// Feet of every living worm, for the reachability check (airborne worms simply miss the
@@ -664,6 +782,82 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn underdog_crates_land_by_the_team_behind() {
+        // #695: crates.underdog. All four moles stand on the left island; team 1 is behind.
+        let c = base().for_preset("intermediate").expect("scheme");
+        let mut w = two_islands(&c, true);
+        for (_, m) in w.worms.iter_mut() {
+            if m.team == TeamId(1) {
+                m.health = Fx::from_int(20);
+            }
+        }
+        assert_eq!(underdog_team(&w), Some(TeamId(1)));
+        let behind: Vec<i32> = w
+            .worms
+            .iter()
+            .filter(|(_, m)| m.team == TeamId(1))
+            .map(|(_, m)| m.pos.x.floor_int() as i32)
+            .collect();
+        w.rules.crates.underdog = Fx::ONE;
+        let xs = drops(&mut w, 30);
+        assert!(xs.len() >= 25, "{xs:?}");
+        for x in &xs {
+            assert!(
+                behind.iter().any(|b| (x - b).abs() <= UNDERDOG_REACH_PX),
+                "{x} far from {behind:?}"
+            );
+        }
+        // Without it, crates land all over the island.
+        w.rules.crates.underdog = Fx::ZERO;
+        let anywhere = drops(&mut w, 60);
+        assert!(anywhere
+            .iter()
+            .any(|x| behind.iter().all(|b| (x - b).abs() > UNDERDOG_REACH_PX)));
+    }
+
+    #[test]
+    fn crate_tiers_change_what_drops_by_turn() {
+        // #695: crates.tiers.
+        let c = base().for_preset("intermediate").expect("scheme");
+        let mut rules = crate::world::Rules::for_content(&c);
+        let supers = |ws: &[(WeaponId, Fx)]| {
+            ws.iter()
+                .filter(|(id, _)| {
+                    c.weapons.get(*id).map(|w| w.category)
+                        == Some(tt_content::weapon::Category::Super)
+                })
+                .count()
+        };
+        assert!(
+            supers(&rules.crates.weights) > 0,
+            "intermediate crates hold supers"
+        );
+        let tier = |from: u32, scale: &[(&str, f64)]| tt_content::scheme::CrateTier {
+            from_turn: from,
+            scale: scale.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        };
+        rules.crates.tiers = CrateRules::tiers(
+            &c,
+            &rules.crates.weights,
+            &[tier(12, &[("super", 4.0)]), tier(0, &[("super", 0.0)])],
+        );
+        assert_eq!(supers(rules.crates.weights_at(1)), 0, "none in the opening");
+        assert_eq!(rules.crates.weights_at(11), rules.crates.weights_at(0));
+        let late = rules.crates.weights_at(12);
+        assert_eq!(supers(late), supers(&rules.crates.weights));
+        let w =
+            |ws: &[(WeaponId, Fx)], id: WeaponId| ws.iter().find(|(i, _)| *i == id).map(|x| x.1);
+        let (sid, sw) = rules
+            .crates
+            .weights
+            .iter()
+            .find(|(id, _)| supers(&[(*id, Fx::ONE)]) == 1)
+            .copied()
+            .expect("a super");
+        assert_eq!(w(late, sid), Some(sw * Fx::from_int(4)));
     }
 
     #[test]
