@@ -1204,7 +1204,10 @@ closed form, #409):
   (`SLOW_SHAKE_HZ`) than small ones rattle (`FAST_SHAKE_HZ`). The heaviest shakes (trauma
   past `ROLL_FROM`) also roll the picture, a slow sway up to `MAX_ROLL` (1.5°), which
   tonemap applies to the scene (zooming just enough to keep the corners covered;
-  `FrameParams::roll`), never the HUD, and not in pixel8. A nuclear blast smears the
+  `FrameParams::roll`), never the HUD, and not in pixel8. Hot air shimmers (#550): for
+  `HEAT_S` (2.2 s) after a hot blast (`Style::heat`: none for puffs and ice) and over lava
+  and fires (warm steady lights), tonemap wavers the picture inside up to 8 discs
+  (`LightState::heat`, `Globals::heat`); not in flat, vector or pixel8. A nuclear blast smears the
   picture outward from it for `lighting::BLUR_S` (0.7 s; `LightState::zoom_blur`, eight
   taps in tonemap, scaled by the aberration setting). A hard landing on screen
   (over 4.5 px/tick, `Game::feet`) thumps it down (`thump`). Blasts of `shake` ≥ 0.7 on

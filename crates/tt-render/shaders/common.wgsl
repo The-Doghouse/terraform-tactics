@@ -18,6 +18,8 @@ struct Globals {
     style: vec4<f32>,
     // Screen effects (#590): x = roll (radians), y = zoom-blur strength, zw = its centre (UV).
     fx: vec4<f32>,
+    // Heat shimmer (#550): xy = centre (UV), z = radius (in UV height), w = strength.
+    heat: array<vec4<f32>, 8>,
     // The 8-bit style's 32-colour palette, sRGB (#122).
     pixel8: array<vec4<f32>, 32>,
 };

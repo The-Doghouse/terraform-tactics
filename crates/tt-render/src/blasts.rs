@@ -127,6 +127,17 @@ impl Style {
         }
     }
 
+    /// How hard the air shimmers over it afterwards (#550): 0 for puffs and cold blasts.
+    pub fn heat(self) -> f32 {
+        match self {
+            Style::Puff | Style::Ice => 0.0,
+            Style::Acid | Style::Electric => 0.35,
+            Style::Frag | Style::Holy => 0.8,
+            Style::Fire => 1.0,
+            Style::Nuclear => 1.4,
+        }
+    }
+
     /// How strong its shockwave ring is (0: none).
     pub fn ring(self) -> f32 {
         match self {

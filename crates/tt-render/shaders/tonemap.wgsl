@@ -46,7 +46,7 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
     // its corners stay covered; a nuclear blast smears it outward from the blast.
     var uv = in.uv;
     let roll = g.fx.x;
-    let moved = roll != 0.0 || g.fx.y > 0.0;
+    var moved = roll != 0.0 || g.fx.y > 0.0;
     if (roll != 0.0) {
         let asp = g.viewport.x / g.viewport.y;
         let cs = cos(roll);
@@ -55,6 +55,32 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
         let d = (uv - 0.5) * vec2<f32>(asp, 1.0);
         let r = vec2<f32>(cs * d.x - sn * d.y, sn * d.x + cs * d.y) / fill;
         uv = r / vec2<f32>(asp, 1.0) + 0.5;
+    }
+    // Hot air over blasts, lava and fire (#550): the picture wavers inside each disc, the
+    // ripples rising. Not in the flat, vector or 8-bit styles.
+    if (!is_flat() && !is_vector() && !is_pixel8()) {
+        let asp = g.viewport.x / g.viewport.y;
+        var off = vec2<f32>(0.0);
+        for (var i = 0; i < 8; i = i + 1) {
+            let h = g.heat[i];
+            if (h.w <= 0.0) {
+                continue;
+            }
+            let d = (uv - h.xy) * vec2<f32>(asp, 1.0) / max(h.z, 1e-4);
+            let q = dot(d, d);
+            if (q < 1.0) {
+                let fall = (1.0 - q) * (1.0 - q);
+                let p = uv * g.viewport / 7.0;
+                off = off + vec2<f32>(
+                    sin(p.y * 1.3 + g.time * 9.0 + sin(p.x * 0.7)),
+                    0.6 * cos(p.x * 1.1 + p.y * 0.4 + g.time * 7.0)
+                ) * fall * h.w;
+            }
+        }
+        if (dot(off, off) > 0.0) {
+            uv = uv + off * (2.5 * g.viewport.y / 1080.0) / g.viewport;
+            moved = true;
+        }
     }
     var hdr_c = textureLoad(hdr, vec2<i32>(at), 0).rgb;
     // The scene drawn at a lower resolution (#587): scale it up smoothly.
