@@ -87,6 +87,23 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (g.flags.z == 1u || moved) {
         hdr_c = textureSampleLevel(hdr, lin, uv, 0.0).rgb;
     }
+    // The upscale sharpened (#652): contrast-adaptive, like AMD's CAS. The four neighbours
+    // one scene texel away bound it, so edges firm up without halos, and flat areas are
+    // left alone. Not in pixel8, whose blocks are already hard.
+    if (g.flags.z == 1u && !moved && !is_pixel8()) {
+        let t = 1.0 / vec2<f32>(textureDimensions(hdr));
+        let n = textureSampleLevel(hdr, lin, uv + vec2<f32>(0.0, -t.y), 0.0).rgb;
+        let so = textureSampleLevel(hdr, lin, uv + vec2<f32>(0.0, t.y), 0.0).rgb;
+        let e = textureSampleLevel(hdr, lin, uv + vec2<f32>(t.x, 0.0), 0.0).rgb;
+        let w = textureSampleLevel(hdr, lin, uv + vec2<f32>(-t.x, 0.0), 0.0).rgb;
+        let lo = min(hdr_c, min(min(n, so), min(e, w)));
+        let hi = max(hdr_c, max(max(n, so), max(e, w)));
+        // Less where the neighbourhood already spans a lot (it's an edge, keep it clean).
+        let span = max(hi - lo, vec3<f32>(1e-4));
+        let amt = 0.55 * clamp(1.0 - span / max(hi, vec3<f32>(1e-3)), vec3<f32>(0.0), vec3<f32>(1.0));
+        let sharp = hdr_c + (hdr_c - (n + so + e + w) * 0.25) * amt;
+        hdr_c = clamp(sharp, lo, hi);
+    }
     if (g.fx.y > 0.0 && !is_flat()) {
         // Eight taps toward the blast, the nearest weighted most.
         let toward = (g.fx.zw - uv) * (0.09 * g.fx.y);

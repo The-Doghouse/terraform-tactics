@@ -63,7 +63,9 @@ pub fn mip_chain(rgba: &[u8], width: u32, height: u32) -> Vec<(u32, u32, Vec<u8>
         };
         (c.clamp(0.0, 1.0) * 255.0).round() as u8
     };
-    let mut out = vec![(width, height, rgba.to_vec())];
+    let mut base = rgba.to_vec();
+    bleed_edges(&mut base, width, height, EDGE_BLEED_PX);
+    let mut out = vec![(width, height, base)];
     while out.len() < MIP_LEVELS as usize {
         let (w, h, src) = out
             .last()
@@ -90,6 +92,16 @@ pub fn mip_chain(rgba: &[u8], width: u32, height: u32) -> Vec<(u32, u32, Vec<u8>
                     for k in 0..3 {
                         px[o + k] = to_srgb(sum[k] / a);
                     }
+                } else {
+                    // Clear: keep the bled colour around it (#652), not black.
+                    for k in 0..3 {
+                        let mut l = 0.0;
+                        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                            let i = (((y * 2 + dy) * w + x * 2 + dx) * 4) as usize;
+                            l += to_lin[src[i + k] as usize];
+                        }
+                        px[o + k] = to_srgb(l / 4.0);
+                    }
                 }
                 px[o + 3] = (a / 4.0 * 255.0).round() as u8;
             }
@@ -97,6 +109,65 @@ pub fn mip_chain(rgba: &[u8], width: u32, height: u32) -> Vec<(u32, u32, Vec<u8>
         out.push((nw, nh, px));
     }
     out
+}
+
+/// How far [`bleed_edges`] spreads colour into clear texels: the packer's extrusion (2 px)
+/// and then some, since a bleed never crosses into a neighbour's opaque texels.
+pub const EDGE_BLEED_PX: u32 = 4;
+
+/// Give clear texels the colour of the art beside them (#652), alpha left at 0, `passes`
+/// texels out. Filtering samples them at a sprite's edge; black ones would darken every
+/// outline into a fringe.
+pub fn bleed_edges(rgba: &mut [u8], width: u32, height: u32, passes: u32) {
+    let (w, h) = (width as usize, height as usize);
+    // Which texels have a colour of their own (or a bled one): opaque to start.
+    let mut has: Vec<bool> = rgba.as_chunks::<4>().0.iter().map(|p| p[3] > 0).collect();
+    let mut next = has.clone();
+    for _ in 0..passes {
+        let mut changed = false;
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                if has[i] {
+                    continue;
+                }
+                let (mut sum, mut n) = ([0u32; 3], 0u32);
+                for (dx, dy) in [
+                    (-1i32, 0i32),
+                    (1, 0),
+                    (0, -1),
+                    (0, 1),
+                    (-1, -1),
+                    (1, -1),
+                    (-1, 1),
+                    (1, 1),
+                ] {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                        continue;
+                    }
+                    let j = ny as usize * w + nx as usize;
+                    if has[j] {
+                        for k in 0..3 {
+                            sum[k] += u32::from(rgba[j * 4 + k]);
+                        }
+                        n += 1;
+                    }
+                }
+                if n > 0 {
+                    for k in 0..3 {
+                        rgba[i * 4 + k] = sum[k].checked_div(n).unwrap_or(0) as u8;
+                    }
+                    next[i] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        has.copy_from_slice(&next);
+    }
 }
 
 /// Reads a named asset file (`sprites.ron`, `sprites.png`, …) into memory.

@@ -359,10 +359,28 @@ fn layer_surface(l: Layer, sx: f32, with_slope: bool) -> vec2<f32> {
     let surf = bg.anchor.y + l.shape.z - l.shape.w * silhouette(shape, lx, seed);
     var slope = 0.0;
     if (with_slope) {
-        let dx = 0.02;
+        // Mountains light their faces by the flank's slope, not the crest's jags (#652):
+        // a fine slope there flips column to column and streaks the face.
+        let dx = select(0.02, 0.12, shape == SHAPE_MOUNTAINS);
         slope = (silhouette(shape, lx + dx, seed) - silhouette(shape, lx - dx, seed)) / (2.0 * dx);
     }
     return vec2<f32>(surf, slope);
+}
+
+// The crest smoothed over a fifth of a wavelength (#652), layer px: what a mountain's face
+// is shaded down from, so the crest's small jags don't run down it as vertical streaks.
+fn broad_surface(l: Layer, sx: f32) -> f32 {
+    let s = layer_scale(l);
+    let o = layer_origin(l);
+    let wl = l.noise.x;
+    let seed = u32(l.noise.y);
+    let lx = ((sx - g.viewport.x * 0.5) / s + o.x + l.noise.z * g.time) / wl;
+    let shape = u32(l.shape.x);
+    var h = 0.0;
+    for (var k = -2; k <= 2; k = k + 1) {
+        h = h + silhouette(shape, lx + f32(k) * 0.05, seed) * (3.0 - abs(f32(k)));
+    }
+    return bg.anchor.y + l.shape.z - l.shape.w * h / 9.0;
 }
 
 // Whether layer `l` hides what's behind it below its surface, down to the screen's bottom.
@@ -384,8 +402,13 @@ fn fs_columns(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (i >= n) { return vec4<f32>(0.0, 0.0, 1e9, 0.0); }
     let l = bg.layers[i];
     var sv = vec2<f32>(0.0);
+    var broad = 0.0;
     if (u32(l.shape.x) != SHAPE_CLOUDS) {
         sv = layer_surface(l, in.pos.x, true);
+        broad = sv.x;
+        if (u32(l.shape.x) == SHAPE_MOUNTAINS) {
+            broad = broad_surface(l, in.pos.x);
+        }
     }
     var occ = 1e9;
     for (var j = i + 1u; j < n; j = j + 1u) {
@@ -396,7 +419,7 @@ fn fs_columns(in: FullscreenOut) -> @location(0) vec4<f32> {
             occ = min(occ, y + 1.5);
         }
     }
-    return vec4<f32>(sv.x, sv.y, occ, 0.0);
+    return vec4<f32>(sv.x, sv.y, occ, broad);
 }
 
 @vertex
@@ -503,22 +526,29 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
             c = mix(c * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0)), c * 0.6, line);
             a = max(a, line);
         } else if (!is_flat()) {
-            c = c * (1.0 + 0.12 * rim) * (1.0 - 0.18 * clamp(depth / (amp * 1.5), 0.0, 1.0));
+            // Below the smoothed crest (#652): faces are shaded from it, not the jagged
+            // edge, whose every jag would otherwise run down the face as a streak.
+            let bdepth = max(lp.y - col.w, 0.0);
+            c = c * (1.0 + 0.12 * rim) * (1.0 - 0.18 * clamp(bdepth / (amp * 1.5), 0.0, 1.0));
             // Painted light on the slopes (#460): the silhouette's own slope, and on
             // mountains gullies running down from the crest, lit on the sun's side.
             let slope = col.y;
             var facing = clamp(slope * sun_side * 0.5, -1.0, 1.0) * (1.0 - smoothstep(0.0, amp * 0.8, depth));
             if (shape == SHAPE_MOUNTAINS) {
-                let gq = vec2<f32>(lx / wl * 6.0, depth / max(amp, 1.0) * 1.6);
+                // Gullies: ridged noise stretched down the face, a little sheared so they
+                // run diagonally down the flanks rather than straight down the screen.
+                let along = bdepth / max(amp, 1.0);
+                let gq = vec2<f32>(lx / wl * 3.2 + along * (slope * 0.6 + 0.5), along * 2.4);
                 let gl = ridged2(gq, seed + 40u);
-                let gr = ridged2(gq + vec2<f32>(0.05, 0.0), seed + 40u);
-                facing = clamp(facing * 0.7 + (gr - gl) * sun_side * 3.5, -1.0, 1.0)
-                    * (1.0 - smoothstep(amp * 0.3, amp * 1.1, depth));
+                let gr = ridged2(gq + vec2<f32>(0.04, 0.0), seed + 40u);
+                facing = clamp(clamp(slope * sun_side * 0.5, -1.0, 1.0) * 0.6
+                    + (gr - gl) * sun_side * 1.6, -1.0, 1.0)
+                    * (1.0 - smoothstep(amp * 0.3, amp * 1.1, bdepth));
                 // Snow on the peaks, holding to the lit faces and gullies.
                 let snow = l.noise.w;
                 if (snow > 0.0) {
                     let line = amp * (0.15 + 0.3 * snow) * (0.6 + 0.8 * gl);
-                    let s_amt = (1.0 - smoothstep(line * 0.6, line, depth)) * snow;
+                    let s_amt = (1.0 - smoothstep(line * 0.6, line, bdepth)) * snow;
                     let white = mix(vec3<f32>(0.85, 0.88, 0.95), sun_tint, 0.25);
                     c = mix(c, white * max(c.r, max(c.g, c.b)) * 1.6, s_amt * (0.6 + 0.4 * clamp(facing + 0.5, 0.0, 1.0)));
                 }
@@ -531,7 +561,7 @@ fn fs_layer(in: LayerOut) -> @location(0) vec4<f32> {
             let lit_c = mix(c, c * 0.8 + sun_tint * max(c.r, max(c.g, c.b)) * 0.45, clamp(facing, 0.0, 1.0));
             c = mix(lit_c, c * 0.62 + bg.sky_top.rgb * 0.08, clamp(-facing, 0.0, 1.0) * 0.85);
             // Broad brush texture, so far planes aren't flat cut-outs.
-            let br = noise2(vec2<f32>(lx / wl * 4.0, depth / max(amp, 1.0) * 10.0), seed + 50u);
+            let br = noise2(vec2<f32>(lx / wl * 4.0, bdepth / max(amp, 1.0) * 3.0), seed + 50u);
             c = c * (0.95 + 0.1 * br);
         }
     }

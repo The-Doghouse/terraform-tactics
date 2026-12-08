@@ -464,6 +464,8 @@ from the SDF, and a longer cast shadow, and the backdrop darkens inside caves.
 The light comes from the theme's sun side (`TerrainPalette::from_theme`, #459): edges
 facing it catch a warm rim in the sun's colour (`rim`), those turned away a cool fill in
 the sky's (`shade`). Soil is painted in broad strokes with a few large stones, no speckle.
+Near the edge the shader reads the field averaged over a 1.5 px ring (`sd_smooth`, #652),
+so the pixel grid's steps round into ramps and edges and rims read as clean curves.
 Caves have back walls (#472): air with thick rock above it (counted over 320 px straight up,
 three columns averaged so an island's drips don't count) and rock on both sides and most of
 eight directions shows dim stratified rock instead of the sky. Not in flat or vector.
@@ -1156,7 +1158,8 @@ through `gpu::color_pass`.
   - High evaluates the relief per pixel;
   - Medium reads the baked relief (a touch softer up close);
   - Low also draws the scene at `Quality::LOW_SCALE` (75%) and tonemap scales it up (not
-    in pixel8). The HUD has its own globals at the window's size, so it stays sharp.
+    in pixel8), sharpening as it does: contrast-adaptive, bounded by the four neighbours,
+    so edges firm up without halos (#652). The HUD has its own globals at the window's size, so it stays sharp.
 
   `settings.ron` `graphics.quality` is `Auto` (default), High, Medium or Low, on the
   Settings screen's Graphics tab. Auto's `quality::Governor` (tt-app) takes the median
@@ -1179,7 +1182,9 @@ through `gpu::color_pass`.
     `files::rebuild_art`), saying so in the menu, then reloads them.
   - Art is drawn at `art::SPRITE_SCALE` (3) texels per world px (#438; effects and the HUD's
     art at 2, pixel8 at 1), recorded as `AtlasRegion::scale`, so a sprite's world size is its
-    pixel size over that. Solid things are lit as rounded solids (`Canvas::relight`), the
+    pixel size over that. At load, clear texels take the colour of the art beside them
+    (`atlas::bleed_edges`, 4 px), so filtering never darkens an edge, and `sprite.wgsl`
+    samples with a −0.5 mip bias, crisp at play zoom (#652). Solid things are lit as rounded solids (`Canvas::relight`), the
     atlas is mipmapped (`atlas::MIP_LEVELS`), and anything on the ground casts a soft contact
     shadow (`fx/shadow`; not in flat or vector). Pointed projectiles (`faces_velocity`) fly nose
     first and the rest spin. `trail: Some("fire" | "spark")` leaves sparks instead of smoke.
@@ -1298,7 +1303,9 @@ through `gpu::color_pass`.
     `Volcano` (a cone with an animated ash plume lit from the crater), `Ruins` and `Kelp`
     (strands swaying with time).
   - Mountains are peaks joined by straight flanks, with ridged detail, so passes are
-    V-shaped, never hanging curtains.
+    V-shaped, never hanging curtains. Their faces are shaded down from a smoothed crest
+    (`broad_surface`, the column table's `w`) and lit by the flank's broad slope, so the
+    crest's small jags don't run down the face as vertical streaks (#652).
   - Two cloud bands drift at different speeds, and distant flocks of birds cross the sky
     in grassland, jungle, urban, desert and arctic (`sun.w` in the uniform).
   - `cargo run -p tt-render --example background_gallery [-- <theme>]` writes the sheet,
