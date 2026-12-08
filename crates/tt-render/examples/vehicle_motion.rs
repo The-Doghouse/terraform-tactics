@@ -180,6 +180,7 @@ fn film(content: &Content, kind: usize) -> Result<Vec<Vec<u8>>, Box<dyn std::err
         let frame = FrameParams {
             camera: Camera::new(c, ZOOM, Vec2::new(CELL.0 as f32, CELL.1 as f32)),
             time,
+            water_level: cur.sea_y,
             ..Default::default()
         };
         r.scene().prepare(&prev, &cur, 1.0, Echo::default(), time);

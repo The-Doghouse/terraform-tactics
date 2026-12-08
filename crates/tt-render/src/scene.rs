@@ -2538,6 +2538,31 @@ impl SceneState {
         }
     }
 
+    /// Things under the sea (#515) are seen through it: tinted toward the water's blue and
+    /// fading with depth below the (waving) surface, so a sinking mole, crate or barrel
+    /// reads as underwater rather than pasted on top. The HUD isn't touched.
+    pub fn submerge(&mut self, sea_y: Option<f32>) {
+        let Some(sea) = sea_y else {
+            return;
+        };
+        let waves = &self.waves;
+        for layer in [Layer::Back, Layer::Main] {
+            for i in &mut self.instances[layer as usize] {
+                let depth = i.pos[1] - (sea + waves.height_at(i.pos[0]));
+                if depth <= 2.0 {
+                    continue;
+                }
+                let k = ((depth - 2.0) / 60.0).clamp(0.0, 1.0);
+                let blue = [0.45, 0.68, 0.85];
+                for (c, b) in i.tint.iter_mut().take(3).zip(blue) {
+                    *c *= 1.0 + (b - 1.0) * (0.35 + 0.65 * k);
+                }
+                // (A negative alpha marks an outline instance: keep its sign.)
+                i.tint[3] *= 1.0 - 0.6 * k;
+            }
+        }
+    }
+
     /// Read the ground round this frame's craters (#513), just after they were carved, so
     /// their debris takes the colours of what was blown out and lands on the ground round
     /// them. Call with the same events just before [`SceneState::on_events`]; without it,
@@ -2556,6 +2581,14 @@ impl SceneState {
         if level < terrain.height() as f32
             && (near_line || self.waves.level().is_none_or(|l| (l - level).abs() > 0.5))
         {
+            // The sea rising (a tide, a flood, sudden death, a tsunami) rolls in as swells
+            // from both ends rather than a flat line sliding up (#515).
+            if let Some(rise) = self.waves.level().map(|l| l - level).filter(|r| *r > 0.0) {
+                let w = terrain.width() as f32;
+                let push = (rise * 60.0).min(240.0);
+                self.waves.push(40.0, push, 90.0);
+                self.waves.push(w - 40.0, push, 90.0);
+            }
             self.waves.find_shore(terrain, level);
         }
         // The ground under each helicopter, for its downwash (#589).
@@ -4010,11 +4043,8 @@ impl SceneState {
                 let speed = v.vel.length();
                 if (-6.0..30.0).contains(&depth) && speed > 0.2 {
                     let near = 1.0 - (depth.max(0.0) / 30.0);
-                    self.waves.push(
-                        base.x - v.facing * 14.0,
-                        speed * 40.0 * near * dt * 60.0,
-                        10.0,
-                    );
+                    self.waves
+                        .push(base.x - v.facing * 14.0, speed * 60.0 * near * dt, 10.0);
                 }
             }
             if kind == crate::vehicle_rig::Kind::Helicopter {
@@ -4821,6 +4851,7 @@ impl SceneGpu {
         self.dt = (time - self.state.time).clamp(0.0, 0.25);
         self.wind = cur.wind;
         self.state.build(&self.atlas, prev, cur, alpha, echo, time);
+        self.state.submerge(cur.sea_y);
     }
 
     /// Upload instances, new particles and parameters (§10.2 upload pass).
@@ -4949,6 +4980,52 @@ impl SceneGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rising_sea_rolls_in_as_swells() {
+        // #515: not a flat line sliding up.
+        let mut t = tt_terrain::Terrain::new(512, 256, &tt_terrain::MaterialTable::standard());
+        t.water_level = tt_fixed::Fx::from_int(200);
+        let mut s = SceneState::default();
+        s.read_terrain(&[], &t);
+        s.waves.step(0.5);
+        assert_eq!(s.waves.peak(), 0.0, "a still sea");
+        t.water_level = tt_fixed::Fx::from_int(197);
+        s.read_terrain(&[], &t);
+        s.waves.step(0.2);
+        assert!(s.waves.peak() > 0.5, "swells roll in: {}", s.waves.peak());
+    }
+
+    #[test]
+    fn things_under_the_sea_are_tinted_and_fade_with_depth() {
+        // #515.
+        let mut s = SceneState::default();
+        let r = SpriteRegion {
+            uv: [0.0; 4],
+            size: [4.0, 4.0],
+            pivot: [0.5, 0.5],
+        };
+        for y in [90.0, 105.0, 190.0] {
+            s.instances[Layer::Main as usize].push(SpriteInstance::new(
+                r,
+                Vec2::new(10.0, y),
+                0.0,
+                1.0,
+                [1.0; 4],
+            ));
+        }
+        s.submerge(Some(100.0));
+        let t: Vec<[f32; 4]> = s.instances[Layer::Main as usize]
+            .iter()
+            .map(|i| i.tint)
+            .collect();
+        assert_eq!(t[0], [1.0; 4], "above the surface: untouched");
+        assert!(t[1][0] < 1.0 && t[1][2] > t[1][0], "just under: bluer");
+        assert!(
+            t[2][3] < t[1][3] && t[2][0] < t[1][0],
+            "deeper: fainter and bluer"
+        );
+    }
 
     #[test]
     fn presentation_rng_is_uniformish_and_deterministic() {
