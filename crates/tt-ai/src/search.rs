@@ -567,7 +567,14 @@ pub fn simulate(
             return (Fx::from_int(-1), ticks, false);
         }
     }
-    let after = health(&sim);
+    let mut after = health(&sim);
+    // The Reckoning comes after the retreat (#567): doomed moles go off then, so count what
+    // their blasts will do to the moles round them, as if the shot had done it.
+    for (id, hurt) in reckoning_toll(&sim, content) {
+        if let Some(a) = after.iter_mut().find(|a| a.0 == id) {
+            a.2 = (a.2 - hurt).max(Fx::ZERO);
+        }
+    }
     let mut score = Fx::ZERO;
     for ((_, t, h0), (_, _, h1)) in before.iter().zip(&after) {
         let lost = (*h0 - *h1).max(Fx::ZERO);
@@ -580,6 +587,50 @@ pub fn simulate(
         }
     }
     (score, ticks, fired)
+}
+
+/// What the Reckoning's death blasts will do (#567): for each doomed mole still in the
+/// world, its `death_blast` explosion's falloff damage on every living mole in reach
+/// (measured from the mole's edge, as the sim does), summed per mole. Chain reactions are
+/// left out: an estimate for scoring, not a forecast.
+pub fn reckoning_toll(world: &World, content: &Content) -> Vec<(WormId, Fx)> {
+    let Some(blast) = world
+        .rules
+        .death_blast
+        .and_then(|id| content.weapons.get(id))
+        .and_then(|w| {
+            w.effects.iter().find_map(|e| match e {
+                EffectSpec::Explosion(x) => Some(x),
+                _ => None,
+            })
+        })
+    else {
+        return Vec::new();
+    };
+    let doomed: Vec<Vec2Fx> = world
+        .worms
+        .iter()
+        .filter(|(_, w)| w.doom.is_some() && w.is_present())
+        .map(|(_, w)| w.pos)
+        .collect();
+    if doomed.is_empty() || blast.radius_px <= Fx::ZERO {
+        return Vec::new();
+    }
+    let r = world.rules.movement.radius;
+    let mut out = Vec::new();
+    for (id, w) in world.worms.iter().filter(|(_, w)| w.is_alive()) {
+        let mut hurt = Fx::ZERO;
+        for at in &doomed {
+            let d = (w.pos.distance(*at) - r).max(Fx::ZERO);
+            if d < blast.radius_px {
+                hurt += blast.damage * (Fx::ONE - d / blast.radius_px);
+            }
+        }
+        if hurt > Fx::ZERO {
+            out.push((id, hurt));
+        }
+    }
+    out
 }
 
 /// Whether walking the worm at `pos` straight to column `to_x` stays on its feet: following
