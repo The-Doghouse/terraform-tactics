@@ -2280,6 +2280,17 @@ and Retreat. The AI crafts too (§9.4).
 | Perf | criterion benches: terrain carve/detach/debris, 10k-projectile and 64-worm steps, the liquid CA, fixed point, RNG, CPU frame cost; GPU pass times come from `Renderer::timings` locally | nightly: `cargo xtask bench-check` against `benches/budgets.ron`; over budget, missing or unbudgeted fails (#70) |
 | Soak | 1000-turn AI-vs-AI headless matches, assert no hang/desync/NaN/saturation | nightly |
 
+**Balance from self-play** (#525, `tt_server::balance`): `cargo xtask balance-report
+[--games N] [--scheme ID] [--map TYPE] [--ai-level L]` (`tt-server --balance N`) plays AI
+matches in parallel on the scheme's map in a theme per seed, replays each log for its
+events, and writes `target/balance/report.md` and `weapons.csv`: per weapon the turns it
+was usable, picks (the first non-movement weapon fired that turn), damage per use, own
+damage, kills and drownings (a drowning counts for the last weapon that hit the mole that
+turn); per match turns, events, vehicles and how moles died; and strategy diversity
+(effective weapons picked, infinite-ammo share, busiest weapon, the battlefield's share of
+kills, first-team wins) against `balance/targets.ron`, as warnings. The AI's preferences
+bias it: a measuring stick for change, beside human play.
+
 The headless soak is `tt-server --headless [--teams N] [--ai-level L] [--clients one|each]
 [--loss PER_MILLE] [--latency MS --jitter MS] [--ticks N | --turns N] [--replay FILE]
 [--desync-dir DIR] [--inject-desync CLIENT@TICK]` (`tt_server::soak`, #47, #57):

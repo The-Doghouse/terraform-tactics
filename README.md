@@ -524,6 +524,14 @@ Its other options are `--seed`, `--size`, `--scheme`, `--ticks N` (a cap per mat
 one|each`, `--content DIR`, `--desync-dir DIR` and `--inject-desync CLIENT@TICK` (for
 testing).
 
+For balance work, `--balance N` plays N AI matches in parallel on the scheme's map and writes
+a report of which weapons get picked, their damage and kills, and how moles die, to
+`target/balance/report.md` (or `--out DIR`). `cargo xtask balance-report --games N` runs it:
+
+```sh
+cargo xtask balance-report --games 64 --scheme intermediate --ai-level 4
+```
+
 ## HTTP API
 
 `tt-server --api ADDR:PORT` runs the content and lobby API. On its own it serves just the API. Next to

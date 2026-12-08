@@ -21,6 +21,8 @@
 pub mod api;
 pub mod authority;
 #[cfg(feature = "api")]
+pub mod balance;
+#[cfg(feature = "api")]
 pub mod lobby;
 pub mod session;
 pub mod soak;

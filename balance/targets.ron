@@ -1,0 +1,13 @@
+// Strategy-diversity targets for `tt-server --balance` (#525). Warnings, never failures:
+// the AI's preferences bias every number, so read the report beside human play.
+(
+    maxInfiniteShare: 0.55,
+    maxPickShare: 0.2,
+    minHazardKillShare: 0.25,
+    minEffectiveWeapons: 8.0,
+    minAvailable: 40,
+    minPickRate: 0.01,
+    minEventShare: 0.9,
+    minVehicleShare: 0.4,
+    maxFirstPlayerEdge: 0.1,
+)

@@ -177,6 +177,7 @@ fn main() -> Result<()> {
         Some("assets") => assets::run(&workspace_root(), &args[1..]),
         Some("mapgen-sweep") => sweep::run(&args[1..]),
         Some("ai-duel") => duel::run(&args[1..]),
+        Some("balance-report") => balance_report(&args[1..]),
         Some("gen-openapi") => gen_openapi(&args[1..]),
         Some("gen-clients") => clients::run(&workspace_root(), &args[1..]),
         Some("web") => web::run(&workspace_root(), &args[1..]),
@@ -208,6 +209,7 @@ fn main() -> Result<()> {
                 "                             re-record checksums after an INTENTIONAL sim change"
             );
             eprintln!("  ai-duel [--a TIER] [--b TIER] [--games N] [--map TYPE]");
+            eprintln!("  balance-report [--games N] [--scheme ID] [--map TYPE] [--ai-level L] [--out DIR]");
             eprintln!("                             AI win-rate harness: tier A vs tier B (§9.4)");
             eprintln!(
                 "  gen-openapi [--check]      write docs/openapi.json (or fail if it is stale)"
@@ -1311,4 +1313,39 @@ mod bench_tests {
         assert!(!f.contains("a:"), "{f}");
         assert_eq!(v.failures.len(), 3);
     }
+}
+
+/// `cargo xtask balance-report [--games N] [...]` (#525): AI self-play telemetry through
+/// `tt-server --balance`, release build; other flags pass through. Writes
+/// `target/balance/report.md` and `weapons.csv`.
+fn balance_report(args: &[String]) -> Result<()> {
+    let mut games = "64".to_string();
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--games" {
+            games = it.next().cloned().context("--games needs N")?;
+        } else {
+            rest.push(a.clone());
+        }
+    }
+    let status =
+        std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .current_dir(workspace_root())
+            .args([
+                "run",
+                "--release",
+                "-q",
+                "-p",
+                "tt-server",
+                "--",
+                "--balance",
+                &games,
+            ])
+            .args(&rest)
+            .status()?;
+    if !status.success() {
+        bail!("tt-server --balance failed: {status}");
+    }
+    Ok(())
 }

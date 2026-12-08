@@ -44,6 +44,9 @@ struct Args {
     content: Option<PathBuf>,
     desync_dir: Option<PathBuf>,
     inject_desync: Option<(usize, u64)>,
+    balance: Option<u32>,
+    out: Option<PathBuf>,
+    map_set: bool,
 }
 
 fn parse() -> Result<Args> {
@@ -70,6 +73,9 @@ fn parse() -> Result<Args> {
         content: None,
         desync_dir: None,
         inject_desync: None,
+        balance: None,
+        out: None,
+        map_set: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -84,7 +90,15 @@ fn parse() -> Result<Args> {
             "--seed" => a.seed = val("S")?.parse()?,
             "--teams" => a.teams = val("N")?.parse()?,
             "--scheme" => a.scheme = val("ID")?,
-            "--map" => a.map = val("TYPE")?,
+            "--map" => {
+                a.map = val("TYPE")?;
+                a.map_set = true;
+            }
+            "--balance" => {
+                a.balance = Some(val("GAMES")?.parse()?);
+                a.headless = true;
+            }
+            "--out" => a.out = Some(val("DIR")?.into()),
             "--ai-level" => a.ai_level = val("1-5")?.parse()?,
             "--ticks" => a.ticks = val("N")?.parse()?,
             "--turns" => a.turns = Some(val("N")?.parse()?),
@@ -127,6 +141,8 @@ fn parse() -> Result<Args> {
                 println!("          [--clients one|each] [--loss PER_MILLE] [--latency MS] [--jitter MS]");
                 println!("          [--replay FILE] [--content DIR]");
                 println!("          [--desync-dir DIR] [--inject-desync CLIENT@TICK]");
+                println!("tt-server --balance GAMES [--seed S] [--teams N] [--scheme ID] [--map TYPE] [--ai-level 1-5] [--out DIR]");
+                println!("          AI self-play balance report (#525): report.md and weapons.csv in DIR");
                 std::process::exit(0);
             }
             other => bail!("unknown argument {other} (try --help)"),
@@ -244,6 +260,9 @@ fn main() -> Result<()> {
         }));
         header
     };
+    if let Some(games) = a.balance {
+        return balance(&a, &content, games);
+    }
     let header = make_header(a.seed);
     if let Some(relay) = a.via_relay {
         return listen(Listen::Relay(relay), &base, &header, api_store.as_ref());
@@ -442,4 +461,135 @@ fn listen(
         }
         std::thread::sleep(std::time::Duration::from_millis(4));
     }
+}
+
+/// The balance report (#525): `games` AI-vs-AI matches on successive seeds, in parallel,
+/// each on the scheme's map (or `--map`) in a theme picked by the seed, replayed for its
+/// events. Writes `report.md` and `weapons.csv` to `--out` (default `target/balance`).
+fn balance(a: &Args, content: &tt_sim::Content, games: u32) -> Result<()> {
+    use tt_server::balance::{observe, Report, Targets};
+    let scheme_map = content
+        .scheme
+        .as_ref()
+        .map(|s| s.def.map.clone())
+        .unwrap_or_default();
+    let map_type = if a.map_set {
+        a.map.clone()
+    } else if scheme_map.map_type.is_empty() {
+        "wildlands".into()
+    } else {
+        scheme_map.map_type.clone()
+    };
+    let themes: Vec<String> = content.themes.keys().cloned().collect();
+    let density =
+        tt_content::fixed::decimal_to_fx(scheme_map.object_density).unwrap_or(tt_proto::Fx::ZERO);
+    let teams = a.teams.clamp(2, 8);
+    let header_for = |seed: u64| {
+        let mut header = ReplayHeader::new(
+            content,
+            seed,
+            (0..teams)
+                .map(|t| PlayerInfo {
+                    name: format!("AI {}", t + 1),
+                    team: TeamId(t),
+                })
+                .collect(),
+        );
+        let theme = themes
+            .get((seed % themes.len().max(1) as u64) as usize)
+            .cloned()
+            .unwrap_or_else(|| "grassland".into());
+        header.map_params = Some(content.resolve_map(MapParams {
+            map_type: MapTypeId(map_type.clone()),
+            theme: ThemeId(theme),
+            size: a.size,
+            seed,
+            water_level: tt_proto::Fx::from_ratio(1, 10),
+            cavern: false,
+            object_density: density,
+            bridges: 0,
+            custom: Default::default(),
+        }));
+        header
+    };
+    let targets_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../balance/targets.ron");
+    let targets: Targets = match std::fs::read_to_string(&targets_path) {
+        Ok(t) => ron::from_str(&t).with_context(|| targets_path.display().to_string())?,
+        Err(_) => Targets::default(),
+    };
+    let t0 = std::time::Instant::now();
+    let next = std::sync::atomic::AtomicU32::new(0);
+    let done = std::sync::Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(games as usize)
+        .max(1);
+    std::thread::scope(|sc| {
+        for _ in 0..workers {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if i >= games {
+                    break;
+                }
+                let seed = a.seed.wrapping_add(i as u64);
+                let header = header_for(seed);
+                let cfg = SoakConfig {
+                    ai_level: a.ai_level,
+                    clients: Clients::One,
+                    max_ticks: a.ticks,
+                    ..SoakConfig::new(header.clone())
+                };
+                match soak::run(&cfg, content) {
+                    Ok(r) => {
+                        let m = observe(&header, &r.log, content);
+                        eprintln!(
+                            "balance: seed {seed}: {} turns, winner {:?}",
+                            m.turns, m.winner
+                        );
+                        if let Ok(mut d) = done.lock() {
+                            d.push(m);
+                        }
+                    }
+                    Err(e) => eprintln!("balance: seed {seed}: {e}"),
+                }
+            });
+        }
+    });
+    let mut matches = done.into_inner().unwrap_or_default();
+    matches.sort_by_key(|m| m.seed);
+    let mut report = Report::default();
+    for m in matches {
+        report.push(m);
+    }
+    let out = a
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("target/balance"));
+    std::fs::create_dir_all(&out)?;
+    let title = format!(
+        "{} on {map_type}, AI tier {}, {teams} teams",
+        a.scheme, a.ai_level
+    );
+    std::fs::write(out.join("report.md"), report.markdown(&title, &targets))?;
+    std::fs::write(out.join("weapons.csv"), report.csv())?;
+    let s = report.summary();
+    println!(
+        "balance: {} matches in {:.0}s: {:.1} effective weapons, infinite {:.0}%, top {} {:.0}%, battlefield kills {:.0}%, events {:.0}%, vehicles {:.0}%, first team {:.0}%, median {} turns",
+        s.matches,
+        t0.elapsed().as_secs_f64(),
+        s.effective_weapons,
+        s.infinite_share * 100.0,
+        s.top.0,
+        s.top.1 * 100.0,
+        s.hazard_kill_share * 100.0,
+        s.event_share * 100.0,
+        s.vehicle_share * 100.0,
+        s.first_player_wins * 100.0,
+        s.median_turns
+    );
+    for w in report.warnings(&targets) {
+        println!("  warning: {w}");
+    }
+    println!("balance: wrote {}", out.join("report.md").display());
+    Ok(())
 }
