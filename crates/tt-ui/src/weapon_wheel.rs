@@ -182,6 +182,7 @@ mod tests {
             ammo,
             locked_rounds: locked,
             description: String::new(),
+            how: String::new(),
             icon: String::new(),
             slot: None,
         }

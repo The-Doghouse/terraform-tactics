@@ -1406,6 +1406,7 @@ impl ApplicationHandler for App {
                     game.graphics = next;
                     game.toast =
                         Some((format!("Graphics style: {}", next.id()), game.time() as f64));
+                    game.refused = false;
                     return;
                 }
                 // Watching a replay (#362): its keys first (repeats step frame by frame).
@@ -2171,13 +2172,23 @@ fn toast_overlay(game: &Game, batch: &mut tt_render::hud::HudBatch, viewport: Ve
     let u = ui_unit(game, viewport);
     let size = (18.0 * u).max(14.0);
     let w = tt_render::hud::HudBatch::text_width(text, size);
-    let y = viewport.y - 130.0 * u;
+    // A refusal shows over the mole that was refused (#575), with a shake as it appears;
+    // anything else at the bottom of the screen.
+    let (cx, y) = match game.refusal_at() {
+        Some(at) => {
+            let age = game.toast_age();
+            let shake = (age * 60.0).sin() * 6.0 * u * (1.0 - age / 0.3).max(0.0);
+            let cx = (at.x + shake).clamp(w / 2.0 + 16.0 * u, viewport.x - w / 2.0 - 16.0 * u);
+            (cx, at.y - 92.0 * u)
+        }
+        None => (viewport.x / 2.0, viewport.y - 130.0 * u),
+    };
     batch.panel(
-        Vec2::new(viewport.x / 2.0 - w / 2.0 - 12.0 * u, y - 6.0 * u),
+        Vec2::new(cx - w / 2.0 - 12.0 * u, y - 6.0 * u),
         Vec2::new(w + 24.0 * u, size + 12.0 * u),
-        [0.35, 0.06, 0.04, 0.8],
+        [0.35, 0.06, 0.04, 0.85],
     );
-    batch.text_centered(text, viewport.x / 2.0, y, size, [1.0, 0.92, 0.85, 1.0]);
+    batch.text_centered(text, cx, y, size, [1.0, 0.92, 0.85, 1.0]);
 }
 
 /// How long a chat line stays up, seconds (all recent lines show while typing).
@@ -2636,6 +2647,26 @@ mod tests {
             &mut renderer,
             &game.frame_params(),
             &dir.join("craft.png"),
+        )
+        .expect("png");
+        // The Weapons tab with the grenade highlighted: its how-to line (#575).
+        game.input.key_down(tt_ui::input::KeyName::from("KeyQ"));
+        game.ui_actions();
+        frame(&mut game, &mut renderer, 1);
+        game.input.key_up(&tt_ui::input::KeyName::from("KeyQ"));
+        let entries = game.grid_entries();
+        if let Some(c) = game
+            .grid
+            .position_of(&entries, game.content.weapons.id_of("grenade"))
+        {
+            game.grid.cursor = c;
+        }
+        frame(&mut game, &mut renderer, 10);
+        render_png(
+            &gpu,
+            &mut renderer,
+            &game.frame_params(),
+            &dir.join("grid.png"),
         )
         .expect("png");
     }

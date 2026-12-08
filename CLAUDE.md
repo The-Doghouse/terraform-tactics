@@ -1315,7 +1315,7 @@ The menu experience (`tt-app`):
 | Wind (bottom centre) | arrow, magnitude bar, quarter ticks, signed value | colour-shifts at extremes |
 | Turn timer (top right) | seconds, retreat timer, "..." while a shot plays out | pulses red under 5 s |
 | Held weapon | the selected round in the worm's hands along the aim | Overlay layer |
-| Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name and description; with crafting, a Craft tab (K, or Q / E in the pane): the team's materials and a card per recipe with its inputs as owned / needed, lit green when craftable (#609) | keyboard and mouse; slides in from the right like a pane (0.2 s, a small overshoot, rows a beat apart, the world dimming; out in 0.14 s) with `ui/open` / `ui/close` swishes (#588, `WeaponGrid::animate`); input works from the first frame |
+| Weapon grid (`Tab`) | icon cells by category, ammo badges, padlocks, a header with icon, name, description and a how-to line quoting the player's keys (`weapon_grid::how_to`, #575; the pane widens to fit it); with crafting, a Craft tab (K, or Q / E in the pane): the team's materials and a card per recipe with its inputs as owned / needed, lit green when craftable (#609) | keyboard and mouse; slides in from the right like a pane (0.2 s, a small overshoot, rows a beat apart, the world dimming; out in 0.14 s) with `ui/open` / `ui/close` swishes (#588, `WeaponGrid::animate`); input works from the first frame |
 | Aim panel | weapon and ammo, angle (0.1° with fine aim), fuse, shots left, power bar, a hint quoting the player's own keys; a dotted aim line with a power wedge; the optional arc (C) | no hints on others' turns |
 | Action prompt (#575) | under the turn's mole, a keycap and a verb for what to press now (`HudState::action_prompt`: "Enter / Click hold to charge", "release to fire", "Space let go", "Click choose where", "detonate"), naming the click when `pointer_aim` is on | loud for `PROMPT_LOUD_S` (4 s) after the turn starts or a weapon comes to hand, then quiet (45%); only on this player's turn |
 | Power ring (#575) | while charging, 32 dots round the mole fill clockwise from the top, yellow to orange, a white notch where the team last let go; the prompt moves below it | the eye stays on the mole |
@@ -1423,8 +1423,11 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
   to that quick slot and saves it (`UiAction::AssignSlot`), and cells show their slot key.
 - Retreat (#501): on a local player's turn the camera drops the outcome and returns to the
   shooter at once, and the weapon panel says `RETREAT! 2.4s - get clear`.
-- Cursor weapons (`FreeCursor`, `Trajectory`) show a crosshair starting on the worm, kept on
-  the map and followed by the camera. `Game::cursor_preview` draws a `TerrainPaint` footprint
+- Cursor weapons (`FreeCursor`, `Trajectory`) show a crosshair starting on the worm (under
+  the mouse pointer when the mouse is in play, #575), kept on the map and followed by the
+  camera. A right-click while choosing cancels (`Game::cancel_targeting`: back to the
+  weapon held before, or the bazooka) instead of opening the wheel. Teleport shows a ghost
+  ring where the mole would appear, green with a drop line, or red when blocked. `Game::cursor_preview` draws a `TerrainPaint` footprint
   (green when placeable) or a strike's drop lines. Only `Command::Target` reaches the sim.
 - C draws about 1 s of the shot without wind (`tt_ai::search::arc`) when the scheme's
   `misc.trajectoryHint` allows. F5 writes the tick to `.bookmarks` beside the replay.
@@ -1446,7 +1449,8 @@ Utility         Z             recentre camera;  V  whole map;  = / -  zoom
   `tt_ui::tutorial` tips walk through walking, aiming, the grid, firing, retreat and wind,
   each waiting for the player to do it (#68; `tutorial_done`, O on the pause card).
 - **Latency:** key to visible response within 2 frames locally (§12.4).
-- **No silent refusals** (#253): every input the sim ignores shows a reason and plays
+- **No silent refusals** (#253): every input the sim ignores shows a reason over the mole
+  (`Game::refusal_at`, with a shake; other toasts sit at the bottom, #575) and plays
   `ui/deny` (`Game::refuse`), derived from read-only `World` queries (`weapon_status`,
   `weapon_grid::refusal`, a missing `Fired` within `delay + 2` ticks for tools and call-ins).
 - **Every `SimEvent` has a presentation** (a visual, a sound, or a commented opt-out):
