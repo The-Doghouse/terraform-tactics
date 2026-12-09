@@ -418,6 +418,15 @@ pub enum SimEvent {
         /// Index of the card in the match's leader pool.
         card: u16,
     },
+    /// A tree grew a stage (#718).
+    TreeGrew {
+        /// The top of its crown.
+        at: IVec2,
+        /// The stage it reached, 1 (sapling) to 4.
+        stage: u8,
+        /// Pixels it put on.
+        pixels: u32,
+    },
     /// A mole walked into a warp pipe's mouth (#717); it comes out of `to`.
     PipeEnter {
         /// The mole.

@@ -300,7 +300,7 @@ fn surface_of(m: u8) -> tt_audio::Surface {
         m if m == mat::SNOW => Surface::Snow,
         m if m == mat::ICE => Surface::Ice,
         m if m == mat::GIRDER => Surface::Metal,
-        m if m == mat::WOOD => Surface::Wood,
+        m if m == mat::WOOD || m == mat::LEAVES => Surface::Wood,
         m if m == mat::WATER || m == mat::LAVA => Surface::Liquid,
         _ => Surface::Dirt,
     }

@@ -14,7 +14,7 @@ Scheme(
     crafting: (enabled: true, drop_rate: 2.0, crate_salvage_chance: 0.3),
     // Each team is dealt a leader with a passive and a special (#715).
     leaders: (enabled: true),
-    map: (pipes: 2),
+    map: (pipes: 2, trees: 6),
     weapons: {
         "thunder_grenade": (crate_probability: 0.6, delay_turns: 0),
         "turnip_bomb": (crate_probability: 0.6, delay_turns: 0),

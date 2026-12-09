@@ -129,6 +129,8 @@ pub mod materials {
     pub const WOOD: MaterialId = MaterialId(13);
     /// Brick (#649): coursed masonry for structures.
     pub const BRICK: MaterialId = MaterialId(14);
+    /// Leaves (#718): a living tree's crown, cactus flesh. Light, soft, and it burns.
+    pub const LEAVES: MaterialId = MaterialId(15);
 }
 
 impl MaterialTable {
@@ -227,10 +229,16 @@ impl MaterialTable {
             tint_index: 14,
             ..Material::new("brick")
         };
+        let leaves = Material {
+            density: Fx::from_ratio(2, 10),
+            friction: Fx::from_ratio(6, 10),
+            tint_index: 15,
+            ..Material::new("leaves")
+        };
         MaterialTable {
             materials: alloc::vec![
                 air, soil, rock, bedrock, ice, snow, lava, water, girder, concrete, sand, strata,
-                ore, wood, brick
+                ore, wood, brick, leaves
             ],
         }
     }

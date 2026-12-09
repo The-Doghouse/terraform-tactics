@@ -33,7 +33,7 @@ Scheme(
     ),
     // More mines and barrels on the field (#687; gadgets are drawn at their size since #600).
     // Warp pipes (#717): one pair, a shortcut across the map.
-    map: (object_density: 0.25, pipes: 1),
+    map: (object_density: 0.25, pipes: 1, trees: 4),
     vehicles: (enabled: true),
     // Salvage drops from craters, barrels, mines and wrecks; craft it into weapons (ADR 0005).
     // A starting pouch (#693): enough for one weapon mod early.

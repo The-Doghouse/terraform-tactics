@@ -430,6 +430,8 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             SimEvent::MineTriggered { pos, .. } => sfx(&mut out, "mine/beep", *pos, 0.0),
             SimEvent::MineDud { pos, .. } => sfx(&mut out, "mine/fizzle", *pos, 0.0),
             SimEvent::Teleported { to, .. } => sfx(&mut out, "teleport", *to, 0.0),
+            // A tree grew (#718): a soft rustle of leaves.
+            SimEvent::TreeGrew { at, .. } => sfx(&mut out, "foley/step/soft", ipos(*at), -10.0),
             // Warp pipes (#717): a hollow whoosh in, a pop and a landing thump out.
             SimEvent::PipeEnter { from, .. } => sfx(&mut out, "move/whoosh", ipos(*from), 0.0),
             SimEvent::PipeExit { at, .. } => {

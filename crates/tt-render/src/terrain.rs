@@ -40,6 +40,7 @@ pub mod pattern {
     pub const ORE: f32 = 12.0;
     pub const WOOD: f32 = 13.0;
     pub const BRICK: f32 = 14.0;
+    pub const LEAVES: f32 = 15.0;
 }
 
 pub(crate) fn srgb(c: u32) -> [f32; 4] {
@@ -162,6 +163,9 @@ impl TerrainPalette {
             look(0x9a6a3e, 0x5a3a1e, 0xc0905a, pattern::WOOD, 0.0, 2.0, 0.0);
         looks[m::BRICK.0 as usize] =
             look(0xa4543a, 0x6a3020, 0xd8c8b0, pattern::BRICK, 0.0, 2.0, 0.0);
+        // Leaves (#718): an olive canopy, dark in its depths, catching the light on top.
+        looks[m::LEAVES.0 as usize] =
+            look(0x5f7a34, 0x2c3d1a, 0x9fb85a, pattern::LEAVES, 0.0, 0.0, 0.0);
         TerrainPalette {
             looks,
             light: [-0.45, -0.89, 0.38, 1.0],

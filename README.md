@@ -347,6 +347,15 @@ Kill the enemy leader and its passive is gone. A scheme's `leaders: (enabled: tr
 ["medic", "scout"])` picks the deck; the cards are files in `content/leaders/` and the API
 serves them at `/leaders`.
 
+## Living trees
+
+In `intermediate` (4) and `crazy_crates` (6), saplings stand on the map at the start and
+grow every second turn, up to full-sized trees about four moles tall. What grows depends on
+the theme: leafy trees in grassland and jungle, snowy pines in the arctic, cacti in the
+desert, dead trees on volcanic maps, crystal spires on alien worlds and coral underwater.
+They're part of the ground: hide behind them, stand on them, blow out the trunk to drop the
+crown, or set them alight. Set the number with a scheme's `map: (trees: 0..12)`.
+
 ## Warp pipes
 
 In `intermediate` (one pair) and `crazy_crates` (two), coloured pipes stand on the map in

@@ -69,6 +69,12 @@ pub struct Rules {
     /// Warp pipe pairs to place at setup (#717).
     #[serde(default)]
     pub pipes: u8,
+    /// Trees to plant at setup (#718).
+    #[serde(default)]
+    pub trees: u8,
+    /// What grows here (#718), from the map's theme.
+    #[serde(default)]
+    pub flora: crate::flora::Flora,
     /// The weapon draft (#716).
     #[serde(default)]
     pub draft: crate::draft::DraftRules,
@@ -128,6 +134,7 @@ impl Rules {
             r.craft = crate::crafting::CraftRules::from_content(content);
             r.leaders = crate::leaders::pool(content, &m.def.leaders);
             r.pipes = m.def.map.pipes.min(3);
+            r.trees = m.def.map.trees.min(12);
             let d = &m.def.draft;
             r.draft = crate::draft::DraftRules {
                 enabled: d.enabled,
@@ -347,6 +354,8 @@ pub struct World {
     pub structures: Vec<tt_proto::Structure>,
     /// Warp pipes (#717) and what's passing through them.
     pub pipes: crate::pipes::PipeState,
+    /// Living trees (#718).
+    pub flora: crate::flora::FloraState,
     /// Match rules.
     pub rules: Rules,
     /// Sim → presentation events for this tick.
@@ -405,6 +414,7 @@ impl World {
             terrain,
             structures: Vec::new(),
             pipes: Default::default(),
+            flora: Default::default(),
             rules: Rules::for_content(content),
             events: EventQueue::default(),
             diagnostics: Diagnostics::default(),
@@ -444,6 +454,7 @@ impl World {
         let mut world = Self::with_terrain(match_seed, content, terrain);
         world.structures = structures;
         world.rules.apply_theme_bias(content, &map.theme.0);
+        world.rules.flora = crate::flora::Flora::for_theme(&map.theme.0);
         world.place_map_objects(content, &object_points);
         Ok((world, spawn_points))
     }
@@ -737,6 +748,7 @@ impl World {
             terrain: u128,
             rules: &'a Rules,
             pipes: &'a crate::pipes::PipeState,
+            flora: &'a crate::flora::FloraState,
         }
         let World {
             sim_version,
@@ -762,6 +774,7 @@ impl World {
             // Presentation only (#649): the walls are in the terrain.
             structures: _,
             pipes,
+            flora,
             diagnostics: _,
         } = self; // exhaustive: adding a field without deciding its checksum role won't compile
         let mut h = Fnv128::new();
@@ -786,6 +799,7 @@ impl World {
             terrain: terrain.state_hash(),
             rules,
             pipes,
+            flora,
         });
         h.finish()
     }
@@ -993,5 +1007,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xfa3c_2507_084c_6fd9_80f9_c382_52f1_befe;
+    const GOLDEN: u128 = 0x5fcc_94d4_6313_c357_5282_2326_5eb2_9e4a;
 }

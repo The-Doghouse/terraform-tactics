@@ -361,6 +361,8 @@ pub struct SchemeMap {
     pub object_density: f64,
     /// Warp pipe pairs (#717), `0..=3`.
     pub pipes: u8,
+    /// Trees planted at the start, growing as the match goes on (#718), `0..=12`.
+    pub trees: u8,
 }
 
 impl Default for SchemeMap {
@@ -373,6 +375,7 @@ impl Default for SchemeMap {
             // Mines and barrels as an accent, not clutter (#537).
             object_density: 0.15,
             pipes: 0,
+            trees: 0,
         }
     }
 }
@@ -1186,6 +1189,7 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
     e.range("match.retreatTimeS", m.retreat_time_s, 0.0, 60.0);
     e.range("match.readyTimeS", m.ready_time_s, 0.0, 30.0);
     e.range("map.pipes", f64::from(s.map.pipes), 0.0, 3.0);
+    e.range("map.trees", f64::from(s.map.trees), 0.0, 12.0);
     let d = &s.draft;
     e.range("draft.picks", f64::from(d.picks), 1.0, 8.0);
     e.range("draft.poolSize", f64::from(d.pool_size), 2.0, 24.0);

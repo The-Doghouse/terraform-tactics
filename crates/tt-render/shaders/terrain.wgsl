@@ -280,6 +280,12 @@ fn pattern_color(look: MaterialLook, w: vec2<f32>, t: f32) -> vec3<f32> {
             var c = mix(dark, base, 0.55 + 0.45 * br.y) * (0.9 + 0.1 * fbm(w * 0.25));
             return mix(look.accent.rgb * 0.8, c, br.x);
         }
+        case 15: { // leaves (#718): clumps of foliage, dark between them, lit leaf tips
+            let lf = leaf_clumps(w);
+            var c = mix(dark, base, 0.25 + 0.75 * lf.x);
+            c = mix(c, look.accent.rgb, 0.45 * lf.y);
+            return c * (0.9 + 0.1 * hash2(floor(w * 0.5)));
+        }
         default: { return base; }
     }
 }
@@ -292,6 +298,16 @@ fn wood_planks(w: vec2<f32>) -> vec3<f32> {
     let gap_y = smoothstep(0.0, 0.16, min(fract(w.y / 6.0), 1.0 - fract(w.y / 6.0)));
     let gap_x = smoothstep(0.0, 0.03, min(fract(along), 1.0 - fract(along)));
     return vec3<f32>(w.x, hash2(vec2<f32>(row, floor(along))), gap_y * gap_x);
+}
+
+// Leaf clumps (#718): x how far into a clump (1 at its heart), y lit leaf tips.
+fn leaf_clumps(w: vec2<f32>) -> vec2<f32> {
+    let a = cells(w * 0.16);
+    let b = cells(w * 0.33 + vec2<f32>(3.1, 7.7));
+    let clump = 1.0 - smoothstep(0.15, 0.55, a.x);
+    let leaf = 1.0 - smoothstep(0.1, 0.35, b.x);
+    let tip = step(0.82, hash2(floor(w * 0.7))) * leaf;
+    return vec2<f32>(clamp(clump * 0.6 + leaf * 0.5, 0.0, 1.0), tip);
 }
 
 // Brick courses (#649): x 1 on a brick, 0 in the mortar; y the brick's shade.
@@ -436,6 +452,9 @@ fn relief(kind: i32, w: vec2<f32>) -> f32 {
             let br = brick_courses(w);
             return br.x * 1.6 + br.y * 0.4;
         }
+        case 15: { // leaves: bumpy clumps
+            return leaf_clumps(w).x * 3.0;
+        }
         case 10: { // sand: soft dunes and ripples
             return macro_h * 0.7 + sand_ripples(w) * 1.2 + fbm(w * 0.1) * 0.6;
         }
@@ -468,6 +487,7 @@ fn shine(kind: i32) -> vec2<f32> {
         case 12: { return vec2<f32>(0.7, 60.0); }
         case 13: { return vec2<f32>(0.08, 12.0); }
         case 14: { return vec2<f32>(0.1, 14.0); }
+        case 15: { return vec2<f32>(0.12, 16.0); }
         case 8: { return vec2<f32>(0.55, 40.0); }
         case 9: { return vec2<f32>(0.08, 12.0); }
         default: { return vec2<f32>(0.0, 1.0); }
