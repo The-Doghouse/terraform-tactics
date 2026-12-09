@@ -699,6 +699,8 @@ mod tests {
         t.water_level = Fx::from_int(500);
         t.finish_tick();
         let mut w = World::with_terrain(5, c, t);
+        // No leaders (#715): an Alchemist would make recipes cheaper.
+        w.rules.leaders.clear();
         let teams = [
             TeamSetup {
                 player: PlayerId(0),

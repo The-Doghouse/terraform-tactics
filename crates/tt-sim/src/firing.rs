@@ -115,6 +115,12 @@ impl World {
                     Ammo::Limited(n) => Some(n),
                 })
                 .collect();
+            // Drafted rounds (#716).
+            for w in self.teams[team.0 as usize].drafted.clone() {
+                if let Some(Some(n)) = self.teams[team.0 as usize].ammo.get_mut(w.0 as usize) {
+                    *n += 1;
+                }
+            }
             // A leader's special comes with the card (#715).
             if let Some(c) = self.leader_card(team) {
                 let (special, rounds) = (c.special, c.rounds as u32);
@@ -142,9 +148,10 @@ impl World {
         } else if self.special_rounds(team, weapon) > 0 {
             Some(self.special_rounds(team, weapon))
         } else {
+            let drafted = t.drafted.iter().filter(|&&d| d == weapon).count() as u32;
             match w.ammo {
                 Ammo::Infinite => None,
-                Ammo::Limited(n) => Some(n),
+                Ammo::Limited(n) => Some(n + drafted),
             }
         };
         let rounds = self.turn.turn_number.saturating_sub(1) / self.teams.len().max(1) as u32;

@@ -49,6 +49,10 @@ pub struct Team {
     /// The team's moles that have died, oldest first (a Revive brings back the last).
     #[serde(default)]
     pub fallen: Vec<WormId>,
+    /// Weapons the team drafted (#716), one entry per pick: a round each on top of the
+    /// scheme's ammo.
+    #[serde(default)]
+    pub drafted: Vec<tt_proto::WeaponId>,
 }
 
 impl Team {
@@ -70,6 +74,7 @@ impl Team {
             weapon_mod: None,
             leader: None,
             fallen: Vec::new(),
+            drafted: Vec::new(),
         }
     }
 }

@@ -347,6 +347,15 @@ Kill the enemy leader and its passive is gone. A scheme's `leaders: (enabled: tr
 ["medic", "scout"])` picks the deck; the cards are files in `content/leaders/` and the API
 serves them at `/leaders`.
 
+## Weapon draft
+
+In `pro`, or with the Draft Day modifier, the match opens on a **draft**: a board of a dozen
+weapons, dealt face up. Teams take turns picking (A B B A …) until each has four; every
+card is an extra round of that weapon, and one you take the other team can't have. Move
+with the arrows or the mouse and take a card with Enter or a click. Each pick has 12 s;
+when it runs out you get the best card left. The match clock waits for the draft. A
+scheme's `draft: (enabled: true, picks: 3, poolSize: 10, pickSeconds: 12.0)` sets it up.
+
 ## Schemes
 
 A scheme is a full rule set: turn timers, health, wind, gravity, crates, mines, weather,

@@ -90,6 +90,8 @@ pub struct Patch {
     pub event_weights: BTreeMap<String, f64>,
     /// Fire burns the ground (`misc.everythingBurns`).
     pub everything_burns: Option<bool>,
+    /// Draft weapons before the first turn (#716), this many picks per team.
+    pub draft_picks: Option<u8>,
     /// Mines' dud chance.
     pub mine_dud_chance: Option<f64>,
     /// × the map's mines and barrels.
@@ -202,6 +204,11 @@ pub fn apply(scheme: &Scheme, mods: &[&Modifier], defs: &[WeaponDef]) -> Scheme 
             for (k, w) in &p.event_weights {
                 s.environment.weights.insert(k.clone(), *w);
             }
+        }
+        if let Some(n) = p.draft_picks {
+            s.draft.enabled = true;
+            s.draft.picks = n.clamp(1, 8);
+            s.draft.pool_size = s.draft.pool_size.max(n.clamp(1, 8) * 3).min(24);
         }
         if let Some(b) = p.everything_burns {
             s.misc.everything_burns = b;

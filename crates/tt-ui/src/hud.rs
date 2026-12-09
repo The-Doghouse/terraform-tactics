@@ -129,6 +129,10 @@ pub struct HudState {
     kills: Vec<(String, u8, f32)>,
     /// When the leaders were dealt (#715): the cards show for [`LEADER_REVEAL_S`].
     leaders_at: Option<f32>,
+    /// The draft board's highlighted card (#716), when this machine's human is picking.
+    pub draft_cursor: Option<usize>,
+    /// When each draft card was taken, by index: it flips to its team's colour.
+    draft_taken_at: Vec<(usize, f32)>,
     /// Key names for the weapon panel's hints, from the player's bindings (#255).
     keys: KeyHints,
     /// Fine aim is held: the angle readout shows a decimal (#256).
@@ -239,6 +243,40 @@ fn skull_icon(batch: &mut HudBatch, at: Vec2, small: f32, fade: f32, time: f32) 
 }
 
 /// Overshooting ease-out (a pane landing), 0..1 → 0..~1.08..1.
+/// The draft board's cards (#716): `(top-left, size)` for each of `n`, in rows of up to
+/// six centred on the screen. Shared by the drawing and the mouse.
+pub fn draft_layout(vp: Vec2, u: f32, n: usize) -> Vec<(Vec2, Vec2)> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let cols = DRAFT_COLS.min(n);
+    let rows = n.div_ceil(cols);
+    let gap = 12.0 * u;
+    let w = (150.0 * u).min((vp.x * 0.9 - gap * (cols as f32 - 1.0)) / cols as f32);
+    let h = w * 0.95;
+    let total_h = rows as f32 * h + (rows as f32 - 1.0) * gap;
+    let top = (vp.y * 0.55 - total_h / 2.0).max(vp.y * 0.28);
+    (0..n)
+        .map(|i| {
+            let (r, c) = (i / cols, i % cols);
+            let in_row = if r == rows - 1 { n - r * cols } else { cols };
+            let row_w = in_row as f32 * w + (in_row as f32 - 1.0) * gap;
+            let x = vp.x / 2.0 - row_w / 2.0 + c as f32 * (w + gap);
+            (Vec2::new(x, top + r as f32 * (h + gap)), Vec2::new(w, h))
+        })
+        .collect()
+}
+
+/// Cards per row on the draft board (#716).
+pub const DRAFT_COLS: usize = 6;
+
+/// The draft card under `pos`, if any (#716).
+pub fn draft_card_at(vp: Vec2, u: f32, n: usize, pos: Vec2) -> Option<usize> {
+    draft_layout(vp, u, n)
+        .iter()
+        .position(|(p, s)| pos.x >= p.x && pos.y >= p.y && pos.x < p.x + s.x && pos.y < p.y + s.y)
+}
+
 fn ease_out_back(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0) - 1.0;
     let c = 1.6;
@@ -643,6 +681,193 @@ impl HudState {
         }
         self.turn_banner = Some((palette, text, time + TURN_BANNER_SECONDS));
         self.turn_started_at = time;
+    }
+
+    /// The draft board (#716): the pool as cards, the picking team and its clock, picks
+    /// left per team; the highlighted card when this machine is picking.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_draft(
+        &mut self,
+        batch: &mut HudBatch,
+        cur: &SceneSnapshot,
+        d: &tt_render::scene::DraftSnap,
+        vp: Vec2,
+        u: f32,
+        small: f32,
+        time: f32,
+        style: &HudStyle,
+    ) {
+        let g = style.graphics;
+        // The world dims behind the board.
+        batch.rect(Vec2::ZERO, vp, [0.0, 0.0, 0.0, 0.6]);
+        let head = (26.0 * u).max(MIN_TEXT * 1.4);
+        let title = "WEAPON DRAFT";
+        let tw = HudBatch::text_width(title, head);
+        let rects = draft_layout(vp, u, d.cards.len());
+        let top = rects.first().map_or(vp.y * 0.3, |r| r.0.y);
+        batch.text(
+            title,
+            Vec2::new(vp.x / 2.0 - tw / 2.0, top - head * 3.2),
+            head,
+            ACTIVE,
+        );
+        // Who's picking, and the clock.
+        if let Some(p) = d.picking {
+            let name = team_label(cur, p);
+            let line = format!("{name} picks  ({} of {})", d.made + 1, d.total);
+            let lw = HudBatch::text_width(&line, small * 1.2);
+            let y = top - head * 1.7;
+            let x = vp.x / 2.0 - lw / 2.0;
+            batch.icon(
+                &format!("glyph/{}", p % 8),
+                Vec2::new(x - small, y + small * 0.6),
+                Vec2::splat(small * 1.1),
+                false,
+                team_color(p, 1.0, g),
+            );
+            batch.text(&line, Vec2::new(x, y), small * 1.2, team_color(p, 1.0, g));
+            // A bar that empties with the pick's clock, red in its last 3 s.
+            let frac = (d.seconds_left / d.pick_seconds.max(0.1)).clamp(0.0, 1.0);
+            let bw = 260.0 * u;
+            let by = y + small * 1.6;
+            batch.rect(
+                Vec2::new(vp.x / 2.0 - bw / 2.0, by),
+                Vec2::new(bw, 4.0 * u),
+                [1.0, 1.0, 1.0, 0.15],
+            );
+            let urgent = d.seconds_left < 3.0;
+            let pulse = if urgent {
+                0.6 + 0.4 * (time * 10.0).sin().abs()
+            } else {
+                1.0
+            };
+            let col = if urgent {
+                [1.0, 0.3, 0.25, pulse]
+            } else {
+                team_color(p, 1.0, g)
+            };
+            batch.rect(
+                Vec2::new(vp.x / 2.0 - bw / 2.0, by),
+                Vec2::new(bw * frac, 4.0 * u),
+                col,
+            );
+        }
+        for (i, (c, r)) in d.cards.iter().zip(&rects).enumerate() {
+            // Cards deal in one by one as the board opens.
+            if c.taken.is_some() && !self.draft_taken_at.iter().any(|(k, _)| *k == i) {
+                self.draft_taken_at.push((i, time));
+            }
+            let flip = self
+                .draft_taken_at
+                .iter()
+                .find(|(k, _)| *k == i)
+                .map_or(0.0, |(_, at)| ((time - at) / 0.25).clamp(0.0, 1.0));
+            let hot = self.draft_cursor == Some(i) && c.taken.is_none();
+            let lift = if hot { 6.0 * u } else { 0.0 };
+            let (pos, size) = (r.0 - Vec2::new(0.0, lift), r.1);
+            let fill = match c.taken {
+                Some(p) => {
+                    let tc = team_color(p, 1.0, g);
+                    [tc[0] * 0.35, tc[1] * 0.35, tc[2] * 0.35, 0.92]
+                }
+                None if hot => [0.22, 0.16, 0.08, 1.0],
+                None => [PLATE[0], PLATE[1], PLATE[2], 1.0],
+            };
+            batch.panel(pos, size, fill);
+            if hot {
+                let glow = 0.7 + 0.3 * (time * 5.0).sin();
+                batch.rect(
+                    pos - Vec2::splat(2.0 * u),
+                    Vec2::new(size.x + 4.0 * u, 2.0 * u),
+                    [ACTIVE[0], ACTIVE[1], ACTIVE[2], glow],
+                );
+                batch.rect(
+                    pos + Vec2::new(-2.0 * u, size.y),
+                    Vec2::new(size.x + 4.0 * u, 2.0 * u),
+                    [ACTIVE[0], ACTIVE[1], ACTIVE[2], glow],
+                );
+            }
+            let dim = if c.taken.is_some() { 0.45 } else { 1.0 };
+            let icon = size.x * 0.5 * (1.0 - 0.15 * flip);
+            batch.icon(
+                &c.icon,
+                pos + Vec2::new(size.x / 2.0, size.y * 0.38),
+                Vec2::splat(icon),
+                false,
+                [dim, dim, dim, 1.0],
+            );
+            // The name, shrunk to fit the card, else on two lines split nearest the middle.
+            let room = size.x - 8.0 * u;
+            let mut fs = small;
+            while fs > MIN_TEXT && HudBatch::text_width(&c.name, fs) > room {
+                fs -= 1.0;
+            }
+            let lines: Vec<String> = if HudBatch::text_width(&c.name, fs) <= room {
+                vec![c.name.clone()]
+            } else {
+                let mid = c.name.len() / 2;
+                let cut = c
+                    .name
+                    .char_indices()
+                    .filter(|(_, ch)| *ch == ' ' || *ch == '-')
+                    .min_by_key(|(i, _)| i.abs_diff(mid))
+                    .map(|(i, _)| i);
+                match cut {
+                    Some(i) => vec![
+                        c.name[..=i].trim_end().to_string(),
+                        c.name[i + 1..].to_string(),
+                    ],
+                    None => vec![c.name.clone()],
+                }
+            };
+            let n = lines.len() as f32;
+            for (k, line) in lines.iter().enumerate() {
+                let nw = HudBatch::text_width(line, fs);
+                batch.text(
+                    line,
+                    Vec2::new(
+                        pos.x + size.x / 2.0 - nw / 2.0,
+                        pos.y + size.y - fs * (0.4 + 1.15 * (n - k as f32)),
+                    ),
+                    fs,
+                    [1.0, 0.95, 0.85, dim],
+                );
+            }
+            if let Some(p) = c.taken {
+                batch.icon(
+                    &format!("glyph/{}", p % 8),
+                    pos + Vec2::new(size.x - small * 0.9, small * 0.9),
+                    Vec2::splat(small * (1.0 + 0.6 * (1.0 - flip))),
+                    false,
+                    team_color(p, 1.0, g),
+                );
+            }
+        }
+        // Picks left per team, under the board.
+        let bottom = rects.iter().map(|r| r.0.y + r.1.y).fold(0.0f32, f32::max);
+        let parts: Vec<String> = d
+            .left
+            .iter()
+            .map(|(p, n)| format!("{} {n}", team_label(cur, *p)))
+            .collect();
+        let line = format!("Picks left: {}", parts.join("   "));
+        let lw = HudBatch::text_width(&line, small);
+        batch.text(
+            &line,
+            Vec2::new(vp.x / 2.0 - lw / 2.0, bottom + small * 1.2),
+            small,
+            [1.0, 1.0, 1.0, 0.8],
+        );
+        if self.draft_cursor.is_some() {
+            let hint = "Arrows / mouse choose  -  Enter / click take it";
+            let hw = HudBatch::text_width(hint, small);
+            batch.text(
+                hint,
+                Vec2::new(vp.x / 2.0 - hw / 2.0, bottom + small * 3.0),
+                small,
+                [ACTIVE[0], ACTIVE[1], ACTIVE[2], 0.9],
+            );
+        }
     }
 
     /// The dealt leader cards (#715), `t` seconds after the deal: a column of cards in
@@ -2356,6 +2581,11 @@ impl HudState {
             );
         }
 
+        // The leaders' reveal waits for the weapon draft to finish (#716).
+        if cur.turn.draft.is_some() && self.leaders_at.is_some() {
+            self.leaders_at = Some(time);
+        }
+
         // --- Leaders dealt (#715): every team's card, for the opening seconds ---
         if let Some(at) = self.leaders_at {
             let t = time - at;
@@ -2657,6 +2887,11 @@ impl HudState {
                 big,
                 col,
             );
+        }
+
+        // --- The weapon draft (#716): the board, last, over everything ---
+        if let Some(d) = &cur.turn.draft {
+            self.draw_draft(batch, cur, d, vp, u, small, time, &style);
         }
     }
 }

@@ -68,6 +68,8 @@ pub struct Scheme {
     pub crafting: Crafting,
     /// Leaders (#715): a leader card dealt to each team.
     pub leaders: Leaders,
+    /// The weapon draft before the first turn (#716).
+    pub draft: Draft,
     /// Everything else.
     pub misc: Misc,
     /// Match modifiers rolled or picked for this match (#532), already applied to the
@@ -93,6 +95,7 @@ impl Default for Scheme {
             vehicles: Vehicles::default(),
             crafting: Crafting::default(),
             leaders: Leaders::default(),
+            draft: Draft::default(),
             misc: Misc::default(),
             modifiers: Vec::new(),
         }
@@ -433,6 +436,37 @@ impl Default for AiRules {
             difficulty: 3,
             think_ms: 400,
             takeover_on_drop: true,
+        }
+    }
+}
+
+/// The weapon draft (#716): before the first turn, a pool of limited weapons is dealt face
+/// up and the teams take turns picking from it, in snake order, until each has `picks`.
+/// Every pick is one more round of it for the team.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase", default)]
+pub struct Draft {
+    /// Draft at all.
+    pub enabled: bool,
+    /// Picks per team (1..=8).
+    #[serde(alias = "picks")]
+    pub picks: u8,
+    /// Cards dealt (2..=24); never fewer than the picks need.
+    #[serde(alias = "pool_size")]
+    pub pool_size: u8,
+    /// Seconds for each pick before the top card is taken for the team (3..=60).
+    #[serde(alias = "pick_seconds")]
+    pub pick_seconds: f64,
+}
+
+impl Default for Draft {
+    fn default() -> Draft {
+        Draft {
+            enabled: false,
+            picks: 3,
+            pool_size: 10,
+            pick_seconds: 12.0,
         }
     }
 }
@@ -1148,6 +1182,10 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
     e.range("match.turnTimeS", m.turn_time_s, 1.0, 600.0);
     e.range("match.retreatTimeS", m.retreat_time_s, 0.0, 60.0);
     e.range("match.readyTimeS", m.ready_time_s, 0.0, 30.0);
+    let d = &s.draft;
+    e.range("draft.picks", f64::from(d.picks), 1.0, 8.0);
+    e.range("draft.poolSize", f64::from(d.pool_size), 2.0, 24.0);
+    e.range("draft.pickSeconds", d.pick_seconds, 3.0, 60.0);
     e.range("match.turnGapS", m.turn_gap_s, 0.0, 10.0);
     e.range(
         "match.roundTimeLimitMin",

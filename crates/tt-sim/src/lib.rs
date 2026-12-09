@@ -34,6 +34,7 @@ pub mod checksum;
 pub mod crafting;
 pub mod crates;
 pub mod crush;
+pub mod draft;
 pub mod effects;
 pub mod elements;
 pub mod entities;

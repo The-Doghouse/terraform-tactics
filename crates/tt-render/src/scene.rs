@@ -601,6 +601,43 @@ pub struct TurnSnap {
     pub act: u8,
     /// How far the sudden-death storm has closed in from each side, px (#695).
     pub storm_px: f32,
+    /// The weapon draft while it runs (#716).
+    pub draft: Option<DraftSnap>,
+}
+
+/// The weapon draft for the HUD's board (#716).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DraftSnap {
+    /// The cards in board order: weapon id, icon, name, and the palette of the team that
+    /// took it.
+    pub cards: Vec<DraftCard>,
+    /// Palette of the team picking now.
+    pub picking: Option<u8>,
+    /// The picking team's index (for "is it mine?").
+    pub picking_team: Option<tt_proto::TeamId>,
+    /// Picks made, and picks in all.
+    pub made: u8,
+    /// Picks in all.
+    pub total: u8,
+    /// Seconds left on this pick, and seconds a pick gets.
+    pub seconds_left: f32,
+    /// Seconds a pick gets.
+    pub pick_seconds: f32,
+    /// Picks left for each team, by palette, in team order.
+    pub left: Vec<(u8, u8)>,
+}
+
+/// One card on the draft board (#716).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftCard {
+    /// The weapon.
+    pub weapon: tt_proto::WeaponId,
+    /// Its icon (`weapons/<id>`).
+    pub icon: String,
+    /// Its name.
+    pub name: String,
+    /// Palette of the team that took it.
+    pub taken: Option<u8>,
 }
 
 /// The match's clock to sudden death (#647).
@@ -894,6 +931,44 @@ impl SceneSnapshot {
                 .map(|f| match world.turn.fuse_seconds {
                     s if s > 0 && f.adjustable => s,
                     _ => to_f32(f.seconds).round() as u8,
+                }),
+            draft: (world.turn.phase == tt_sim::turn::TurnPhase::Draft)
+                .then_some(world.turn.draft.as_ref())
+                .flatten()
+                .map(|d| {
+                    let tps = tt_sim::TICKS_PER_SECOND as f32;
+                    DraftSnap {
+                        cards: d
+                            .pool
+                            .iter()
+                            .zip(&d.taken)
+                            .map(|(w, t)| {
+                                let def = content.weapons.get(*w);
+                                DraftCard {
+                                    weapon: *w,
+                                    icon: def.map_or_else(String::new, |x| x.icon.clone()),
+                                    name: def.map_or_else(String::new, |x| x.name.clone()),
+                                    taken: t.map(palette),
+                                }
+                            })
+                            .collect(),
+                        picking: d.picking().map(palette),
+                        picking_team: d.picking(),
+                        made: d.next,
+                        total: d.order.len() as u8,
+                        seconds_left: d.ticks_left as f32 / tps,
+                        pick_seconds: world.rules.draft.pick_ticks as f32 / tps,
+                        left: (0..world.teams.len())
+                            .map(|i| {
+                                let team = tt_proto::TeamId(i as u8);
+                                let left = d.order[d.next as usize..]
+                                    .iter()
+                                    .filter(|t| **t == team)
+                                    .count() as u8;
+                                (palette(team), left)
+                            })
+                            .collect(),
+                    }
                 }),
             weapon_mod: world
                 .turn

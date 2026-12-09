@@ -794,3 +794,40 @@ fn the_reckoning_toll_counts_death_blasts_on_moles_nearby() {
     w2.rules.death_blast = None;
     assert!(tt_ai::search::reckoning_toll(&w2, &c).is_empty());
 }
+
+#[test]
+fn two_ais_draft_the_pool_quickly_and_take_the_best_cards() {
+    // #716: in `pro` the teams draft four weapons each before the first turn.
+    let c = tt_content::load::workspace_content()
+        .for_preset("pro")
+        .expect("pro");
+    let mut w = world(&c, 9);
+    assert_eq!(w.turn.phase, TurnPhase::Draft);
+    let mut ais = [
+        AiPlayer::new(Profile::for_difficulty(4), 1),
+        AiPlayer::new(Profile::for_difficulty(4), 2),
+    ];
+    while w.turn.phase == TurnPhase::Draft && w.tick < 600 {
+        let mut input = TickInput::empty(w.tick, 2);
+        for (p, ai) in ais.iter_mut().enumerate() {
+            input.players[p] = ai.input(&w, &c, PlayerId(p as u8), 2);
+        }
+        w.step(&input, &c);
+        w.events.drain().for_each(drop);
+    }
+    // FAST pacing: a pick a tick or two, never the clock's 12 s.
+    assert!(w.tick < 60, "the draft took {} ticks", w.tick);
+    assert_ne!(w.turn.phase, TurnPhase::Draft);
+    let d = w.turn.draft.as_ref().expect("draft");
+    assert!(w.teams.iter().all(|t| t.drafted.len() == 4));
+    // The first pick is one of the best cards on the board.
+    let first = w.teams[d.order[0].0 as usize].drafted[0];
+    assert!(
+        d.pool[..4].contains(&first)
+            || {
+                let def = c.weapons.get(first).expect("weapon");
+                matches!(def.launch, tt_content::weapon::LaunchKind::VehicleEntry(_))
+            || def.effects.iter().any(|e| matches!(e, tt_content::weapon::EffectSpec::Explosion(x) if x.damage >= Fx::from_int(50)))
+            }
+    );
+}

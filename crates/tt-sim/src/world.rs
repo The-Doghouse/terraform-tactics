@@ -66,6 +66,9 @@ pub struct Rules {
     /// Leader cards to deal (#715); empty = no leaders.
     #[serde(default)]
     pub leaders: alloc::vec::Vec<tt_content::leader::ResolvedLeader>,
+    /// The weapon draft (#716).
+    #[serde(default)]
+    pub draft: crate::draft::DraftRules,
 }
 
 /// Which worm of a team plays its turn (`misc.wormSelect`, §14).
@@ -121,6 +124,17 @@ impl Rules {
                 .collect();
             r.craft = crate::crafting::CraftRules::from_content(content);
             r.leaders = crate::leaders::pool(content, &m.def.leaders);
+            let d = &m.def.draft;
+            r.draft = crate::draft::DraftRules {
+                enabled: d.enabled,
+                picks: d.picks,
+                pool_size: d.pool_size,
+                pick_ticks: (tt_content::fixed::decimal_to_fx(d.pick_seconds)
+                    .unwrap_or(Fx::from_int(12))
+                    * 60)
+                    .round_int()
+                    .clamp(1, 60 * 60) as u32,
+            };
             r.crates.weights =
                 crate::crates::CrateRules::from_content(content, &m.def.crates.exclusions);
             r.crates.trap_blast = content.weapons.id_of("crate_trap");
@@ -470,6 +484,7 @@ impl World {
         // --- systems run here, in a fixed order (turn → input → movement → projectiles →
         //     terrain → damage → cleanup). Each issue adds its pass. ---
         let debris_cfg = DebrisConfig::default();
+        crate::draft::pre_step(self, input);
         crate::turn::pre_step(self, input);
         // Crafting is instant and not a shot (ADR 0005): the turn's player only.
         if let Some(team) = self.turn.team {
@@ -654,6 +669,7 @@ impl World {
             crate::crates::donor_drop(self, before);
         }
         crate::leaders::note_fallen(self);
+        crate::draft::post_step(self);
         crate::turn::post_step(self);
         self.terrain.finish_tick();
 
@@ -956,5 +972,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x59a1_e5a1_21d7_c4ef_c5c8_44cb_64d8_40ce;
+    const GOLDEN: u128 = 0x728c_ccb0_6b81_3e11_6cab_87aa_c711_6abf;
 }

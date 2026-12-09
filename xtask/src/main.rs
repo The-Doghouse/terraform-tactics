@@ -830,9 +830,29 @@ fn new_replay_in(dir: &std::path::Path, args: &[String]) -> Result<()> {
         .as_ref()
         .map_or(0, |s| u64::from(s.rules.interlude_ticks));
     let period = 400 + gap;
-    let inputs: Vec<_> = (0..ticks)
+    // A scheme with a weapon draft (#716) opens on it: the picking player takes the best
+    // card left, one pick a tick, then the turn script starts.
+    let draft: Vec<(usize, tt_proto::WeaponId)> = if full_match {
+        let w = tt_replay::initial_world(&header, &match_content);
+        w.turn.draft.as_ref().map_or_else(Vec::new, |d| {
+            d.order
+                .iter()
+                .zip(&d.pool)
+                .map(|(team, card)| (w.teams[team.0 as usize].player.0 as usize, *card))
+                .collect()
+        })
+    } else {
+        Vec::new()
+    };
+    let lead = draft.len() as u64;
+    let inputs: Vec<_> = (0..ticks + lead)
         .map(|t| {
             let mut input = tt_proto::TickInput::empty(t, players as usize);
+            if let Some((p, card)) = draft.get(t as usize) {
+                input.players[*p].command = Some(tt_proto::Command::SelectWeapon { weapon: *card });
+                return input;
+            }
+            let t = t - lead;
             if full_match && t % period < 400 {
                 // Every player sends the same script; only the active team's player is heard.
                 // Walk, careful-step, jump, high jump, back-jump, then skip the turn.

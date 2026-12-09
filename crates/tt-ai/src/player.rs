@@ -134,6 +134,54 @@ impl AiPlayer {
         self
     }
 
+    /// The draft (#716): the free card worth most to it, after the hand-over's pause (so a
+    /// watchable AI seems to think). Taking the best card is also denying it.
+    fn draft_input(&mut self, world: &World, content: &Content, player: PlayerId) -> PlayerInput {
+        let Some(d) = &world.turn.draft else {
+            return PlayerInput::EMPTY;
+        };
+        let Some(team) = d.picking() else {
+            return PlayerInput::EMPTY;
+        };
+        if world.teams[team.0 as usize].player != player {
+            return PlayerInput::EMPTY;
+        }
+        let key = 1_000 + u32::from(d.next);
+        let since = match self.ready_since {
+            Some((k, at)) if k == key => at,
+            _ => {
+                self.ready_since = Some((key, world.tick));
+                world.tick
+            }
+        };
+        // Lingering on a card for more than the pick's clock would only let it time out.
+        let wait = u64::from(self.pacing.ready).min(u64::from(world.rules.draft.pick_ticks) / 2);
+        if world.tick < since + wait {
+            return PlayerInput::EMPTY;
+        }
+        let n = d.pool.len() as i64;
+        let best = d
+            .pool
+            .iter()
+            .zip(&d.taken)
+            .enumerate()
+            .filter(|(_, (_, t))| t.is_none())
+            .max_by_key(|(i, (w, _))| {
+                (
+                    draft_value(content, **w) + 3 * (n - *i as i64),
+                    -(*i as i64),
+                )
+            })
+            .map(|(_, (w, _))| *w);
+        match best {
+            Some(weapon) => PlayerInput {
+                command: Some(Command::SelectWeapon { weapon }),
+                ..PlayerInput::EMPTY
+            },
+            None => PlayerInput::EMPTY,
+        }
+    }
+
     /// This tick's input for `player` (one of `players` in the match).
     pub fn input(
         &mut self,
@@ -142,6 +190,10 @@ impl AiPlayer {
         player: PlayerId,
         players: usize,
     ) -> PlayerInput {
+        // The weapon draft (#716): pick when it's this player's pick, after a beat.
+        if world.turn.phase == TurnPhase::Draft {
+            return self.draft_input(world, content, player);
+        }
         let Some(active) = world.active.filter(|a| a.player == player) else {
             self.exec = None;
             return PlayerInput::EMPTY;
@@ -852,6 +904,27 @@ fn pickups_on_the_way(world: &World, from_x: i32, to_x: i32, fy: i32) -> Fx {
         0
     };
     Fx::from_int((crates + 3 * mats).min(1000) as i32)
+}
+
+/// What a drafted round of `weapon` is worth to the AI (#716): its biggest blast, a
+/// call-in like a strong blast, the rest a little.
+fn draft_value(content: &Content, weapon: WeaponId) -> i64 {
+    let Some(w) = content.weapons.get(weapon) else {
+        return 0;
+    };
+    if matches!(w.launch, tt_content::weapon::LaunchKind::VehicleEntry(_)) {
+        return 60;
+    }
+    w.effects
+        .iter()
+        .filter_map(|e| match e {
+            EffectSpec::Explosion(x) => Some(x.damage.floor_int()),
+            EffectSpec::Cluster(_) | EffectSpec::Burn(_) => Some(40),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(15)
+        .min(100)
 }
 
 /// What a recipe is worth to the AI now, in HP-ish points (#610). Heals count the health

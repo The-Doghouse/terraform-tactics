@@ -19,6 +19,7 @@ Scheme(
     sudden_death: (trigger_turn: 30),
     // Each team is dealt a leader with a passive and a special (#715).
     leaders: (enabled: true),
+    draft: (enabled: true, picks: 4, poolSize: 12, pickSeconds: 12.0),
     misc: (mole_select: Manual, donor_cards: true),
     weapons: {
         "grapple_rope": (ammo: Limited(3)),
