@@ -1533,7 +1533,11 @@ through `gpu::color_pass`.
   tone (cool shadows, warm highlights) and a soft vignette, and a field-worn grade (#673):
   colour pulled back a fifth below the highlights, shadows toward a smoky olive, a firmer
   mid-tone contrast, a stronger vignette and faint moving film grain. Grassland's palette is
-  field olive and khaki under a steel sky.
+  field olive and khaki under a steel sky; the desert is dusty khaki under a hazy one, the
+  arctic slate and steel, the city ash and soot, alien worlds dim slate with a cold glow,
+  the seabed murky (#673). Blast smoke is soot, not grey fluff, and its column lingers.
+  Meadows hold more scrub than flowers, and battlefields carry the fight's leavings:
+  `decor/sandbags`, `decor/stakes` (wire on stakes), `decor/helmet`, `decor/casing`.
 - **Weather motes** (#440, `tt_render::motes`): the theme's motes (leaves, snow, sand,
   embers, dust, spores, bubbles) drift with the snapshot's wind, drawn procedurally by
   `motes.wgsl` from a scroll offset per depth layer (no particles, no RNG). Two layers sit

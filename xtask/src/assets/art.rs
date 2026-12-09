@@ -3270,6 +3270,67 @@ fn decor_items(items: &mut Vec<Item>) {
         lit(hex(0xd0d4d8), hex(0x7a7e84), 1.0, 4.0),
     );
     items.push(item_f("decor/junk", c, [4.0, 3.95]));
+    // The fight's leavings (#673, warlike): sandbags, wire stakes, a dented helmet and a
+    // spent shell casing, in worn khaki, wood, steel and brass.
+    let mut c = canvas(13, 7);
+    for (cx, cy) in [(3.3, 5.0), (6.6, 5.1), (9.8, 5.0), (5.0, 2.6), (8.2, 2.7)] {
+        c.shape(rbox(cx, cy, 1.7, 1.1, 0.9), INK, 0.35, move |x, y| {
+            let tie = ((x - cx).abs() < 0.25) as i32 as f32 * 0.25;
+            mix(
+                mix(hex(0xb4a47a), hex(0x6e6244), (y - cy + 1.1) / 2.2),
+                hex(0x4a4232),
+                tie,
+            )
+        });
+    }
+    items.push(item_f("decor/sandbags", c, [6.5, 6.4]));
+    let mut c = canvas(12, 9);
+    for (a, b) in [
+        ((2.0, 8.6), (5.2, 1.0)),
+        ((5.4, 8.6), (2.4, 1.2)),
+        ((7.4, 8.6), (10.2, 1.4)),
+    ] {
+        c.shape(capsule(a.0, a.1, b.0, b.1, 0.45), INK, 0.3, |_, y| {
+            mix(hex(0x8a6a48), hex(0x4a3624), y / 9.0)
+        });
+    }
+    // Barbed wire sagging between the stakes, with its barbs.
+    c.fill(
+        |x, y| (y - (3.4 + 1.2 * ((x - 6.0) / 5.0).powi(2))).abs() - 0.18,
+        |_, _| hex(0x3a3c40),
+    );
+    for k in 0..6 {
+        let x = 1.6 + k as f32 * 1.8;
+        let y = 3.4 + 1.2 * ((x - 6.0) / 5.0).powi(2);
+        c.fill(capsule(x - 0.4, y - 0.4, x + 0.4, y + 0.4, 0.12), |_, _| {
+            hex(0x55585c)
+        });
+    }
+    items.push(item_f("decor/stakes", c, [6.0, 8.6]));
+    let mut c = canvas(8, 4);
+    c.shape(
+        |x, y| ellipse(4.0, 3.6, 3.0, 2.6)(x, y).max(y - 3.4),
+        INK,
+        0.35,
+        lit(hex(0x7a7e62), hex(0x3c3e30), 1.5, 6.5),
+    );
+    c.fill(rbox(4.0, 3.4, 3.6, 0.35, 0.2), |_, _| hex(0x4a4c3a));
+    c.fill(
+        |x, y| ellipse(5.2, 1.8, 0.6, 0.45)(x, y),
+        |_, _| hex(0x2a2a22),
+    ); // the dent
+    items.push(item_f("decor/helmet", c, [4.0, 3.75]));
+    let mut c = canvas(9, 4);
+    c.shape(rbox(3.8, 2.2, 3.0, 1.1, 0.3), INK, 0.35, |_, y| {
+        mix(hex(0xe8c26a), hex(0x8a6a2a), y / 3.4)
+    });
+    c.shape(
+        |x, y| ellipse(7.0, 2.2, 1.0, 1.1)(x, y),
+        INK,
+        0.35,
+        |_, y| mix(hex(0x9a8c78), hex(0x4a443a), y / 3.4),
+    );
+    items.push(item_f("decor/casing", c, [4.5, 3.4]));
     // Hanging: roots, vines, a cable and icicles (pivot at the top).
     let mut c = canvas(6, 10);
     for (x0, x1, len) in [(2.0, 1.2, 7.0), (3.2, 3.8, 9.6), (4.2, 5.0, 5.4)] {
