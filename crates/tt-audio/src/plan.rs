@@ -312,6 +312,8 @@ pub fn spatial(l: &Listener, pos: [f32; 2]) -> Option<(f32, f32, bool)> {
 /// Everything `events` should make heard.
 pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest> {
     let mut out = Vec::new();
+    let ipos =
+        |p: tt_proto::IVec2| Vec2Fx::new(tt_proto::Fx::from_int(p.x), tt_proto::Fx::from_int(p.y));
     let sfx = |out: &mut Vec<PlayRequest>, cue: &str, pos: Vec2Fx, extra_db: f32| {
         let at = [fx(pos.x), fx(pos.y)];
         if let Some((pan, gain, muffled)) = spatial(l, at) {
@@ -428,6 +430,16 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             SimEvent::MineTriggered { pos, .. } => sfx(&mut out, "mine/beep", *pos, 0.0),
             SimEvent::MineDud { pos, .. } => sfx(&mut out, "mine/fizzle", *pos, 0.0),
             SimEvent::Teleported { to, .. } => sfx(&mut out, "teleport", *to, 0.0),
+            // Warp pipes (#717): a hollow whoosh in, a pop and a landing thump out.
+            SimEvent::PipeEnter { from, .. } => sfx(&mut out, "move/whoosh", ipos(*from), 0.0),
+            SimEvent::PipeExit { at, .. } => {
+                sfx(&mut out, "move/whoosh", ipos(*at), -4.0);
+                sfx(&mut out, "pickup", ipos(*at), -8.0);
+            }
+            SimEvent::PipeShot { from, to } => {
+                sfx(&mut out, "move/whoosh", ipos(*from), -2.0);
+                sfx(&mut out, "move/whoosh", ipos(*to), -2.0);
+            }
             SimEvent::SalvageCollected { pos, .. } => sfx(&mut out, "pickup", *pos, -6.0),
             SimEvent::Crafted { .. } => out.push(PlayRequest {
                 bus: Bus::Sfx,

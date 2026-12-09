@@ -51,6 +51,8 @@ pub const CACHES: u64 = domain("caches");
 pub const LEADERS: u64 = domain("leaders");
 /// Dealing the weapon draft's pool (#716).
 pub const DRAFT: u64 = domain("draft");
+/// Placing warp pipes (#717).
+pub const PIPES: u64 = domain("pipes");
 
 /// Every domain, for the uniqueness test. Keep in sync.
 pub const ALL: &[(&str, u64)] = &[
@@ -70,6 +72,7 @@ pub const ALL: &[(&str, u64)] = &[
     ("caches", CACHES),
     ("leaders", LEADERS),
     ("draft", DRAFT),
+    ("pipes", PIPES),
 ];
 
 #[cfg(test)]

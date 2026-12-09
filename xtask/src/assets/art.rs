@@ -1596,6 +1596,48 @@ fn objects(items: &mut Vec<Item>) {
     }
     m.fill(circle(6.0, 2.1, 1.15), |_, _| hex(0x1a1c20));
     items.push(item_f("obj/mine", m, [6.0, 6.9]));
+    // A warp pipe (#717): a pipe rising out of the ground and turning sideways into a
+    // flanged mouth, facing right, in light steel so the scene tints each pair its colour.
+    // Pivot on the ground under the mouth's rim.
+    let shade = |top: Rgba, bottom: Rgba, y0: f32, y1: f32| {
+        move |_: f32, y: f32| mix(top, bottom, (y - y0) / (y1 - y0))
+    };
+    let mut pp = canvas(20, 20);
+    // The elbow down into the ground.
+    pp.shape(
+        rbox(6.0, 17.0, 5.6, 4.5, 0.6),
+        INK,
+        0.7,
+        lit(hex(0xf0f0f0), hex(0x7c7c7c), 1.0, 11.5),
+    );
+    pp.shape(
+        circle(6.0, 13.0, 5.6),
+        INK,
+        0.7,
+        lit(hex(0xf4f4f4), hex(0x808080), 1.0, 11.5),
+    );
+    // The run to the mouth.
+    pp.shape(
+        rbox(10.0, 13.0, 4.5, 5.6, 0.4),
+        INK,
+        0.7,
+        shade(hex(0xffffff), hex(0x6c6c6c), 7.5, 18.6),
+    );
+    // The flange.
+    pp.shape(
+        rbox(16.0, 13.0, 1.8, 6.8, 0.8),
+        INK,
+        0.8,
+        shade(hex(0xffffff), hex(0x5e5e5e), 6.2, 19.8),
+    );
+    for y in [7.6, 18.4] {
+        pp.fill(circle(16.0, y, 0.45), |_, _| hex(0x3a3a3a));
+    }
+    // The dark inside of the mouth.
+    pp.fill(ellipse(17.7, 13.0, 1.1, 4.9), |_, _| hex(0x101010));
+    // A rivet band on the run.
+    pp.fill(rbox(9.0, 13.0, 0.5, 5.6, 0.2), |_, _| hex(0x9a9a9a));
+    items.push(item_f("obj/pipe", pp, [17.5, 19.6]));
     let mut led = canvas(3, 3);
     led.fill(circle(1.5, 1.5, 0.95), |_, _| [1.0, 1.0, 1.0, 1.0]);
     items.push(item_f("obj/mine/led", led, [1.5, 1.5]));

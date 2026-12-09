@@ -426,6 +426,8 @@ mod tests {
         let mut m = Match::new(1);
         let t = m.team();
         m.give(t.0 as usize, "alchemist");
+        // The other team's card is anything but the Alchemist.
+        m.give(1 - t.0 as usize, "medic");
         let leader = m.w.teams[t.0 as usize].worms[0];
         if m.w.active.expect("active").worm == leader {
             // Make the other mole play this turn.

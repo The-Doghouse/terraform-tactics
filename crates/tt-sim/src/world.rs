@@ -66,6 +66,9 @@ pub struct Rules {
     /// Leader cards to deal (#715); empty = no leaders.
     #[serde(default)]
     pub leaders: alloc::vec::Vec<tt_content::leader::ResolvedLeader>,
+    /// Warp pipe pairs to place at setup (#717).
+    #[serde(default)]
+    pub pipes: u8,
     /// The weapon draft (#716).
     #[serde(default)]
     pub draft: crate::draft::DraftRules,
@@ -124,6 +127,7 @@ impl Rules {
                 .collect();
             r.craft = crate::crafting::CraftRules::from_content(content);
             r.leaders = crate::leaders::pool(content, &m.def.leaders);
+            r.pipes = m.def.map.pipes.min(3);
             let d = &m.def.draft;
             r.draft = crate::draft::DraftRules {
                 enabled: d.enabled,
@@ -341,6 +345,8 @@ pub struct World {
     /// presentation (the facades that hide rooms): not part of the checksum, since the
     /// terrain already holds their walls.
     pub structures: Vec<tt_proto::Structure>,
+    /// Warp pipes (#717) and what's passing through them.
+    pub pipes: crate::pipes::PipeState,
     /// Match rules.
     pub rules: Rules,
     /// Sim → presentation events for this tick.
@@ -398,6 +404,7 @@ impl World {
             turn: TurnState::default(),
             terrain,
             structures: Vec::new(),
+            pipes: Default::default(),
             rules: Rules::for_content(content),
             events: EventQueue::default(),
             diagnostics: Diagnostics::default(),
@@ -575,6 +582,10 @@ impl World {
         let before: Vec<(WormId, tt_fixed::Vec2Fx)> =
             self.worms.iter().map(|(id, w)| (id, w.pos)).collect();
         for (id, worm) in self.worms.iter_mut() {
+            // Inside a warp pipe (#717): out of the world until it comes out.
+            if self.pipes.carrying(id) {
+                continue;
+            }
             let i = intent
                 .as_ref()
                 .filter(|(w, _)| *w == id)
@@ -586,6 +597,7 @@ impl World {
             };
             crate::worm::step(worm, id, &self.terrain, i, params, &mut self.events);
         }
+        crate::pipes::step_worms(self, &before);
         crate::worm::collide(self, &before);
         crate::worm::rope_knock(self);
 
@@ -641,7 +653,13 @@ impl World {
             }
             _ => Default::default(),
         };
+        let shots: Vec<(ProjectileId, tt_fixed::Vec2Fx)> = if self.pipes.pipes.is_empty() {
+            Vec::new()
+        } else {
+            self.projectiles.iter().map(|(id, p)| (id, p.pos)).collect()
+        };
         crate::projectile::step_all(self, content, wind, remote);
+        crate::pipes::step_projectiles(self, &shots);
 
         // Mines and barrels.
         crate::objects::step_all(self, content);
@@ -718,6 +736,7 @@ impl World {
             turn: &'a TurnState,
             terrain: u128,
             rules: &'a Rules,
+            pipes: &'a crate::pipes::PipeState,
         }
         let World {
             sim_version,
@@ -742,6 +761,7 @@ impl World {
             events: _,
             // Presentation only (#649): the walls are in the terrain.
             structures: _,
+            pipes,
             diagnostics: _,
         } = self; // exhaustive: adding a field without deciding its checksum role won't compile
         let mut h = Fnv128::new();
@@ -765,6 +785,7 @@ impl World {
             turn,
             terrain: terrain.state_hash(),
             rules,
+            pipes,
         });
         h.finish()
     }
@@ -972,5 +993,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x728c_ccb0_6b81_3e11_6cab_87aa_c711_6abf;
+    const GOLDEN: u128 = 0xfa3c_2507_084c_6fd9_80f9_c382_52f1_befe;
 }

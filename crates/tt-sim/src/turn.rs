@@ -383,6 +383,10 @@ impl World {
             }
         }
         crate::leaders::deal(self);
+        // Warp pipes (#717), clear of where the moles stand.
+        let pipes = self.rules.pipes;
+        let at: Vec<IVec2> = points[..total].to_vec();
+        crate::pipes::place(self, pipes, &at);
         crate::crates::place_caches(self);
         let first = TeamId(rng.below(teams.len() as u64) as u8);
         // A weapon draft first, if the scheme has one (#716).
@@ -413,6 +417,7 @@ impl World {
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
             && self.fires.iter().all(|(_, f)| f.spread)
+            && self.pipes.trips.is_empty()
             && self.worms.iter().all(|(_, w)| {
                 matches!(
                     w.motion.mode,

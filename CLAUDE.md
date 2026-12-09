@@ -1089,6 +1089,22 @@ rays. Going off runs a `Fragment` blast weapon (`mine_blast`, `barrel_blast`). T
 Mapgen's `object_points` (`object_density`, default 0.15 so objects are an accent, #537;
 7:3 mines to barrels) remove nearby spawn points.
 
+**Warp pipes** (#717, `tt_sim::pipes`, scheme `map.pipes` 0–3: `intermediate` 1,
+`crazy_crates` 2): `setup_match` places that many pairs on the `PIPES` stream, each mouth on
+level ground open to the sky with 28 px a mole can walk up from the side it faces, 60 px
+from the spawns and 120 px from other mouths, twins at least a third of the map apart
+(`World::pipes`, a `PipeState` in the checksum). Pipes aren't terrain: a blast leaves one
+hanging, still working. A walking mole whose centre comes within `MOUTH_REACH` (6 px) of a
+mouth, moving into it, goes in (`SimEvent::PipeEnter`), waits hidden at the far mouth for
+`PIPE_TICKS` (0.5 s, not stepped; Settle waits for it) and hops out moving away
+(`PipeExit`), then can't go in again for 45 ticks. A projectile whose path this tick passes
+a mouth, moving into it, comes out of the twin at the same speed (`PipeShot`), turned back
+if the mouths face the same way. Drawn as a flanged elbow (`obj/pipe`, flipped by facing)
+in its pair's colour (`scene::PIPE_TINTS`), the mole hidden in transit
+(`SceneSnapshot::piped`), dust and sparks and `move/whoosh` at the mouths; the HUD links a
+pair with marching dots while the pointer is on a mouth or the turn's mole stands by one.
+The AI doesn't plan routes through pipes yet.
+
 **Scenery** (#367, `tt_mapgen::scenery`): theme props (`Prop::for_theme`: signposts,
 boulders, cacti, snowmen, spires, junk crates, ruined walls, crystals) stamped as ordinary
 destructible material into air, about `object_density × width / 80` of them, only on
@@ -2070,7 +2086,7 @@ physics:  gravity, wind_range, wind_drift, fall_damage_scale, knockback_scale, m
 crates:   rate, health_amount, trap_chance, vehicle_crate_chance, utility_chance,
           fuel_chance, exclusions, underdog, tiers, caches
 mines:    fuse_seconds, dud_chance, trigger_radius_px
-map:      map_type, theme, size, cavern, object_density
+map:      map_type, theme, size, cavern, object_density, pipes
 environment: enabled, events_per_match, earliest_turn, weights, theme_bias, announce_turns_ahead,
           ramp
 ai:       difficulty, think_ms, takeover_on_drop

@@ -418,6 +418,29 @@ pub enum SimEvent {
         /// Index of the card in the match's leader pool.
         card: u16,
     },
+    /// A mole walked into a warp pipe's mouth (#717); it comes out of `to`.
+    PipeEnter {
+        /// The mole.
+        worm: WormId,
+        /// The mouth it went into.
+        from: IVec2,
+        /// The mouth it will come out of.
+        to: IVec2,
+    },
+    /// A mole came out of a warp pipe (#717).
+    PipeExit {
+        /// The mole.
+        worm: WormId,
+        /// The mouth.
+        at: IVec2,
+    },
+    /// A projectile flew through a warp pipe (#717).
+    PipeShot {
+        /// The mouth it went into.
+        from: IVec2,
+        /// The mouth it came out of.
+        to: IVec2,
+    },
     /// A team drafted a weapon (#716): one more round of it.
     Drafted {
         /// The team.
