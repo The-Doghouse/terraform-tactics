@@ -1089,6 +1089,33 @@ rays. Going off runs a `Fragment` blast weapon (`mine_blast`, `barrel_blast`). T
 Mapgen's `object_points` (`object_density`, default 0.15 so objects are an accent, #537;
 7:3 mines to barrels) remove nearby spawn points.
 
+**Devices** (#692, `tt_sim::devices`): deployables, map objects placed by `Placed`
+utility weapons through `SpawnEntity` (`EntityKind::Sentry`, `Dome`, `LaunchPad`, `Beacon`,
+`Decoy`), owned by the placer's team (`MapObject::owner`) and facing its way. Each has
+health (`devices::health_of`); blasts wear it down (devices are thrown half as far, a dome
+not at all) and at 0 it goes off with `device_blast`, like a barrel.
+- **Sentry** (`sentry`): at every turn's end, once (`TurnState::sentries_fired`, before the
+  Reckoning), it fires one round of `SENTRY_DAMAGE` (12) at the nearest enemy within
+  `SENTRY_RANGE` (220 px) in its cone (60° either side of its facing) with a clear line of
+  fire, without knockback, so it never holds a turn (`SentryFired` and a `Ray`).
+- **Shield dome** (`shield_dome`): a blast from outside `DOME_RADIUS` (30 px) does half
+  damage and half knockback to moles inside it (`devices::dome_scale`, in `effects::blast`).
+- **Launch pad** (`launch_pad`): a walking mole whose feet are on its plate is flung high
+  the way it faces (`PAD_KICK`; the first touch is free, `Launched`), then it rests 30 ticks.
+- **Supply beacon** (`supply_beacon`): the next `CrateDrop` is certain (with crates on) and
+  lands on it; the beacon is used up (`BeaconCalled`).
+- **Decoy** (`decoy`): a homing shot from an enemy of its team locks on to the nearest decoy
+  within `DECOY_PULL` (200 px) of its target instead (`Decoyed`).
+
+They're drawn in olive drab with a light in the owner's colour (`scene::object_region`,
+`SceneState::device`): the dome's shimmering bubble, the beacon's beam into the sky, the
+pad's plate springing; smoke under half health, sparks under a quarter. While the turn's
+mole holds a device, or the pointer is on one, the HUD dots each device's reach (the
+sentry's cone, the dome's shield, the decoy's pull) in its owner's colour over a dark
+under-dot, and the held one's from the mole (`HudState::device_rings`). The AI values
+devices (`search::device_worth`: placing its own, wrecking the enemy's) and sets them down
+where they'd do most.
+
 **Warp pipes** (#717, `tt_sim::pipes`, scheme `map.pipes` 0–3: `intermediate` 1,
 `crazy_crates` 2): `setup_match` places that many pairs on the `PIPES` stream, each mouth on
 level ground open to the sky with 28 px a mole can walk up from the side it faces, 60 px

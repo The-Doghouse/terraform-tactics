@@ -179,6 +179,9 @@ pub struct TurnState {
     /// A rallying cry's weapon damage multiplier for the rest of the turn (#715).
     #[serde(default)]
     pub rally: Option<Fx>,
+    /// Sentries (#692) have fired at this turn's end.
+    #[serde(default)]
+    pub sentries_fired: bool,
     /// The weapon draft (#716), dealt at setup; kept after it ends so its picks can be
     /// shown.
     #[serde(default)]
@@ -784,6 +787,7 @@ impl World {
         self.turn.crate_spy = false;
         self.turn.instant_uses.clear();
         self.turn.rally = None;
+        self.turn.sentries_fired = false;
         crate::leaders::regen(self, team);
         // Utility crate boons saved for this team's turn (#365).
         for boon in core::mem::take(&mut self.teams[team.0 as usize].boons) {
@@ -808,6 +812,12 @@ fn transitions(world: &mut World) {
                 } else {
                     world.turn.phase = TurnPhase::EndTurn;
                 }
+            }
+            // Sentries (#692) fire once as the turn ends, before the Reckoning, so a mole
+            // they finish off is reckoned with like any other.
+            TurnPhase::EndTurn if !world.turn.sentries_fired => {
+                world.turn.sentries_fired = true;
+                crate::devices::sentries(world);
             }
             TurnPhase::EndTurn if crate::reckoning::pending(world) => {
                 world.active = None;

@@ -298,6 +298,27 @@ fn drawn(id: &str, c: &mut Canvas, find: &dyn Fn(&str) -> Option<Canvas>) -> boo
             sprite(c, &get("worm/idle/0"), 0.0, 0.85, (M, M + 1.0));
         }
         "mine" | "hover_mine" => sprite(c, &get("obj/mine"), 0.0, 0.85, (M, M + 4.0)),
+        // Devices (#692).
+        "sentry" => sprite(c, &get("obj/sentry"), 0.0, 0.85, (M, M + 1.0)),
+        "launch_pad" => {
+            sprite(c, &get("obj/pad"), 0.0, 0.8, (M, M + 8.0));
+            whoosh(c, M, M - 6.0, (0.0, -1.0), hex(0xffffff));
+        }
+        "supply_beacon" => sprite(c, &get("obj/beacon"), 0.0, 0.85, (M, M)),
+        "decoy" => sprite(c, &get("obj/decoy"), 0.0, 0.85, (M, M)),
+        "shield_dome" => {
+            c.fill(circle(M, M + 4.0, 16.0), |x, y| {
+                let d = (((x - M).powi(2) + (y - M - 4.0).powi(2)).sqrt() / 16.0).min(1.0);
+                let mut k = hex(0x8ad0ff);
+                k[3] = if y > M + 10.0 {
+                    0.0
+                } else {
+                    0.15 + 0.6 * d.powi(4)
+                };
+                k
+            });
+            sprite(c, &get("obj/dome"), 0.0, 0.6, (M, M + 8.0));
+        }
         "proximity_charge" => {
             c.shape(
                 rbox(M, 26.0, 11.0, 7.0, 2.0),

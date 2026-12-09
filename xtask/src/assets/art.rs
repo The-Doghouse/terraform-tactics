@@ -1641,6 +1641,82 @@ fn objects(items: &mut Vec<Item>) {
     let mut led = canvas(3, 3);
     led.fill(circle(1.5, 1.5, 0.95), |_, _| [1.0, 1.0, 1.0, 1.0]);
     items.push(item_f("obj/mine/led", led, [1.5, 1.5]));
+    // Devices (#692), each its physical size, pivot on the ground under its middle, drawn
+    // facing right in olive drab; the scene adds the team light and the moving parts.
+    let olive = |a: f32, b: f32| lit(hex(0x7e8a52), hex(0x2e3420), a, b);
+    let steel = |a: f32, b: f32| lit(hex(0xb4bac2), hex(0x464c54), a, b);
+    // Sentry: a tripod, a drum body and a barrel with a muzzle brake.
+    let mut st = canvas(16, 14);
+    for (x0, x1) in [(8.0, 2.5), (8.0, 13.5), (8.0, 8.0)] {
+        st.shape(capsule(x0, 8.5, x1, 13.2, 0.75), INK, 0.5, steel(1.0, 15.0));
+    }
+    st.shape(rbox(7.5, 6.6, 4.2, 2.9, 1.2), INK, 0.7, olive(3.0, 12.0));
+    st.shape(rbox(12.6, 5.8, 3.2, 0.95, 0.4), INK, 0.6, steel(9.0, 16.0));
+    st.shape(rbox(15.0, 5.8, 0.7, 1.3, 0.3), INK, 0.5, |_, _| {
+        hex(0x2a2c30)
+    });
+    st.fill(rbox(6.0, 4.2, 2.2, 0.8, 0.3), |_, _| hex(0x2a3018));
+    st.fill(circle(5.2, 6.8, 0.9), |_, _| hex(0x1a1c20));
+    items.push(item_f("obj/sentry", st, [8.0, 13.6]));
+    // Dome: a squat emitter; the bubble is drawn by the scene.
+    let mut dm = canvas(14, 8);
+    dm.shape(rbox(7.0, 6.6, 6.4, 1.2, 0.5), INK, 0.6, steel(1.0, 13.0));
+    dm.shape(
+        |x, y| circle(7.0, 6.4, 4.6)(x, y).max(y - 5.6),
+        INK,
+        0.7,
+        olive(2.5, 11.5),
+    );
+    dm.fill(circle(7.0, 3.0, 1.4), |_, _| hex(0x9ad8ff));
+    for x in [3.4, 10.6] {
+        dm.fill(circle(x, 4.9, 0.5), |_, _| hex(0x1a1c20));
+    }
+    items.push(item_f("obj/dome", dm, [7.0, 7.7]));
+    // Launch pad: a sprung plate on a base, chevrons pointing up.
+    let mut lp = canvas(16, 7);
+    lp.shape(rbox(8.0, 5.6, 7.5, 1.2, 0.5), INK, 0.6, steel(0.5, 15.5));
+    for x in [4.0, 8.0, 12.0] {
+        lp.shape(
+            capsule(x, 3.4, x, 4.8, 0.6),
+            INK,
+            0.4,
+            steel(x - 1.0, x + 1.0),
+        );
+    }
+    lp.shape(rbox(8.0, 2.4, 7.2, 1.0, 0.4), INK, 0.6, |x, _| {
+        if ((x * 0.7) as i32) % 2 == 0 {
+            hex(0xe8c020)
+        } else {
+            hex(0x2a2a2a)
+        }
+    });
+    items.push(item_f("obj/pad", lp, [8.0, 6.7]));
+    // Beacon: a stake with a lamp on top and an aerial.
+    let mut bc = canvas(8, 16);
+    bc.shape(rbox(4.0, 14.6, 3.2, 0.9, 0.4), INK, 0.5, steel(0.5, 7.5));
+    bc.shape(rbox(4.0, 9.5, 1.3, 4.6, 0.4), INK, 0.5, olive(2.5, 5.5));
+    bc.shape(rbox(4.0, 4.4, 2.2, 1.2, 0.5), INK, 0.5, steel(1.5, 6.5));
+    bc.fill(circle(4.0, 2.4, 1.3), |_, _| hex(0xfff0e0));
+    bc.shape(capsule(5.6, 4.0, 7.2, 0.6, 0.3), INK, 0.3, |_, _| {
+        hex(0x3a3a3a)
+    });
+    items.push(item_f("obj/beacon", bc, [4.0, 15.5]));
+    // Decoy: an inflatable mole on a stand, a little too pink, with a valve.
+    let mut dc = canvas(12, 18);
+    dc.shape(rbox(6.0, 16.8, 4.0, 0.9, 0.4), INK, 0.5, steel(1.0, 11.0));
+    dc.shape(capsule(6.0, 6.0, 6.0, 13.6, 4.2), INK, 0.8, |x, y| {
+        mix(
+            hex(0xd8a0a0),
+            hex(0x8a5a5a),
+            ((x - 2.0) / 8.0 + (y - 2.0) / 30.0).clamp(0.0, 1.0),
+        )
+    });
+    dc.fill(circle(8.2, 5.4, 1.2), |_, _| hex(0xffffff));
+    dc.fill(circle(8.5, 5.4, 0.55), |_, _| hex(0x1a1a1a));
+    dc.fill(circle(10.2, 7.2, 0.9), |_, _| hex(0xe07070));
+    dc.fill(rbox(6.0, 10.5, 3.2, 0.4, 0.2), |_, _| hex(0xa06a6a));
+    dc.fill(circle(3.0, 12.0, 0.6), |_, _| hex(0xe0d040));
+    items.push(item_f("obj/decoy", dc, [6.0, 17.6]));
     // A barrel (#600): about a mole's height, two hoops, a hazard roundel.
     let mut b = canvas(12, 15);
     b.shape(

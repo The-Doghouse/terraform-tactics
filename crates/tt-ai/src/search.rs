@@ -214,6 +214,24 @@ pub fn candidates_with(
                     }
                 }
             }
+            // Devices (#692): set down facing either way; the forward model weighs them.
+            LaunchKind::Utility
+                if w.effects.iter().any(|e| {
+                    matches!(e, EffectSpec::SpawnEntity(s) if tt_sim::devices::is_device(s.entity))
+                }) =>
+            {
+                for facing in [-1, 1] {
+                    out.push(Shot {
+                        weapon: id,
+                        facing,
+                        aim_cdeg: 0,
+                        hold: 0,
+                        target: None,
+                        fuse: None,
+                        bounce: None,
+                    });
+                }
+            }
             // Utility: only healing is understood (pass turn is the fallback anyway).
             LaunchKind::Utility if w.effects.iter().any(|e| matches!(e, EffectSpec::Heal(_))) => {
                 out.push(Shot {
@@ -437,6 +455,22 @@ pub fn estimate_from(
                 }
             }
             blast_value(world, team, at, damage, radius) - worm.health - Fx::from_int(60)
+        }
+        LaunchKind::Utility
+            if w.effects.iter().any(
+                |e| matches!(e, EffectSpec::SpawnEntity(s) if tt_sim::devices::is_device(s.entity)),
+            ) =>
+        {
+            // A device (#692): what it would be worth set down here, facing this way.
+            let kind = w
+                .effects
+                .iter()
+                .find_map(|e| match e {
+                    EffectSpec::SpawnEntity(s) => Some(s.entity),
+                    _ => None,
+                })
+                .unwrap_or(tt_content::weapon::EntityKind::Decoy);
+            device_value(world, kind, from, shot.facing as i8, Some(worm.team))
         }
         LaunchKind::Utility => {
             // Healing: what it would restore, worth more the more hurt the worm is.
@@ -696,7 +730,80 @@ pub fn simulate(
             }
         }
     }
+    // Devices (#692): setting one down is worth what it will do; wrecking the enemy's is
+    // worth the same to us.
+    score += device_worth(&sim, team) - device_worth(world, team);
     (score, ticks, fired)
+}
+
+/// Does `weapon` set down a device (#692)?
+pub fn places_device(content: &Content, weapon: WeaponId) -> bool {
+    content.weapons.get(weapon).is_some_and(|w| {
+        w.effects.iter().any(
+            |e| matches!(e, EffectSpec::SpawnEntity(s) if tt_sim::devices::is_device(s.entity)),
+        )
+    })
+}
+
+/// What the devices on the map are worth to `team` (#692): its own count for it, the
+/// enemy's against it. A sentry is worth 6, and 20 more with an enemy in its cone and
+/// reach; a dome 4, and 16 more with one of `team`'s own moles under it and an enemy within
+/// 300 px; a decoy 4; a launch pad 2; a beacon 6 while crates drop. A device is worth nothing as it wears out
+/// past half its health.
+pub fn device_worth(world: &World, team: TeamId) -> Fx {
+    use tt_sim::devices as d;
+    let mut worth = Fx::ZERO;
+    for (_, o) in world.objects.iter() {
+        if !d::is_device(o.kind) || o.health * 2 < d::health_of(o.kind) {
+            continue;
+        }
+        let owner = d::owner_team(world, o);
+        let v = device_value(world, o.kind, o.pos, o.facing, owner);
+        worth += if owner == Some(team) { v } else { -v };
+    }
+    worth
+}
+
+/// What one device of `kind` at `pos` facing `facing`, owned by `owner`, is worth to its
+/// owner (see [`device_worth`]).
+pub fn device_value(
+    world: &World,
+    kind: tt_content::weapon::EntityKind,
+    pos: Vec2Fx,
+    facing: i8,
+    owner: Option<TeamId>,
+) -> Fx {
+    use tt_content::weapon::EntityKind as K;
+    use tt_sim::devices as d;
+    let theirs = |t: TeamId| owner != Some(t);
+    let v = match kind {
+        K::Sentry => {
+            let f = Fx::from_int(if facing < 0 { -1 } else { 1 });
+            let covers = world.worms.iter().any(|(_, w)| {
+                let dv = w.pos - pos;
+                w.is_alive()
+                    && theirs(w.team)
+                    && dv.length() <= d::SENTRY_RANGE
+                    && dv.x * f >= dv.length() * d::SENTRY_CONE_COS
+            });
+            6 + if covers { 20 } else { 0 }
+        }
+        K::Dome => {
+            // Worth it over a mole of ours with an enemy close enough to shoot at it.
+            let covers = world.worms.iter().any(|(_, w)| {
+                w.is_alive() && !theirs(w.team) && (w.pos - pos).length() <= d::DOME_RADIUS
+            });
+            let threat = world.worms.iter().any(|(_, w)| {
+                w.is_alive() && theirs(w.team) && (w.pos - pos).length() <= Fx::from_int(300)
+            });
+            4 + if covers && threat { 16 } else { 0 }
+        }
+        K::Decoy => 4,
+        K::LaunchPad => 2,
+        K::Beacon if world.rules.crates.rate > Fx::ZERO => 6,
+        _ => 0,
+    };
+    Fx::from_int(v)
 }
 
 /// What the Reckoning's death blasts will do (#567): for each doomed mole still in the

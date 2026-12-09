@@ -430,6 +430,15 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             SimEvent::MineTriggered { pos, .. } => sfx(&mut out, "mine/beep", *pos, 0.0),
             SimEvent::MineDud { pos, .. } => sfx(&mut out, "mine/fizzle", *pos, 0.0),
             SimEvent::Teleported { to, .. } => sfx(&mut out, "teleport", *to, 0.0),
+            // Devices (#692): a sentry's shot, a launch pad's spring and whoosh, a
+            // beacon's call and a decoy's chirp.
+            SimEvent::SentryFired { from, .. } => sfx(&mut out, "fire/handgun", *from, -2.0),
+            SimEvent::Launched { pos, .. } => {
+                sfx(&mut out, "fire/jet", *pos, -3.0);
+                sfx(&mut out, "move/whoosh", *pos, -2.0);
+            }
+            SimEvent::BeaconCalled { pos } => sfx(&mut out, "mine/beep", *pos, -2.0),
+            SimEvent::Decoyed { at, .. } => sfx(&mut out, "mine/beep", *at, -4.0),
             // A tree grew (#718): a soft rustle of leaves.
             SimEvent::TreeGrew { at, .. } => sfx(&mut out, "foley/step/soft", ipos(*at), -10.0),
             // Warp pipes (#717): a hollow whoosh in, a pop and a landing thump out.

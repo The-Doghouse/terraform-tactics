@@ -1,0 +1,18 @@
+// A supply beacon (#692): the next crate drop is certain and lands on it.
+Weapon(
+    id: "supply_beacon",
+    name: "Supply Beacon",
+    category: Placed,
+    icon: "weapons/supply_beacon",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.3,
+    aim: None,
+    launch: Utility,
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Beacon, count: 1, blast: "device_blast")),
+    ],
+    sounds: (fire: "place/mine"),
+    tags: [Standard],
+)

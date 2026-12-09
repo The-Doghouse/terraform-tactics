@@ -1,0 +1,19 @@
+// A shield dome (#692): moles inside its bubble take half of any blast from outside it,
+// and are thrown half as far. It stays put until blasts wear it down.
+Weapon(
+    id: "shield_dome",
+    name: "Shield Dome",
+    category: Placed,
+    icon: "weapons/shield_dome",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.3,
+    aim: None,
+    launch: Utility,
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Dome, count: 1, blast: "device_blast")),
+    ],
+    sounds: (fire: "place/heal"),
+    tags: [Standard],
+)

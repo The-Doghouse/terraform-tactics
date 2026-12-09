@@ -106,8 +106,10 @@ pub fn value_at(
     at: Vec2Fx,
     wind: bool,
 ) -> Fx {
+    // Devices (#692) can be set down anywhere: they don't make a spot worth reaching.
     shots
         .iter()
+        .filter(|s| !search::places_device(content, s.weapon))
         .map(|s| search::estimate_from(world, content, me, at, s, wind))
         .max()
         .unwrap_or(Fx::ZERO)

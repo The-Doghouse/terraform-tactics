@@ -1,0 +1,19 @@
+// A launch pad (#692): anyone who walks onto it is flung high the way they face. The
+// first landing after a fling is free of fall damage.
+Weapon(
+    id: "launch_pad",
+    name: "Launch Pad",
+    category: Placed,
+    icon: "weapons/launch_pad",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.35,
+    aim: None,
+    launch: Utility,
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: LaunchPad, count: 1, blast: "device_blast")),
+    ],
+    sounds: (fire: "place/girder"),
+    tags: [Standard],
+)

@@ -297,6 +297,8 @@ pub(crate) fn blast(
         .copied()
         .filter(|&id| world.friendly_spared(id, source))
         .collect();
+    // Shield domes (#692) take half of a blast from outside them off the moles inside.
+    let domes = crate::devices::domes(world);
     for wid in ids {
         if Some(wid) == immune {
             continue;
@@ -310,7 +312,7 @@ pub(crate) fn blast(
         }
         let offset = w.pos - at;
         let d = (offset.length() - r_worm).max(Fx::ZERO);
-        let f = falloff(curve, d, radius);
+        let f = falloff(curve, d, radius) * crate::devices::dome_scale(&domes, at, w.pos);
         if f.is_zero() {
             continue;
         }
@@ -385,7 +387,12 @@ pub(crate) fn blast(
         if f.is_zero() {
             continue;
         }
-        let kick = kick_speed(damage * f, knockback, f);
+        // Devices (#692) are heavier: thrown half as far, and a dome stays put.
+        let kick = match o.kind {
+            EntityKind::Dome => Fx::ZERO,
+            k if crate::devices::is_device(k) => kick_speed(damage * f, knockback, f) / 2,
+            _ => kick_speed(damage * f, knockback, f),
+        };
         if kick > Fx::ZERO {
             o.vel += kick_dir(push_dir, offset, o.resting) * kick;
             o.resting = false;
@@ -393,7 +400,7 @@ pub(crate) fn blast(
         let dmg = damage * f;
         let set_off = match o.kind {
             EntityKind::Mine => dmg > Fx::ZERO,
-            EntityKind::Barrel => {
+            _ => {
                 o.health -= dmg;
                 o.health <= Fx::ZERO
             }
@@ -409,7 +416,7 @@ pub(crate) fn blast(
 pub fn spawn_entities(
     world: &mut World,
     content: &Content,
-    _ctx: &EffectCtx,
+    ctx: &EffectCtx,
     at: Vec2Fx,
     spec: &SpawnEntitySpec<Fx>,
 ) {
@@ -432,7 +439,17 @@ pub fn spawn_entities(
             let angle = Fx::from_int(90) + Fx::from_int(50) * t + rng.triangular(Fx::from_int(8));
             crate::firing::aim_dir(angle, 1) * spec.speed
         };
-        world.spawn_object(spec.entity, origin, vel, blast, false, fuse);
+        let id = world.spawn_object(spec.entity, origin, vel, blast, false, fuse);
+        // Devices (#692) belong to the placer's team and face its way.
+        let facing = ctx
+            .owner
+            .and_then(|o| world.worms.get(o))
+            .map_or(1, |w| w.motion.facing.sign() as i8);
+        if let Some(o) = world.objects.get_mut(id) {
+            o.owner = ctx.owner;
+            o.weapon = Some(ctx.weapon);
+            o.facing = facing;
+        }
     }
 }
 

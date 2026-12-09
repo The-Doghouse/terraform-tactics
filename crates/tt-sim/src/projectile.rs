@@ -392,9 +392,16 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
             p.age_ticks > h.delay_ticks
                 && (h.lock_ticks == 0 || p.age_ticks <= h.delay_ticks + h.lock_ticks)
         });
-        if let Some((h, _)) = lock {
+        let mut lock = lock;
+        if let Some((h, target)) = lock {
             if p.age_ticks == h.delay_ticks + 1 {
                 world.events.push(SimEvent::HomingLocked { id, pos: p.pos });
+                // A decoy (#692) near the target draws it off.
+                if let Some(d) = crate::devices::decoy_for(world, p.owner, target) {
+                    p.target = Some(d);
+                    lock = Some((h, d));
+                    world.events.push(SimEvent::Decoyed { id, at: d });
+                }
             }
         }
         let powered = lock.is_some_and(|(h, _)| h.cruise.is_some());

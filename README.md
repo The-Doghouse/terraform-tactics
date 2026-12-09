@@ -347,6 +347,21 @@ Kill the enemy leader and its passive is gone. A scheme's `leaders: (enabled: tr
 ["medic", "scout"])` picks the deck; the cards are files in `content/leaders/` and the API
 serves them at `/leaders`.
 
+## Devices
+
+Some weapons set down gear that stays on the map across turns. Each belongs to your team,
+shows a light in your colour, and can be worn down and wrecked by blasts:
+
+- **Sentry Gun:** faces the way you face. At the end of every turn it fires a round at the
+  nearest enemy in its cone (about 220 px, 60 degrees either side) with a clear line of fire.
+- **Shield Dome:** moles inside its bubble take half of any blast from outside it.
+- **Launch Pad:** anyone who walks onto it is flung high the way they face; the landing is
+  free.
+- **Supply Beacon:** the next crate is certain to drop, and lands on it.
+- **Decoy:** enemy homing shots aimed near it lock on to it instead.
+
+While you hold one, or point at one on the map, dotted rings show what each device covers.
+
 ## Living trees
 
 In `intermediate` (4) and `crazy_crates` (6), saplings stand on the map at the start and

@@ -710,6 +710,16 @@ pub enum EntityKind {
     Mine,
     /// Oil barrel: takes blast damage and explodes when it runs out (chain reactions).
     Barrel,
+    /// Sentry (#692): fires a round at the nearest enemy in its cone at each turn's end.
+    Sentry,
+    /// Shield dome (#692): halves blasts from outside it on the moles inside.
+    Dome,
+    /// Launch pad (#692): flings a mole that walks onto it.
+    LaunchPad,
+    /// Supply beacon (#692): the next crate drop lands on it.
+    Beacon,
+    /// Decoy (#692): draws enemy homing shots.
+    Decoy,
 }
 
 /// Objects to spawn.
