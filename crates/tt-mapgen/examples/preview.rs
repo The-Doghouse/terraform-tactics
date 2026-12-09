@@ -142,4 +142,7 @@ fn main() {
         map.scenery.len(),
         t.state_hash()
     );
+    for p in &map.set_pieces {
+        println!("set piece {:?} at {} {}", p.kind, p.at.x, p.at.y);
+    }
 }

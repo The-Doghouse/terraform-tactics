@@ -1086,6 +1086,23 @@ impl MapGenerator for Wildlands {
                         c.column(x, d2, d2 + 7, Op::Fill(m::GIRDER));
                     }
                 }
+            } else if look == Look::Arctic {
+                // An ice bridge (#696): a sagging slab of ice with a snow crust and
+                // icicles under it. Fire melts it (#689).
+                let span = (g1 - g0 + sc(40)).max(1);
+                for x in g0 - sc(20)..=g1 + sc(20) {
+                    let u = x - (g0 - sc(20));
+                    let sag = sc(14) * 4 * u * (span - u) / (span * span);
+                    let y = deck + sag;
+                    c.column(x, y, y + sc(10).max(8), Op::Fill(m::ICE));
+                    c.column(x, y - 2, y, Op::Add(m::SNOW));
+                }
+                for _ in 0..(g1 - g0) / 30 {
+                    let x = rng.int_in(g0 as i64, g1 as i64) as i32;
+                    let base = c.lowest_solid_near(x, deck - 4, deck + sc(40));
+                    let len = rng.int_in(8, 22) as i32;
+                    c.spike_down(x, base, rng.int_in(3, 5) as i32, len, Op::Fill(m::ICE));
+                }
             } else {
                 let ry = rng.int_in(sc(36) as i64, sc(60) as i64) as i32;
                 c.arch(cx, deck + ry, half, ry, sc(16).max(12), Op::Fill(m::ROCK));

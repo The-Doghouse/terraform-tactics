@@ -386,6 +386,18 @@ desert, dead trees on volcanic maps, crystal spires on alien worlds and coral un
 They're part of the ground: hide behind them, stand on them, blow out the trunk to drop the
 crown, or set them alight. Set the number with a scheme's `map: (trees: 0..12)`.
 
+## Set pieces
+
+Generated maps carry a few landmarks to make plays with (any scheme with objects on):
+
+- **Hanging boulders**: a rock slung on a chain under an overhang, an arch or a cave roof.
+  Shoot the chain and it drops on whoever is underneath.
+- **Dams**: a wall at the edge of a ledge holding back a reservoir: wood in grassland and
+  jungle (it burns), ice in the arctic (it melts), brick or concrete elsewhere. Breach it
+  and the water floods the ground below.
+- **Ammo dumps**: a row of oil barrels. One blast sets off the lot.
+- In the arctic, chasms are spanned by **ice bridges**, which fire melts.
+
 ## Warp pipes
 
 In `intermediate` (one pair) and `crazy_crates` (two), coloured pipes stand on the map in

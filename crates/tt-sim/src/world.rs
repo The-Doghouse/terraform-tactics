@@ -445,6 +445,7 @@ impl World {
             terrain,
             spawn_points,
             object_points,
+            barrel_points,
             structures,
             ..
         } = generate_map_with(
@@ -459,6 +460,7 @@ impl World {
         world.rules.apply_theme_bias(content, &map.theme.0);
         world.rules.flora = crate::flora::Flora::for_theme(&map.theme.0);
         world.place_map_objects(content, &object_points);
+        world.place_barrels(content, &barrel_points);
         Ok((world, spawn_points))
     }
 
@@ -486,6 +488,24 @@ impl World {
                 (EntityKind::Barrel, barrel)
             };
             self.spawn_object(kind, pos, tt_fixed::Vec2Fx::ZERO, blast, true, None);
+        }
+    }
+
+    /// Put an oil barrel on each of a set piece's points (#696: an ammo dump). Needs the
+    /// `barrel_blast` weapon in content; without it nothing is placed.
+    pub fn place_barrels(&mut self, content: &Content, points: &[IVec2]) {
+        use tt_content::weapon::EntityKind;
+        let Some(barrel) = content.weapons.id_of("barrel_blast") else {
+            return;
+        };
+        let r = crate::objects::RADIUS;
+        for p in points {
+            let pos = tt_fixed::Vec2Fx::new(
+                tt_fixed::Fx::from_int(p.x) + tt_fixed::Fx::HALF,
+                tt_fixed::Fx::from_int(p.y + 1) - r,
+            );
+            let vel = tt_fixed::Vec2Fx::ZERO;
+            self.spawn_object(EntityKind::Barrel, pos, vel, barrel, true, None);
         }
     }
 
@@ -1022,5 +1042,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xa43a_64a6_3775_314b_084e_dff4_1de8_8467;
+    const GOLDEN: u128 = 0x2cc6_6340_ba10_6870_65dc_4b14_9aef_e008;
 }
