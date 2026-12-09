@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use tt_content::craft::{RecipeDef, Salvage};
 use tt_content::env::EnvEventDef;
+use tt_content::leader::LeaderDef;
 use tt_content::map::{MapDef, Rgba};
 use tt_content::modifier::Modifier;
 use tt_content::scheme::Scheme;
@@ -69,6 +70,7 @@ pub struct ContentStore {
     schemes: BTreeMap<String, Entry<Scheme>>,
     salvage: BTreeMap<String, Entry<Salvage>>,
     modifiers: BTreeMap<String, Entry<Modifier>>,
+    leaders: BTreeMap<String, Entry<LeaderDef>>,
     recipes: BTreeMap<String, Entry<RecipeDef>>,
     maps: Vec<(MapDef, Rgba)>,
     content: Content,
@@ -129,6 +131,7 @@ impl ContentStore {
             schemes: entries(l::read_schemes(root)?),
             salvage: entries(l::read_salvage(root)?),
             modifiers: entries(l::read_modifiers(root)?),
+            leaders: entries(l::read_leaders(root)?),
             recipes: entries(l::read_recipes(root)?),
             maps: l::read_maps(root)?,
             content: Content::default(),
@@ -204,6 +207,8 @@ impl ContentStore {
         report.merge(c.add_crafting(&sv, &rc).map_err(report_of)?);
         let md: Vec<Modifier> = self.modifiers.values().map(|e| e.def.clone()).collect();
         report.merge(c.add_modifiers(&md).map_err(report_of)?);
+        let ld: Vec<LeaderDef> = self.leaders.values().map(|e| e.def.clone()).collect();
+        report.merge(c.add_leaders(&ld).map_err(report_of)?);
         Ok(c)
     }
 
@@ -222,6 +227,7 @@ impl ContentStore {
             schemes: self.schemes.clone(),
             salvage: self.salvage.clone(),
             modifiers: self.modifiers.clone(),
+            leaders: self.leaders.clone(),
             recipes: self.recipes.clone(),
             maps: self.maps.clone(),
             content: Content::default(),
@@ -348,6 +354,22 @@ impl Kind for Modifier {
     }
     fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
         &mut s.modifiers
+    }
+}
+
+impl Kind for LeaderDef {
+    fn json_schema() -> serde_json::Value {
+        super::schemas::schema_of::<LeaderDef>()
+    }
+    const DIR: &'static str = "leaders";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn table(s: &ContentStore) -> &BTreeMap<String, Entry<Self>> {
+        &s.leaders
+    }
+    fn table_mut(s: &mut ContentStore) -> &mut BTreeMap<String, Entry<Self>> {
+        &mut s.leaders
     }
 }
 

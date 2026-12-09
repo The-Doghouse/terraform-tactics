@@ -120,6 +120,8 @@ pub fn apply(
         }
         EffectSpec::CrateSpy => world.turn.crate_spy = true,
         EffectSpec::Shield(s) => shield(world, ctx, s),
+        EffectSpec::Revive(r) => revive(world, ctx, r.hp),
+        EffectSpec::Rally(r) => rally(world, ctx, r.factor),
     }
 }
 
@@ -133,6 +135,8 @@ pub fn would_act(world: &World, worm: WormId, effect: &EffectSpec<Fx>) -> bool {
         EffectSpec::CrateSpy => !world.turn.crate_spy,
         EffectSpec::Shield(s) => team_worms(world, w.team)
             .any(|(_, m)| m.shield_turns < s.turns || m.shield_factor > s.factor),
+        EffectSpec::Revive(_) => world.last_fallen(w.team).is_some(),
+        EffectSpec::Rally(r) => world.turn.rally.is_none_or(|f| f < r.factor),
         _ => true,
     }
 }
@@ -318,10 +322,19 @@ pub(crate) fn blast(
         if kick > Fx::ZERO {
             worm::knock(w, kick_dir(push_dir, offset, standing) * kick);
         }
-        let dmg = (damage * f).round();
         if spared.contains(&wid) {
             continue;
         }
+        let dmg = (damage * f).round();
+        let scale = world.damage_scale(source, wid);
+        let dmg = if scale == Fx::ONE {
+            dmg
+        } else {
+            (dmg * scale).round()
+        };
+        let Some(w) = world.worms.get_mut(wid) else {
+            continue;
+        };
         worm::damage(w, wid, dmg, source, &mut world.events);
     }
     // Vehicles: explosive damage scaled by their kind, and a heavier shove (§9.2). A
@@ -440,7 +453,13 @@ fn push(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, p: &PushSpec<Fx>) {
 
 fn heal(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, h: &HealSpec<Fx>) {
     let r_worm = world.rules.movement.radius;
-    let targets: Vec<WormId> = if h.radius_px.is_zero() {
+    let team = ctx.owner.and_then(|o| world.worms.get(o)).map(|w| w.team);
+    let targets: Vec<WormId> = if h.team {
+        match team {
+            Some(t) => team_worms(world, t).map(|(id, _)| id).collect(),
+            None => Vec::new(),
+        }
+    } else if h.radius_px.is_zero() {
         ctx.owner.into_iter().collect()
     } else {
         world
@@ -464,6 +483,70 @@ fn heal(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, h: &HealSpec<Fx>) {
             amount: h.amount.ceil_int().clamp(0, u16::MAX as i64) as u16,
         });
     }
+}
+
+/// Bring back the owner's last fallen teammate beside it at `hp` (#715): the nearest free
+/// spot to the owner's side it faces, then the other, then above.
+fn revive(world: &mut World, ctx: &EffectCtx, hp: Fx) {
+    let Some(owner) = ctx.owner else {
+        return;
+    };
+    let Some((team, pos, facing)) = world
+        .worms
+        .get(owner)
+        .map(|w| (w.team, w.pos, w.motion.facing.sign()))
+    else {
+        return;
+    };
+    let Some(id) = world.last_fallen(team) else {
+        return;
+    };
+    let r = world.rules.movement.radius;
+    let gap = r * 3;
+    let mut spot = None;
+    'search: for d in 0..=TELEPORT_SEARCH {
+        let d = Fx::from_int(d);
+        for at in [
+            Vec2Fx::new(pos.x + gap * facing, pos.y - d),
+            Vec2Fx::new(pos.x - gap * facing, pos.y - d),
+            Vec2Fx::new(pos.x, pos.y - gap - d),
+        ] {
+            if !world.terrain.circle_overlaps(at, r) {
+                spot = Some(at);
+                break 'search;
+            }
+        }
+    }
+    let Some(at) = spot else {
+        return;
+    };
+    let Some(w) = world.worms.get_mut(id) else {
+        return;
+    };
+    w.pos = at;
+    w.vel = Vec2Fx::ZERO;
+    w.health = hp.max(Fx::ONE);
+    w.poison = Fx::ZERO;
+    w.frozen_turns = 0;
+    w.doom = None;
+    w.motion.mode = MovementMode::Air;
+    w.motion.tool = crate::worm::Tool::None;
+    w.motion.peak_y = at.y;
+    world.teams[team.0 as usize].fallen.retain(|&f| f != id);
+    world.events.push(SimEvent::Revived { worm: id, at });
+}
+
+/// A rallying cry (#715): the owner's team deals `factor` × weapon damage for the rest of
+/// the turn.
+fn rally(world: &mut World, ctx: &EffectCtx, factor: Fx) {
+    let Some(team) = ctx.owner.and_then(|o| world.worms.get(o)).map(|w| w.team) else {
+        return;
+    };
+    world.turn.rally = Some(world.turn.rally.map_or(factor, |f| f.max(factor)));
+    world.events.push(SimEvent::Rallied {
+        team,
+        percent: (factor * 100).round_int().clamp(0, u16::MAX as i64) as u16,
+    });
 }
 
 /// Living worms (not `immune`) whose edge is within `radius` of `at`, in index order.
@@ -556,8 +639,9 @@ fn beam(world: &mut World, ctx: &EffectCtx, at: Vec2Fx, b: &BeamSpec<Fx>) {
         if world.friendly_spared(id, ctx.source()) {
             continue;
         }
+        let hp = total * world.damage_scale(ctx.source(), id);
         if let Some(w) = world.worms.get_mut(id) {
-            worm::damage(w, id, total, ctx.source(), &mut world.events);
+            worm::damage(w, id, hp, ctx.source(), &mut world.events);
         }
     }
     // Lightning runs on through water and metal it ends beside (#689).
@@ -1181,6 +1265,7 @@ mod tests {
             &EffectSpec::Heal(HealSpec {
                 amount: Fx::from_int(25),
                 radius_px: Fx::ZERO,
+                team: false,
             }),
         );
         assert_eq!(w.worms.get(a).expect("a").health, Fx::from_int(125));

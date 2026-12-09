@@ -325,6 +325,28 @@ roll comes from the seed, so the same seed gives the same modifiers, and a remat
 next seed rolls new ones. Modifiers are files in `content/modifiers/` (a name, a line and a
 patch onto the scheme), and the API serves them at `/modifiers`.
 
+## Leaders
+
+In `intermediate`, `pro` and `crazy_crates` each team is dealt a **leader** at the start: its
+first mole wears a crown on its name tag, and the team gets the leader's passive for as long
+as it lives, plus a special only the leader can use. The cards are shown as the match opens,
+and each team's card sits on the team bar (grey once its leader falls).
+
+| Leader | Passive | Special |
+| --- | --- | --- |
+| Medic | your hurt moles heal 5 HP each turn | Field Surgery: your last fallen mole comes back at 50 HP |
+| Sapper | your craters are 25% wider | Satchel Charge: a huge charge |
+| Gunner | one more shot a turn with guns | Volley: a long, steady burst |
+| Warlord | +10% damage | War Cry: +50% damage for the rest of the turn |
+| Scout | your moles run faster and take no fall damage | Blink: teleport anywhere (twice) |
+| Juggernaut | the leader has 1.5× health and takes 20% less | Bulwark: half damage for two turns |
+| Alchemist | recipes cost one material less | Elixir: heal the team 35 HP (twice) |
+| Engineer | girders and bridges are free | Steel Wall: three concrete walls |
+
+Kill the enemy leader and its passive is gone. A scheme's `leaders: (enabled: true, pool:
+["medic", "scout"])` picks the deck; the cards are files in `content/leaders/` and the API
+serves them at `/leaders`.
+
 ## Schemes
 
 A scheme is a full rule set: turn timers, health, wind, gravity, crates, mines, weather,

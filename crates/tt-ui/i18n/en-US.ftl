@@ -205,6 +205,14 @@ weapon-desc-pass_turn = Pass this turn.
 weapon-desc-sticky_bomb = Sticks where it hits, then explodes on its fuse.
 weapon-desc-team_shield = Your team takes half damage until your next turn.
 weapon-desc-teleport = Teleports your mole to the cursor. Ends the turn.
+weapon-desc-field_surgery = Leader only: brings your last fallen mole back beside your leader at 50 HP.
+weapon-desc-satchel_charge = Leader only: a heavy charge with a huge crater that brings the ground down.
+weapon-desc-gunner_volley = Leader only: a long, steady burst of fire the wind can't touch.
+weapon-desc-war_cry = Leader only: your team deals 50% more damage for the rest of the turn.
+weapon-desc-scout_blink = Leader only: teleports your leader anywhere. Ends the turn.
+weapon-desc-bulwark = Leader only: your whole team takes half damage for two turns.
+weapon-desc-elixir = Leader only: heals every mole on your team 35 HP and cures poison.
+weapon-desc-steel_wall = Leader only: places thick concrete walls anywhere.
 weapon-desc-tsunami = The sea rises across the whole map.
 weapon-desc-smg = A burst of bullets straight ahead.
 

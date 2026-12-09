@@ -216,3 +216,18 @@ that only mints ammo, and nothing that persists. The pillars:
 - **No two matches alike**: doctrines, modifiers, escalation, a deal of battles, a run
   mode and a record (#687, #691, #532, #695, #690, #697, #533, #535).
 Measure first (#525); every new system keeps a visible tell (pillar 6) and never stalls a turn.
+
+9 December 2026, the owner's fourth note: **deckbuilding and living ground**. "I want some
+deckbuilding mechanics … a leader worm has its own special (attack, weapon, health, revive,
+etc) and at the start of the game, each player randomly gets one leader. Or players take
+turns drafting their starting weapons … maybe also more dynamic terrain, things like pipes
+that let you teleport between them, maybe tree growth over time."
+- **Leaders** (#715): each team is dealt a leader mole at random: a passive while it lives
+  and a special played once. It's the mole to protect and the one to hunt. It takes the
+  place of #691's picked doctrines.
+- **The draft** (#716): before the first turn, teams pick their starting weapons in turns
+  from a dealt pool, in snake order; denying a card is a decision.
+- **Warp pipes** (#717): linked pipes carry moles (and shells) across the map.
+- **Living trees** (#718): saplings grow through the match into cover that burns and falls.
+Every one of these is dealt or grown in the sim from the match seed, so it goes through
+lockstep and replays with no special path, and each gets a visible tell.

@@ -718,7 +718,14 @@ pub fn explode(
             _ => None,
         },
     });
-    let crater = spec.terrain_radius_px.round_int().clamp(0, 4096) as u32;
+    // A sapper leader's team digs wider (#715).
+    let by = match source {
+        DamageSource::Weapon { by, .. } => by,
+        _ => None,
+    };
+    let crater = (spec.terrain_radius_px * world.crater_scale(by))
+        .round_int()
+        .clamp(0, 4096) as u32;
     if crater > 0 {
         // What the crater blows out may drop salvage (ADR 0005); sampled before the carve.
         let miner = match source {

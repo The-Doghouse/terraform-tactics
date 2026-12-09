@@ -270,6 +270,10 @@ class Client:
         """ (`POST /effects`)"""
         return self._request("POST", f"/effects", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
 
+    def create_leaders(self, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`POST /leaders`)"""
+        return self._request("POST", f"/leaders", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
     def create_lobby(self, body: Any, *, idempotency_key: Optional[str] = None) -> LobbyInfo:
         """ (`POST /lobbies`)"""
         return self._request("POST", f"/lobbies", json_body=body, idempotency_key=idempotency_key)
@@ -309,6 +313,10 @@ class Client:
     def delete_effects(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /effects/{id}`)"""
         return self._request("DELETE", f"/effects/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
+
+    def delete_leaders(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
+        """ (`DELETE /leaders/{id}`)"""
+        return self._request("DELETE", f"/leaders/{urllib.parse.quote(id, safe='')}", idempotency_key=idempotency_key)
 
     def delete_lobby(self, id: str, *, idempotency_key: Optional[str] = None) -> None:
         """ (`DELETE /lobbies/{id}`)"""
@@ -357,6 +365,10 @@ class Client:
     def get_effects(self, id: str) -> Item:
         """ (`GET /effects/{id}`)"""
         return self._request("GET", f"/effects/{urllib.parse.quote(id, safe='')}")
+
+    def get_leaders(self, id: str) -> Item:
+        """ (`GET /leaders/{id}`)"""
+        return self._request("GET", f"/leaders/{urllib.parse.quote(id, safe='')}")
 
     def get_lobby(self, id: str) -> LobbyInfo:
         """ (`GET /lobbies/{id}`)"""
@@ -421,6 +433,10 @@ class Client:
     def list_effects(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
         """ (`GET /effects`)"""
         return self._request("GET", f"/effects", query={"category": category, "tag": tag, "page": page, "per_page": per_page})
+
+    def list_leaders(self, *, category: Any = None, tag: Any = None, page: Any = None, per_page: Any = None) -> List["Item"]:
+        """ (`GET /leaders`)"""
+        return self._request("GET", f"/leaders", query={"category": category, "tag": tag, "page": page, "per_page": per_page})
 
     def list_lobbies(self, *, has_space: Any = None) -> List["LobbyInfo"]:
         """ (`GET /lobbies`)"""
@@ -494,6 +510,10 @@ class Client:
         """ (`PUT /effects/{id}`)"""
         return self._request("PUT", f"/effects/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
 
+    def replace_leaders(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
+        """ (`PUT /leaders/{id}`)"""
+        return self._request("PUT", f"/leaders/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
+
     def replace_modifiers(self, id: str, body: Any, *, persist: Any = None, idempotency_key: Optional[str] = None) -> Item:
         """ (`PUT /modifiers/{id}`)"""
         return self._request("PUT", f"/modifiers/{urllib.parse.quote(id, safe='')}", query={"persist": persist}, json_body=body, idempotency_key=idempotency_key)
@@ -529,6 +549,10 @@ class Client:
     def schema_effects(self) -> Dict[str, Any]:
         """ (`GET /effects/schema`)"""
         return self._request("GET", f"/effects/schema")
+
+    def schema_leaders(self) -> Dict[str, Any]:
+        """ (`GET /leaders/schema`)"""
+        return self._request("GET", f"/leaders/schema")
 
     def schema_modifiers(self) -> Dict[str, Any]:
         """ (`GET /modifiers/schema`)"""
@@ -573,6 +597,10 @@ class Client:
     def validate_effects(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
         """ (`POST /effects/validate`)"""
         return self._request("POST", f"/effects/validate", json_body=body, idempotency_key=idempotency_key)
+
+    def validate_leaders(self, body: Any, *, idempotency_key: Optional[str] = None) -> ValidationReport:
+        """ (`POST /leaders/validate`)"""
+        return self._request("POST", f"/leaders/validate", json_body=body, idempotency_key=idempotency_key)
 
     def validate_map(self, body: Any, *, teams: Any = None, moles_per_team: Any = None, idempotency_key: Optional[str] = None) -> MapVerdict:
         """ (`POST /maps/validate`)"""

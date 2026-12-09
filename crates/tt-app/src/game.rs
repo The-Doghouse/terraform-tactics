@@ -2088,7 +2088,22 @@ impl Game {
             icon: String::new(),
             slot: None,
             how: String::new(),
+            leader_only: self.leader_only(team, weapon),
         })
+    }
+
+    /// Whether `weapon` is a leader's special (#715) the turn's mole may not use.
+    fn leader_only(&self, team: tt_proto::TeamId, weapon: tt_proto::WeaponId) -> bool {
+        let special = self
+            .content
+            .weapons
+            .get(weapon)
+            .is_some_and(|w| w.tags.contains(&tt_content::weapon::Tag::Leader));
+        special
+            && !self
+                .world
+                .active
+                .is_some_and(|a| self.world.may_use_special(team, a.worm, weapon))
     }
 
     /// Why a vehicle call-in can never work in this match: vehicles are off, or its kind
@@ -4171,6 +4186,9 @@ impl Game {
                     && !w.tags.contains(&tt_content::weapon::Tag::VehicleOnly)
                     && (!matches!(w.launch, tt_content::weapon::LaunchKind::VehicleEntry(_))
                         || self.world.rules.crates.vehicle_calls.contains(id))
+                    // A leader's special shows only for the team holding it (#715).
+                    && (!w.tags.contains(&tt_content::weapon::Tag::Leader)
+                        || self.world.special_rounds(team, *id) > 0)
             })
             .filter_map(|(id, w)| {
                 let st = self.world.weapon_status(&self.content, team, id)?;
@@ -4184,6 +4202,7 @@ impl Game {
                     icon: w.icon.clone(),
                     slot: self.slot_key(&w.id),
                     how: tt_ui::weapon_grid::how_to(w, &keys),
+                    leader_only: self.leader_only(team, id),
                 })
             })
             .collect()
@@ -4278,8 +4297,9 @@ impl Game {
                         kind(*k).map_or_else(|| "crate/utility".to_string(), |s| s.icon.clone()),
                     ),
                 };
-                let inputs: Vec<CraftInput> = r
-                    .inputs
+                let inputs: Vec<CraftInput> = self
+                    .world
+                    .recipe_cost(team, r)
                     .iter()
                     .map(|(k, n)| CraftInput {
                         icon: kind(*k).map_or_else(String::new, |s| s.icon.clone()),
@@ -6935,6 +6955,7 @@ pub(crate) mod tests {
         };
         for t in &mut g.world.teams {
             t.salvage.clear();
+            t.leader = None; // an alchemist leader (#715) would pay less
         }
         key(&mut g, "KeyK", 1);
         assert!(g.grid.open && g.grid.tab == tt_ui::weapon_grid::Tab::Craft);

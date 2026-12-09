@@ -66,6 +66,8 @@ pub struct Scheme {
     pub vehicles: Vehicles,
     /// Crafting (ADR 0005).
     pub crafting: Crafting,
+    /// Leaders (#715): a leader card dealt to each team.
+    pub leaders: Leaders,
     /// Everything else.
     pub misc: Misc,
     /// Match modifiers rolled or picked for this match (#532), already applied to the
@@ -90,6 +92,7 @@ impl Default for Scheme {
             weapons: BTreeMap::new(),
             vehicles: Vehicles::default(),
             crafting: Crafting::default(),
+            leaders: Leaders::default(),
             misc: Misc::default(),
             modifiers: Vec::new(),
         }
@@ -432,6 +435,17 @@ impl Default for AiRules {
             takeover_on_drop: true,
         }
     }
+}
+
+/// Leaders (#715): at match start each team is dealt a leader card at random.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase", default)]
+pub struct Leaders {
+    /// Deal leaders at all.
+    pub enabled: bool,
+    /// Leader ids to deal from; empty = every loaded leader.
+    pub pool: Vec<String>,
 }
 
 /// Crafting (ADR 0005): salvage drops and recipes.

@@ -1,0 +1,11 @@
+// A leader card (#715).
+LeaderDef(
+    id: "scout",
+    name: "Scout",
+    line: "Your moles run faster and never take fall damage",
+    special_line: "Blink: teleport anywhere, twice a match",
+    icon: "leader/scout",
+    passive: Fleet,
+    special: "scout_blink",
+    rounds: 2,
+)

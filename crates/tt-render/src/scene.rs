@@ -189,6 +189,8 @@ pub struct WormSnap {
     pub jetpack: bool,
     /// Its health ran out and it waits for the Reckoning (#519, #567): x-eyed, fizzing.
     pub doomed: bool,
+    /// It leads its team (#715): it wears a crown over its marker.
+    pub leader: bool,
 }
 
 /// One flame as the renderer sees it (#551).
@@ -423,6 +425,23 @@ pub struct TeamSnap {
     pub hat: Option<&'static str>,
     /// Crafting materials in its pouch (#693), shown on the team bar; 0 without crafting.
     pub salvage: u32,
+    /// The team's leader card (#715), if leaders are on.
+    pub leader: Option<LeaderSnap>,
+}
+
+/// A team's leader card as the HUD shows it (#715).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LeaderSnap {
+    /// The card's name ("Medic").
+    pub name: String,
+    /// Its icon region.
+    pub icon: String,
+    /// The passive, one line.
+    pub line: String,
+    /// The special, one line.
+    pub special: String,
+    /// The leader still lives (its passive holds).
+    pub alive: bool,
 }
 
 /// Put `hat` on a posed mole (#518): on the head (where the eyes pivot), turned with it,
@@ -745,6 +764,7 @@ impl SceneSnapshot {
                 flung: w.motion.flung != tt_sim::worm::Fling::No,
                 jetpack: matches!(w.motion.tool, tt_sim::worm::Tool::Jetpack { .. }),
                 doomed: w.doom.is_some() && w.motion.mode != MovementMode::Dead,
+                leader: world.is_leader(id),
                 crouch: match w.motion.windup {
                     0 => 0.0,
                     left => {
@@ -834,6 +854,20 @@ impl SceneSnapshot {
                     name: String::new(),
                     hat: None,
                     salvage: t.salvage.iter().map(|&n| u32::from(n)).sum(),
+                    leader: t.leader.and_then(|l| {
+                        let d = content.leaders.defs.get(
+                            content
+                                .leaders
+                                .index_of(&world.rules.leaders.get(l.card as usize)?.id)?,
+                        )?;
+                        Some(LeaderSnap {
+                            name: d.name.clone(),
+                            icon: d.icon.clone(),
+                            line: d.line.clone(),
+                            special: d.special_line.clone(),
+                            alive: world.worms.get(l.worm).is_some_and(|w| w.is_alive()),
+                        })
+                    }),
                 }
             })
             .collect();
@@ -3846,6 +3880,27 @@ impl SceneState {
                         self.hits.push((*by, *worm, false));
                     }
                     self.bleed(*worm, u32::from(*amount), source);
+                }
+                // Back from the dead (#715): its gravestone goes, and it rises in a column of
+                // golden light.
+                SimEvent::Revived { worm, at } => {
+                    let a = self.anims.entry(*worm).or_default();
+                    a.grave = None;
+                    a.drowned = false;
+                    a.lost = false;
+                    a.died_at = f32::NEG_INFINITY;
+                    a.landed_at = self.time;
+                    let p = Vec2::new(to_f32(at.x), to_f32(at.y));
+                    self.burst(
+                        ParticleKind::Spark,
+                        p,
+                        28,
+                        (40.0, 160.0),
+                        (0.5, 1.1),
+                        (1.5, 3.0),
+                        [1.6, 1.3, 0.6, 1.0],
+                        Vec2::new(0.0, -180.0),
+                    );
                 }
                 // A puff where the worm was, covering the swap to its gravestone (#252).
                 SimEvent::Died { worm, source } => {

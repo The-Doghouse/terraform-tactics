@@ -409,6 +409,30 @@ pub enum SimEvent {
         /// Its turns still to skip.
         turns: u32,
     },
+    /// A team was dealt its leader card at match start (#715).
+    LeaderDealt {
+        /// The team.
+        team: TeamId,
+        /// Its leading mole.
+        worm: WormId,
+        /// Index of the card in the match's leader pool.
+        card: u16,
+    },
+    /// A fallen mole was brought back to life (a leader's Revive, #715).
+    Revived {
+        /// Who.
+        worm: WormId,
+        /// Where it stands now.
+        at: Vec2Fx,
+    },
+    /// A team's rallying cry: its weapons deal `percent` % damage for the rest of the turn
+    /// (#715).
+    Rallied {
+        /// The team.
+        team: TeamId,
+        /// Damage multiplier, percent.
+        percent: u16,
+    },
     /// A worm's shield (team shield, #363) went up or changed: it takes reduced damage
     /// until its team's next `turns` turns have started. `turns: 0` means it's down.
     Shielded {

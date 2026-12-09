@@ -189,6 +189,21 @@ pub fn parse_vehicle(src: &str) -> Result<crate::vehicle::VehicleDef, String> {
     ron::from_str(src).map_err(|e| e.to_string())
 }
 
+/// Parse one leader card (#715).
+pub fn parse_leader(src: &str) -> Result<crate::leader::LeaderDef, String> {
+    ron::from_str(src).map_err(|e| e.to_string())
+}
+
+/// Read and parse `<root>/leaders/*.ron` in file-name order (missing directory = none).
+pub fn read_leaders(root: &Path) -> Result<Vec<crate::leader::LeaderDef>, LoadError> {
+    read_all(
+        &DirSource(root),
+        "leaders",
+        parse_leader,
+        |l: &crate::leader::LeaderDef| l.id.clone(),
+    )
+}
+
 /// Parse one match modifier (#532).
 pub fn parse_modifier(src: &str) -> Result<crate::modifier::Modifier, String> {
     ron::Options::default()
@@ -486,6 +501,12 @@ pub fn load_from(src: &dyn Source) -> Result<(Content, Report), LoadError> {
         parse_modifier,
         |m: &crate::modifier::Modifier| m.id.clone(),
     )?;
+    let leaders = read_all(
+        src,
+        "leaders",
+        parse_leader,
+        |l: &crate::leader::LeaderDef| l.id.clone(),
+    )?;
     let (mut content, mut report) =
         Content::build_all(&weapons, &schemes, &effects).map_err(LoadError::Build)?;
     report.merge(
@@ -501,6 +522,7 @@ pub fn load_from(src: &dyn Source) -> Result<(Content, Report), LoadError> {
             .add_crafting(&salvage, &recipes)
             .map_err(LoadError::Build)?,
     );
+    report.merge(content.add_leaders(&leaders).map_err(LoadError::Build)?);
     Ok((content, report))
 }
 

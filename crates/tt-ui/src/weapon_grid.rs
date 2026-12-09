@@ -80,6 +80,8 @@ pub struct GridEntry {
     /// How to use it, quoting the player's keys (#575): "Aim, hold Enter to power up,
     /// release to throw  -  1-5 fuse  -  R bounce". Empty if there's nothing to say.
     pub how: String,
+    /// A leader's special (#715) that the turn's mole can't use: only the leader can.
+    pub leader_only: bool,
 }
 
 /// How to use `w`, in one line quoting the player's keys `k` (#575).
@@ -150,6 +152,9 @@ pub fn description(strings: &crate::i18n::Strings, id: &str) -> String {
 /// Why `e` can't be selected now ("Thunder Grenade: locked for 3 more rounds"), if it
 /// can't (#253).
 pub fn refusal(e: &GridEntry) -> Option<String> {
+    if e.leader_only && e.ammo != Some(0) {
+        return Some(format!("{}: only your leader can use it", e.name));
+    }
     match (e.locked_rounds, e.ammo) {
         (0, Some(0)) => Some(format!("{}: none left", e.name)),
         (0, _) => None,
@@ -161,7 +166,7 @@ pub fn refusal(e: &GridEntry) -> Option<String> {
 impl GridEntry {
     /// Selectable now.
     pub fn usable(&self) -> bool {
-        self.locked_rounds == 0 && self.ammo != Some(0)
+        self.locked_rounds == 0 && self.ammo != Some(0) && !self.leader_only
     }
 }
 
@@ -1211,6 +1216,7 @@ mod tests {
             locked_rounds: locked,
             description: String::new(),
             how: String::new(),
+            leader_only: false,
             slot: None,
         }
     }

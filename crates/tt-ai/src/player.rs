@@ -63,6 +63,8 @@ pub struct AiPlayer {
     drove: Option<u32>,
     /// The turn it last considered crafting (#610).
     crafted: Option<u32>,
+    /// The turn it last considered its leader's special (#715).
+    specialled: Option<u32>,
     /// Nothing to do: send `SkipTurn` next.
     skip: bool,
     /// The turn a `SkipTurn` went out in: it lands after the input delay, so nothing more
@@ -106,6 +108,7 @@ impl AiPlayer {
             walked: None,
             drove: None,
             crafted: None,
+            specialled: None,
             skip: false,
             skipped: None,
             shooting: false,
@@ -266,6 +269,21 @@ impl AiPlayer {
                     Step::Wait(lo),
                     Step::Cmd(Command::Craft { recipe }),
                     // Let it land (the input delay) before planning with the new stock.
+                    Step::Wait(CRAFT_SETTLE_TICKS),
+                ]));
+                self.shooting = false;
+                return;
+            }
+        }
+        // A leader's instant special (#715), once a turn: select it and press FIRE. It isn't
+        // a shot, so the turn goes on and plans again.
+        if self.specialled != Some(turn) && self.profile.difficulty >= 2 {
+            self.specialled = Some(turn);
+            if let Some(weapon) = special_choice(world, content, active.worm) {
+                self.exec = Some(Executor::new([
+                    Step::Wait(lo),
+                    Step::Cmd(Command::SelectWeapon { weapon }),
+                    Step::Hold(tt_proto::Buttons::FIRE, 1),
                     Step::Wait(CRAFT_SETTLE_TICKS),
                 ]));
                 self.shooting = false;
@@ -906,6 +924,57 @@ fn craft_value(
     }
 }
 
+/// Which of its leader's instant specials (#715) the turn's mole `worm` should play now,
+/// if any: bring back the fallen, heal a hurt team, shield one under fire, or cry war with
+/// an enemy in reach. Shots and movement specials go through the search like any weapon.
+pub fn special_choice(
+    world: &World,
+    content: &Content,
+    worm: tt_proto::WormId,
+) -> Option<tt_proto::WeaponId> {
+    use tt_content::weapon::EffectSpec;
+    let me = world.worms.get(worm)?;
+    let team = me.team;
+    let card = world.leader_card(team)?;
+    if !world.may_use_special(team, worm, card.special) {
+        return None;
+    }
+    let st = world.weapon_status(content, team, card.special)?;
+    if !st.usable() {
+        return None;
+    }
+    let w = content.weapons.get(card.special)?;
+    if !tt_sim::firing::instant(w) {
+        return None;
+    }
+    let mine: Vec<&tt_sim::entities::Worm> = world
+        .worms
+        .iter()
+        .map(|(_, w)| w)
+        .filter(|w| w.team == team && w.is_alive())
+        .collect();
+    let missing: i64 = mine
+        .iter()
+        .map(|w| (100 - w.health.round_int()).max(0))
+        .sum();
+    let weakest = mine
+        .iter()
+        .map(|w| w.health.round_int())
+        .min()
+        .unwrap_or(100);
+    let near_enemy = world.worms.iter().any(|(_, o)| {
+        o.team != team && o.is_alive() && (o.pos - me.pos).length() < Fx::from_int(500)
+    });
+    let want = w.effects.iter().any(|e| match e {
+        EffectSpec::Revive(_) => world.last_fallen(team).is_some(),
+        EffectSpec::Heal(h) if h.team => missing >= 40 || mine.iter().any(|w| w.poison > Fx::ZERO),
+        EffectSpec::Shield(_) => weakest < 50 && mine.iter().all(|w| w.shield_turns == 0),
+        EffectSpec::Rally(_) => near_enemy,
+        _ => false,
+    });
+    want.then_some(card.special)
+}
+
 /// The recipe the AI crafts now, if any is ready and worth at least 12 points: the best,
 /// ties to the lowest id (a pure function of the world, like its shots).
 pub fn craft_choice(world: &World, content: &Content, worm: tt_proto::WormId) -> Option<RecipeId> {
@@ -922,7 +991,8 @@ pub fn craft_choice(world: &World, content: &Content, worm: tt_proto::WormId) ->
         let mut v = craft_value(world, content, worm, &r.output);
         // Refine only from a surplus: twice every input.
         if matches!(r.output, RecipeOutput::Salvage { .. })
-            && r.inputs
+            && world
+                .recipe_cost(team, r)
                 .iter()
                 .any(|(k, n)| world.salvage_of(team, *k) < 2 * u16::from(*n))
         {

@@ -2077,6 +2077,7 @@ weapons:  per-weapon overrides (§7.4)
 vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns, overrides
 crafting: enabled, drop_rate, death_drop, per_turn, recipes, starting_salvage,
           crate_salvage_chance
+leaders:  enabled, pool (#715)
 misc:     artillery_mode, mole_select(Random|Sequential|Manual), place_moles_manually,
           friendly_fire, donor_cards, anti_sink, mole_collision, blood, deferred_death, replay_auto_save,
           trajectory_hint, everything_burns
@@ -2186,6 +2187,48 @@ tab (`weapon_grid::Tab::Craft`, `CraftView` built by `Game::craft_view`) lists t
 every allowed recipe; arrows, Enter or a click craft (`WeaponGrid::handle_craft`,
 `craft_selected`), refusals say what's missing. The pane may stay open on it through Ready
 and Retreat. The AI crafts too (§9.4).
+
+### 14.2 Leaders (#715)
+
+Each team's first mole leads it, dealt a **leader card** at match start: a passive the team
+keeps while the leader lives and a special only the leader can play.
+- **Content:** `content/leaders/<id>.ron` (`tt_content::leader::LeaderDef`: name, `line`,
+  `specialLine`, `icon`, `health` multiple, a `Passive`, `special` naming a weapon tagged
+  `Leader`, `rounds`). `Content::add_leaders` validates them (a special must be tagged
+  `Leader`, which needs `Limited(0)` ammo and no crate chance) and folds them into the hash.
+  The API serves `/leaders`.
+- **Scheme:** `leaders: (enabled, pool)` (pool empty = every card), on in `intermediate`,
+  `pro` and `crazy_crates`. `Rules::leaders` holds the pool's resolved cards.
+- **Deal** (`tt_sim::leaders::deal`, end of `setup_match`, before caches): the deck is
+  shuffled on the `LEADERS` stream, all different while it lasts. `Team::leader` keeps the
+  mole, the card and `start_hp`; the leader's health is scaled by the card;
+  `SimEvent::LeaderDealt`.
+- **Passives** (`Passive`, read where they act, only while the leader is alive):
+  - `Regen` (Medic): +5 HP to the hurt at each team turn, up to the health they started with;
+  - `CraterScale` (Sapper): blasts dig 25% wider (`World::crater_scale`);
+  - `ExtraGunShot` (Gunner): +1 shot a turn with hitscan (`World::uses_per_turn`);
+  - `DamageBoost` (Warlord): +10% weapon damage;
+  - `Fleet` (Scout): the team walks 1.5× and takes no fall damage (`Worm::fleet`);
+  - `Armour` (Juggernaut, 1.5× health): the leader takes 20% less;
+  - `Thrifty` (Alchemist): recipes cost one less of their largest input (`World::recipe_cost`);
+  - `FreeGirders` (Engineer): bar-painting tools cost no ammo (`World::free_use`).
+
+  Weapon damage on a mole goes through `World::damage_scale` (attacker boost, the turn's
+  rally, the victim's armour) at every weapon damage site.
+- **Specials:** the card's `rounds` are the team's ammo for it; `weapon_usable` refuses it to
+  anyone but the living leader. New effect nodes: `Revive` (the team's last fallen,
+  `Team::fallen`, back beside the user, `SimEvent::Revived`), `Rally` (`TurnState::rally`,
+  `SimEvent::Rallied`), and `HealSpec::team`. Specials: Field Surgery, Satchel Charge,
+  Volley, War Cry (×1.5), Blink (2 rounds), Bulwark, Elixir (35 HP, 2 rounds), Steel Wall.
+- **Presentation:** a LEADERS reveal at the start (`HudState::draw_leaders`, 7 s), the card's
+  icon on the team bar (grey once the leader falls), a crown on the leader's nameplate
+  (`WormSnap::leader`, `TeamSnap::leader`), "Revived!" in a burst of gold, "War cry!". The
+  grid lists a special only for the team holding it and says "only your leader can use it".
+- **AI:** a leader's death is worth 25 more, its own leader's HP counts double; at tier 2+ it
+  plays instant specials when they help (`special_choice`). It doesn't yet use the Satchel,
+  Steel Wall or Blink well.
+- **Balance:** the report has a Leaders table (win % per card, specials played); target
+  40–60% each. 96 tier-4 matches: every card 33–61%, within noise of ~25 deals each.
 
 ## 15. Replays & persistence
 

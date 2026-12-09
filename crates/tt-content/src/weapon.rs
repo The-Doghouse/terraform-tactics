@@ -513,6 +513,11 @@ pub enum EffectSpec<N> {
     /// Shield the firing worm's whole team: every worm takes `factor` × damage from
     /// weapons, falls and the environment until the team's next `turns` turns start (#363).
     Shield(ShieldSpec<N>),
+    /// Bring the firing worm's most recently fallen teammate back at `hp` beside it (#715).
+    Revive(ReviveSpec<N>),
+    /// The firing worm's team deals `factor` × damage with weapons for the rest of this
+    /// turn (#715).
+    Rally(RallySpec<N>),
 }
 
 impl<N> EffectSpec<N> {
@@ -535,6 +540,8 @@ impl<N> EffectSpec<N> {
             EffectSpec::SpawnWeather(_) => "SpawnWeather",
             EffectSpec::CrateSpy => "CrateSpy",
             EffectSpec::Shield(_) => "Shield",
+            EffectSpec::Revive(_) => "Revive",
+            EffectSpec::Rally(_) => "Rally",
         }
     }
 }
@@ -634,6 +641,27 @@ pub struct HealSpec<N> {
     /// Worms within this radius are healed; 0 = only the firing worm.
     #[serde(default, alias = "radius_px")]
     pub radius_px: N,
+    /// Heal every living mole of the firing worm's team instead (#715).
+    #[serde(default)]
+    pub team: bool,
+}
+
+/// Bring back a fallen teammate (#715).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReviveSpec<N> {
+    /// Health it comes back with.
+    pub hp: N,
+}
+
+/// A rallying cry (#715).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RallySpec<N> {
+    /// Weapon damage multiplier for the rest of the turn.
+    pub factor: N,
 }
 
 /// Terrain deposition.
@@ -818,6 +846,9 @@ pub enum Tag {
     /// Spawned by another weapon (cluster bomblets). Never selectable, never in crates:
     /// must have `ammo: Limited(0)` and `crateProbability: 0`. UIs hide it.
     Fragment,
+    /// A leader's special (#715): `ammo: Limited(0)` and never in crates. The team whose
+    /// dealt leader names it gets its rounds, and only the leader can use it.
+    Leader,
 }
 
 // ------------------------------------------------------------------------------ mapping
@@ -972,6 +1003,7 @@ impl<N: Copy> EffectSpec<N> {
             EffectSpec::Heal(h) => EffectSpec::Heal(HealSpec {
                 amount: f(&at(p, "amount"), h.amount),
                 radius_px: f(&at(p, "radiusPx"), h.radius_px),
+                team: h.team,
             }),
             EffectSpec::TerrainPaint(t) => EffectSpec::TerrainPaint(PaintSpec {
                 material: t.material.clone(),
@@ -1019,6 +1051,12 @@ impl<N: Copy> EffectSpec<N> {
             EffectSpec::Shield(s) => EffectSpec::Shield(ShieldSpec {
                 factor: f(&at(p, "factor"), s.factor),
                 turns: s.turns,
+            }),
+            EffectSpec::Revive(r) => EffectSpec::Revive(ReviveSpec {
+                hp: f(&at(p, "hp"), r.hp),
+            }),
+            EffectSpec::Rally(r) => EffectSpec::Rally(RallySpec {
+                factor: f(&at(p, "factor"), r.factor),
             }),
         }
     }

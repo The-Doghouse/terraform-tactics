@@ -43,6 +43,12 @@ pub struct Team {
     /// A crafted weapon mod waiting for the team's next projectile shot (#693).
     #[serde(default)]
     pub weapon_mod: Option<tt_content::craft::WeaponMod>,
+    /// The team's dealt leader (#715), if leaders are on.
+    #[serde(default)]
+    pub leader: Option<crate::leaders::Leader>,
+    /// The team's moles that have died, oldest first (a Revive brings back the last).
+    #[serde(default)]
+    pub fallen: Vec<WormId>,
 }
 
 impl Team {
@@ -62,6 +68,8 @@ impl Team {
             girder_step: 0,
             salvage: alloc::vec::Vec::new(),
             weapon_mod: None,
+            leader: None,
+            fallen: Vec::new(),
         }
     }
 }
@@ -100,6 +108,9 @@ pub struct Worm {
     /// Ticks before falling terrain can crush it again (#520, [`crate::crush`]).
     #[serde(default)]
     pub crush_cd: u8,
+    /// On a scout leader's team (#715): walks half again as fast and takes no fall damage.
+    #[serde(default)]
+    pub fleet: bool,
 }
 
 impl Worm {
@@ -122,6 +133,7 @@ impl Worm {
             doom: None,
             defer_death: false,
             crush_cd: 0,
+            fleet: false,
         }
     }
 

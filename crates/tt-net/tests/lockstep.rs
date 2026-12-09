@@ -300,8 +300,8 @@ fn heavy_loss_and_deadline_closes_still_agree() {
     // may be lost.
     let mut net = Net::new(300, 2);
     // Longer than the others: under heavy loss, and with blasted moles sliding before a
-    // turn settles (#487), four turns take more frames.
-    let end = net.run(1300);
+    // turn settles (#487), and leaders dealt (#715), four turns take more frames.
+    let end = net.run(1500);
     check(&net, end);
     assert!(net.forced_closes > 0, "deadline path exercised");
     let dropped: u64 = net

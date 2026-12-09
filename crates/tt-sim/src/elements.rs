@@ -260,8 +260,9 @@ pub(crate) fn conduct(
         if world.friendly_spared(id, source) {
             continue;
         }
+        let hp = damage * world.damage_scale(source, id);
         if let Some(w) = world.worms.get_mut(id) {
-            crate::worm::damage(w, id, damage, source, &mut world.events);
+            crate::worm::damage(w, id, hp, source, &mut world.events);
             hurt.push(id);
         }
     }

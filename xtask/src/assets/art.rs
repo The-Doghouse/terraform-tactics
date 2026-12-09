@@ -1745,6 +1745,7 @@ fn objects(items: &mut Vec<Item>) {
     // `tt_render::vehicle_rig`; keep them in step.
     vehicle_parts(items);
     salvage_items(items);
+    leader_items(items);
     let mut gs = canvas(20, 26);
     gs.shape(
         |x, y| rbox(10.0, 15.0, 7.5, 10.0, 1.0)(x, y).min(circle(10.0, 9.0, 7.5)(x, y)),
@@ -2511,6 +2512,116 @@ pub fn terrain_tiles() -> Vec<Item> {
         }
     }
     items
+}
+
+/// Leaders (#715): `leader/crown`, the badge over a leading mole, and `leader/<id>`, each
+/// card's icon: a heraldic shield in the card's colour with its emblem. Pivot at the centre.
+fn leader_items(items: &mut Vec<Item>) {
+    const C: f32 = 7.0;
+    let new = || canvas(14, 14);
+    // The crown: three points with jewels over a band.
+    let mut c = new();
+    c.shape(
+        or2(
+            poly(&[
+                (1.6, 11.0),
+                (1.2, 4.0),
+                (4.4, 7.0),
+                (7.0, 2.2),
+                (9.6, 7.0),
+                (12.8, 4.0),
+                (12.4, 11.0),
+            ]),
+            rbox(C, 10.6, 5.6, 1.4, 0.4),
+        ),
+        INK,
+        0.8,
+        lit(hex(0xffe07a), hex(0xb07a18), 2.0, 12.0),
+    );
+    c.fill(circle(7.0, 8.6, 1.0), |_, _| hex(0xe02a3a));
+    c.fill(circle(4.0, 9.4, 0.7), |_, _| hex(0x3a7ae0));
+    c.fill(circle(10.0, 9.4, 0.7), |_, _| hex(0x3ac07a));
+    for (x, y) in [(1.2, 4.0), (7.0, 2.2), (12.8, 4.0)] {
+        c.fill(circle(x, y, 0.8), |_, _| hex(0xfff4c4));
+    }
+    items.push(item_f("leader/crown", c, [C, C]));
+    // The cards: a shield, then an emblem in cream.
+    let shield = || {
+        poly(&[
+            (1.4, 1.6),
+            (12.6, 1.6),
+            (12.4, 7.0),
+            (10.4, 10.6),
+            (7.0, 12.8),
+            (3.6, 10.6),
+            (1.6, 7.0),
+        ])
+    };
+    let cream = |_: f32, _: f32| hex(0xf6ecd2);
+    let dark = |_: f32, _: f32| hex(0x2a221c);
+    let cards: [(&str, u32, u32); 8] = [
+        ("medic", 0xe8e4dc, 0x8a8478),
+        ("sapper", 0x9a6a3a, 0x4a3018),
+        ("gunner", 0x7a8a4a, 0x3a4420),
+        ("warlord", 0xb83a2e, 0x5a1610),
+        ("scout", 0x3a9a94, 0x1a4a48),
+        ("juggernaut", 0x7a8088, 0x34383e),
+        ("alchemist", 0x7a4aa8, 0x3a2058),
+        ("engineer", 0xd88a2a, 0x7a4410),
+    ];
+    for (id, hi, lo) in cards {
+        let mut c = new();
+        c.shape(shield(), INK, 0.8, lit(hex(hi), hex(lo), 2.0, 12.0));
+        match id {
+            "medic" => {
+                c.fill(rbox(C, 6.4, 1.1, 3.4, 0.2), |_, _| hex(0xd02a2a));
+                c.fill(rbox(C, 6.4, 3.4, 1.1, 0.2), |_, _| hex(0xd02a2a));
+            }
+            "sapper" => {
+                c.fill(circle(6.4, 7.6, 3.0), dark);
+                c.fill(capsule(8.4, 5.0, 10.2, 3.2, 0.5), dark);
+                c.fill(circle(10.6, 2.8, 0.9), |_, _| hex(0xffc040));
+                c.fill(circle(5.4, 6.6, 0.8), |_, _| hex(0x8a8070));
+            }
+            "gunner" => {
+                c.fill(circle(C, 6.6, 3.6), cream);
+                c.fill(circle(C, 6.6, 2.6), |_, _| hex(0x7a8a4a));
+                c.fill(rbox(C, 6.6, 4.4, 0.4, 0.1), cream);
+                c.fill(rbox(C, 6.6, 0.4, 4.4, 0.1), cream);
+                c.fill(circle(C, 6.6, 0.8), |_, _| hex(0xd02a2a));
+            }
+            "warlord" => {
+                c.fill(capsule(3.6, 3.6, 10.2, 10.0, 0.6), cream);
+                c.fill(capsule(10.4, 3.6, 3.8, 10.0, 0.6), cream);
+                c.fill(capsule(3.0, 9.2, 4.8, 10.8, 0.6), dark);
+                c.fill(capsule(11.0, 9.2, 9.2, 10.8, 0.6), dark);
+            }
+            "scout" => {
+                c.fill(
+                    poly(&[(3.0, 9.4), (7.0, 3.0), (11.0, 9.4), (7.0, 7.2)]),
+                    cream,
+                );
+            }
+            "juggernaut" => {
+                c.fill(rbox(C, 7.4, 3.4, 3.0, 0.6), cream);
+                c.fill(rbox(C, 4.0, 2.2, 1.0, 0.3), cream);
+                c.fill(rbox(C, 7.4, 2.2, 0.5, 0.1), |_, _| hex(0x34383e));
+            }
+            "alchemist" => {
+                c.fill(circle(C, 8.0, 3.0), cream);
+                c.fill(rbox(C, 4.0, 1.0, 2.0, 0.3), cream);
+                c.fill(circle(C, 8.6, 2.0), |_, _| hex(0x5ae08a));
+                c.fill(circle(6.0, 7.6, 0.5), |_, _| hex(0xd8ffe4));
+            }
+            _ => {
+                // Engineer: an I-beam.
+                c.fill(rbox(C, 3.8, 3.6, 0.8, 0.2), cream);
+                c.fill(rbox(C, 9.4, 3.6, 0.8, 0.2), cream);
+                c.fill(rbox(C, 6.6, 1.0, 2.6, 0.1), cream);
+            }
+        }
+        items.push(item_f(&format!("leader/{id}"), c, [C, C]));
+    }
 }
 
 /// Theme ids covered by [`terrain_tiles`] (must match `tt_render::background::BUILTIN_THEMES`).

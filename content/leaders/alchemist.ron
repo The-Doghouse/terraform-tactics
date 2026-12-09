@@ -1,0 +1,11 @@
+// A leader card (#715).
+LeaderDef(
+    id: "alchemist",
+    name: "Alchemist",
+    line: "Recipes cost one material less",
+    special_line: "Elixir: heal every mole on your team 35 HP, twice a match",
+    icon: "leader/alchemist",
+    passive: Thrifty,
+    special: "elixir",
+    rounds: 2,
+)

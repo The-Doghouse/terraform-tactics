@@ -135,11 +135,12 @@ pub(crate) fn step_all(world: &mut World) {
                 if world.friendly_spared(wid, f.source) {
                     continue;
                 }
+                let hp = f.damage * world.damage_scale(f.source, wid);
                 let Some(w) = world.worms.get_mut(wid) else {
                     continue;
                 };
                 if w.is_alive() && (w.pos - f.pos).length() - r_worm <= BURN_REACH {
-                    crate::worm::damage(w, wid, f.damage, f.source, &mut world.events);
+                    crate::worm::damage(w, wid, hp, f.source, &mut world.events);
                 }
             }
         }
@@ -298,6 +299,7 @@ mod tests {
             &EffectSpec::Heal(tt_content::weapon::HealSpec {
                 amount: Fx::from_int(10),
                 radius_px: Fx::ZERO,
+                team: false,
             }),
         );
         assert_eq!(w.worms.get(a).expect("a").poison, Fx::ZERO, "cured");

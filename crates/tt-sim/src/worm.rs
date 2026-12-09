@@ -901,7 +901,11 @@ fn land(
     let fresh = worm.motion.flung == Fling::Fresh;
     worm.motion.flung = Fling::No;
     worm.motion.skid = 0;
-    let dmg = p.fall_damage(into);
+    let dmg = if worm.fleet {
+        Fx::ZERO
+    } else {
+        p.fall_damage(into)
+    };
     if dmg > Fx::ZERO && !fresh {
         damage(worm, id, dmg, DamageSource::Fall, events);
     }
@@ -1035,6 +1039,12 @@ pub fn step(
                     p.fine_walk_speed + (p.walk_speed - p.fine_walk_speed) * k
                 } else {
                     p.walk_speed
+                };
+                // A scout leader runs (#715).
+                let speed = if worm.fleet {
+                    speed * Fx::from_ratio(3, 2)
+                } else {
+                    speed
                 };
                 worm.motion.walk_accum += speed;
                 while worm.motion.walk_accum >= Fx::ONE {
@@ -1354,7 +1364,11 @@ fn skid(
     if worm.motion.flung == Fling::Fresh {
         worm.motion.flung = Fling::Touched;
     } else {
-        let dmg = p.fall_damage(into);
+        let dmg = if worm.fleet {
+            Fx::ZERO
+        } else {
+            p.fall_damage(into)
+        };
         if dmg > Fx::ZERO {
             damage(worm, id, dmg, DamageSource::Fall, events);
             if !worm.is_present() {

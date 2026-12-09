@@ -138,6 +138,17 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
         if w.crate_probability != 0.0 {
             v.error("crateProbability", "a Fragment never comes from crates");
         }
+    } else if w.tags.contains(&Tag::Leader) {
+        // A leader's special (#715): its rounds come with the leader, never otherwise.
+        if w.ammo != Ammo::Limited(0) {
+            v.error("ammo", "a Leader special must have Limited(0) ammo");
+        }
+        if w.crate_probability != 0.0 {
+            v.error(
+                "crateProbability",
+                "a Leader special never comes from crates",
+            );
+        }
     } else if w.ammo == Ammo::Limited(0) {
         v.warn("ammo", "Limited(0): the weapon can only come from crates");
     }
@@ -340,6 +351,8 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
                     v.error(&f("turns"), format!("{} is outside 1..=20", sh.turns));
                 }
             }
+            EffectSpec::Revive(r) => v.range(&f("hp"), r.hp, 1.0, 1000.0),
+            EffectSpec::Rally(r) => v.range(&f("factor"), r.factor, 1.0, 5.0),
         }
     }
     // A Utility that doesn't end the turn is an instant action, not a shot (#363): only
@@ -348,13 +361,17 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
         for (i, e) in w.effects.iter().enumerate() {
             if !matches!(
                 e,
-                EffectSpec::CrateSpy | EffectSpec::Shield(_) | EffectSpec::Heal(_)
+                EffectSpec::CrateSpy
+                    | EffectSpec::Shield(_)
+                    | EffectSpec::Heal(_)
+                    | EffectSpec::Revive(_)
+                    | EffectSpec::Rally(_)
             ) {
                 v.error(
                     &format!("effects[{i}]"),
                     format!(
                         "{} can't be an instant action: a Utility with endsTurn: false may only \
-                         have CrateSpy, Shield or Heal",
+                         have CrateSpy, Shield, Heal, Revive or Rally",
                         e.kind()
                     ),
                 );
@@ -759,6 +776,7 @@ mod tests {
             EffectSpec::Heal(HealSpec {
                 amount: 25.0,
                 radius_px: 0.0,
+                team: false,
             }),
             EffectSpec::TerrainPaint(PaintSpec {
                 material: "girder".into(),

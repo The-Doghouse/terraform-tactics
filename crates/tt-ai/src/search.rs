@@ -614,7 +614,8 @@ fn health(world: &World) -> Vec<(WormId, TeamId, Fx)> {
 
 /// Forward model: play `shot` for `player`'s worm `me` on a clone of `world` with the real
 /// sim, until the shot settles (or [`SIM_TICKS`]). Returns the score (enemy HP lost + 30
-/// per kill, minus 1.5× friendly HP lost and 60 per friendly death), the ticks used, and
+/// per kill, minus 1.5× friendly HP lost and 60 per friendly death; a leader's death is
+/// worth 25 more, and the AI's own leader's HP counts double), the ticks used, and
 /// whether the shot was fired at all (a worm that can't act never fires).
 pub fn simulate(
     world: &World,
@@ -677,14 +678,22 @@ pub fn simulate(
         }
     }
     let mut score = Fx::ZERO;
-    for ((_, t, h0), (_, _, h1)) in before.iter().zip(&after) {
+    for ((id, t, h0), (_, _, h1)) in before.iter().zip(&after) {
         let lost = (*h0 - *h1).max(Fx::ZERO);
         let died = *h0 > Fx::ZERO && *h1 <= Fx::ZERO;
+        // A leader (#715) carries its team's passive: worth hunting, worth guarding.
+        let leader = world.is_leader(*id);
         if *t == team {
             let gained = (*h1 - *h0).max(Fx::ZERO);
             score += gained - lost - lost / 2 - if died { Fx::from_int(60) } else { Fx::ZERO };
+            if leader {
+                score -= lost / 2 + if died { Fx::from_int(30) } else { Fx::ZERO };
+            }
         } else {
             score += lost + if died { Fx::from_int(30) } else { Fx::ZERO };
+            if leader && died {
+                score += Fx::from_int(25);
+            }
         }
     }
     (score, ticks, fired)
