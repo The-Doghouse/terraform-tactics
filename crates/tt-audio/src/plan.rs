@@ -460,6 +460,18 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             // Leaders (#715): a war cry is shouted by the whole team; a mole back from the
             // dead says so, over the heal's chime.
             SimEvent::Rallied { team, .. } => speech.push((team.0, SpeechCue::Fire)),
+            // The draft (#716): a card taken thunks down, and the team is pleased with it.
+            SimEvent::Drafted { team, .. } => {
+                speech.push((team.0, SpeechCue::CrateGet));
+                out.push(PlayRequest {
+                    bus: Bus::Sfx,
+                    cue: "ui/select".into(),
+                    pan: 0.0,
+                    gain_db: -1.0,
+                    muffled: false,
+                    delay_s: 0.0,
+                });
+            }
             SimEvent::Revived { worm, .. } => {
                 if let Some(t) = ctx.team_of.get(worm) {
                     speech.push((*t, SpeechCue::CrateGet));

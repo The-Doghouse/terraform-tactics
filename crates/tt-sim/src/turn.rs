@@ -75,6 +75,9 @@ pub enum TurnPhase {
     /// No match running (before [`World::setup_match`], unit tests, legacy replays).
     #[default]
     Idle,
+    /// The weapon draft before the first turn (#716, [`crate::draft`]): the state is in
+    /// [`TurnState::draft`].
+    Draft,
     /// Choose the team's worm and hand over control.
     Deploy {
         /// Team about to play.
@@ -176,6 +179,10 @@ pub struct TurnState {
     /// A rallying cry's weapon damage multiplier for the rest of the turn (#715).
     #[serde(default)]
     pub rally: Option<Fx>,
+    /// The weapon draft (#716), dealt at setup; kept after it ends so its picks can be
+    /// shown.
+    #[serde(default)]
+    pub draft: Option<crate::draft::Draft>,
     /// Sudden death has started (`crate::sudden_death`).
     pub sudden_death: bool,
     /// How far the sudden-death storm has closed in from each side, px (#695).
@@ -377,10 +384,15 @@ impl World {
         }
         crate::leaders::deal(self);
         crate::crates::place_caches(self);
-        let first = rng.below(teams.len() as u64) as u8;
-        self.turn.phase = TurnPhase::Deploy {
-            team: TeamId(first),
-        };
+        let first = TeamId(rng.below(teams.len() as u64) as u8);
+        // A weapon draft first, if the scheme has one (#716).
+        match crate::draft::deal(self, first) {
+            Some(d) => {
+                self.turn.draft = Some(d);
+                self.turn.phase = TurnPhase::Draft;
+            }
+            None => self.turn.phase = TurnPhase::Deploy { team: first },
+        }
         Ok(())
     }
 

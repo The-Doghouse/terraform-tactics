@@ -248,6 +248,7 @@ EndTurn → [Reckoning] → SuddenDeathCheck → CrateDrop → EnvironmentalTick
   Flight is capped at 60 s too (`FLIGHT_CAP_TICKS`).
 - **Retreat** (scheme seconds) lets the active worm move after firing. The turn also ends
   early when the active worm is hurt or at most one team is left.
+- **Draft** (#716, §14.3) comes before the first Deploy when the scheme drafts weapons.
 - **Ready** (#263) is the hand-over: the clock waits for the player's first button or command
   (applied as ordinary input) or `match.readyTimeS` (default 5 s). The worm can't move
   meanwhile; the AI taps FINE to skip it.
@@ -2078,6 +2079,7 @@ vehicles: enabled, allowed_kinds, fuel_scale, persist_between_turns, overrides
 crafting: enabled, drop_rate, death_drop, per_turn, recipes, starting_salvage,
           crate_salvage_chance
 leaders:  enabled, pool (#715)
+draft:    enabled, picks, pool_size, pick_seconds (#716)
 misc:     artillery_mode, mole_select(Random|Sequential|Manual), place_moles_manually,
           friendly_fire, donor_cards, anti_sink, mole_collision, blood, deferred_death, replay_auto_save,
           trajectory_hint, everything_burns
@@ -2229,6 +2231,30 @@ keeps while the leader lives and a special only the leader can play.
   Steel Wall or Blink well.
 - **Balance:** the report has a Leaders table (win % per card, specials played); target
   40–60% each. 96 tier-4 matches: every card 33–61%, within noise of ~25 deals each.
+
+### 14.3 Weapon draft (#716)
+
+Before the first turn, a pool of limited weapons is dealt face up and the teams take turns
+picking, in snake order (A B B A …), until each has `picks`. Every pick is one more round of
+that weapon for the team; a card taken is denied to the rest.
+- **Scheme:** `draft: (enabled, picks 1–8, poolSize 2–24, pickSeconds 3–60)`, on in `pro`
+  (4 picks from 12) and with the `draft_day` modifier (`Patch::draft_picks`).
+- **Sim** (`tt_sim::draft`): `setup_match` deals it (`draft::deal`, weighted by crate chance
+  without repeats on the `DRAFT` stream, rarest first) into `TurnState::draft` and enters
+  `TurnPhase::Draft` instead of the first Deploy. The team that plays first picks last in
+  the first round. A pick is an ordinary `Command::SelectWeapon` of a free card from the
+  picking team's player (so lockstep and replays carry it, no protocol change); others are
+  ignored. When a pick's clock runs out the top free card is taken. Picks go to
+  `Team::drafted` (added in `World::ammo` and `weapon_status`), emit `SimEvent::Drafted`,
+  and the round clock stands still meanwhile.
+- **Board** (`HudState::draw_draft`, `tt_ui::hud::draft_layout`, `TurnSnap::draft`): the
+  world dims under rows of cards (icon, name, the taker's glyph and colour), whose pick it
+  is with a clock bar that pulses red under 3 s, and picks left per team. On a local human's
+  pick the grid's keys move a highlight (`Game::ui_actions`), Enter or a click takes it, the
+  mouse hovers; `ui/hover`, `ui/click`, `ui/select` and the team's voice answer. The leaders'
+  reveal waits for it.
+- **AI** (`AiPlayer::draft_input`): the free card worth most (`draft_value`: its biggest
+  blast, call-ins 60) plus a little for rarity, after its pacing's hand-over pause.
 
 ## 15. Replays & persistence
 

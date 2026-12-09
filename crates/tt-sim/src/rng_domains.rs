@@ -49,6 +49,8 @@ pub const SALVAGE: u64 = domain("salvage");
 pub const CACHES: u64 = domain("caches");
 /// Dealing leader cards (#715).
 pub const LEADERS: u64 = domain("leaders");
+/// Dealing the weapon draft's pool (#716).
+pub const DRAFT: u64 = domain("draft");
 
 /// Every domain, for the uniqueness test. Keep in sync.
 pub const ALL: &[(&str, u64)] = &[
@@ -67,6 +69,7 @@ pub const ALL: &[(&str, u64)] = &[
     ("salvage", SALVAGE),
     ("caches", CACHES),
     ("leaders", LEADERS),
+    ("draft", DRAFT),
 ];
 
 #[cfg(test)]

@@ -418,6 +418,13 @@ pub enum SimEvent {
         /// Index of the card in the match's leader pool.
         card: u16,
     },
+    /// A team drafted a weapon (#716): one more round of it.
+    Drafted {
+        /// The team.
+        team: TeamId,
+        /// The card it took.
+        weapon: WeaponId,
+    },
     /// A fallen mole was brought back to life (a leader's Revive, #715).
     Revived {
         /// Who.

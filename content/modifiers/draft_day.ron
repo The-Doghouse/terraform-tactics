@@ -1,0 +1,3 @@
+Modifier(id: "draft_day", name: "Draft Day", description: "Before the first turn, teams take turns drafting four weapons.",
+  icon: "mod/crate", tags: ["ammo", "draft"], excludes: ["draft"],
+  patch: (draftPicks: 4))
