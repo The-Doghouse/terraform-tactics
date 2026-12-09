@@ -418,6 +418,34 @@ pub enum SimEvent {
         /// Index of the card in the match's leader pool.
         card: u16,
     },
+    /// A launch pad flung a mole (#692).
+    Launched {
+        /// The pad.
+        id: ObjectId,
+        /// Who.
+        worm: WormId,
+        /// The pad's top.
+        pos: Vec2Fx,
+    },
+    /// A sentry fired at the end of a turn (#692); its round is the `Ray` beside it.
+    SentryFired {
+        /// The sentry.
+        id: ObjectId,
+        /// Its muzzle.
+        from: Vec2Fx,
+    },
+    /// A supply beacon called this turn's crate down on itself and was used up (#692).
+    BeaconCalled {
+        /// Where it stood.
+        pos: Vec2Fx,
+    },
+    /// A decoy drew a homing shot onto itself (#692).
+    Decoyed {
+        /// The shot.
+        id: ProjectileId,
+        /// The decoy.
+        at: Vec2Fx,
+    },
     /// A tree grew a stage (#718).
     TreeGrew {
         /// The top of its crown.

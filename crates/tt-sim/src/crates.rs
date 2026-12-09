@@ -216,7 +216,9 @@ pub(crate) fn drop_phase(world: &mut World) {
         return;
     }
     let mut rng = world.rng.fork(crate::rng_domains::CRATES);
-    if rng.unit() >= rules.rate {
+    // A supply beacon (#692) makes the drop certain.
+    let beacon = crate::devices::beacon_waiting(world);
+    if rng.unit() >= rules.rate && !beacon {
         return;
     }
     let health_ok = rules.health > Fx::ZERO;
@@ -270,7 +272,12 @@ pub(crate) fn drop_phase(world: &mut World) {
     } else {
         None
     };
-    let Some((x, top)) = near.or_else(|| landing_column(world, &mut rng)) else {
+    let called = if beacon {
+        crate::devices::beacon_column(world)
+    } else {
+        None
+    };
+    let Some((x, top)) = called.or(near).or_else(|| landing_column(world, &mut rng)) else {
         return;
     };
     let y = (top - DROP_HEIGHT).max(-START_ABOVE);

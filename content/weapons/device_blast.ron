@@ -1,0 +1,19 @@
+// What a wrecked device (#692) does when it gives out: a small bang. Never selectable.
+Weapon(
+    id: "device_blast",
+    name: "Device Wreck",
+    category: Placed,
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    aim: None,
+    launch: Utility,
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 15, radius_px: 30, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 16, shake: 0.3,
+        )),
+    ],
+    sounds: (impact: "explode/small"),
+    tags: [Fragment],
+)

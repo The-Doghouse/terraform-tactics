@@ -190,7 +190,16 @@ fn regen(reason: Option<&str>) -> Result<()> {
             let mut found = None;
             for s in seed..seed + BOT_SEED_TRIES {
                 let a = args.replace(&format!("--seed {seed}"), &format!("--seed {s}"));
-                let b = generate(name, &a)?;
+                // A seed whose match runs past the tick limit is passed over like one that
+                // ends without a winner.
+                let b = match generate(name, &a) {
+                    Ok(b) => b,
+                    Err(e) if e.to_string().contains("did not end") => {
+                        println!("regen-fixtures: {name}: seed {s} runs too long; trying the next");
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
                 if bot_match_won(&b)? {
                     found = Some((a, b));
                     break;

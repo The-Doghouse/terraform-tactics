@@ -81,8 +81,20 @@ pub struct MapObject {
     pub fuse_ticks: Option<u32>,
     /// A dud mine: inert.
     pub dud: bool,
-    /// Barrel health left.
+    /// Barrel or device health left.
     pub health: Fx,
+    /// The mole that placed it (devices, #692: its team owns it, and it's credited).
+    #[serde(default)]
+    pub owner: Option<tt_proto::WormId>,
+    /// The weapon that placed it (a sentry's rounds are drawn as it).
+    #[serde(default)]
+    pub weapon: Option<WeaponId>,
+    /// The way a device faces, -1 or +1 (0 for mines and barrels).
+    #[serde(default)]
+    pub facing: i8,
+    /// Ticks a launch pad rests after a fling.
+    #[serde(default)]
+    pub cooldown: u32,
 }
 
 impl MapObject {
@@ -111,11 +123,23 @@ impl World {
             vel,
             resting: false,
             blast,
-            arm_ticks: if armed { 0 } else { r.arm_ticks },
+            arm_ticks: if armed || kind != EntityKind::Mine {
+                0
+            } else {
+                r.arm_ticks
+            },
             fuse: None,
             fuse_ticks,
             dud: false,
-            health: r.barrel_health,
+            health: if crate::devices::is_device(kind) {
+                crate::devices::health_of(kind)
+            } else {
+                r.barrel_health
+            },
+            owner: None,
+            weapon: None,
+            facing: 0,
+            cooldown: 0,
         })
     }
 
@@ -134,7 +158,8 @@ impl World {
                 o.fuse = Some(o.fuse_ticks.unwrap_or(fuse_default));
                 self.events.push(SimEvent::MineTriggered { id, pos });
             }
-            EntityKind::Barrel => o.fuse = Some(CHAIN_DELAY_TICKS),
+            // Barrels and devices (#692) go off after a beat, so chains stay ordered.
+            _ => o.fuse = Some(CHAIN_DELAY_TICKS),
         }
     }
 }
@@ -184,6 +209,10 @@ fn step_one(world: &mut World, content: &Content, id: ObjectId) {
                 o = cur;
             }
         }
+    }
+    // Launch pads (#692) fling whoever steps on them.
+    if o.kind == EntityKind::LaunchPad && o.fuse.is_none() {
+        crate::devices::pad(world, id, &mut o);
     }
     // Fuse.
     match o.fuse {

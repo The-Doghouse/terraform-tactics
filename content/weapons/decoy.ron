@@ -1,0 +1,19 @@
+// An inflatable decoy mole (#692): enemy homing shots aimed within 200 px of it lock on to
+// it instead.
+Weapon(
+    id: "decoy",
+    name: "Decoy",
+    category: Placed,
+    icon: "weapons/decoy",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.25,
+    aim: None,
+    launch: Utility,
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Decoy, count: 1, blast: "device_blast")),
+    ],
+    sounds: (fire: "place/mole"),
+    tags: [Standard],
+)

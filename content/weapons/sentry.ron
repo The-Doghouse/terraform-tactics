@@ -1,0 +1,20 @@
+// A sentry gun set down at your feet, facing your way (#692). At the end of every turn it
+// fires a round at the nearest enemy in its cone (220 px, 60 degrees either side) with a
+// clear line of fire. Blasts wear it down.
+Weapon(
+    id: "sentry",
+    name: "Sentry Gun",
+    category: Placed,
+    icon: "weapons/sentry",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.35,
+    aim: None,
+    launch: Utility,
+    effects: [
+        SpawnEntity(SpawnEntitySpec(entity: Sentry, count: 1, blast: "device_blast")),
+    ],
+    sounds: (fire: "place/mine", impact: "hit/bullet"),
+    tags: [Standard],
+)

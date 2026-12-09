@@ -285,6 +285,28 @@ pub struct ObjSnap {
     pub vel: Vec2,
     /// At rest: the slope of the ground under it, radians (+ clockwise) (#600).
     pub tilt: Option<f32>,
+    /// What it is (mines, barrels and the devices of #692).
+    pub kind: tt_content::weapon::EntityKind,
+    /// A device's owning team's palette.
+    pub palette: Option<u8>,
+    /// The way a device faces, -1 or +1.
+    pub facing: i8,
+    /// A device's health left, 0 to 1.
+    pub health: f32,
+}
+
+/// A map object's sprite.
+pub fn object_region(kind: tt_content::weapon::EntityKind) -> &'static str {
+    use tt_content::weapon::EntityKind as K;
+    match kind {
+        K::Mine => "obj/mine",
+        K::Barrel => "obj/barrel",
+        K::Sentry => "obj/sentry",
+        K::Dome => "obj/dome",
+        K::LaunchPad => "obj/pad",
+        K::Beacon => "obj/beacon",
+        K::Decoy => "obj/decoy",
+    }
 }
 
 /// A crate as the renderer sees it.
@@ -373,6 +395,8 @@ pub struct SceneSnapshot {
     pub objects: Vec<ObjSnap>,
     /// Warp pipes (#717): each pair's mouths (ground under the mouth, facing).
     pub pipes: Vec<[(Vec2, i8); 2]>,
+    /// The device (#692) the turn's weapon would set down, if it is one.
+    pub held_device: Option<tt_content::weapon::EntityKind>,
     /// Moles inside a warp pipe (#717): not drawn until they come out.
     pub piped: Vec<WormId>,
     /// Vehicles in arena order.
@@ -1114,6 +1138,20 @@ impl SceneSnapshot {
         };
         let lava_dips = lava_dips(world);
         SceneSnapshot {
+            held_device: world
+                .turn
+                .weapon
+                .and_then(|w| content.weapons.get(w))
+                .and_then(|w| {
+                    w.effects.iter().find_map(|e| match e {
+                        tt_content::weapon::EffectSpec::SpawnEntity(s)
+                            if tt_sim::devices::is_device(s.entity) =>
+                        {
+                            Some(s.entity)
+                        }
+                        _ => None,
+                    })
+                }),
             pipes: world
                 .pipes
                 .pipes
@@ -1133,6 +1171,15 @@ impl SceneSnapshot {
                 .iter()
                 .map(|(id, o)| ObjSnap {
                     id,
+                    kind: o.kind,
+                    palette: tt_sim::devices::owner_team(world, o).map(palette),
+                    facing: o.facing,
+                    health: if tt_sim::devices::is_device(o.kind) {
+                        (to_f32(o.health) / to_f32(tt_sim::devices::health_of(o.kind)))
+                            .clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    },
                     mine: o.kind == tt_content::weapon::EntityKind::Mine,
                     pos: v2(o.pos),
                     triggered: o.fuse.is_some(),
@@ -1802,6 +1849,8 @@ fn aim_frame(aim_deg: f32) -> usize {
 /// CPU-side scene state: animation clocks, presentation RNG, staged instances/particles.
 pub struct SceneState {
     anims: BTreeMap<WormId, WormAnim>,
+    /// When each launch pad (#692) last flung someone, scene time.
+    pad_flings: BTreeMap<tt_proto::ObjectId, f32>,
     rng: PresentationRng,
     spawns: Vec<Particle>,
     instances: [Vec<SpriteInstance>; LAYERS],
@@ -1961,6 +2010,7 @@ impl Default for SceneState {
     fn default() -> Self {
         SceneState {
             anims: BTreeMap::new(),
+            pad_flings: BTreeMap::new(),
             rng: PresentationRng::new(0x9E37_79B9_7F4A_7C15),
             spawns: Vec::new(),
             instances: Default::default(),
@@ -2368,6 +2418,140 @@ impl SceneState {
 
     /// A mine's light (#600) at `at`: armed, a short red blip every 1.2 s (staggered by
     /// the mine); its fuse burning, a fast hard blink with a glow; a dud, dark.
+    /// A device (#692) at `centre`: its sprite on the ground (facing its way, tilted with
+    /// the slope at rest, tumbling when thrown), a light in its team's colour, its moving
+    /// parts, and smoke and sparks as it wears out.
+    fn device(&mut self, atlas: &GpuAtlas, o: &ObjSnap, centre: Vec2, r: f32, dt: f32, time: f32) {
+        use tt_content::weapon::EntityKind as K;
+        let region = object_region(o.kind);
+        if !atlas.has(region) {
+            return;
+        }
+        let rot = self.spin(gadget_key(1, o.id.0), o.vel, o.tilt, 2.0, dt);
+        let (s, c) = rot.sin_cos();
+        let turn = |v: Vec2| Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c);
+        let base = centre + turn(Vec2::new(0.0, r));
+        let flip = if o.facing < 0 { -1.0 } else { 1.0 };
+        let team = o
+            .palette
+            .map(|p| team_color_linear(p, self.style))
+            .unwrap_or([0.9, 0.9, 0.9]);
+        let phase = time + o.id.0.index as f32 * 0.41;
+        if o.tilt.is_some() {
+            self.contact_shadow(atlas, base + Vec2::new(0.0, 0.5), 13.0, 0.5);
+        }
+        // A launch pad squashes and springs back after a fling.
+        let since = self.pad_flings.get(&o.id).map_or(9.0, |t| time - t);
+        let mut inst = SpriteInstance::new(atlas.region(region), base, rot, flip, [1.0; 4]);
+        if o.kind == K::LaunchPad && since < 0.4 {
+            let k = 1.0 + 0.35 * (since * 25.0).sin() * (1.0 - since / 0.4);
+            inst.size[1] *= k;
+        }
+        self.instances[Layer::Main as usize].push(inst);
+        // The team light: on the sentry's body, the dome's emitter, the beacon's lamp.
+        let light_at = base
+            + turn(match o.kind {
+                K::Sentry => Vec2::new(-1.5 * flip, -9.6),
+                K::Dome => Vec2::new(0.0, -4.7),
+                K::LaunchPad => Vec2::new(0.0, -2.0),
+                K::Beacon => Vec2::new(0.0, -13.1),
+                _ => Vec2::new(-3.0 * flip, -5.6),
+            });
+        let blink = match o.kind {
+            K::Beacon => 0.5 + 0.5 * (phase * 6.0).sin(),
+            _ => 0.6 + 0.4 * (phase * 2.2).sin(),
+        };
+        if atlas.has("obj/mine/led") {
+            self.instances[Layer::Main as usize].push(SpriteInstance::new(
+                atlas.region("obj/mine/led"),
+                light_at,
+                0.0,
+                1.0,
+                [team[0] * 3.0, team[1] * 3.0, team[2] * 3.0, 1.0],
+            ));
+        }
+        if atlas.has("fx/glow") {
+            self.instances[Layer::Overlay as usize].push(
+                SpriteInstance::new(
+                    atlas.region("fx/glow"),
+                    light_at,
+                    0.0,
+                    1.0,
+                    [team[0] * 2.0, team[1] * 2.0, team[2] * 2.0, 0.45 * blink],
+                )
+                .sized(Vec2::splat(9.0)),
+            );
+        }
+        match o.kind {
+            // The dome's shield: a faint bubble that shimmers, brighter at its rim.
+            K::Dome if atlas.has("fx/ring") && atlas.has("fx/glow") => {
+                let d = to_f32(tt_sim::devices::DOME_RADIUS) * 2.0;
+                let shimmer = 0.8 + 0.2 * (phase * 3.0).sin();
+                let c = [0.55, 0.8, 1.2];
+                self.instances[Layer::Overlay as usize].push(
+                    SpriteInstance::new(
+                        atlas.region("fx/glow"),
+                        base,
+                        0.0,
+                        1.0,
+                        [c[0], c[1], c[2], 0.12 * shimmer * o.health.max(0.3)],
+                    )
+                    .sized(Vec2::splat(d)),
+                );
+                self.instances[Layer::Overlay as usize].push(
+                    SpriteInstance::new(
+                        atlas.region("fx/ring"),
+                        base,
+                        phase * 0.3,
+                        1.0,
+                        [c[0], c[1], c[2], 0.35 * shimmer * o.health.max(0.3)],
+                    )
+                    .sized(Vec2::splat(d)),
+                );
+            }
+            // The beacon's beam: a thin column of light up into the sky for the crate.
+            K::Beacon if atlas.has("hud/white") && o.tilt.is_some() => {
+                let h = 220.0;
+                let mut beam = SpriteInstance::new(
+                    atlas.region("hud/white"),
+                    light_at,
+                    0.0,
+                    1.0,
+                    [1.6, 1.1, 0.5, 0.18 * (0.6 + 0.4 * blink)],
+                );
+                beam.pivot = [0.5, 1.0];
+                beam.size = [2.0, h];
+                self.instances[Layer::Overlay as usize].push(beam);
+            }
+            _ => {}
+        }
+        // Wear: smoke under half health, sparks under a quarter.
+        if o.health < 0.5 && (phase * 3.0).fract() < dt * 3.0 {
+            self.burst(
+                ParticleKind::Smoke,
+                base + turn(Vec2::new(0.0, -6.0)),
+                1,
+                (4.0, 10.0),
+                (0.8, 1.4),
+                (2.0, 4.0),
+                [0.25, 0.25, 0.25, 0.5],
+                Vec2::new(0.0, -20.0),
+            );
+        }
+        if o.health < 0.25 && (phase * 1.3).fract() < dt * 1.3 {
+            self.burst(
+                ParticleKind::Spark,
+                base + turn(Vec2::new(0.0, -5.0)),
+                4,
+                (30.0, 80.0),
+                (0.2, 0.4),
+                (0.8, 1.4),
+                [3.0, 2.0, 0.8, 1.0],
+                Vec2::new(0.0, 120.0),
+            );
+        }
+    }
+
     fn mine_light(&mut self, atlas: &GpuAtlas, o: &ObjSnap, at: Vec2, time: f32) {
         if !atlas.has("obj/mine/led") {
             return;
@@ -3338,7 +3522,7 @@ impl SceneState {
                     && !o.triggered
                 {
                     self.sinkers.push(Sinker {
-                        region: if o.mine { "obj/mine" } else { "obj/barrel" }.into(),
+                        region: object_region(o.kind).into(),
                         base: o.pos + Vec2::new(0.0, cur.object_radius),
                         size: None,
                         rot: o.tilt.unwrap_or(0.0),
@@ -4013,6 +4197,75 @@ impl SceneState {
                         Vec2::new(0.0, -30.0),
                     );
                 }
+                // A launch pad (#692) flings a mole: a puff of dust, sparks, the plate
+                // springing (keyed by the pad's id in the anims table).
+                SimEvent::Launched { id, pos, .. } => {
+                    let p = Vec2::new(to_f32(pos.x), to_f32(pos.y));
+                    self.pad_flings.insert(*id, self.time);
+                    let tint = self.particle_tint;
+                    self.burst(
+                        ParticleKind::Smoke,
+                        p,
+                        10,
+                        (20.0, 60.0),
+                        (0.4, 0.8),
+                        (3.0, 6.0),
+                        [tint[0], tint[1], tint[2], 0.55],
+                        Vec2::new(0.0, -20.0),
+                    );
+                    self.burst(
+                        ParticleKind::Spark,
+                        p,
+                        8,
+                        (40.0, 110.0),
+                        (0.2, 0.4),
+                        (0.8, 1.5),
+                        [3.0, 2.4, 1.0, 1.0],
+                        Vec2::new(0.0, 160.0),
+                    );
+                }
+                // A sentry fires (#692): a muzzle flash; the round is the `Ray`.
+                SimEvent::SentryFired { from, .. } => {
+                    let p = Vec2::new(to_f32(from.x), to_f32(from.y));
+                    self.burst(
+                        ParticleKind::Spark,
+                        p,
+                        6,
+                        (40.0, 120.0),
+                        (0.08, 0.18),
+                        (0.8, 1.4),
+                        [4.0, 2.6, 1.0, 1.0],
+                        Vec2::ZERO,
+                    );
+                }
+                // A beacon calls the crate (#692): a flare of light where it stood.
+                SimEvent::BeaconCalled { pos } => {
+                    let p = Vec2::new(to_f32(pos.x), to_f32(pos.y));
+                    self.burst(
+                        ParticleKind::Spark,
+                        p - Vec2::new(0.0, 12.0),
+                        16,
+                        (30.0, 90.0),
+                        (0.4, 0.9),
+                        (1.0, 2.0),
+                        [3.0, 2.0, 0.8, 1.0],
+                        Vec2::new(0.0, -40.0),
+                    );
+                }
+                // A decoy draws a homing shot (#692): a glint on the decoy.
+                SimEvent::Decoyed { at, .. } => {
+                    let p = Vec2::new(to_f32(at.x), to_f32(at.y));
+                    self.burst(
+                        ParticleKind::Spark,
+                        p - Vec2::new(0.0, 10.0),
+                        10,
+                        (20.0, 60.0),
+                        (0.3, 0.6),
+                        (1.0, 2.0),
+                        [3.0, 1.2, 1.2, 1.0],
+                        Vec2::new(0.0, 0.0),
+                    );
+                }
                 // A tree grew (#718): a puff of leaves drifting down from its crown.
                 SimEvent::TreeGrew { at, stage, .. } => {
                     let p = Vec2::new(at.x as f32, at.y as f32 + 6.0);
@@ -4149,6 +4402,7 @@ impl SceneState {
     /// until the new clock caught up with the old one, flashing red in a frozen pose.
     pub fn new_match(&mut self) {
         self.anims.clear();
+        self.pad_flings.clear();
         self.spawns.clear();
         self.trail_accum = 0.0;
         self.spins.clear();
@@ -5426,6 +5680,10 @@ impl SceneState {
             let before = prev.objects.iter().find(|q| q.id == o.id).map(|q| q.pos);
             let centre = lerp(before, o.pos);
             let r = cur.object_radius;
+            if tt_sim::devices::is_device(o.kind) {
+                self.device(atlas, o, centre, r, dt, time);
+                continue;
+            }
             // Mines turn slowly as they roll (a squat dome); barrels roll faster.
             let rate = if o.mine { 3.0 } else { 6.0 };
             let rot = self.spin(gadget_key(1, o.id.0), o.vel, o.tilt, rate, dt);

@@ -686,6 +686,129 @@ impl HudState {
         self.turn_started_at = time;
     }
 
+    /// Device range rings (#692). While the turn's mole holds a device, every device's
+    /// reach shows, and the held one's from the mole; otherwise only the one under the
+    /// pointer. Dots in the owner's colour over a dark under-dot, so they read on any
+    /// ground in every style: a sentry's cone (an arc and its two edges), a dome's shield, a
+    /// decoy's pull.
+    fn device_rings(
+        &self,
+        batch: &mut HudBatch,
+        cur: &SceneSnapshot,
+        camera: &Camera,
+        u: f32,
+        time: f32,
+        vp: Vec2,
+    ) {
+        use tt_content::weapon::EntityKind as K;
+        use tt_render::scene::to_f32;
+        let holding = cur.held_device.is_some();
+        let reach = |k: K| -> Option<f32> {
+            match k {
+                K::Sentry => Some(to_f32(tt_sim::devices::SENTRY_RANGE)),
+                K::Dome => Some(to_f32(tt_sim::devices::DOME_RADIUS)),
+                K::Decoy => Some(to_f32(tt_sim::devices::DECOY_PULL)),
+                _ => None,
+            }
+        };
+        let dot = |batch: &mut HudBatch, p: Vec2, c: Rgba| {
+            if p.x < -8.0 || p.y < -8.0 || p.x > vp.x + 8.0 || p.y > vp.y + 8.0 {
+                return;
+            }
+            let d = 3.0 * u;
+            batch.rect(
+                p - Vec2::splat(d * 0.75),
+                Vec2::splat(d * 1.5),
+                [0.0, 0.0, 0.0, 0.45],
+            );
+            batch.rect(p - Vec2::splat(d / 2.0), Vec2::splat(d), c);
+        };
+        // One ring: centre (world), radius (world), facing (0 = all round), colour.
+        let ring = |batch: &mut HudBatch, at: Vec2, r: f32, facing: i8, c: Rgba| {
+            let centre = camera.world_to_screen(at);
+            let rs = r * camera.zoom;
+            let (from, to) = if facing == 0 {
+                (0.0, core::f32::consts::TAU)
+            } else {
+                let mid = if facing < 0 {
+                    core::f32::consts::PI
+                } else {
+                    0.0
+                };
+                (
+                    mid - core::f32::consts::FRAC_PI_3,
+                    mid + core::f32::consts::FRAC_PI_3,
+                )
+            };
+            let step = 12.0 * u;
+            let n = ((to - from) * rs / step).ceil().max(8.0) as i32;
+            let drift = (time * 0.4).fract() / n as f32;
+            for i in 0..n {
+                let a = from + (to - from) * (i as f32 / n as f32 + drift);
+                dot(batch, centre + Vec2::new(a.cos(), a.sin()) * rs, c);
+            }
+            if facing != 0 {
+                for a in [from, to] {
+                    let m = (rs / step) as i32;
+                    for j in 1..m {
+                        let t = j as f32 / m as f32;
+                        dot(batch, centre + Vec2::new(a.cos(), a.sin()) * rs * t, c);
+                    }
+                }
+            }
+        };
+        let colour = |palette: Option<u8>, a: f32| match palette {
+            Some(p) => team_color(p, a, self.graphics),
+            None => [0.9, 0.9, 0.9, a],
+        };
+        for o in &cur.objects {
+            let Some(r) = reach(o.kind) else {
+                continue;
+            };
+            let hovered = self
+                .pointer
+                .is_some_and(|p| (p - camera.world_to_screen(o.pos)).length() < 20.0 * u);
+            if !(holding || hovered) {
+                continue;
+            }
+            let facing = if o.kind == K::Sentry {
+                o.facing.signum().max(-1)
+            } else {
+                0
+            };
+            let facing = if o.kind == K::Sentry && facing == 0 {
+                1
+            } else {
+                facing
+            };
+            ring(batch, o.pos, r, facing, colour(o.palette, 0.8));
+        }
+        // The held device, from the turn's mole.
+        let Some(k) = cur.held_device else {
+            return;
+        };
+        let Some(r) = reach(k) else {
+            return;
+        };
+        let Some(a) = cur.active else {
+            return;
+        };
+        let Some(w) = cur.worms.iter().find(|w| w.id == a.worm) else {
+            return;
+        };
+        let facing = if k == K::Sentry {
+            if w.facing < 0.0 {
+                -1
+            } else {
+                1
+            }
+        } else {
+            0
+        };
+        let pulse = 0.65 + 0.3 * (time * 4.0).sin();
+        ring(batch, w.pos, r, facing, colour(Some(w.palette), pulse));
+    }
+
     /// The draft board (#716): the pool as cards, the picking team and its clock, picks
     /// left per team; the highlighted card when this machine is picking.
     #[allow(clippy::too_many_arguments)]
@@ -2635,6 +2758,10 @@ impl HudState {
                 }
             }
         }
+
+        // --- Devices (#692): what each covers, while the turn's mole holds a device or the
+        // pointer is on one, and where the held one would reach from the mole ---
+        self.device_rings(batch, cur, camera, u, time, vp);
 
         // The leaders' reveal waits for the weapon draft to finish (#716).
         if cur.turn.draft.is_some() && self.leaders_at.is_some() {
