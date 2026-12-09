@@ -3348,9 +3348,10 @@ impl SceneState {
         use crate::blasts::Style;
         use ParticleKind::*;
         let n = (r / 2.0) as u32;
-        // Smoke picks up some of the ground's colour (the theme tint).
-        let smoke = mix_rgb([0.55, 0.52, 0.5], self.particle_tint, 0.3, 0.85);
-        let dark = mix_rgb([0.24, 0.22, 0.21], self.particle_tint, 0.2, 0.55);
+        // Smoke picks up some of the ground's colour (the theme tint). Sooty, not grey
+        // fluff (#673, warlike).
+        let smoke = mix_rgb([0.40, 0.38, 0.36], self.particle_tint, 0.25, 0.85);
+        let dark = mix_rgb([0.15, 0.14, 0.13], self.particle_tint, 0.15, 0.6);
         // A column of smoke that rises above the blast and lingers for a few seconds.
         let column = |s: &mut Self, color: [f32; 4], count: u32, life: (f32, f32)| {
             let size = ((r * 0.5).clamp(10.0, 70.0), (r * 0.9).clamp(16.0, 110.0));
@@ -3431,8 +3432,13 @@ impl SceneState {
                 );
                 fireball_sparks(self, [4.0, 2.4, 0.8, 1.0]);
                 embers(self, (n / 2).min(30), [3.0, 1.5, 0.5, 1.0]);
-                let soot = mix_rgb([0.34, 0.32, 0.31], self.particle_tint, 0.2, 0.7);
-                column(self, [soot[0], soot[1], soot[2], 0.7], puffs, (3.0, 5.0));
+                let soot = mix_rgb([0.21, 0.2, 0.19], self.particle_tint, 0.15, 0.75);
+                column(
+                    self,
+                    [soot[0], soot[1], soot[2], 0.78],
+                    puffs + 2,
+                    (3.5, 6.0),
+                );
                 if style == Style::Nuclear {
                     // A mushroom: a stem of smoke, then a broad cap rolling out above it.
                     let lit = [smoke[0] * 1.3, smoke[1] * 1.15, smoke[2], 0.8];

@@ -2,14 +2,14 @@
 Theme(
     id: "urban",
     name: "Urban",
-    sky: (top: "#3a3f63", bottom: "#e8a37c", sun: Some((x: 0.75, y: 0.3, radius: 0.045, color: "#ffd2a8"))),
+    sky: (top: "#3c4048", bottom: "#b49a80", sun: Some((x: 0.75, y: 0.3, radius: 0.045, color: "#f2d8b8"))),
     layers: [
-        (shape: Clouds, color: "#ffe6d6", haze: 0.3, opacity: 0.7, parallax: 0.04, base_y: -440.0, amplitude: 80.0, wavelength: 380.0, seed: 11, drift: 4.0),
-        (shape: Mountains, color: "#9a8a9c", haze: 0.4, parallax: 0.08, base_y: -40.0, amplitude: 220.0, wavelength: 620.0, seed: 21),
-        (shape: Skyline, color: "#8d7c90", haze: 0.35, parallax: 0.14, base_y: 40.0, amplitude: 260.0, wavelength: 60.0, seed: 23),
-        (shape: Skyline, color: "#6e6480", haze: 0.2, parallax: 0.22, base_y: 90.0, amplitude: 200.0, wavelength: 48.0, seed: 27),
-        (shape: Ruins, color: "#5f576f", haze: 0.1, parallax: 0.31, base_y: 130.0, amplitude: 150.0, wavelength: 70.0, seed: 33),
-        (shape: Skyline, color: "#3e3a4a", haze: 0.05, parallax: 0.42, base_y: 170.0, amplitude: 140.0, wavelength: 46.0, seed: 41),
+        (shape: Clouds, color: "#d8d0c8", haze: 0.3, opacity: 0.7, parallax: 0.04, base_y: -440.0, amplitude: 80.0, wavelength: 380.0, seed: 11, drift: 4.0),
+        (shape: Mountains, color: "#888482", haze: 0.4, parallax: 0.08, base_y: -40.0, amplitude: 220.0, wavelength: 620.0, seed: 21),
+        (shape: Skyline, color: "#7a7470", haze: 0.35, parallax: 0.14, base_y: 40.0, amplitude: 260.0, wavelength: 60.0, seed: 23),
+        (shape: Skyline, color: "#625c58", haze: 0.2, parallax: 0.22, base_y: 90.0, amplitude: 200.0, wavelength: 48.0, seed: 27),
+        (shape: Ruins, color: "#4e4a46", haze: 0.1, parallax: 0.31, base_y: 130.0, amplitude: 150.0, wavelength: 70.0, seed: 33),
+        (shape: Skyline, color: "#302e2c", haze: 0.05, parallax: 0.42, base_y: 170.0, amplitude: 140.0, wavelength: 46.0, seed: 41),
     ],
     materials: {
         "soil": (base: "#8a7a68", dark: "#4a3e34", accent: "#8a9a50", crust: 5.0, grass: 0.4),

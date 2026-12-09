@@ -205,6 +205,8 @@ December 2026, the owner's playtest report:
   horns, war drums (#671).
 - Driving a vehicle into the side of the map must not kill it (#672).
 - The style should lean warlike, not toylike (#673): grittier, weathered, military.
+  Every theme now has a muted, weathered palette; meadows are scrub and wire rather than
+  flowerbeds; smoke is soot.
 - Terrain is still too boring, and maps must be rerollable with a new seed (#674).
 - Air and napalm strikes were too fast (#675).
 
