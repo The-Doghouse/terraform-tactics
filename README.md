@@ -396,6 +396,11 @@ Generated maps carry a few landmarks to make plays with (any scheme with objects
   jungle (it burns), ice in the arctic (it melts), brick or concrete elsewhere. Breach it
   and the water floods the ground below.
 - **Ammo dumps**: a row of oil barrels. One blast sets off the lot.
+- **Geysers and lava vents**: a pit in a low rock rim (geysers in grassland, jungle and
+  the arctic; lava vents on volcanic and alien worlds). Every few turns, at a turn's end,
+  one erupts and throws whatever stands over it high into the air; a lava vent also burns
+  and spills lava down the slope. A vent about to go shows its column and a warning the
+  turn before; point at any vent to see how many turns it has left.
 - In the arctic, chasms are spanned by **ice bridges**, which fire melts.
 
 ## Warp pipes

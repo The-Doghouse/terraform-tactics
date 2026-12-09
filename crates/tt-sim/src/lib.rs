@@ -54,6 +54,7 @@ pub mod rng_domains;
 pub mod sudden_death;
 pub mod turn;
 pub mod vehicles;
+pub mod vents;
 pub mod wind;
 mod world;
 pub mod worm;

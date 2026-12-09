@@ -444,6 +444,20 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             SimEvent::WellOpened { pos, .. } => sfx(&mut out, "fire/super", *pos, -1.0),
             SimEvent::WellCollapsed { pos } => sfx(&mut out, "fire/zap", *pos, 0.0),
             SimEvent::Decoyed { at, .. } => sfx(&mut out, "mine/beep", *at, -4.0),
+            // Vents (#730): a low rumble a turn ahead; a geyser roars up in a rush of
+            // spray, a lava vent booms and hisses.
+            SimEvent::VentRumbling { at, .. } => {
+                sfx(&mut out, QUAKE_CUE, ipos(*at), -8.0);
+            }
+            SimEvent::VentErupted { at, lava } => {
+                if *lava {
+                    sfx(&mut out, "explode/medium", ipos(*at), -2.0);
+                    sfx(&mut out, "fire/flame", ipos(*at), -2.0);
+                } else {
+                    sfx(&mut out, "splash", ipos(*at), 2.0);
+                    sfx(&mut out, "fire/jet", ipos(*at), -2.0);
+                }
+            }
             // A tree grew (#718): a soft rustle of leaves.
             SimEvent::TreeGrew { at, .. } => sfx(&mut out, "foley/step/soft", ipos(*at), -10.0),
             // Warp pipes (#717): a hollow whoosh in, a pop and a landing thump out.

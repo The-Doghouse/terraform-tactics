@@ -446,6 +446,20 @@ pub enum SimEvent {
         /// The decoy.
         at: Vec2Fx,
     },
+    /// A geyser or lava vent will erupt at the end of the coming turn (#730).
+    VentRumbling {
+        /// Its mouth.
+        at: IVec2,
+        /// Lava rather than water.
+        lava: bool,
+    },
+    /// A geyser or lava vent erupted (#730).
+    VentErupted {
+        /// Its mouth.
+        at: IVec2,
+        /// Lava rather than water.
+        lava: bool,
+    },
     /// A tree grew a stage (#718).
     TreeGrew {
         /// The top of its crown.

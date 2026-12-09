@@ -448,7 +448,9 @@ impl AiPlayer {
                 .max()
                 .unwrap_or(Fx::ZERO)
         };
-        let here = best_from(worm.pos);
+        // A vent erupting at this turn's end (#730) makes a spot over it worth less, so it
+        // steps off one rather than end its turn there.
+        let here = best_from(worm.pos) - vent_risk(world, feet);
         let mut best: Option<(Fx, i32)> = None;
         // Spots: 40, -40, 80, -80, … then every resting crate within reach (#694), so it
         // goes for a cache or crate a short walk away when nothing better holds it.
@@ -487,7 +489,8 @@ impl AiPlayer {
             }
             let centre =
                 tt_fixed::Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(fy + 1) - r);
-            let v = best_from(centre) + pickups_on_the_way(world, feet.x, x, fy);
+            let v = best_from(centre) + pickups_on_the_way(world, feet.x, x, fy)
+                - vent_risk(world, tt_proto::IVec2::new(x, fy));
             if best.is_none_or(|(b, _)| v > b) {
                 best = Some((v, x));
             }
@@ -1177,4 +1180,16 @@ pub fn craft_choice(world: &World, content: &Content, worm: tt_proto::WormId) ->
         }
     }
     best.map(|(_, id)| id)
+}
+
+/// What standing at `feet` costs when a vent erupts at this turn's end (#730): a geyser's
+/// throw (12) or a lava vent's burn and lava (30), else nothing.
+pub fn vent_risk(world: &World, feet: tt_proto::IVec2) -> Fx {
+    world
+        .vents
+        .due()
+        .filter(|v| v.covers(feet))
+        .map(|v| Fx::from_int(if v.lava { 30 } else { 12 }))
+        .max()
+        .unwrap_or(Fx::ZERO)
 }

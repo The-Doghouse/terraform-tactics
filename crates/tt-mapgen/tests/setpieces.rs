@@ -24,7 +24,7 @@ fn params(theme: &str, seed: u64) -> MapParams {
 fn every_set_piece_turns_up_and_holds() {
     let reg = Registry::standard();
     let mats = MaterialTable::standard();
-    let (mut boulders, mut dams, mut dumps) = (0, 0, 0);
+    let (mut boulders, mut dams, mut dumps, mut vents) = (0, 0, 0, 0);
     let themes = [
         "grassland",
         "desert",
@@ -51,6 +51,28 @@ fn every_set_piece_turns_up_and_holds() {
                     }
                     SetPieceKind::Dam => dams += 1,
                     SetPieceKind::AmmoDump => dumps += 1,
+                    SetPieceKind::Vent => vents += 1,
+                }
+            }
+            // Vents (#730) only where the theme has them, each a pit in its rim, and nobody
+            // starts in a column.
+            if tt_mapgen::setpieces::vent_kind(theme).is_none() {
+                assert!(map.vents.is_empty(), "{theme}: no vents expected");
+            }
+            for v in &map.vents {
+                assert_eq!(Some(v.lava), tt_mapgen::setpieces::vent_kind(theme));
+                assert!(!t.is_solid(v.at.x, v.at.y), "{theme} {seed}: mouth open");
+                assert!(
+                    t.is_solid(v.at.x, v.at.y + 1),
+                    "{theme} {seed}: pit floored"
+                );
+                assert!((3..=5).contains(&v.period) && v.first >= 2 && v.first <= v.period + 1);
+                for s in &map.spawn_points {
+                    assert!(
+                        (s.x - v.at.x).abs() > 40 || s.y < v.at.y - 60 || s.y > v.at.y + 20,
+                        "{theme} {seed}: spawn {s:?} on vent {:?}",
+                        v.at
+                    );
                 }
             }
             assert_eq!(map.barrel_points.len() % 6, 0);
@@ -70,7 +92,9 @@ fn every_set_piece_turns_up_and_holds() {
             }
         }
     }
-    eprintln!("boulders {boulders} dams {dams} dumps {dumps} over 24 maps");
+    eprintln!("boulders {boulders} dams {dams} dumps {dumps} vents {vents} over 24 maps");
+    // Four of the six themes have vents: about one a medium map there.
+    assert!(vents >= 12, "vents {vents}");
     assert!(boulders >= 6, "boulders {boulders}");
     assert!(dams >= 4, "dams {dams}");
     assert!(dumps >= 8, "dumps {dumps}");

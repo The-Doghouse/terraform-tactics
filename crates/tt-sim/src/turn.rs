@@ -523,8 +523,10 @@ pub(crate) fn post_step(world: &mut World) {
             // A crate still under its parachute holds the next turn until it lands (#346),
             // capped so a snagged one can't hang the match.
             let crate_falling = world.crates.iter().any(|(_, c)| c.parachute);
+            // So does what a vent threw (#730), until it lands.
+            let thrown = world.vents.erupted && !world.is_quiet();
             let capped = waited >= world.rules.turn.interlude_ticks + CRATE_WAIT_CAP_TICKS;
-            world.turn.phase = if ticks_left == 0 && (!crate_falling || capped) {
+            world.turn.phase = if ticks_left == 0 && (!(crate_falling || thrown) || capped) {
                 world.next_deploy()
             } else {
                 TurnPhase::Interlude { ticks_left, waited }
@@ -804,6 +806,7 @@ impl World {
             crate::crates::grant(self, boon);
         }
         self.wind.roll(&self.rules.wind);
+        self.vents.erupted = false;
         self.give_control();
         self.events.push(SimEvent::TurnStarted { team, worm });
     }
@@ -864,11 +867,12 @@ fn transitions(world: &mut World) {
             TurnPhase::EnvironmentalTick => {
                 crate::environment::tick_phase(world);
                 crate::flora::turn_end(world);
+                let erupted = crate::vents::turn_end(world);
                 let crate_falling = world.crates.iter().any(|(_, c)| c.parachute);
                 world.turn.phase = match world.rules.turn.interlude_ticks {
-                    0 if !crate_falling => world.next_deploy(),
+                    0 if !crate_falling && !erupted => world.next_deploy(),
                     t => TurnPhase::Interlude {
-                        ticks_left: t,
+                        ticks_left: t.max(1),
                         waited: 0,
                     },
                 };
