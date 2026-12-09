@@ -587,16 +587,28 @@ basin, a crater field, a canyon down to the sea, or a valley under a landmark ar
 blend at the seams and taper into the sea; a coast's plateau ends in a rounded sea cliff a
 little inside the map. Then, scaled by `features` (default 0.7):
 a few big underground halls (2D fBm below a 70 px crust) with stalactites and
-stalagmites, cave mouths opening into hillsides down to a chamber, sea grottos eating into
+stalagmites, cave systems (#728: two to four chambers with level floors joined by passages
+a mole can jump through, opening onto a hillside by a short mouth, the lowest sometimes
+holding a pool; a system with no short way out isn't dug), now and then a single cave
+mouth, sea grottos eating into
 the land's foot at the coasts (no winding tunnels or shafts: #663 removed the spaghetti),
 undercut overhangs below every big cliff, arch windows through narrow ridges, a stone or girder
-bridge over every canyon, lakes in basins (at most ~34 px deep) sealed against draining (with stepping stones, alternately high and low,
-across any too wide to jump), floating islands with
+bridge over every canyon, lakes (below), floating islands with
 bedrock cores, hoodoos, boulders, sea stacks and ruins. It reads the theme
 (`MapGenerator::reads_theme`): snow crusts, ice lakes, icicles and ice spires in the arctic,
 lava lakes and thin soil in volcanic lands, a crust of pouring sand (§5.2) and mesas in the desert, a ruined
 city with girder bridges in the urban theme, crystal spires and more islands on alien
 worlds.
+- **Relief** (#728, `sculpt::relief`): before the features, a domain-warped 2D field
+  stretched sideways (about 230 × 70 px) adds and cuts ground within up to ~45 px of the
+  surface (less on terraces, dunes and basins, fading over the shores, wilder in some
+  stretches), so the land folds into shelves, lips and undercuts anywhere.
+  `Canvas::drop_loose` then clears whatever was left without an anchor (the bottom row or
+  bedrock), of any size.
+- **Landmarks and water** (#728): tall stout spires (`sculpt::spire`, 90–190 px, pointed
+  or flat-topped) on open ground, sea stacks rising from the sea bed, and lakes in every
+  bowl of the land (not only basins; at most ~34 px deep, sealed, stepping stones 38 px
+  apart across the wider ones). Floating islands are bigger and thicker.
 - **Clean shapes** (#648). Halls come from a noise field sampled every 4 px and
   interpolated, so their outlines are smooth curves, not stamped discs.
 - Before the thin features (spikes, bridges, ruins), `Canvas::smooth(3)` rounds every edge:

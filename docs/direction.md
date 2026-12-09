@@ -97,6 +97,11 @@ hand-painted stage.**
   a real fall (about a third of the screen) does (#561).
 - **Maps are elaborate** (owner, Dec 2026): varied silhouettes (#475), caves with back
   walls (#472), arches, islands and ruins. Every map should look different at a glance.
+- **Maps are worth exploring** (owner, Dec 2026): "overhangs, caves, high and low
+  surfaces, spires, lakes, etc. ... not just two peaks or a rolling hill" (#728). The land
+  folds over itself in shelves and lips, caves are systems of chambers with floors that
+  open onto the surface (never sealed bubbles), tall spires and sea stacks stand as
+  landmarks, and lakes sit in the land's bowls.
 - **Make players say "wow"** (owner, Dec 2026): smooth, intuitive controls, weapons that are
   satisfying to use, amazing gameplay; overhaul where it's needed. The plan is the epic
   #536: first feel (moles big enough to read, #510; visible shots, #511; a signature blast

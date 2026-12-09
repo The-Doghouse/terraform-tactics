@@ -11,8 +11,14 @@
 //!    soil only where the land is low), with soil pockets in the rock. The theme sets the
 //!    crust: snow in the arctic, thin soil over rock in volcanic lands, sand over sandstone
 //!    in the desert.
-//! 3. **Features** ([`crate::sculpt`]), scaled by `features`: a few big halls, cave mouths
-//!    opening into hillsides down to a chamber (no winding tunnels or shafts, #663), sea
+//!    **Relief** (#728, [`sculpt::relief`]): a 2D field folds the band round the surface,
+//!    so the land has shelves, lips and undercuts anywhere, wilder in some stretches than
+//!    others; whatever it leaves hanging is cleared ([`Canvas::drop_loose`]).
+//! 3. **Features** ([`crate::sculpt`]), scaled by `features`: a few big halls, cave
+//!    systems (#728: two to four chambers with level floors, joined by passages a mole can
+//!    jump through and opening onto a hillside, the lowest sometimes holding a pool), the
+//!    odd single cave mouth (no winding tunnels or shafts, #663), lakes in the land's
+//!    bowls, tall spires and sea stacks rising from the sea bed, sea
 //!    grottos eating into the land's foot at the coasts, undercut overhangs below cliffs, natural
 //!    arch windows through narrow ridges, a bridge over every chasm (a stone arch, or girders
 //!    in the city), lakes in basins (lava in volcanic lands, ice in the arctic) with
@@ -699,6 +705,50 @@ impl MapGenerator for Wildlands {
         }
         let amount = |base: i32| ((base as i64 * features.raw()) >> 32) as i32;
 
+        // ---- 2b. Relief (#728): fold the land round its surface, so it has shelves,
+        // lips and undercuts everywhere, not one height per column. Wilder in some places
+        // than others, gentle on steps, dunes and a lake's bowl.
+        if features > Fx::ZERO {
+            let relief_seed = rng.next_u64() ^ theme_salt(&ctx.params.theme.0);
+            let calm_seed = rng.next_u64();
+            let kind_at = |x: i32| {
+                regions
+                    .iter()
+                    .find(|r| x >= r.x0 && x < r.x1)
+                    .map_or(Kind::Hills, |r| r.kind)
+            };
+            let base_amp = ((sc(64) as i64 * features.raw()) >> 32) as i32;
+            let amp = |x: i32| {
+                let k = match kind_at(x) {
+                    Kind::Hills | Kind::Spires | Kind::Chasm => 100,
+                    Kind::Mesa | Kind::Arch | Kind::Craters => 80,
+                    Kind::Basin => 45,
+                    Kind::Terraces => 30,
+                    Kind::Dunes => 15,
+                };
+                // Wild and calm stretches along the map: about 35% to 135%.
+                let wander = fbm_1d(calm_seed, fx(x as i64, sc(900) as i64), oct3);
+                let m = fx(85, 100) + wander;
+                // Fading out over the shores, so the beaches stay beaches.
+                let edge = x.min(w - 1 - x);
+                let shore_k = fx(edge.min(shore) as i64, shore.max(1) as i64);
+                let a = (m * (base_amp * k / 100) * shore_k).floor_int() as i32;
+                a.clamp(0, sc(90))
+            };
+            let fill = match look {
+                Look::Desert | Look::Arctic | Look::Volcanic => m::ROCK,
+                _ => m::SOIL,
+            };
+            sculpt::relief(
+                &mut c,
+                relief_seed,
+                &surface,
+                &amp,
+                (sc(230) as i64, sc(70) as i64),
+                fill,
+            );
+        }
+
         // ---- 3. Features
         let inner = (shore, w - shore);
         let cave_mat = match look {
@@ -729,9 +779,117 @@ impl MapGenerator for Wildlands {
                 &local,
             );
         }
-        // Cave mouths (#663): a few big caves opening into hillsides, each a wide mouth
-        // leading down into a chamber, a place to dig in, never a maze of tubes.
-        for _ in 0..amount(w / 900 + 1) {
+        // Cave systems (#728): chambers with level floors, joined by passages a mole can
+        // walk and jump through, opening onto a hillside, the lowest now and then holding
+        // a pool. Places to go, not bubbles in the rock.
+        let pass_r = sc(18).max(16);
+        let want = amount(w / 700 + 2);
+        let mut systems = 0;
+        for _ in 0..want * 3 {
+            if systems >= want {
+                break;
+            }
+            let n = rng.int_in(2, 4) as i32;
+            let step = rng.int_in(sc(170) as i64, sc(260) as i64) as i32;
+            let span = step * (n - 1);
+            if inner.1 - inner.0 < span + sc(240) {
+                continue;
+            }
+            let x0 = rng.int_in(
+                (inner.0 + sc(110)) as i64,
+                (inner.1 - sc(110) - span) as i64,
+            ) as i32;
+            let mut rooms: Vec<(i32, i32, i32, i32)> = Vec::new();
+            let mut ok = true;
+            for k in 0..n {
+                let rx = rng.int_in(sc(60) as i64, sc(105) as i64) as i32;
+                let ry = rng.int_in(sc(34) as i64, sc(52) as i64) as i32;
+                let cx = x0 + k * step + rng.int_in(-(step / 6) as i64, (step / 6) as i64) as i32;
+                // Under every column it spans, with a crust of ground above.
+                let roof = (cx - rx..=cx + rx).map(top_of).max().unwrap_or(h);
+                let lo = roof + sc(55) + ry;
+                let hi = water_y - sc(36) - ry;
+                if surface[cx.clamp(0, w - 1) as usize].is_none() || hi <= lo {
+                    ok = false;
+                    break;
+                }
+                let cy = rng.int_in(lo as i64, hi as i64) as i32;
+                rooms.push((cx, cy, rx, ry));
+            }
+            if !ok || rooms.len() < 2 {
+                continue;
+            }
+            // A mouth: from the highest room up to the hillside beside it, by the side
+            // that breaks out soonest. A system with no short way out isn't dug: a sealed
+            // cave strands whoever spawns in it, and a long tunnel slices the hill apart.
+            let &(cx, cy, rx, ry) = rooms.iter().min_by_key(|r| r.1).unwrap_or(&rooms[0]);
+            let (sx, sy) = (sc(34), sc(20));
+            let way_out = |dir: i32| {
+                let (mut mx, mut my) = (cx + dir * rx / 2, cy + ry / 2 - pass_r);
+                for k in 0..7 {
+                    if my < c.top(mx) - pass_r {
+                        return Some(k);
+                    }
+                    mx += dir * sx;
+                    my -= sy;
+                }
+                None
+            };
+            let dir = match (way_out(-1), way_out(1)) {
+                (Some(a), Some(b)) => {
+                    if a <= b {
+                        -1
+                    } else {
+                        1
+                    }
+                }
+                (Some(_), None) => -1,
+                (None, Some(_)) => 1,
+                (None, None) => continue,
+            };
+            systems += 1;
+            for &(cx, cy, rx, ry) in &rooms {
+                c.chamber(cx, cy, rx, ry, ry / 2, cave_mat);
+            }
+            // Passages between neighbours, from floor to floor, roomy enough to jump in.
+            for pair in rooms.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let ya = a.1 + a.3 / 2 - pass_r;
+                let yb = b.1 + b.3 / 2 - pass_r;
+                let mid = (
+                    (a.0 + b.0) / 2,
+                    ya.min(yb) - rng.int_in(0, sc(30) as i64) as i32,
+                );
+                c.capsule((a.0, ya), mid, pass_r, Op::Carve);
+                c.capsule(mid, (b.0, yb), pass_r, Op::Carve);
+            }
+            let (mut mx, mut my) = (cx + dir * rx / 2, cy + ry / 2 - pass_r);
+            for _ in 0..8 {
+                if my < c.top(mx) - pass_r {
+                    break;
+                }
+                let (nx, ny) = (mx + dir * sx, my - sy);
+                c.capsule((mx, my), (nx, ny), pass_r + sc(3), Op::Carve);
+                (mx, my) = (nx, ny);
+            }
+            // A pool in the lowest room's floor, flush with it, now and then.
+            let &(px, py, prx, pry) = rooms.iter().max_by_key(|r| r.1).unwrap_or(&rooms[0]);
+            if rng.chance(fx(1, 2)) && look.lake() == m::WATER {
+                let level = py + pry / 2;
+                let half = prx * 3 / 5;
+                let depth = sc(12).max(10);
+                for x in px - half..=px + half {
+                    let e = (x - px).abs();
+                    let d = (depth - depth * e * e / (half * half).max(1)).max(0);
+                    for y in level..level + d {
+                        c.set(x, y, m::WATER);
+                    }
+                    c.column(x, level + d, level + d + sc(10), Op::Fill(cave_mat));
+                }
+            }
+        }
+        // Now and then a single cave opening into a hillside, as before.
+        for _ in 0..amount(w / 1800 + 1) {
             let x = rng.int_in((inner.0 + sc(80)) as i64, (inner.1 - sc(80)) as i64) as i32;
             if surface[x as usize].is_none() {
                 continue;
@@ -788,6 +946,8 @@ impl MapGenerator for Wildlands {
         // The thin things (spikes, bridges, ruins, hoodoos) come after.
         c.smooth(3);
         c.fill_pockets(sc(70) as usize * sc(70) as usize);
+        // Nothing the relief and caves cut loose may hang unanchored (#728).
+        c.drop_loose();
         // Stalactites and stalagmites in the halls and tunnels.
         if features > Fx::ZERO {
             sculpt::formations(
@@ -996,18 +1156,86 @@ impl MapGenerator for Wildlands {
             }
         }
 
+        // Lakes in the land's bowls (#728), wherever the ground dips between higher ground
+        // on both sides, not only in basins: up to a couple of moles deep, sealed below,
+        // with stepping stones across the wide ones.
+        if look.lake() != m::LAVA || rng.chance(fx(1, 2)) {
+            let fill = look.lake();
+            let reach = sc(130);
+            let mut x = inner.0 + sc(40);
+            let mut made = 0;
+            while x < inner.1 - sc(40) && made < amount(w / 700 + 2) {
+                let t = c.top(x);
+                // A bottom: the lowest column in its neighbourhood, above the sea.
+                let low = (x - sc(30)..=x + sc(30)).all(|xx| c.top(xx) <= t);
+                if !low || t >= water_y - sc(30) || surface[x as usize].is_none() {
+                    x += sc(16).max(8);
+                    continue;
+                }
+                let rim_l = (x - reach..x).map(|xx| c.top(xx)).min().unwrap_or(h);
+                let rim_r = (x + 1..=x + reach).map(|xx| c.top(xx)).min().unwrap_or(h);
+                let level = (rim_l.max(rim_r) + sc(6)).max(t - sc(34).max(26));
+                if level >= t - sc(10) {
+                    x += sc(16).max(8);
+                    continue;
+                }
+                // Its shores: where the ground rises through the level on each side.
+                let mut l = x;
+                while l > x - reach && c.top(l - 1) > level {
+                    l -= 1;
+                }
+                let mut r = x;
+                while r < x + reach && c.top(r + 1) > level {
+                    r += 1;
+                }
+                // The true bottom of its bowl, so the depth cap holds across it.
+                let bottom = (l..=r).all(|xx| c.top(xx) <= t + 3);
+                if l <= x - reach || r >= x + reach || r - l < sc(40) || !bottom {
+                    x += sc(16).max(8);
+                    continue;
+                }
+                for xx in l..=r {
+                    let tt = c.top(xx);
+                    c.column(xx, level, tt, Op::Fill(fill));
+                    c.column(xx, tt, tt + sc(24), Op::Add(m::ROCK));
+                }
+                if fill != m::ICE && r - l > 44 {
+                    let count = (r - l) / 38;
+                    let pitch = (r - l) / (count + 1);
+                    for k in 1..=count {
+                        let sx = l + pitch * k + rng.int_in(-4, 4) as i32;
+                        let half = rng.int_in(6, 11) as i32;
+                        let top = level
+                            - if k % 2 == 0 {
+                                rng.int_in(12, 16)
+                            } else {
+                                rng.int_in(3, 6)
+                            } as i32;
+                        for xx in sx - half..=sx + half {
+                            let e = (xx - sx).abs();
+                            let y = top + e * e / (half * 2);
+                            let floor = (y..h).find(|&yy| c.solid(xx, yy)).unwrap_or(h);
+                            c.column(xx, y, floor, Op::Fill(m::ROCK));
+                        }
+                    }
+                }
+                made += 1;
+                x = r + sc(120);
+            }
+        }
+
         // Floating islands, anchored by bedrock cores.
         let islands = amount(w / 450 + if look == Look::Alien { 3 } else { 1 });
         // Islands are their own reach areas, so their spawn points count against the
         // main one: keep their total width to about a tenth of the map.
-        let mut island_budget = w / 10;
+        let mut island_budget = w / 8;
         for _ in 0..islands {
             let x = rng.int_in(
                 (inner.0 + sc(120)) as i64,
                 (inner.1 - sc(120)).max(inner.0 + sc(121)) as i64,
             ) as i32;
             let half = rng.int_in(sc(60) as i64, sc(140) as i64) as i32;
-            let thick = rng.int_in(sc(26) as i64, sc(48) as i64) as i32;
+            let thick = rng.int_in(sc(36) as i64, sc(64) as i64) as i32;
             if 2 * half > island_budget {
                 continue;
             }
@@ -1064,6 +1292,48 @@ impl MapGenerator for Wildlands {
             }
         }
 
+        // Spires (#728): tall rock towers and needles standing on the land, landmarks to
+        // climb, hide behind and topple. More where the land is rugged.
+        let rugged = regions
+            .iter()
+            .filter(|r| matches!(r.kind, Kind::Spires | Kind::Mesa | Kind::Craters))
+            .count() as i32;
+        let mut placed: Vec<i32> = Vec::new();
+        for _ in 0..amount(w / 900 + 1 + rugged) * 3 {
+            if placed.len() as i32 >= amount(w / 900 + 1 + rugged) {
+                break;
+            }
+            let x = rng.int_in((inner.0 + sc(60)) as i64, (inner.1 - sc(60)) as i64) as i32;
+            if surface[x as usize].is_none() || placed.iter().any(|&p| (p - x).abs() < sc(260)) {
+                continue;
+            }
+            let half = rng.int_in(sc(14) as i64, sc(26) as i64) as i32;
+            let base = (x - half..=x + half).map(|xx| c.top(xx)).max().unwrap_or(h);
+            let flat = (x - half..=x + half).map(|xx| c.top(xx)).min().unwrap_or(h);
+            // On the land itself, on open ground: not on a cliff edge, a ledge with a drop
+            // under it, or a floating island.
+            let held = (base..base + sc(110)).all(|y| c.solid(x, y));
+            if base - flat > half || base >= water_y - sc(16) || !held {
+                continue;
+            }
+            let height = rng.int_in(sc(90) as i64, sc(190) as i64) as i32;
+            if base - height < h / 10 {
+                continue;
+            }
+            let peak = rng.chance(fx(1, 3));
+            sculpt::spire(
+                &mut c,
+                rng.next_u64(),
+                x,
+                base,
+                height,
+                half,
+                peak,
+                spire_mat,
+            );
+            placed.push(x);
+        }
+
         // Boulders, half buried.
         for _ in 0..amount(w / 260) {
             let x = rng.int_in(inner.0 as i64, inner.1 as i64) as i32;
@@ -1112,12 +1382,21 @@ impl MapGenerator for Wildlands {
             } else {
                 w - rng.int_in((shore / 4) as i64, (shore / 2) as i64) as i32
             };
-            let half = rng.int_in(sc(12) as i64, sc(24) as i64) as i32;
-            let top = water_y - rng.int_in(sc(30) as i64, sc(90) as i64) as i32;
-            for xx in x - half..=x + half {
-                let e = (xx - x).abs();
-                let y = top + e * e / half.max(1) / 3;
-                c.column(xx, y, h, Op::Add(m::ROCK));
+            // A tall stack rising from the sea bed (#728).
+            let half = rng.int_in(sc(16) as i64, sc(30) as i64) as i32;
+            let bed = c.top(x).min(h - 2);
+            let top = water_y - rng.int_in(sc(40) as i64, sc(150) as i64) as i32;
+            if bed - top > sc(20) {
+                sculpt::spire(
+                    &mut c,
+                    rng.next_u64(),
+                    x,
+                    bed,
+                    bed - top,
+                    half,
+                    false,
+                    m::ROCK,
+                );
             }
         }
 
