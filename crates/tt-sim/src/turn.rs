@@ -387,6 +387,9 @@ impl World {
         let pipes = self.rules.pipes;
         let at: Vec<IVec2> = points[..total].to_vec();
         crate::pipes::place(self, pipes, &at);
+        // Living trees (#718): saplings now, growing as the match goes on.
+        let trees = self.rules.trees;
+        crate::flora::plant(self, trees, &at);
         crate::crates::place_caches(self);
         let first = TeamId(rng.below(teams.len() as u64) as u8);
         // A weapon draft first, if the scheme has one (#716).
@@ -838,6 +841,7 @@ fn transitions(world: &mut World) {
             }
             TurnPhase::EnvironmentalTick => {
                 crate::environment::tick_phase(world);
+                crate::flora::turn_end(world);
                 let crate_falling = world.crates.iter().any(|(_, c)| c.parachute);
                 world.turn.phase = match world.rules.turn.interlude_ticks {
                     0 if !crate_falling => world.next_deploy(),

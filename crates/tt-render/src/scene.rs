@@ -4013,6 +4013,20 @@ impl SceneState {
                         Vec2::new(0.0, -30.0),
                     );
                 }
+                // A tree grew (#718): a puff of leaves drifting down from its crown.
+                SimEvent::TreeGrew { at, stage, .. } => {
+                    let p = Vec2::new(at.x as f32, at.y as f32 + 6.0);
+                    self.burst(
+                        ParticleKind::Debris,
+                        p,
+                        6 + 3 * u32::from(*stage),
+                        (15.0, 45.0),
+                        (1.2, 2.2),
+                        (1.5, 3.0),
+                        [0.36, 0.5, 0.18, 1.0],
+                        Vec2::new(0.0, 25.0),
+                    );
+                }
                 SimEvent::PipeExit { worm, at } => {
                     let p = Vec2::new(at.x as f32, at.y as f32);
                     self.anims.entry(*worm).or_default().landed_at = self.time;

@@ -53,6 +53,8 @@ pub const LEADERS: u64 = domain("leaders");
 pub const DRAFT: u64 = domain("draft");
 /// Placing warp pipes (#717).
 pub const PIPES: u64 = domain("pipes");
+/// Planting trees (#718).
+pub const TREES: u64 = domain("trees");
 
 /// Every domain, for the uniqueness test. Keep in sync.
 pub const ALL: &[(&str, u64)] = &[
@@ -73,6 +75,7 @@ pub const ALL: &[(&str, u64)] = &[
     ("leaders", LEADERS),
     ("draft", DRAFT),
     ("pipes", PIPES),
+    ("trees", TREES),
 ];
 
 #[cfg(test)]

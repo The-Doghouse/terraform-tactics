@@ -302,7 +302,7 @@ fn golden_state_hash() {
         t.state_hash()
     );
 }
-const GOLDEN: u128 = 0x9458_18d8_f829_c5fc_8bd8_e8fd_4130_f227;
+const GOLDEN: u128 = 0xd6ea_d511_360c_5085_4a5c_7645_d817_234e;
 
 #[derive(Clone, Debug)]
 enum Op {

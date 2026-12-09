@@ -23,9 +23,9 @@ use tt_fixed::{Fx, Vec2Fx};
 use tt_proto::{DamageSource, IVec2, MaterialId, Reaction, SimEvent, WormId, MAX_REACTION_POINTS};
 use tt_terrain::{materials as m, AffectedRegion};
 
-/// Burns away (wood).
+/// Burns away (wood, and a tree's leaves, #718).
 pub fn flammable(id: MaterialId) -> bool {
-    id == m::WOOD
+    id == m::WOOD || id == m::LEAVES
 }
 
 /// What also burns when the scheme says everything does (#532): soil and sand.

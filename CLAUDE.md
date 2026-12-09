@@ -399,9 +399,9 @@ fixtures must verify unchanged, with no `SIM_VERSION` bump.
 `Terrain` is a material grid (1 byte per px, 0 = air, up to 8192 × 2400) in 128 × 128 chunks
 carrying `dirty`, `empty` and `solid_count`, plus `water_level`. `MaterialId` indexes a
 material table (destructible, density, friction, restitution, ice, liquid, contact damage,
-tint, granular). Most queries early-out on empty or full chunks. Ids 0–14 are air, soil,
-rock, bedrock, ice, snow, lava, water, girder, concrete, sand, strata, ore, wood and brick
-(the palette has 16 slots; `terrain.wgsl`'s pattern kinds match the ids).
+tint, granular). Most queries early-out on empty or full chunks. Ids 0–15 are air, soil,
+rock, bedrock, ice, snow, lava, water, girder, concrete, sand, strata, ore, wood, brick and
+leaves (the palette's 16 slots are full; `terrain.wgsl`'s pattern kinds match the ids).
 
 ### 5.2 Destruction
 
@@ -1104,6 +1104,21 @@ in its pair's colour (`scene::PIPE_TINTS`), the mole hidden in transit
 (`SceneSnapshot::piped`), dust and sparks and `move/whoosh` at the mouths; the HUD links a
 pair with marching dots while the pointer is on a mouth or the turn's mole stands by one.
 The AI doesn't plan routes through pipes yet.
+
+**Living trees** (#718, `tt_sim::flora`, scheme `map.trees` 0–12: `intermediate` 4,
+`crazy_crates` 6): terrain that changes on its own. `setup_match` plants saplings on the
+`TREES` stream on level soil, sand or snow with room above, `TREE_SPACING` (120 px) apart,
+clear of spawns and pipe mouths (`World::flora`, in the checksum). At every second turn's
+end (`EnvironmentalTick`) each living tree grows a stage, up to `STAGES` (4) and
+`MAX_HEIGHT` (90 px): its shape, a pure function of its seed and stage, is recomputed,
+pixels of the last stage the new one doesn't keep (as the same material) are cleared, and
+the new ones are stamped into air only, never within reach of a mole, object or crate.
+What grows follows the theme (`Flora::for_theme`, `Rules::flora`): broadleaf trees of wood
+and `materials::LEAVES`, snow-capped pines, cacti, dead trees, crystal spires (ore) and
+coral. A tree is ordinary terrain, so it gives cover and footing, a blast through its trunk
+drops the crown as debris (#520), and wood and leaves burn (#689). A tree whose trunk foot
+is gone stops growing. `SimEvent::TreeGrew` puffs leaves and rustles. Leaves have their own
+pattern (clumps, lit tips). `cargo run -p tt-render --example tree_gallery` writes a sheet.
 
 **Scenery** (#367, `tt_mapgen::scenery`): theme props (`Prop::for_theme`: signposts,
 boulders, cacti, snowmen, spires, junk crates, ruined walls, crystals) stamped as ordinary
@@ -2086,7 +2101,7 @@ physics:  gravity, wind_range, wind_drift, fall_damage_scale, knockback_scale, m
 crates:   rate, health_amount, trap_chance, vehicle_crate_chance, utility_chance,
           fuel_chance, exclusions, underdog, tiers, caches
 mines:    fuse_seconds, dud_chance, trigger_radius_px
-map:      map_type, theme, size, cavern, object_density, pipes
+map:      map_type, theme, size, cavern, object_density, pipes, trees
 environment: enabled, events_per_match, earliest_turn, weights, theme_bias, announce_turns_ahead,
           ramp
 ai:       difficulty, think_ms, takeover_on_drop
