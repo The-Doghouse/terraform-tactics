@@ -59,6 +59,7 @@ mod params;
 pub mod reach;
 pub mod scenery;
 pub mod sculpt;
+pub mod setpieces;
 pub mod sky_arena;
 mod spawn;
 pub mod structures;
@@ -287,6 +288,10 @@ pub struct GeneratedMap {
     /// Where to put map objects (mines, barrels), by `object_density`. Spawn points near
     /// them have already been removed; see [`object_points`].
     pub object_points: Vec<IVec2>,
+    /// Where set pieces' barrels stand (#696): the sim puts an oil barrel on each.
+    pub barrel_points: Vec<IVec2>,
+    /// The set pieces placed (#696), for presentation, tools and tests.
+    pub set_pieces: Vec<setpieces::SetPiece>,
     /// Bases of the scenery props already stamped into `terrain` (#367); see
     /// [`place_scenery`]. Imported maps get none.
     pub scenery: Vec<IVec2>,
@@ -434,13 +439,34 @@ pub fn generate_map_with(
                 min_spawns,
             )
         };
-        let object_points = object_points(
+        // Set pieces (#696) next, on open ground the structures left.
+        let set_pieces = if id == imported::ID || params.object_density <= Fx::ZERO {
+            setpieces::SetPieces::default()
+        } else {
+            let want = (terrain.width() as usize / 1400).clamp(1, 3);
+            setpieces::place_set_pieces(
+                &mut terrain,
+                &params.theme.0,
+                params.seed,
+                &mut spawn_points,
+                min_spawns,
+                want,
+            )
+        };
+        let mut object_points = object_points(
             &terrain,
             &mut spawn_points,
             params.object_density,
             params.seed,
             min_spawns,
         );
+        // Not on top of a dump's barrels.
+        object_points.retain(|p| {
+            set_pieces
+                .barrels
+                .iter()
+                .all(|b| (b.x - p.x).abs() > 16 || (b.y - p.y).abs() > 16)
+        });
         // Imported maps are exactly what their author drew.
         let scenery = if id == imported::ID {
             Vec::new()
@@ -457,6 +483,8 @@ pub fn generate_map_with(
         };
         GeneratedMap {
             object_points,
+            barrel_points: set_pieces.barrels,
+            set_pieces: set_pieces.pieces,
             scenery,
             structures,
             terrain,

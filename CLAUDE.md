@@ -643,7 +643,7 @@ back, and has no reachability floor. `Content::resolve_map` turns `--map <asset 
 ```
 seed → base field → type-specific carve → erosion → material assignment (theme)
      → water/lava fill → grains settle (§5.2) → validation → spawn solve → structures (§6.5)
-     → objects (§9.3) → scenery (§9.3)
+     → set pieces (§6.5) → objects (§9.3) → scenery (§9.3)
 ```
 
 ### 6.3 Validation
@@ -719,6 +719,30 @@ map is set and after carves near it (`Veils::read_shells`, #704), against its fi
 a dented shell opens the room, and one down to 60% (or its ceiling to 45%) is `gone`, so a
 blown-apart house leaves open sky rather than a back wall hanging in the air.
 `cargo run -p tt-render --example structure_gallery` writes each closed and open.
+
+### 6.6 Set pieces (#696)
+
+`tt_mapgen::setpieces::place_set_pieces`, after structures and before objects, on every
+generated map with `object_density` > 0 (none on imported maps), on the
+`SETPIECE_DOMAIN` fork of the seed, up to `width / 1400` (1–3) of each kind, ≥ 220 px
+apart. Each is built of what the sim already acts on, so a match needs no code for them:
+- **Hanging boulder** (`hang_boulder`): a lumpy rock (r 11–16) on a girder chain 14–30 px
+  long under a ceiling (an overhang, arch, island or cave roof) with room round it and a
+  floor 40–260 px below. Any blast on the chain leaves the rock unanchored: it falls as
+  debris (§5.2) and crushes (`DamageSource::Crush`).
+- **Dam** (`build_dam`): at a ledge's lip with a drop of 30+ px outside, a wall of
+  `dam_material(theme)` (wood in grassland and jungle, ice in the arctic, concrete in the
+  city, volcanic and alien lands, brick elsewhere; 10 px at the crest, battered out toward
+  its foot) holding a reservoir 50–290 px long, ≥ 10 px deep on average, sealed with rock
+  beneath and held at the far end by the land itself. A breach lets the liquid CA (§8.2)
+  pour it into the valley.
+- **Ammo dump**: six oil barrels 12 px apart on level, open ground
+  (`GeneratedMap::barrel_points`, placed by `World::place_barrels`); they chain (§9.3).
+
+Spawn points under a piece (or round a dump) are removed, keeping at least the match's
+minimum. `GeneratedMap::set_pieces` lists them for tools. In the arctic, wildlands'
+chasms get a sagging **ice bridge** with icicles instead of a stone arch.
+`cargo run -p tt-render --example setpiece_gallery` films each set off.
 
 ---
 
