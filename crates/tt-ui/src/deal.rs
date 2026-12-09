@@ -177,6 +177,12 @@ fn battle(
     let map = pick(x, &cat.maps, in_recent(1), taken.1)
         .cloned()
         .unwrap_or_else(|| "wildlands".into());
+    // A preset made for one map type plays on it (#530: forts on forts).
+    let map = if scheme == "forts" && cat.maps.iter().any(|m| m == "forts") {
+        "forts".into()
+    } else {
+        map
+    };
     let theme = if cat.themes.is_empty() {
         "grassland".into()
     } else {

@@ -50,6 +50,7 @@ pub mod cavern;
 pub mod classic_hills;
 mod error;
 pub mod floating_platforms;
+pub mod forts;
 pub mod ice_shelf;
 pub mod imported;
 pub mod maze;
@@ -129,6 +130,16 @@ pub trait MapGenerator: Send + Sync {
     /// Produce terrain. Must be a pure function of `ctx` and the draws from `rng`, and must
     /// size the terrain to `ctx.params.size.dims()`. Validation happens in the pipeline.
     fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain;
+    /// [`MapGenerator::generate`], plus the structures it built into the terrain, with
+    /// their rooms (#530: a fort's keep and towers get back walls and facades like any
+    /// structure, §6.5). The pipeline calls this; the default builds none.
+    fn generate_built(
+        &self,
+        ctx: &GenContext<'_>,
+        rng: &mut Pcg64,
+    ) -> (Terrain, Vec<tt_proto::Structure>) {
+        (self.generate(ctx, rng), Vec::new())
+    }
     /// Reject a request the schema can't (e.g. a name that refers to nothing) before any
     /// attempt is made. The default accepts everything.
     fn check(&self, _ctx: &GenContext<'_>) -> Result<(), MapGenError> {
@@ -159,6 +170,12 @@ pub trait MapGenerator: Send + Sync {
     /// ruined cities…). Other types make the same terrain under every theme.
     fn reads_theme(&self) -> bool {
         false
+    }
+    /// How many sides the map is split into for the teams (#530): 0 (the default) deals
+    /// spawns across the whole map; `forts` says 2, so each team starts in its own fort
+    /// (`World::sides`, `GeneratedMap::sides`).
+    fn sides(&self) -> u8 {
+        0
     }
 }
 
@@ -191,6 +208,7 @@ impl Registry {
         r.register(Box::new(floating_platforms::FloatingPlatforms));
         r.register(Box::new(sky_arena::SkyArena));
         r.register(Box::new(canyon::Canyon));
+        r.register(Box::new(forts::Forts));
         r.register(Box::new(maze::Maze));
         r.register(Box::new(ice_shelf::IceShelf));
         r.register(Box::new(volcano::Volcano));
@@ -294,6 +312,8 @@ pub struct GeneratedMap {
     pub set_pieces: Vec<setpieces::SetPiece>,
     /// Geysers and lava vents (#730), for the sim to erupt.
     pub vents: Vec<setpieces::VentPoint>,
+    /// Sides the teams start on (#530, [`MapGenerator::sides`]): 0 for anywhere.
+    pub sides: u8,
     /// Bases of the scenery props already stamped into `terrain` (#367); see
     /// [`place_scenery`]. Imported maps get none.
     pub scenery: Vec<IVec2>,
@@ -337,20 +357,24 @@ fn check_common(p: &MapParams) -> Result<(), MapGenError> {
 /// Most grain steps a map gets to settle in (#521): far more than any shipped map needs.
 pub const SETTLE_STEPS: u32 = 6000;
 
+/// A passing attempt: the terrain, its spawn points, its solid fraction and the structures
+/// the generator built.
+type Attempt = (Terrain, Vec<IVec2>, Fx, Vec<tt_proto::Structure>);
+
 /// Run one generator for up to [`MapGenerator::max_attempts`] attempts.
 fn attempts(
     gen: &dyn MapGenerator,
     ctx: &GenContext<'_>,
     req: &Requirements,
     made: &mut u32,
-) -> Result<(Terrain, Vec<IVec2>, Fx), Rejection> {
+) -> Result<Attempt, Rejection> {
     let params = ctx.params;
     let mut base = Pcg64::from_seed(params.seed);
     let mut last = Rejection::SolidFraction(Fx::ZERO);
     for _ in 0..gen.max_attempts().max(1) {
         *made += 1;
         let mut rng = base.fork(ATTEMPT_DOMAIN);
-        let mut terrain = gen.generate(ctx, &mut rng);
+        let (mut terrain, built) = gen.generate_built(ctx, &mut rng);
         // Sand and snow pour to rest before anything is judged (#521), so maps start still.
         terrain.settle_grains(SETTLE_STEPS);
         debug_assert_eq!((terrain.width(), terrain.height()), params.size.dims());
@@ -384,7 +408,7 @@ fn attempts(
             };
             continue;
         }
-        return Ok((terrain, spawns, frac));
+        return Ok((terrain, spawns, frac, built));
     }
     Err(last)
 }
@@ -423,12 +447,19 @@ pub fn generate_map_with(
     gen.check(&ctx)?;
     let mut made = 0;
     let min_spawns = req.min_spawn_points as usize;
-    let done = |(mut terrain, mut spawn_points, solid_fraction): (Terrain, Vec<IVec2>, Fx),
+    let done = |(mut terrain, mut spawn_points, solid_fraction, built): Attempt,
                 id: &str,
                 made,
                 fell_back| {
-        // Structures first (#649), so objects and props keep clear of them.
-        let structures = if id == imported::ID || params.object_density <= Fx::ZERO {
+        // Structures first (#649), so objects and props keep clear of them. A forts map
+        // (#530) is its own structure.
+        // Rooms the generator built (#530) keep mines and barrels out, so the moles who
+        // start in them keep their spawns.
+        let keep_out: Vec<tt_proto::Room> =
+            built.iter().flat_map(|s| s.rooms.iter().copied()).collect();
+        let structures = if !built.is_empty() {
+            built
+        } else if id == imported::ID || id == forts::ID || params.object_density <= Fx::ZERO {
             Vec::new()
         } else {
             let want = (terrain.width() as usize / 1400).clamp(1, 4);
@@ -441,26 +472,29 @@ pub fn generate_map_with(
                 min_spawns,
             )
         };
-        // Set pieces (#696) next, on open ground the structures left.
-        let set_pieces = if id == imported::ID || params.object_density <= Fx::ZERO {
-            setpieces::SetPieces::default()
-        } else {
-            let want = (terrain.width() as usize / 1400).clamp(1, 3);
-            setpieces::place_set_pieces(
-                &mut terrain,
-                &params.theme.0,
-                params.seed,
-                &mut spawn_points,
-                min_spawns,
-                want,
-            )
-        };
+        // Set pieces (#696) next, on open ground the structures left. A forts map (#530)
+        // is the set piece.
+        let set_pieces =
+            if id == imported::ID || id == forts::ID || params.object_density <= Fx::ZERO {
+                setpieces::SetPieces::default()
+            } else {
+                let want = (terrain.width() as usize / 1400).clamp(1, 3);
+                setpieces::place_set_pieces(
+                    &mut terrain,
+                    &params.theme.0,
+                    params.seed,
+                    &mut spawn_points,
+                    min_spawns,
+                    want,
+                )
+            };
         let mut object_points = object_points(
             &terrain,
             &mut spawn_points,
             params.object_density,
             params.seed,
             min_spawns,
+            &keep_out,
         );
         // Not on top of a dump's barrels.
         object_points.retain(|p| {
@@ -487,6 +521,8 @@ pub fn generate_map_with(
             object_points,
             barrel_points: set_pieces.barrels,
             vents: set_pieces.vents,
+            // The generator that made it (a fallback map has no sides).
+            sides: registry.get(id).map_or(0, |g| g.sides()),
             set_pieces: set_pieces.pieces,
             scenery,
             structures,

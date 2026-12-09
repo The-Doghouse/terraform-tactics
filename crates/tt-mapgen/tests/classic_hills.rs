@@ -268,6 +268,7 @@ fn failing_generator_falls_back_to_classic_hills() {
             "cavern",
             "classic_hills",
             "floating_platforms",
+            "forts",
             "ice_shelf",
             "imported",
             "maze",
