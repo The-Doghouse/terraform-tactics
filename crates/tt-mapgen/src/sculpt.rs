@@ -717,3 +717,229 @@ pub fn formations(
         x += every;
     }
 }
+
+/// Relief (#728): reshape the band round the surface with a 2D field, so the land folds
+/// over itself: shelves jutting from slopes, cantilevered lips, undercut faces and hollows
+/// under the turf, anywhere, not only at steep drops.
+///
+/// A pixel `d` px below the surface line (`surface[x]`; negative above it) is solid where
+/// `d + amp(x) · n > 0`, `n` being domain-warped fBm in `[-1, 1]`, stretched sideways
+/// (`wl_x` ≫ `wl_y`) so what it adds and cuts lies in shelves. It only acts within
+/// `amp(x)` of the line: ground is added as `fill` into air, and carved out of anything
+/// but bedrock, liquids and built materials. Afterwards, [`Canvas::drop_loose`] clears
+/// what it left hanging.
+pub fn relief(
+    c: &mut Canvas,
+    seed: u64,
+    surface: &[Option<i32>],
+    amp: &dyn Fn(i32) -> i32,
+    (wl_x, wl_y): (i64, i64),
+    fill: MaterialId,
+) {
+    let oct = Octaves {
+        count: 3,
+        gain: Fx::HALF,
+    };
+    let w = c.w.min(surface.len() as i32);
+    // The rows the band can reach.
+    let (mut y_min, mut y_max) = (c.h, 0);
+    for x in 0..w {
+        if let Some(t) = surface[x as usize] {
+            let a = amp(x).max(0);
+            y_min = y_min.min(t - a);
+            y_max = y_max.max(t + a);
+        }
+    }
+    let (y_min, y_max) = (y_min.max(0), y_max.min(c.h - 1));
+    if y_max <= y_min {
+        return;
+    }
+    // The field on an 8 px grid (its shelves are tens of px tall), interpolated per pixel
+    // (smooth outlines, #648), and only evaluated near the band.
+    let g = 8i32;
+    let gw = (w / g + 2) as usize;
+    let gh = ((y_max - y_min) / g + 2) as usize;
+    // Each grid column's reach: the band of the columns it interpolates for.
+    let reach: Vec<(i32, i32)> = (0..gw as i32)
+        .map(|i| {
+            let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+            for x in ((i - 1) * g).max(0)..((i + 1) * g + 1).min(w) {
+                if let Some(t) = surface[x as usize] {
+                    let a = amp(x).max(0);
+                    lo = lo.min(t - a - g);
+                    hi = hi.max(t + a + g);
+                }
+            }
+            (lo, hi)
+        })
+        .collect();
+    let warp = |x: i32, y: i32, s: u64| {
+        crate::noise::fbm_2d(
+            s,
+            Fx::from_ratio(x as i64, 260),
+            Fx::from_ratio(y as i64, 180),
+            oct,
+        )
+    };
+    let field: Vec<i64> = (0..gh)
+        .flat_map(|j| (0..gw).map(move |i| (i, j)))
+        .map(|(i, j)| {
+            let (x, y) = (i as i32 * g, y_min + j as i32 * g);
+            let (lo, hi) = reach[i];
+            if y < lo || y > hi {
+                return 0;
+            }
+            // Warp: a slow wander, so shelves bend and break rather than run ruler-straight.
+            let u = Fx::from_int(x) + warp(x, y, seed ^ 0xA1) * 70;
+            let v = Fx::from_int(y) + warp(x, y, seed ^ 0xB2) * 28;
+            crate::noise::fbm_2d(seed, u / Fx::from_i64(wl_x), v / Fx::from_i64(wl_y), oct).raw()
+        })
+        .collect();
+    let at = |i: usize, j: usize| field[j.min(gh - 1) * gw + i.min(gw - 1)];
+    for x in 0..w {
+        let Some(t) = surface[x as usize] else {
+            continue;
+        };
+        let a = amp(x);
+        if a <= 0 {
+            continue;
+        }
+        let (gi, fx) = ((x / g) as usize, (x % g) as i64);
+        for y in (t - a).max(y_min)..=(t + a).min(y_max) {
+            let (gj, fy) = (((y - y_min) / g) as usize, ((y - y_min) % g) as i64);
+            let gg = g as i64;
+            let top_row = at(gi, gj) * (gg - fx) + at(gi + 1, gj) * fx;
+            let bot_row = at(gi, gj + 1) * (gg - fx) + at(gi + 1, gj + 1) * fx;
+            let n = Fx::from_raw((top_row * (gg - fy) + bot_row * fy) / (gg * gg));
+            // Signed: positive means solid.
+            let s = Fx::from_int(y - t) + n * a;
+            let here = c.get(x, y);
+            let built = here == m::BEDROCK
+                || here == m::WATER
+                || here == m::LAVA
+                || here == m::GIRDER
+                || here == m::CONCRETE;
+            if s > Fx::ZERO {
+                if here == m::AIR {
+                    c.set(x, y, fill);
+                }
+            } else if here != m::AIR && !built {
+                c.set(x, y, m::AIR);
+            }
+        }
+    }
+}
+
+impl Canvas {
+    /// Clear every body of ground that nothing holds up (#728): not touching the bottom
+    /// row and holding no bedrock, whatever its size. Generators run it after shaping, so
+    /// nothing hangs in the air without an anchor (it would fall at the first crater).
+    pub fn drop_loose(&mut self) {
+        let (w, h) = (self.w as usize, self.h as usize);
+        let ground = |c: MaterialId| c != m::AIR && c != m::WATER && c != m::LAVA;
+        let mut seen = vec![false; w * h];
+        let mut stack: Vec<usize> = Vec::new();
+        let mut comp: Vec<usize> = Vec::new();
+        for start in 0..w * h {
+            if seen[start] || !ground(self.cells[start]) {
+                continue;
+            }
+            seen[start] = true;
+            stack.push(start);
+            comp.clear();
+            let mut keep = false;
+            while let Some(i) = stack.pop() {
+                comp.push(i);
+                let (x, y) = (i % w, i / w);
+                if y + 1 == h || self.cells[i] == m::BEDROCK {
+                    keep = true;
+                }
+                let mut near = [usize::MAX; 4];
+                if x > 0 {
+                    near[0] = i - 1;
+                }
+                if x + 1 < w {
+                    near[1] = i + 1;
+                }
+                if y > 0 {
+                    near[2] = i - w;
+                }
+                if y + 1 < h {
+                    near[3] = i + w;
+                }
+                for j in near {
+                    if j != usize::MAX && !seen[j] && ground(self.cells[j]) {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+            if !keep {
+                for &i in &comp {
+                    self.cells[i] = m::AIR;
+                }
+            }
+        }
+    }
+
+    /// Carve a chamber (#728): an ellipse of air whose lower part is filled back with
+    /// `floor` up to a level floor `rise` px under its middle, so a mole can stand and walk
+    /// across it.
+    pub fn chamber(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, rise: i32, floor: MaterialId) {
+        self.ellipse(cx, cy, rx, ry, Op::Carve);
+        let level = cy + rise;
+        for x in cx - rx..=cx + rx {
+            self.column(x, level, cy + ry + 1, Op::Add(floor));
+        }
+    }
+}
+
+/// A spire (#728): a tall tapering tower of `body` rising `height` px from `base_y` at `x`,
+/// `half` px wide at its foot with a buttressed footing sunk into the ground, its edges
+/// wandering. `peak`: it ends in a point; else in a small flat top a mole can stand on.
+#[allow(clippy::too_many_arguments)]
+pub fn spire(
+    c: &mut Canvas,
+    seed: u64,
+    x: i32,
+    base_y: i32,
+    height: i32,
+    half: i32,
+    peak: bool,
+    body: MaterialId,
+) {
+    let oct = Octaves {
+        count: 2,
+        gain: Fx::HALF,
+    };
+    let height = height.max(8);
+    let tip = if peak { 1 } else { (half / 3).max(7) };
+    // The footing: flaring out and down into the ground.
+    for k in 0..=half {
+        let hw = half + k;
+        for dx in -hw..=hw {
+            c.apply(x + dx, base_y + k, Op::Add(body));
+        }
+    }
+    for k in 0..=height {
+        let y = base_y - k;
+        // Stout: tapering to a third of its foot over most of its height, then closing
+        // in at the top (to a point, or a little table).
+        let t = Fx::from_ratio(k as i64, height as i64);
+        let trunk = Fx::ONE - t * 2 / 3;
+        let close = (Fx::ONE - t) * 6;
+        let hw = (trunk.min(close) * half).floor_int() as i32;
+        let hw = hw.max(tip);
+        let wob =
+            (fbm_1d(seed, Fx::from_ratio(y as i64, 22), oct) * (half / 4 + 1)).floor_int() as i32;
+        let lean =
+            (fbm_1d(seed ^ 5, Fx::from_ratio(y as i64, 90), oct) * (half / 2)).floor_int() as i32;
+        for dx in -hw..=hw {
+            c.apply(
+                x + dx + lean + if dx < 0 { wob } else { -wob / 2 },
+                y,
+                Op::Add(body),
+            );
+        }
+    }
+}

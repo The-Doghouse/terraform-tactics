@@ -116,3 +116,79 @@ fn the_landscape_has_caves_islands_and_theme_lakes() {
         "theme lakes or ice: lava {lava} ice {ice}"
     );
 }
+
+/// #728: maps are worth exploring. Cave systems open onto the surface, so a fair number
+/// of the spawn points (all of them in the main reachable area) are under ground; water
+/// stands in lakes on the land, above the sea; and the land stands at many heights.
+#[test]
+fn every_map_has_caves_lakes_and_high_and_low_ground() {
+    let reg = Registry::standard();
+    let mats = MaterialTable::standard();
+    let mut lakes = 0;
+    for (theme, seed) in [
+        ("grassland", 1),
+        ("grassland", 2),
+        ("desert", 3),
+        ("jungle", 4),
+        ("alien", 5),
+        ("urban", 6),
+    ] {
+        let map = generate_map(
+            &reg,
+            &params(theme, seed, MapSize::Medium),
+            &mats,
+            &Requirements::default(),
+        )
+        .unwrap();
+        let t = &map.terrain;
+        let (w, h) = (t.width() as i32, t.height() as i32);
+        let water = t.water_level.floor_int().clamp(0, h as i64) as i32;
+        let sheltered = map
+            .spawn_points
+            .iter()
+            .filter(|p| (0..p.y - 30).any(|y| t.is_solid(p.x, y)))
+            .count();
+        let mut tops = Vec::new();
+        let mut lake_px = 0;
+        for x in (0..w).step_by(4) {
+            if let Some(top) = (0..water).find(|&y| t.is_solid(x, y)) {
+                tops.push(top);
+            }
+            lake_px += (0..water - 8)
+                .filter(|&y| t.material_at(x, y) == m::WATER)
+                .count();
+        }
+        if lake_px > 200 {
+            lakes += 1;
+        }
+        tops.sort_unstable();
+        let spread = tops[tops.len() * 9 / 10] - tops[tops.len() / 10];
+        assert!(
+            sheltered >= 15,
+            "{theme} {seed}: {sheltered} spawns under ground"
+        );
+        assert!(
+            spread > h / 6,
+            "{theme} {seed}: tops spread only {spread} px"
+        );
+    }
+    assert!(lakes >= 4, "lakes on only {lakes} of 6 maps");
+}
+
+/// `Canvas::drop_loose` (#728) clears ground nothing holds up, of any size, and keeps
+/// what stands on the bottom row or holds bedrock.
+#[test]
+fn loose_ground_is_cleared_and_anchored_ground_kept() {
+    use tt_mapgen::sculpt::{Canvas, Op};
+    let mut c = Canvas::new(400, 200);
+    c.ellipse(100, 60, 60, 20, Op::Fill(m::SOIL)); // big, hanging: goes
+    c.ellipse(300, 60, 30, 10, Op::Fill(m::SOIL)); // with a bedrock core: stays
+    c.disc(300, 60, 3, Op::Fill(m::BEDROCK));
+    for x in 0..400 {
+        c.column(x, 170, 200, Op::Fill(m::ROCK)); // the land: stays
+    }
+    c.drop_loose();
+    assert!(!c.solid(100, 60));
+    assert!(c.solid(320, 60));
+    assert!(c.solid(10, 190));
+}
