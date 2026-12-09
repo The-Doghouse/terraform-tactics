@@ -176,6 +176,9 @@ pub enum SuddenDeathMode {
     /// A storm closes in from both sides of the map, `stormPxPerTurn` a turn; moles caught
     /// in it are hurt at every turn's end (#695).
     Storm,
+    /// The ground crumbles (#711): every turn the land within `collapsePxPerTurn` more of
+    /// the sea turns to pouring sand and slumps into it.
+    Collapse,
     /// No sudden death.
     None,
 }
@@ -196,6 +199,9 @@ pub struct SuddenDeath {
     /// How far the `Storm` closes in from each side per turn, px (#695).
     #[serde(alias = "storm_px_per_turn")]
     pub storm_px_per_turn: f64,
+    /// How much higher above the sea the ground crumbles each turn in `Collapse`, px (#711).
+    #[serde(alias = "collapse_px_per_turn")]
+    pub collapse_px_per_turn: f64,
 }
 
 impl Default for SuddenDeath {
@@ -205,6 +211,7 @@ impl Default for SuddenDeath {
             mode: SuddenDeathMode::WaterRise,
             water_rise_px_per_turn: 20.0,
             storm_px_per_turn: 64.0,
+            collapse_px_per_turn: 24.0,
         }
     }
 }
@@ -1260,6 +1267,12 @@ pub fn validate_scheme(s: &Scheme, base: &[WeaponDef]) -> Report {
         s.sudden_death.storm_px_per_turn,
         0.0,
         1024.0,
+    );
+    e.range(
+        "suddenDeath.collapsePxPerTurn",
+        s.sudden_death.collapse_px_per_turn,
+        0.0,
+        512.0,
     );
     e.range("environment.ramp", s.environment.ramp, 0.0, 1.0);
     e.range("map.objectDensity", s.map.object_density, 0.0, 1.0);

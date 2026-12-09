@@ -198,6 +198,10 @@ pub struct TurnState {
     pub storm: i32,
     /// Turns the storm has blown (#695): its damage grows with them.
     pub storm_turns: u8,
+    /// How far above the sea the ground has crumbled to sand in a `Collapse` sudden death,
+    /// px (#711).
+    #[serde(default)]
+    pub collapse: i32,
     /// Ticks spent in the current Flight (capped at [`FLIGHT_CAP_TICKS`]).
     pub flight_ticks: u32,
     /// The turn's worm has moved or fired: `Command::SelectWorm` no longer switches.

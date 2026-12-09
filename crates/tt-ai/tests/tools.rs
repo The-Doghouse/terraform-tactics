@@ -35,6 +35,14 @@ fn duel(c: &Content, mut t: Terrain, me: IVec2, them: IVec2) -> (World, WormId) 
     ];
     w.setup_match(&teams, &[me, them], Fx::from_int(100))
         .expect("setup");
+    // No leader cards: their health multiples and passives aren't what's tested.
+    for t in &mut w.teams {
+        if let Some(l) = t.leader.take() {
+            if let Some(x) = w.worms.get_mut(l.worm) {
+                x.health = Fx::from_int(100);
+            }
+        }
+    }
     while w.turn.phase != TurnPhase::Aim {
         let t = TickInput::empty(w.tick, 2);
         w.step(&t, c);

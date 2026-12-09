@@ -1,0 +1,2 @@
+Modifier(id: "crumbling_earth", name: "Crumbling Earth", description: "Sudden death from turn 12: the ground crumbles into the sea from the shore up.",
+  icon: "mod/bone", tags: ["sudden"], excludes: ["sudden"], patch: (suddenDeathTurn: 12, suddenDeathMode: Collapse))

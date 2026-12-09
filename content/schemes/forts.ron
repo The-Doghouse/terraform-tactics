@@ -4,7 +4,7 @@ Scheme(
     description: "Two castles across the sea. No crossing: bring them down with artillery.",
     match: (turn_time_s: 45.0, retreat_time_s: 3.0, round_time_limit_min: 20.0),
     // A later sudden death: forts take a while to crack.
-    sudden_death: (trigger_turn: 40, mode: WaterRise),
+    sudden_death: (trigger_turn: 40, mode: Collapse, collapse_px_per_turn: 32.0),
     map: (map_type: "forts", object_density: 0.1),
     crates: (rate: 0.3),
     misc: (deferred_death: true),

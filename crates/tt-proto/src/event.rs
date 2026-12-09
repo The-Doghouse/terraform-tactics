@@ -590,6 +590,14 @@ pub enum SimEvent {
     },
     /// Sudden death started (§4.3).
     SuddenDeath,
+    /// A `Collapse` sudden death crumbled the ground up to `line` (world y) to sand (#711);
+    /// `points` samples the newly exposed crust (at most [`MAX_POUR_POINTS`]).
+    Crumbled {
+        /// The top of the crumbled band, world px.
+        line: i32,
+        /// Points along it where open ground turned, world px.
+        points: Vec<IVec2>,
+    },
     /// The match ended.
     MatchEnded {
         /// Winning team, or `None` for a draw.

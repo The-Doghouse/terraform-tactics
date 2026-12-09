@@ -512,20 +512,23 @@ fn watchable_pacing_gives_people_time_to_follow_the_turn() {
     // A seed whose first shot is aimed, so the sweep has something to show (on some maps
     // the AI's best first move is a strike or a tool). Searched for, rather than pinned,
     // so content and scheme changes that move every map don't break the test (#607).
-    let (seed, fast) = (1..=40)
-        .map(|s| {
-            (
+    // Both must aim: the paced AI decides from a later tick, when the world (idling moles,
+    // drifting wind) may make another kind of shot its best.
+    let (fast, slow) = (1..=40)
+        .filter_map(|s| {
+            let fast = first_shot(&c, s, AiPlayer::new(Profile::for_difficulty(5), 8));
+            if fast.1.len() < 2 || fast.0 >= 600 {
+                return None;
+            }
+            let slow = first_shot(
+                &c,
                 s,
-                first_shot(&c, s, AiPlayer::new(Profile::for_difficulty(5), 8)),
-            )
+                AiPlayer::new(Profile::for_difficulty(5), 8).with_pacing(tt_ai::Pacing::WATCHABLE),
+            );
+            (slow.1.len() >= 2).then_some((fast, slow))
         })
-        .find(|(_, f)| f.1.len() >= 2 && f.0 < 600)
+        .next()
         .expect("some seed's first shot is aimed");
-    let slow = first_shot(
-        &c,
-        seed,
-        AiPlayer::new(Profile::for_difficulty(5), 8).with_pacing(tt_ai::Pacing::WATCHABLE),
-    );
     assert!(slow.0 >= 180, "first shot after {} ticks", slow.0);
     assert!(slow.0 > fast.0 + 150, "{} vs {}", slow.0, fast.0);
     assert!(

@@ -283,8 +283,13 @@ EndTurn → [Reckoning] → SuddenDeathCheck → CrateDrop → EnvironmentalTick
   drops every worm to 1 HP, `Doomsday` starts the `doomsday` event each turn, `Storm`
   (#695, `intermediate`) closes in from both sides `storm_px_per_turn` px a turn (at
   least ⅛ of the map's width, stopping with `STORM_EYE_PX` clear; `TurnState::storm`),
-  hurting every living mole in it 15 HP × the storm's turn at each turn's end, and in every
-  mode the sea then rises `water_rise_px_per_turn` px per turn. The storm is drawn as a
+  hurting every living mole in it 15 HP × the storm's turn at each turn's end, `Collapse`
+  (#711, `forts`, the `crumbling_earth` modifier) turns the destructible ground within
+  `collapse_px_per_turn` px more of the sea each turn (at least 8; `TurnState::collapse`)
+  to sand and wakes it, so open faces pour into the sea and buried sand follows once
+  what's over it goes (`SimEvent::Crumbled`: a sandy haze along the coast, a rumble, a
+  shake, "The ground crumbles"), and in every mode the sea then rises
+  `water_rise_px_per_turn` px per turn. The storm is drawn as a
   dark wall of churning cloud, lit by lightning, with a cold edge and driving rain
   (`SceneState::draw_storm`; `cargo run -p tt-render --example storm_gallery`).
 - **Acts** (#695): a match is three acts, thirds of the way to sudden death by round time
@@ -2219,8 +2224,8 @@ tests, benches and tools.
 ```
 match:    teams(2..8), moles_per_team(1..8), mole_health, team_health_pool, turn_time_s,
           retreat_time_s, ready_time_s, turn_gap_s, round_time_limit_min, hot_seat
-sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Doomsday|Storm|None), water_rise_px_per_turn,
-          storm_px_per_turn
+sudden_death: trigger_turn, mode(WaterRise|HealthTo1|Doomsday|Storm|Collapse|None),
+          water_rise_px_per_turn, storm_px_per_turn, collapse_px_per_turn
 physics:  gravity, wind_range, wind_drift, fall_damage_scale, knockback_scale, max_step_px,
           friction_scale
 crates:   rate, health_amount, trap_chance, vehicle_crate_chance, utility_chance,
