@@ -1,0 +1,10 @@
+// A leader card (#715).
+LeaderDef(
+    id: "medic",
+    name: "Medic",
+    line: "Your moles heal 5 HP every turn",
+    special_line: "Field Surgery: bring back your last fallen mole at 50 HP",
+    icon: "leader/medic",
+    passive: Regen(hp: 5),
+    special: "field_surgery",
+)

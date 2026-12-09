@@ -1,0 +1,16 @@
+// The Juggernaut's special (#715): the whole team takes half damage for two turns.
+Weapon(
+    id: "bulwark",
+    name: "Bulwark",
+    category: Utility,
+    icon: "weapons/team_shield",
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.0,
+    aim: None,
+    launch: Utility,
+    effects: [Shield(ShieldSpec(factor: 0.5, turns: 2))],
+    sounds: (fire: "fire/super"),
+    tags: [Leader],
+)

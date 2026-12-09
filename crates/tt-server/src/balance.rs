@@ -112,6 +112,10 @@ pub struct MatchStats {
     pub collected: u32,
     /// Loot caches placed at setup and collected (#694).
     pub caches: (u32, u32),
+    /// Each team's dealt leader card id (#715), by team index.
+    pub cards: Vec<String>,
+    /// Leader specials played (#715), by card id.
+    pub specials: BTreeMap<String, u32>,
     /// Kills by cause.
     pub deaths: BTreeMap<Cause, u32>,
     /// Per weapon, by base id (a `~parent/child` copy counts for its parent).
@@ -170,6 +174,23 @@ pub fn observe(
         .map(|(id, _)| id)
         .collect();
     m.caches.0 = cache_ids.len() as u32;
+    // The deal happened at setup (#715).
+    m.cards = world
+        .teams
+        .iter()
+        .map(|t| {
+            t.leader
+                .and_then(|l| world.rules.leaders.get(l.card as usize))
+                .map_or_else(String::new, |c| c.id.clone())
+        })
+        .collect();
+    let specials: BTreeMap<WeaponId, String> = world
+        .rules
+        .leaders
+        .iter()
+        .map(|c| (c.special, c.id.clone()))
+        .collect();
+    let mut special_turn: Option<u32> = None;
     let name = |w: WeaponId| {
         content
             .weapons
@@ -228,6 +249,13 @@ pub fn observe(
                     }
                 }
                 SimEvent::Fired { weapon, .. } => {
+                    // Once a turn: a burst fires a round at a time.
+                    if let Some(c) = specials.get(&weapon) {
+                        if special_turn != Some(m.turns) {
+                            special_turn = Some(m.turns);
+                            *m.specials.entry(c.clone()).or_default() += 1;
+                        }
+                    }
                     let n = name(weapon);
                     if let Some(s) = m.weapons.get_mut(&n) {
                         if !fired.contains(&n) {
@@ -650,6 +678,38 @@ impl Report {
             .matches
             .iter()
             .fold((0, 0), |(a, b), m| (a + m.caches.0, b + m.caches.1));
+        // Leaders (#715): how often each card's team wins, and how often its special is
+        // played.
+        let mut cards: BTreeMap<&str, (u32, u32, u32)> = BTreeMap::new();
+        for m in self.matches.iter().filter(|m| m.winner.is_some()) {
+            for (i, c) in m.cards.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+                let e = cards.entry(c.as_str()).or_default();
+                e.0 += 1;
+                e.1 += u32::from(m.winner == Some(TeamId(i as u8)));
+            }
+        }
+        for m in &self.matches {
+            for (c, n) in &m.specials {
+                cards.entry(c.as_str()).or_default().2 += n;
+            }
+        }
+        if !cards.is_empty() {
+            let _ = writeln!(
+                o,
+                "Leaders (target: each wins 40-60% of decided matches it's dealt in a 2-team match)
+"
+            );
+            let _ = writeln!(o, "| leader | dealt | won | win % | specials played |");
+            let _ = writeln!(o, "|---|---|---|---|---|");
+            for (c, (dealt, won, played)) in &cards {
+                let _ = writeln!(
+                    o,
+                    "| {c} | {dealt} | {won} | {:.0}% | {played} |",
+                    f64::from(*won) * 100.0 / f64::from((*dealt).max(1))
+                );
+            }
+            let _ = writeln!(o);
+        }
         if placed > 0 {
             let _ = writeln!(
                 o,

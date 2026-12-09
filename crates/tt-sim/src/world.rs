@@ -63,6 +63,9 @@ pub struct Rules {
     pub craft: crate::crafting::CraftRules,
     /// Fire burns soil, sand and snow too (#532, `misc.everythingBurns`).
     pub everything_burns: bool,
+    /// Leader cards to deal (#715); empty = no leaders.
+    #[serde(default)]
+    pub leaders: alloc::vec::Vec<tt_content::leader::ResolvedLeader>,
 }
 
 /// Which worm of a team plays its turn (`misc.wormSelect`, §14).
@@ -117,6 +120,7 @@ impl Rules {
                 .filter_map(|(id, w)| Some((content.effect_id(id)?, *w)))
                 .collect();
             r.craft = crate::crafting::CraftRules::from_content(content);
+            r.leaders = crate::leaders::pool(content, &m.def.leaders);
             r.crates.weights =
                 crate::crates::CrateRules::from_content(content, &m.def.crates.exclusions);
             r.crates.trap_blast = content.weapons.id_of("crate_trap");
@@ -649,6 +653,7 @@ impl World {
         if let Some(before) = &donors {
             crate::crates::donor_drop(self, before);
         }
+        crate::leaders::note_fallen(self);
         crate::turn::post_step(self);
         self.terrain.finish_tick();
 
@@ -951,5 +956,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x7304_20f1_dfc3_770b_7837_642d_5133_c5f1;
+    const GOLDEN: u128 = 0x59a1_e5a1_21d7_c4ef_c5c8_44cb_64d8_40ce;
 }

@@ -259,8 +259,8 @@ impl World {
         {
             return RecipeStatus::Loaded;
         }
-        if rc
-            .inputs
+        if self
+            .recipe_cost(team, rc)
             .iter()
             .any(|(k, n)| self.salvage_of(team, *k) < u16::from(*n))
         {
@@ -304,8 +304,9 @@ pub(crate) fn craft(world: &mut World, content: &Content, team: TeamId, recipe: 
     let Some(rc) = content.craft.recipe(recipe) else {
         return;
     };
+    let cost = world.recipe_cost(team, rc);
     if let Some(t) = world.teams.get_mut(team.0 as usize) {
-        for (k, n) in &rc.inputs {
+        for (k, n) in &cost {
             if let Some(have) = t.salvage.get_mut(k.0 as usize) {
                 *have = have.saturating_sub(u16::from(*n));
             }

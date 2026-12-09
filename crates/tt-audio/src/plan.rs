@@ -457,6 +457,22 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 })
             }
             SimEvent::TurnStarted { team, .. } => speech.push((team.0, SpeechCue::TurnStart)),
+            // Leaders (#715): a war cry is shouted by the whole team; a mole back from the
+            // dead says so, over the heal's chime.
+            SimEvent::Rallied { team, .. } => speech.push((team.0, SpeechCue::Fire)),
+            SimEvent::Revived { worm, .. } => {
+                if let Some(t) = ctx.team_of.get(worm) {
+                    speech.push((*t, SpeechCue::CrateGet));
+                }
+                out.push(PlayRequest {
+                    bus: Bus::Sfx,
+                    cue: "pickup".into(),
+                    pan: 0.0,
+                    gain_db: 0.0,
+                    muffled: false,
+                    delay_s: 0.0,
+                });
+            }
             // Lava and acid hurt every few ticks: no "ouch" for each one (deaths still speak).
             SimEvent::Damaged { source, .. } if *source == DamageSource::Environment => {}
             // A big weapon hit throws the mole: it screams instead of saying ouch (#517).

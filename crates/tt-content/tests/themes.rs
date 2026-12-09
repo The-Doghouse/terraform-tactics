@@ -79,6 +79,9 @@ fn only_weather_reaches_the_hash() {
             &tt_content::load::read_recipes(repo_content()).expect("recipes"),
         )
         .expect("crafting");
+        // Then leaders (#715).
+        c.add_leaders(&tt_content::load::read_leaders(repo_content()).expect("leaders"))
+            .expect("leaders");
         c.hash
     };
     let shipped = with(&|_| {});

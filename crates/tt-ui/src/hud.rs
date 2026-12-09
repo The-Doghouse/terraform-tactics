@@ -127,6 +127,8 @@ pub struct HudState {
     hurt_at: Vec<(tt_proto::WormId, f32)>,
     /// Kill feed lines: `(text, palette, when)` (#252).
     kills: Vec<(String, u8, f32)>,
+    /// When the leaders were dealt (#715): the cards show for [`LEADER_REVEAL_S`].
+    leaders_at: Option<f32>,
     /// Key names for the weapon panel's hints, from the player's bindings (#255).
     keys: KeyHints,
     /// Fine aim is held: the angle readout shows a decimal (#256).
@@ -462,6 +464,8 @@ impl KeyHints {
 
 /// How long a kill feed line shows, seconds.
 pub const KILL_FEED_SECONDS: f32 = 4.0;
+/// How long the dealt leader cards show at the start of a match, s (#715).
+pub const LEADER_REVEAL_S: f32 = 7.0;
 
 /// "Boris (Team 2) drowned", "... was killed by Ada".
 fn kill_line(
@@ -639,6 +643,105 @@ impl HudState {
         }
         self.turn_banner = Some((palette, text, time + TURN_BANNER_SECONDS));
         self.turn_started_at = time;
+    }
+
+    /// The dealt leader cards (#715), `t` seconds after the deal: a column of cards in
+    /// the lower middle, each sliding in a beat after the last, fading out at the end.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_leaders(
+        &self,
+        batch: &mut HudBatch,
+        cur: &SceneSnapshot,
+        vp: Vec2,
+        u: f32,
+        small: f32,
+        t: f32,
+        style: &HudStyle,
+    ) {
+        let cards: Vec<(u8, &tt_render::scene::LeaderSnap)> = cur
+            .teams
+            .iter()
+            .filter_map(|tm| tm.leader.as_ref().map(|l| (tm.palette, l)))
+            .collect();
+        if cards.is_empty() {
+            return;
+        }
+        let head = (18.0 * u).max(MIN_TEXT);
+        let row_h = head + small * 2.0 + 20.0 * u;
+        let w = cards
+            .iter()
+            .map(|(_, l)| {
+                HudBatch::text_width(&l.line, small)
+                    .max(HudBatch::text_width(&l.special, small))
+                    .max(HudBatch::text_width(&l.name, head) + 120.0 * u)
+            })
+            .fold(0.0f32, f32::max)
+            + row_h
+            + 30.0 * u;
+        let total = cards.len() as f32 * (row_h + 6.0 * u) + head + 10.0 * u;
+        let top = (vp.y * 0.58 - total / 2.0).max(90.0 * u);
+        let out = ((LEADER_REVEAL_S - t) / 0.5).clamp(0.0, 1.0);
+        let title_a = (t / 0.3).clamp(0.0, 1.0) * out;
+        let title = "LEADERS";
+        let tw = HudBatch::text_width(title, head);
+        batch.text(
+            title,
+            Vec2::new(vp.x / 2.0 - tw / 2.0, top),
+            head,
+            [ACTIVE[0], ACTIVE[1], ACTIVE[2], title_a],
+        );
+        for (i, (palette, l)) in cards.iter().enumerate() {
+            let k = ((t - 0.25 - i as f32 * 0.18) / 0.35).clamp(0.0, 1.0);
+            if k <= 0.0 {
+                continue;
+            }
+            let a = k * out;
+            let slide = (1.0 - ease_out_back(k)) * 40.0 * u;
+            let y = top + head + 10.0 * u + i as f32 * (row_h + 6.0 * u);
+            let x = vp.x / 2.0 - w / 2.0 + slide;
+            batch.panel(
+                Vec2::new(x, y),
+                Vec2::new(w, row_h),
+                [PLATE[0], PLATE[1], PLATE[2], 0.85 * a],
+            );
+            let tc = team_color(*palette, a, style.graphics);
+            batch.rect(Vec2::new(x, y), Vec2::new(4.0 * u, row_h), tc);
+            let icon = Vec2::new(x + 10.0 * u + row_h * 0.4, y + row_h / 2.0);
+            batch.icon(
+                &l.icon,
+                icon,
+                Vec2::splat(row_h * 0.8),
+                false,
+                [1.0, 1.0, 1.0, a],
+            );
+            let tx = x + row_h + 10.0 * u;
+            let team = team_label(cur, *palette);
+            batch.text(
+                &l.name,
+                Vec2::new(tx, y + 6.0 * u),
+                head,
+                [1.0, 0.95, 0.8, a],
+            );
+            let nw = HudBatch::text_width(&l.name, head);
+            batch.text(
+                &team,
+                Vec2::new(tx + nw + 10.0 * u, y + 6.0 * u + (head - small) * 0.6),
+                small,
+                tc,
+            );
+            batch.text(
+                &l.line,
+                Vec2::new(tx, y + 10.0 * u + head),
+                small,
+                [0.85, 0.83, 0.78, a],
+            );
+            batch.text(
+                &l.special,
+                Vec2::new(tx, y + 12.0 * u + head + small),
+                small,
+                [ACTIVE[0], ACTIVE[1], ACTIVE[2], a],
+            );
+        }
     }
 
     /// Float `text` up from `worm` (or the world point `at`), in `color`. Reusable by any
@@ -1035,6 +1138,23 @@ impl HudState {
                 SimEvent::Healed { worm, amount } if *amount > 0 => {
                     (*worm, format!("+{amount}"), HEAL)
                 }
+                // Leaders (#715).
+                SimEvent::LeaderDealt { .. } => {
+                    // One reveal per deal (a rematch deals again).
+                    if self.leaders_at.is_none_or(|at| time - at > LEADER_REVEAL_S) {
+                        self.leaders_at = Some(time);
+                    }
+                    continue;
+                }
+                SimEvent::Revived { worm, .. } => (*worm, "Revived!".to_owned(), HEAL),
+                SimEvent::Rallied { percent, .. } => match &cur.active {
+                    Some(a) => (
+                        a.worm,
+                        format!("War cry! x{}", f32::from(*percent) / 100.0),
+                        [1.0, 0.78, 0.3, 1.0],
+                    ),
+                    None => continue,
+                },
                 SimEvent::Poisoned { worm, .. } => {
                     (*worm, "Poisoned".to_owned(), [0.75, 0.55, 1.0, 1.0])
                 }
@@ -1240,10 +1360,13 @@ impl HudState {
             // A plate behind the badge, name, bar and health, so the bar reads over bright
             // cloud (#267); the playing team's is outlined in gold and slides out a touch.
             let nudge = 6.0 * u * ease_out_back(lit);
-            let plate_min = Vec2::new(x0 - name_w - 58.0 * u - nudge, y - 1.0 * u);
+            // The leader's card (#715) sits left of the name.
+            let lead_w = if t.leader.is_some() { 24.0 * u } else { 0.0 };
+            let plate_min = Vec2::new(x0 - name_w - 58.0 * u - lead_w - nudge, y - 1.0 * u);
             let plate_size = Vec2::new(
                 name_w
                     + 58.0 * u
+                    + lead_w
                     + bar_w
                     + 64.0 * u
                     + nudge
@@ -1284,6 +1407,21 @@ impl HudState {
                 small,
                 mix([0.85, 0.83, 0.78, a], [1.0, 0.95, 0.8, a], lit),
             );
+            if let Some(l) = &t.leader {
+                // Greyed once the leader falls: its passive is gone.
+                let c = if l.alive && t.alive {
+                    [1.0, 1.0, 1.0, a]
+                } else {
+                    [0.45, 0.45, 0.45, 0.6]
+                };
+                batch.icon(
+                    &l.icon,
+                    Vec2::new(x0 - name_w - 48.0 * u, y + row_h / 2.0),
+                    Vec2::splat(row_h * 1.05),
+                    false,
+                    c,
+                );
+            }
             // The glyph on a dark badge, ringed in the team's colour.
             let badge = Vec2::new(x0 - 14.0 * u, y + row_h / 2.0);
             batch.icon(
@@ -1560,6 +1698,18 @@ impl HudState {
                     false,
                     c,
                 );
+                // A leader (#715) wears a crown on its plate, glinting now and then.
+                if w.leader {
+                    let glint =
+                        1.0 + 4.0 * ((time * 1.3 + w.id.0.index as f32).sin() - 0.92).max(0.0);
+                    batch.icon(
+                        "leader/crown",
+                        Vec2::new(head.x, r.0.y - small * 0.3),
+                        Vec2::splat(small * 1.2),
+                        false,
+                        [glint, glint, glint, fade],
+                    );
+                }
             }
         }
 
@@ -2206,6 +2356,14 @@ impl HudState {
             );
         }
 
+        // --- Leaders dealt (#715): every team's card, for the opening seconds ---
+        if let Some(at) = self.leaders_at {
+            let t = time - at;
+            if (0.0..LEADER_REVEAL_S).contains(&t) {
+                self.draw_leaders(batch, cur, vp, u, small, t, &style);
+            }
+        }
+
         // --- Crate spy (#363): what's in each crate on screen, on a plate above it ---
         for c in cur.crates.iter().filter(|c| c.spied.is_some()) {
             let label = c.spied.as_deref().unwrap_or_default();
@@ -2519,6 +2677,7 @@ mod tests {
                     name: String::new(),
                     hat: None,
                     salvage: 0,
+                    leader: None,
                 },
                 TeamSnap {
                     palette: 1,
@@ -2527,6 +2686,7 @@ mod tests {
                     name: String::new(),
                     hat: None,
                     salvage: 0,
+                    leader: None,
                 },
             ],
             turn: TurnSnap {
@@ -2831,6 +2991,7 @@ mod tests {
             flung: false,
             jetpack: false,
             doomed: false,
+            leader: false,
             name: String::new(),
         }];
         let mut st = HudState::default();
@@ -2897,6 +3058,7 @@ mod tests {
                     name: String::new(),
                     hat: None,
                     salvage: 0,
+                    leader: None,
                 })
                 .collect(),
             env_incoming: Some(("Earthquake!".into(), 0)),
@@ -2951,6 +3113,7 @@ mod tests {
             flung: false,
             jetpack: false,
             doomed: false,
+            leader: false,
             name: "Ada".into(),
         };
         let at = |hp: f32| SceneSnapshot {
@@ -3047,6 +3210,7 @@ mod tests {
                 jetpack: false,
                 doomed,
                 name: "Ada".into(),
+                leader: false,
             }],
             worm_radius: 5.0,
             turn: TurnSnap {
@@ -3162,6 +3326,7 @@ mod tests {
             flung: false,
             jetpack: false,
             doomed: false,
+            leader: false,
             name: "Bartholomew".into(),
         };
         for x in [500.0 - 958.0, 500.0 + 958.0] {
@@ -3216,6 +3381,7 @@ mod tests {
             flung: false,
             jetpack: false,
             doomed: false,
+            leader: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -3267,6 +3433,7 @@ mod tests {
             flung: false,
             jetpack: false,
             doomed: false,
+            leader: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -3415,6 +3582,7 @@ mod tests {
             flung: false,
             jetpack: false,
             doomed: false,
+            leader: false,
             name: String::new(),
         };
         let s = SceneSnapshot {
@@ -3785,6 +3953,7 @@ mod tests {
                 flung: false,
                 jetpack: false,
                 doomed: false,
+                leader: false,
                 name: String::new(),
             };
             let mut s = SceneSnapshot {
@@ -3959,6 +4128,7 @@ mod tests {
             flung: false,
             jetpack: false,
             doomed: false,
+            leader: false,
             name: String::new(),
         };
         let with = |fuel| {

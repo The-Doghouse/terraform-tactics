@@ -26,6 +26,7 @@ extern crate alloc;
 pub mod craft;
 pub mod env;
 pub mod fixed;
+pub mod leader;
 #[cfg(feature = "std")]
 pub mod load;
 pub mod map;
@@ -139,6 +140,9 @@ pub struct Content {
     /// [`Content::for_match`], so the patched scheme (in the replay header) is what peers
     /// share, and modifiers are not in the hash.
     pub modifiers: BTreeMap<String, modifier::Modifier>,
+    /// Leader cards (`content/leaders/`, #715), added by [`Content::add_leaders`]; in the
+    /// hash.
+    pub leaders: leader::LeaderTables,
 }
 
 /// The scheme a match runs under.
@@ -175,6 +179,7 @@ impl Content {
             self.effects.iter().map(|e| e.id.as_str()).collect();
         report.merge(scheme_env_refs(scheme, &ids));
         report.merge(scheme_craft_refs(scheme, &self.craft));
+        report.merge(scheme_leader_refs(scheme, &self.leaders));
         if !report.ok {
             return Err(BuildError::Invalid(report));
         }
@@ -247,6 +252,7 @@ impl Content {
             maps: self.maps.clone(),
             craft: self.craft.clone(),
             modifiers: self.modifiers.clone(),
+            leaders: self.leaders.clone(),
             scheme: Some(MatchScheme {
                 id: scheme.id.clone(),
                 def: scheme.clone(),
@@ -477,6 +483,7 @@ impl Content {
                 maps: BTreeMap::new(),
                 craft: craft::CraftTables::default(),
                 modifiers: BTreeMap::new(),
+                leaders: leader::LeaderTables::default(),
             },
             report,
         ))
@@ -617,6 +624,47 @@ impl Content {
             self.hash = fnv128(&bytes);
         }
         self.craft = tables;
+        Ok(report)
+    }
+
+    /// Check and add leader cards (#715), sorted by id, and fold them into the hash (only
+    /// when there are any, so content without leaders keeps its hash).
+    pub fn add_leaders(&mut self, defs: &[leader::LeaderDef]) -> Result<Report, BuildError> {
+        let mut report = Report::default();
+        let mut defs = defs.to_vec();
+        defs.sort_by(|a, b| a.id.cmp(&b.id));
+        for (i, l) in defs.iter().enumerate() {
+            report.merge(leader::validate(l, &self.defs));
+            if i > 0 && defs[i - 1].id == l.id {
+                report.errors.push(validate::Issue {
+                    path: alloc::format!("{}.id", l.id),
+                    message: String::from("duplicate leader id"),
+                });
+            }
+        }
+        let tables = leader::LeaderTables {
+            cards: defs
+                .iter()
+                .map(|l| leader::resolve(l, &self.defs))
+                .collect(),
+            defs,
+        };
+        for sc in self.schemes.values() {
+            report.merge(scheme_leader_refs(sc, &tables));
+        }
+        report.ok = report.errors.is_empty();
+        if !report.ok {
+            return Err(BuildError::Invalid(report));
+        }
+        if !tables.cards.is_empty() {
+            let mut bytes = self.hash.to_le_bytes().to_vec();
+            bytes.extend(
+                postcard::to_allocvec(&tables.cards)
+                    .unwrap_or_else(|_| b"<unencodable leaders>".to_vec()),
+            );
+            self.hash = fnv128(&bytes);
+        }
+        self.leaders = tables;
         Ok(report)
     }
 
@@ -762,6 +810,21 @@ fn env_refs(weapons: &[WeaponDef], effects: &[env::EnvEventDef]) -> Report {
 }
 
 /// A scheme's `crafting` section must name loaded recipes and salvage (ADR 0005).
+/// Scheme `leaders.pool` ids must be loaded leaders (#715).
+fn scheme_leader_refs(scheme: &Scheme, leaders: &leader::LeaderTables) -> Report {
+    let mut r = Report::default();
+    for id in &scheme.leaders.pool {
+        if leaders.index_of(id).is_none() {
+            r.errors.push(validate::Issue {
+                path: alloc::format!("{}.leaders.pool", scheme.id),
+                message: alloc::format!("unknown leader {id:?}"),
+            });
+        }
+    }
+    r.ok = r.errors.is_empty();
+    r
+}
+
 fn scheme_craft_refs(scheme: &Scheme, craft: &craft::CraftTables) -> Report {
     let mut r = Report::default();
     for id in &scheme.crafting.recipes {

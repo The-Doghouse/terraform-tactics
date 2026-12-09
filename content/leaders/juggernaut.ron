@@ -1,0 +1,11 @@
+// A leader card (#715).
+LeaderDef(
+    id: "juggernaut",
+    name: "Juggernaut",
+    line: "Your leader has 50% more health and takes 20% less damage",
+    special_line: "Bulwark: your team takes half damage for two turns",
+    icon: "leader/juggernaut",
+    health: 1.5,
+    passive: Armour(percent: 20),
+    special: "bulwark",
+)

@@ -37,6 +37,8 @@ Scheme(
     // Salvage drops from craters, barrels, mines and wrecks; craft it into weapons (ADR 0005).
     // A starting pouch (#693): enough for one weapon mod early.
     crafting: (enabled: true, starting_salvage: {"stone": 3, "powder": 1, "scrap": 1, "wire": 1}),
+    // Each team is dealt a leader with a passive and a special (#715).
+    leaders: (enabled: true),
     // A team's last mole leaves its weapons behind in a crate (#567).
     misc: (donor_cards: true),
     weapons: {

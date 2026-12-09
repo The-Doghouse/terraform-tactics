@@ -1,0 +1,29 @@
+// The Sapper's special (#715): a heavy satchel that brings down whatever it sits on.
+Weapon(
+    id: "satchel_charge",
+    name: "Satchel Charge",
+    category: Placed,
+    icon: "weapons/dynamite",
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.0,
+    aim: None,
+    fuse: Some(Fuse(seconds: 4.0, adjustable: false)),
+    launch: Placed(ProjectileSpec(
+        sprite: "proj/dynamite",
+        mass: 1.5,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Bounce(restitution: 0.05),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 70, radius_px: 80, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 95, shake: 1.0,
+        )),
+    ],
+    sounds: (fire: "fire/fuse", impact: "explode/huge"),
+    tags: [Leader],
+)

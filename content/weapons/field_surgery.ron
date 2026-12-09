@@ -1,0 +1,16 @@
+// The Medic's special (#715): bring the last fallen teammate back beside the leader.
+Weapon(
+    id: "field_surgery",
+    name: "Field Surgery",
+    category: Utility,
+    icon: "weapons/health_boost",
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.0,
+    aim: None,
+    launch: Utility,
+    effects: [Revive(ReviveSpec(hp: 50))],
+    sounds: (fire: "place/heal"),
+    tags: [Leader],
+)

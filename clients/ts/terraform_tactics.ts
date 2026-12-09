@@ -355,6 +355,11 @@ export class Client {
     return this.request("POST", `/effects`, { query, json, idempotencyKey });
   }
 
+  /**  (`POST /leaders`) */
+  async createLeaders(json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("POST", `/leaders`, { query, json, idempotencyKey });
+  }
+
   /**  (`POST /lobbies`) */
   async createLobby(json: unknown, idempotencyKey?: string): Promise<LobbyInfo> {
     return this.request("POST", `/lobbies`, { json, idempotencyKey });
@@ -403,6 +408,11 @@ export class Client {
   /**  (`DELETE /effects/{id}`) */
   async deleteEffects(id: string, idempotencyKey?: string): Promise<void> {
     return this.request("DELETE", `/effects/${encodeURIComponent(id)}`, { idempotencyKey });
+  }
+
+  /**  (`DELETE /leaders/{id}`) */
+  async deleteLeaders(id: string, idempotencyKey?: string): Promise<void> {
+    return this.request("DELETE", `/leaders/${encodeURIComponent(id)}`, { idempotencyKey });
   }
 
   /**  (`DELETE /lobbies/{id}`) */
@@ -463,6 +473,11 @@ export class Client {
   /**  (`GET /effects/{id}`) */
   async getEffects(id: string): Promise<Item> {
     return this.request("GET", `/effects/${encodeURIComponent(id)}`, {  });
+  }
+
+  /**  (`GET /leaders/{id}`) */
+  async getLeaders(id: string): Promise<Item> {
+    return this.request("GET", `/leaders/${encodeURIComponent(id)}`, {  });
   }
 
   /**  (`GET /lobbies/{id}`) */
@@ -543,6 +558,11 @@ export class Client {
   /**  (`GET /effects`) */
   async listEffects(query: { category?: string; tag?: string; page?: number; per_page?: number } = {}): Promise<Array<Item>> {
     return this.request("GET", `/effects`, { query });
+  }
+
+  /**  (`GET /leaders`) */
+  async listLeaders(query: { category?: string; tag?: string; page?: number; per_page?: number } = {}): Promise<Array<Item>> {
+    return this.request("GET", `/leaders`, { query });
   }
 
   /**  (`GET /lobbies`) */
@@ -635,6 +655,11 @@ export class Client {
     return this.request("PUT", `/effects/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
   }
 
+  /**  (`PUT /leaders/{id}`) */
+  async replaceLeaders(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
+    return this.request("PUT", `/leaders/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
+  }
+
   /**  (`PUT /modifiers/{id}`) */
   async replaceModifiers(id: string, json: unknown, query: { persist?: boolean } = {}, idempotencyKey?: string): Promise<Item> {
     return this.request("PUT", `/modifiers/${encodeURIComponent(id)}`, { query, json, idempotencyKey });
@@ -678,6 +703,11 @@ export class Client {
   /**  (`GET /effects/schema`) */
   async schemaEffects(): Promise<Record<string, unknown>> {
     return this.request("GET", `/effects/schema`, {  });
+  }
+
+  /**  (`GET /leaders/schema`) */
+  async schemaLeaders(): Promise<Record<string, unknown>> {
+    return this.request("GET", `/leaders/schema`, {  });
   }
 
   /**  (`GET /modifiers/schema`) */
@@ -733,6 +763,11 @@ export class Client {
   /**  (`POST /effects/validate`) */
   async validateEffects(json: unknown, idempotencyKey?: string): Promise<ValidationReport> {
     return this.request("POST", `/effects/validate`, { json, idempotencyKey });
+  }
+
+  /**  (`POST /leaders/validate`) */
+  async validateLeaders(json: unknown, idempotencyKey?: string): Promise<ValidationReport> {
+    return this.request("POST", `/leaders/validate`, { json, idempotencyKey });
   }
 
   /**  (`POST /maps/validate`) */

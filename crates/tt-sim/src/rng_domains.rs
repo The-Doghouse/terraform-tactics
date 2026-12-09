@@ -47,6 +47,8 @@ pub const SALVAGE: u64 = domain("salvage");
 
 /// Loot caches placed at setup (#694).
 pub const CACHES: u64 = domain("caches");
+/// Dealing leader cards (#715).
+pub const LEADERS: u64 = domain("leaders");
 
 /// Every domain, for the uniqueness test. Keep in sync.
 pub const ALL: &[(&str, u64)] = &[
@@ -64,6 +66,7 @@ pub const ALL: &[(&str, u64)] = &[
     ("worm_select", WORM_SELECT),
     ("salvage", SALVAGE),
     ("caches", CACHES),
+    ("leaders", LEADERS),
 ];
 
 #[cfg(test)]

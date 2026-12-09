@@ -1,0 +1,21 @@
+// The Gunner's special (#715): a long, steady burst that the wind can't touch.
+Weapon(
+    id: "gunner_volley",
+    name: "Volley",
+    category: Hitscan,
+    icon: "weapons/minigun",
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.0,
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    launch: Hitscan(HitscanSpec(range_px: 1600.0, spread_deg: 2.0, rays: 24, pierce: 0, interval_ticks: 2)),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 3, radius_px: 8, falloff: None, knockback: 1.3,
+            terrain_radius_px: 6, shake: 0.25,
+        )),
+    ],
+    sounds: (fire: "fire/minigun", impact: "hit/bullet"),
+    tags: [Leader],
+)

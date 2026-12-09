@@ -1,0 +1,16 @@
+// The Warlord's special (#715): the team hits half again as hard for the rest of the turn.
+Weapon(
+    id: "war_cry",
+    name: "War Cry",
+    category: Utility,
+    icon: "weapons/team_shield",
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.0,
+    aim: None,
+    launch: Utility,
+    effects: [Rally(RallySpec(factor: 1.5))],
+    sounds: (fire: "fire/super"),
+    tags: [Leader],
+)

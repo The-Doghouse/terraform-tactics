@@ -1,0 +1,10 @@
+// A leader card (#715).
+LeaderDef(
+    id: "gunner",
+    name: "Gunner",
+    line: "One more shot a turn with guns",
+    special_line: "Volley: a long, steady burst the wind can't touch",
+    icon: "leader/gunner",
+    passive: ExtraGunShot,
+    special: "gunner_volley",
+)

@@ -1,0 +1,10 @@
+// A leader card (#715).
+LeaderDef(
+    id: "warlord",
+    name: "Warlord",
+    line: "Your weapons deal 10% more damage",
+    special_line: "War Cry: +50% damage for the rest of the turn",
+    icon: "leader/warlord",
+    passive: DamageBoost(percent: 10),
+    special: "war_cry",
+)

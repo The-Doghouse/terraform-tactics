@@ -17,6 +17,8 @@ Scheme(
         weights: { "rain": 1.0, "fog": 0.6, "snow": 0.5, "thaw": 0.3, "sandstorm": 0.4, "tide": 0.6, "low_gravity": 0.5, "earthquake": 0.6, "eruption": 0.3, "meteor_shower": 0.3, "acid_rain": 0.4 },
     ),
     sudden_death: (trigger_turn: 30),
+    // Each team is dealt a leader with a passive and a special (#715).
+    leaders: (enabled: true),
     misc: (mole_select: Manual, donor_cards: true),
     weapons: {
         "grapple_rope": (ammo: Limited(3)),

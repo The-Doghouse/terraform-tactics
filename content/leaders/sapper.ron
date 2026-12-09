@@ -1,0 +1,10 @@
+// A leader card (#715).
+LeaderDef(
+    id: "sapper",
+    name: "Sapper",
+    line: "Your blasts dig craters 25% wider",
+    special_line: "Satchel Charge: a huge charge that brings the ground down",
+    icon: "leader/sapper",
+    passive: CraterScale(percent: 25),
+    special: "satchel_charge",
+)

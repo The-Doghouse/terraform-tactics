@@ -115,7 +115,15 @@ impl World {
                     Ammo::Limited(n) => Some(n),
                 })
                 .collect();
+            // A leader's special comes with the card (#715).
+            if let Some(c) = self.leader_card(team) {
+                let (special, rounds) = (c.special, c.rounds as u32);
+                if let Some(a) = self.teams[team.0 as usize].ammo.get_mut(special.0 as usize) {
+                    *a = Some(rounds);
+                }
+            }
         }
+        let t = self.teams.get(team.0 as usize)?;
         t.ammo.get(weapon.0 as usize).copied().flatten()
     }
 
@@ -131,6 +139,8 @@ impl World {
         let t = self.teams.get(team.0 as usize)?;
         let ammo = if t.ammo.len() >= content.weapons.len() {
             t.ammo.get(weapon.0 as usize).copied().flatten()
+        } else if self.special_rounds(team, weapon) > 0 {
+            Some(self.special_rounds(team, weapon))
         } else {
             match w.ammo {
                 Ammo::Infinite => None,
@@ -174,6 +184,20 @@ impl World {
             }
             None if vehicle_only => return false,
             None => {}
+        }
+        // A leader's special is the leader's alone (#715).
+        let special = content
+            .weapons
+            .get(weapon)
+            .is_some_and(|w| w.tags.contains(&tt_content::weapon::Tag::Leader));
+        if special {
+            let ok = match (self.turn.team, self.active) {
+                (Some(team), Some(a)) => self.may_use_special(team, a.worm, weapon),
+                _ => false,
+            };
+            if !ok {
+                return false;
+            }
         }
         self.turn
             .team
@@ -454,8 +478,8 @@ fn step_dig(world: &mut World, input: &TickInput) {
             if world.friendly_spared(id, source) {
                 continue;
             }
+            let hp = d.damage * DIG_HIT_TICKS as i32 * world.damage_scale(source, id);
             if let Some(w) = world.worms.get_mut(id) {
-                let hp = d.damage * DIG_HIT_TICKS as i32;
                 crate::worm::damage(w, id, hp, source, &mut world.events);
                 let kick = d.dir * Fx::from_int(2) - Vec2Fx::new(Fx::ZERO, Fx::from_ratio(3, 2));
                 crate::worm::knock(w, kick);
@@ -588,7 +612,7 @@ pub(crate) fn step(world: &mut World, input: &TickInput, content: &Content) {
     let usable = world
         .weapon_status(content, team, wid)
         .is_some_and(|s| s.usable())
-        && (not_a_shot || world.turn.shots < weapon.uses_per_turn)
+        && (not_a_shot || world.turn.shots < world.uses_per_turn(team, weapon))
         && (!instant(weapon) || instant_used < weapon.uses_per_turn as usize);
     let Some(worm) = world.worms.get_mut(active.worm) else {
         return;
@@ -975,7 +999,8 @@ fn fire(
     // Back to Aim if this weapon has shots left this turn, or doesn't end the turn (the worm
     // keeps control). `step` still refuses a shot past `uses_per_turn` or with no ammo, so
     // `endsTurn: false` doesn't mean unlimited shots (#170).
-    let more = !weapon.ends_turn || (world.turn.shots < weapon.uses_per_turn && ammo_left);
+    let more =
+        !weapon.ends_turn || (world.turn.shots < world.uses_per_turn(team, weapon) && ammo_left);
     if !more && weapon.effects.is_empty() && matches!(weapon.launch, LaunchKind::Utility) {
         // Nothing to watch and nothing to retreat from (pass turn): the turn ends now (#178).
         turn::pass(world);
@@ -988,6 +1013,14 @@ fn fire(
 /// selects its vehicle's weapon), so the HUD and the next press don't offer it.
 fn spend(world: &mut World, content: &Content, team: tt_proto::TeamId, wid: WeaponId) {
     let _ = world.ammo(content, team, wid);
+    // An engineer leader's girders are free (#715).
+    if content
+        .weapons
+        .get(wid)
+        .is_some_and(|w| world.free_use(team, w))
+    {
+        return;
+    }
     let mut empty = false;
     if let Some(Some(n)) = world.teams[team.0 as usize].ammo.get_mut(wid.0 as usize) {
         *n = n.saturating_sub(1);

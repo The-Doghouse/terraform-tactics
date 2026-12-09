@@ -183,6 +183,7 @@ mod tests {
             locked_rounds: locked,
             description: String::new(),
             how: String::new(),
+            leader_only: false,
             icon: String::new(),
             slot: None,
         }

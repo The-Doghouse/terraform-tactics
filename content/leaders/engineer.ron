@@ -1,0 +1,11 @@
+// A leader card (#715).
+LeaderDef(
+    id: "engineer",
+    name: "Engineer",
+    line: "Girders and bridges cost nothing",
+    special_line: "Steel Wall: three thick walls, placed anywhere",
+    icon: "leader/engineer",
+    passive: FreeGirders,
+    special: "steel_wall",
+    rounds: 3,
+)

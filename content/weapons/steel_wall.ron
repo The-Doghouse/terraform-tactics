@@ -1,0 +1,18 @@
+// The Engineer's special (#715): thick steel walls, placed anywhere.
+Weapon(
+    id: "steel_wall",
+    name: "Steel Wall",
+    category: TerrainTool,
+    icon: "weapons/bridge_kit",
+    ammo: Limited(0),
+    uses_per_turn: 3,
+    ends_turn: true,
+    crate_probability: 0.0,
+    aim: FreeCursor,
+    launch: Utility,
+    effects: [
+        TerrainPaint(PaintSpec(material: "concrete", shape: Bar(length_px: 60, thickness_px: 10))),
+    ],
+    sounds: (fire: "place/girder"),
+    tags: [Leader, Terrain],
+)

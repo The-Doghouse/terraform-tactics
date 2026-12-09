@@ -374,6 +374,15 @@ kind_api!(
     "modifiers"
 );
 kind_api!(
+    leaders,
+    tt_content::leader::LeaderDef,
+    "/leaders",
+    "/leaders/{id}",
+    "/leaders/validate",
+    "/leaders/schema",
+    "leaders"
+);
+kind_api!(
     salvage,
     tt_content::craft::Salvage,
     "/salvage",
@@ -738,6 +747,7 @@ impl utoipa::Modify for BearerAuth {
         vehicles::list, vehicles::get_one, vehicles::create, vehicles::replace, vehicles::delete, vehicles::validate, vehicles::schema,
         effects::list, effects::get_one, effects::create, effects::replace, effects::delete, effects::validate, effects::schema,
         modifiers::list, modifiers::get_one, modifiers::create, modifiers::replace, modifiers::delete, modifiers::validate, modifiers::schema,
+        leaders::list, leaders::get_one, leaders::create, leaders::replace, leaders::delete, leaders::validate, leaders::schema,
         salvage::list, salvage::get_one, salvage::create, salvage::replace, salvage::delete, salvage::validate, salvage::schema,
         recipes::list, recipes::get_one, recipes::create, recipes::replace, recipes::delete, recipes::validate, recipes::schema,
         themes::list, themes::get_one, themes::create, themes::replace, themes::delete, themes::validate, themes::schema,
@@ -800,6 +810,7 @@ impl utoipa::Modify for BearerAuth {
         (name = "vehicles", description = "Vehicle kinds (§9.2)"),
         (name = "effects", description = "Environmental events (§8.2)"),
         (name = "modifiers", description = "Match modifiers (#532)"),
+        (name = "leaders", description = "Leader cards (#715)"),
         (name = "salvage", description = "Crafting materials (ADR 0005)"),
         (name = "recipes", description = "Crafting recipes (ADR 0005)"),
         (name = "themes", description = "Themes (§6.4)"),
@@ -997,6 +1008,15 @@ pub fn router_with(cfg: ApiConfig, protected: Router<()>) -> Router {
                 .delete(modifiers::delete),
         )
         .route("/modifiers/schema", get(modifiers::schema))
+        .route("/leaders", get(leaders::list).post(leaders::create))
+        .route("/leaders/validate", post(leaders::validate))
+        .route(
+            "/leaders/{id}",
+            get(leaders::get_one)
+                .put(leaders::replace)
+                .delete(leaders::delete),
+        )
+        .route("/leaders/schema", get(leaders::schema))
         .route("/salvage", get(salvage::list).post(salvage::create))
         .route("/salvage/validate", post(salvage::validate))
         .route(

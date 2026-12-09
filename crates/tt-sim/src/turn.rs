@@ -173,6 +173,9 @@ pub struct TurnState {
     /// Instant utilities used this turn, one entry per use (they aren't shots, but still
     /// get only `usesPerTurn` each, #170/#363).
     pub instant_uses: alloc::vec::Vec<tt_proto::WeaponId>,
+    /// A rallying cry's weapon damage multiplier for the rest of the turn (#715).
+    #[serde(default)]
+    pub rally: Option<Fx>,
     /// Sudden death has started (`crate::sudden_death`).
     pub sudden_death: bool,
     /// How far the sudden-death storm has closed in from each side, px (#695).
@@ -372,6 +375,7 @@ impl World {
                 }
             }
         }
+        crate::leaders::deal(self);
         crate::crates::place_caches(self);
         let first = rng.below(teams.len() as u64) as u8;
         self.turn.phase = TurnPhase::Deploy {
@@ -759,6 +763,8 @@ impl World {
         self.turn.low_gravity = None;
         self.turn.crate_spy = false;
         self.turn.instant_uses.clear();
+        self.turn.rally = None;
+        crate::leaders::regen(self, team);
         // Utility crate boons saved for this team's turn (#365).
         for boon in core::mem::take(&mut self.teams[team.0 as usize].boons) {
             crate::crates::grant(self, boon);

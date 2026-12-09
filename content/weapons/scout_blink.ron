@@ -1,0 +1,16 @@
+// The Scout's special (#715): a teleport anywhere, twice a match.
+Weapon(
+    id: "scout_blink",
+    name: "Blink",
+    category: Movement,
+    icon: "weapons/teleport",
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.0,
+    aim: FreeCursor,
+    launch: Utility,
+    effects: [Teleport],
+    sounds: (fire: "fire/zap"),
+    tags: [Leader, Movement],
+)

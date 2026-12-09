@@ -40,6 +40,7 @@ pub mod entities;
 pub mod environment;
 pub mod fires;
 pub mod firing;
+pub mod leaders;
 pub mod liquid;
 pub mod objects;
 pub mod projectile;
