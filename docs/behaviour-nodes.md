@@ -19,13 +19,16 @@ the effects skip (`immune`, which melee uses for the attacker).
 - **Launch:** `Projectile`, `Hitscan` (with `pierce`), `Melee`, `Placed`, `AirStrike`, `Utility`,
   `Dash` (self-sacrificing worm body).
   `Summon` and `VehicleEntry` are stubs: the shot is spent and nothing happens.
-- **Impact:** `Detonate`, `Bounce`, `Stick`, `Dig`, `Cluster`, `Pierce`, `Smash`.
+- **Impact:** `Detonate`, `Bounce`, `Stick`, `Dig`, `Cluster`, `Pierce`, `Smash`, `Walk`,
+  `Ricochet` (reflects at full speed off terrain `count` times).
 - **Effect:** `Explosion`, `Cluster`, `Push`, `Teleport`, `Heal` (also cures poison),
   `TerrainPaint`, `Drill`, `SpawnEntity` (mines and barrels, with a blast weapon), `Burn`
   (flames, `tt_sim::fires`), `Poison`, `Freeze`, `Beam` (instant line damage),
   `SpawnWeather` (starts a `content/effects` event at once), `CrateSpy`, `Shield` (team
   damage multiplier for some turns) and `Homing` (which steers in flight and does nothing
-  on landing). A `Utility` with `endsTurn: false` is an instant action rather than a shot
+  on landing), `Revive`, `Rally`, `Cloud` (a drifting gas cloud), `Attract` (a gravity
+  well) and `Buff` (a laser sight or quick feet for the turn; the hazards live in
+  `tt_sim::hazards`). A `Utility` with `endsTurn: false` is an instant action rather than a shot
   (AGENTS.md §7.1). They load
   with a validator **warning** and do nothing in the sim.
 - **Aim:** `Angular`, `DirectionOnly`, `None`. `FreeCursor` fires on the `Target` command.

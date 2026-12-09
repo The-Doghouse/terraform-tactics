@@ -1,0 +1,17 @@
+// Clip on a laser (#524): guns fire with no spread for the rest of the turn, and a long
+// red line shows exactly where. Doesn't end the turn.
+Weapon(
+    id: "laser_sight",
+    name: "Laser Sight",
+    category: Utility,
+    icon: "weapons/laser_sight",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.4,
+    aim: None,
+    launch: Utility,
+    effects: [Buff(BuffSpec(kind: LaserSight))],
+    sounds: (fire: "fire/zap"),
+    tags: [Standard],
+)

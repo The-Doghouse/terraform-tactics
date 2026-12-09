@@ -492,6 +492,34 @@ pub enum SimEvent {
         /// Where it stands now.
         at: Vec2Fx,
     },
+    /// A gas cloud was laid (#524).
+    CloudLaid {
+        /// Centre.
+        pos: Vec2Fx,
+        /// Reach, px.
+        radius: Fx,
+    },
+    /// A gravity well opened (#524); it pulls for `ticks`.
+    WellOpened {
+        /// Centre.
+        pos: Vec2Fx,
+        /// Reach, px.
+        radius: Fx,
+        /// How long it pulls.
+        ticks: u32,
+    },
+    /// A gravity well collapsed (#524).
+    WellCollapsed {
+        /// Centre.
+        pos: Vec2Fx,
+    },
+    /// A team took a turn boost (#524): `laser` sight, else quick feet.
+    Buffed {
+        /// The team.
+        team: TeamId,
+        /// A laser sight (else quick feet).
+        laser: bool,
+    },
     /// A team's rallying cry: its weapons deal `percent` % damage for the rest of the turn
     /// (#715).
     Rallied {

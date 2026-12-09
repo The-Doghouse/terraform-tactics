@@ -356,6 +356,8 @@ pub struct World {
     pub pipes: crate::pipes::PipeState,
     /// Living trees (#718).
     pub flora: crate::flora::FloraState,
+    /// Gas clouds and gravity wells (#524).
+    pub hazards: crate::hazards::HazardState,
     /// Match rules.
     pub rules: Rules,
     /// Sim → presentation events for this tick.
@@ -415,6 +417,7 @@ impl World {
             structures: Vec::new(),
             pipes: Default::default(),
             flora: Default::default(),
+            hazards: Default::default(),
             rules: Rules::for_content(content),
             events: EventQueue::default(),
             diagnostics: Diagnostics::default(),
@@ -573,9 +576,15 @@ impl World {
         let env_g = self.env_gravity();
         let mut base = self.rules.movement.clone();
         base.gravity *= env_g;
-        let low = self.turn.low_gravity.map(|g| {
+        // The turn's own mole: low gravity (a tool) and quick feet (#524).
+        let low = (self.turn.low_gravity.is_some() || self.turn.quick).then(|| {
             let mut p = base.clone();
-            p.gravity *= g;
+            if let Some(g) = self.turn.low_gravity {
+                p.gravity *= g;
+            }
+            if self.turn.quick {
+                p.walk_speed *= 2;
+            }
             p
         });
         // A shot fired from a rope (#489): through its flight, and its Settle when the turn
@@ -684,6 +693,9 @@ impl World {
         // Fire.
         crate::fires::step_all(self);
 
+        // Gas clouds drift, gravity wells pull (#524).
+        crate::hazards::step(self, content);
+
         // Environmental events.
         crate::environment::step(self, content);
 
@@ -749,6 +761,7 @@ impl World {
             rules: &'a Rules,
             pipes: &'a crate::pipes::PipeState,
             flora: &'a crate::flora::FloraState,
+            hazards: &'a crate::hazards::HazardState,
         }
         let World {
             sim_version,
@@ -775,6 +788,7 @@ impl World {
             structures: _,
             pipes,
             flora,
+            hazards,
             diagnostics: _,
         } = self; // exhaustive: adding a field without deciding its checksum role won't compile
         let mut h = Fnv128::new();
@@ -800,6 +814,7 @@ impl World {
             rules,
             pipes,
             flora,
+            hazards,
         });
         h.finish()
     }
@@ -1007,5 +1022,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xcd20_53dd_d7e8_033b_81db_3619_7928_a3bd;
+    const GOLDEN: u128 = 0x5733_48e8_ea4c_4157_f07c_9c47_21e1_03ce;
 }

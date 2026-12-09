@@ -182,6 +182,12 @@ pub struct TurnState {
     /// Sentries (#692) have fired at this turn's end.
     #[serde(default)]
     pub sentries_fired: bool,
+    /// A laser sight for this turn (#524): hitscan fires with no spread.
+    #[serde(default)]
+    pub laser: bool,
+    /// Quick feet for this turn (#524): the turn's mole walks twice as fast.
+    #[serde(default)]
+    pub quick: bool,
     /// The weapon draft (#716), dealt at setup; kept after it ends so its picks can be
     /// shown.
     #[serde(default)]
@@ -424,6 +430,7 @@ impl World {
             && self.objects.iter().all(|(_, o)| o.is_quiet())
             && self.fires.iter().all(|(_, f)| f.spread)
             && self.pipes.trips.is_empty()
+            && self.hazards.wells.is_empty()
             && self.worms.iter().all(|(_, w)| {
                 matches!(
                     w.motion.mode,
@@ -603,6 +610,7 @@ impl World {
             && self.terrain.debris().is_empty()
             && self.objects.iter().all(|(_, o)| o.is_quiet())
             && self.fires.iter().all(|(_, f)| f.spread)
+            && self.hazards.wells.is_empty()
             && self.worms.iter().all(|(id, w)| {
                 matches!(
                     w.motion.mode,
@@ -788,6 +796,8 @@ impl World {
         self.turn.instant_uses.clear();
         self.turn.rally = None;
         self.turn.sentries_fired = false;
+        self.turn.laser = false;
+        self.turn.quick = false;
         crate::leaders::regen(self, team);
         // Utility crate boons saved for this team's turn (#365).
         for boon in core::mem::take(&mut self.teams[team.0 as usize].boons) {
@@ -818,6 +828,8 @@ fn transitions(world: &mut World) {
             TurnPhase::EndTurn if !world.turn.sentries_fired => {
                 world.turn.sentries_fired = true;
                 crate::devices::sentries(world);
+                // Gas clouds (#524) hurt who's inside and thin out.
+                crate::hazards::turn_end(world);
             }
             TurnPhase::EndTurn if crate::reckoning::pending(world) => {
                 world.active = None;

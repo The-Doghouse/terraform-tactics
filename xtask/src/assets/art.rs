@@ -985,6 +985,23 @@ fn projectiles(items: &mut Vec<Item>) {
         hex(0xb0b0b0)
     });
     items.push(item("proj/grenade", g, [7, 7]));
+    // Signature rounds (#524). A stink bomb: a drab canister with a green band, a whiff
+    // of gas curling from its cap.
+    let mut sb = ball(5.0, 14, hex(0x8a8a5a), hex(0x3e3e24));
+    sb.fill(rbox(7.0, 7.6, 4.6, 1.0, 0.4), |_, _| hex(0x8acc3a));
+    sb.shape(rbox(7.0, 1.8, 1.6, 1.2, 0.4), INK, 0.6, |_, _| {
+        hex(0xb0b0b0)
+    });
+    items.push(item("proj/stink_bomb", sb, [7, 7]));
+    // A black-hole grenade: a dark sphere with a violet glowing seam.
+    let mut bh = ball(5.2, 14, hex(0x3a3050), hex(0x0e0a18));
+    bh.fill(rbox(7.0, 7.0, 4.8, 0.6, 0.3), |_, _| hex(0xc070ff));
+    bh.fill(circle(7.0, 7.0, 1.4), |_, _| hex(0xf0c0ff));
+    items.push(item("proj/black_hole", bh, [7, 7]));
+    // A pinball: polished steel with a hard highlight.
+    let mut pb = ball(4.2, 12, hex(0xe8eef4), hex(0x5a6470));
+    pb.fill(circle(4.6, 4.4, 1.2), |_, _| hex(0xffffff));
+    items.push(item("proj/pinball", pb, [6, 6]));
     items.push(item(
         "proj/cluster",
         ball(6.0, 16, hex(0xd8503a), hex(0x7a2018)),

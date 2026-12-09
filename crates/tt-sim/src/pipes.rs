@@ -366,6 +366,7 @@ mod tests {
         w.rules.crates.rate = Fx::ZERO;
         w.rules.leaders.clear();
         w.rules.pipes = 0;
+        w.rules.trees = 0;
         let teams = [
             TeamSetup {
                 player: PlayerId(0),
@@ -382,6 +383,9 @@ mod tests {
             Fx::from_int(100),
         )
         .expect("setup");
+        // No loot caches or map objects in the way.
+        w.objects = Default::default();
+        w.crates = Default::default();
         w.pipes.pipes = alloc::vec![Pipe {
             ends: [
                 Mouth {

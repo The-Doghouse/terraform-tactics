@@ -434,6 +434,13 @@ pub enum ImpactBehaviour<N> {
         /// Contacts before it is spent.
         count: u32,
     },
+    /// Reflect off terrain `count` times keeping its speed (a pinball, #524), then detonate
+    /// on the next contact; a worm or object sets it off at once, and so does its fuse.
+    #[serde(rename_all = "camelCase")]
+    Ricochet {
+        /// Reflections before the next contact sets it off.
+        count: u32,
+    },
     /// Pass through `count` worms, running the effects on each, then detonate on the next
     /// worm or on terrain.
     #[serde(rename_all = "camelCase")]
@@ -518,6 +525,14 @@ pub enum EffectSpec<N> {
     /// The firing worm's team deals `factor` × damage with weapons for the rest of this
     /// turn (#715).
     Rally(RallySpec<N>),
+    /// A lingering gas cloud (#524) that drifts with the wind, poisons moles inside it and
+    /// hurts them at every turn's end, thinning out over `turns` turns.
+    Cloud(CloudSpec<N>),
+    /// A gravity well (#524) pulling moles, objects, rounds and flames toward it for
+    /// `ticks`, then collapsing (with `blast`'s effects, if set).
+    Attract(AttractSpec<N>),
+    /// A boost for the rest of this turn (#524): a laser sight or quick feet.
+    Buff(BuffSpec),
 }
 
 impl<N> EffectSpec<N> {
@@ -542,6 +557,9 @@ impl<N> EffectSpec<N> {
             EffectSpec::Shield(_) => "Shield",
             EffectSpec::Revive(_) => "Revive",
             EffectSpec::Rally(_) => "Rally",
+            EffectSpec::Cloud(_) => "Cloud",
+            EffectSpec::Attract(_) => "Attract",
+            EffectSpec::Buff(_) => "Buff",
         }
     }
 }
@@ -653,6 +671,60 @@ pub struct HealSpec<N> {
 pub struct ReviveSpec<N> {
     /// Health it comes back with.
     pub hp: N,
+}
+
+/// A gas cloud (#524).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSpec<N> {
+    /// Its reach at first, px; it thins (shrinks) by an equal share every turn.
+    #[serde(alias = "radius_px")]
+    pub radius_px: N,
+    /// Poison a mole inside it catches, HP per turn (it never stacks past this).
+    pub poison: N,
+    /// Damage to each mole inside it at every turn's end, HP.
+    pub damage: N,
+    /// Turns it lingers.
+    pub turns: u32,
+    /// How fast the wind carries it, px/tick at full wind.
+    pub drift: N,
+}
+
+/// A gravity well (#524).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AttractSpec<N> {
+    /// Its reach, px.
+    #[serde(alias = "radius_px")]
+    pub radius_px: N,
+    /// Pull at its centre, px/tick² (falling off to nothing at the edge).
+    pub strength: N,
+    /// How long it pulls, ticks.
+    pub ticks: u32,
+    /// Weapon id whose effects run where it collapses (usually a `Fragment` blast).
+    #[serde(default)]
+    pub blast: Option<String>,
+}
+
+/// What a [`EffectSpec::Buff`] grants for the rest of the turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum BuffKind {
+    /// Hitscan weapons fire with no spread, and a long laser shows the aim.
+    LaserSight,
+    /// The turn's mole walks twice as fast.
+    QuickWalk,
+}
+
+/// A turn boost (#524).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BuffSpec {
+    /// What it grants.
+    pub kind: BuffKind,
 }
 
 /// A rallying cry (#715).
@@ -898,6 +970,7 @@ impl<N: Copy> ProjectileSpec<N> {
                     count: *count,
                 },
                 ImpactBehaviour::Pierce { count } => ImpactBehaviour::Pierce { count: *count },
+                ImpactBehaviour::Ricochet { count } => ImpactBehaviour::Ricochet { count: *count },
                 ImpactBehaviour::Smash { count } => ImpactBehaviour::Smash { count: *count },
                 ImpactBehaviour::Walk { speed, hop, fly } => ImpactBehaviour::Walk {
                     speed: f(&at(p, "impact.speed"), *speed),
@@ -1068,6 +1141,20 @@ impl<N: Copy> EffectSpec<N> {
             EffectSpec::Rally(r) => EffectSpec::Rally(RallySpec {
                 factor: f(&at(p, "factor"), r.factor),
             }),
+            EffectSpec::Cloud(c) => EffectSpec::Cloud(CloudSpec {
+                radius_px: f(&at(p, "radiusPx"), c.radius_px),
+                poison: f(&at(p, "poison"), c.poison),
+                damage: f(&at(p, "damage"), c.damage),
+                turns: c.turns,
+                drift: f(&at(p, "drift"), c.drift),
+            }),
+            EffectSpec::Attract(a) => EffectSpec::Attract(AttractSpec {
+                radius_px: f(&at(p, "radiusPx"), a.radius_px),
+                strength: f(&at(p, "strength"), a.strength),
+                ticks: a.ticks,
+                blast: a.blast.clone(),
+            }),
+            EffectSpec::Buff(b) => EffectSpec::Buff(b.clone()),
         }
     }
 }

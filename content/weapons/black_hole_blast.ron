@@ -1,0 +1,21 @@
+// What a black hole leaves when it collapses (#524).
+Weapon(
+    id: "black_hole_blast",
+    name: "Black Hole Collapse",
+    category: Projectile,
+    icon: "weapons/black_hole",
+    ammo: Limited(0),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.0,
+    aim: None,
+    launch: Utility,
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 30, radius_px: 40, falloff: Linear, knockback: 1.2,
+            terrain_radius_px: 36, shake: 0.7,
+        )),
+    ],
+    sounds: (fire: "fire/zap", impact: "explode/large"),
+    tags: [Fragment],
+)

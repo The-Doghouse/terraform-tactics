@@ -43,6 +43,7 @@ pub mod environment;
 pub mod fires;
 pub mod firing;
 pub mod flora;
+pub mod hazards;
 pub mod leaders;
 pub mod liquid;
 pub mod objects;

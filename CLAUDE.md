@@ -795,10 +795,22 @@ Firing (`tt_sim::firing`):
 
 - `LaunchKind`: `Projectile`, `Hitscan`, `Melee`, `Placed`, `AirStrike`, `Utility`,
   `Movement`, `Dash`, `VehicleEntry`, `Summon`.
-- `ImpactBehaviour`: as §4.5.
+- `ImpactBehaviour`: as §4.5, plus `Ricochet { count }` (#524: reflects off terrain at
+  full speed `count` times, then the next contact, a mole or its fuse sets it off).
 - `EffectSpec`: `Explosion`, `Cluster`, `Burn`, `Poison`, `Freeze`, `Push`, `Teleport`,
   `Heal`, `TerrainPaint`, `SpawnEntity`, `Homing`, `Drill`, `Beam`, `SpawnWeather`,
-  `CrateSpy`, `Shield`.
+  `CrateSpy`, `Shield`, `Revive`, `Rally`, and the hazards and boosts of #524:
+  - `Cloud` lays a gas cloud (`tt_sim::hazards`, `World::hazards`) that drifts with the
+    wind at `drift`, poisons moles inside it up to its dose, hurts them `damage` at each
+    turn's end (with the sentries, before the Reckoning) and shrinks by an equal share a
+    turn for `turns` turns; at most `MAX_CLOUDS` (8). It never holds a turn.
+  - `Attract` opens a gravity well pulling moles (lifted off the ground), rounds, loose
+    objects and flames toward it, `strength` at the centre falling to nothing at
+    `radiusPx`, capped at `WELL_MAX_SPEED` (6 px/tick), for `ticks`, then collapses
+    running `blast`'s effects. A pulling well holds the turn (`is_quiet`).
+  - `Buff` (instant) gives the turn a `LaserSight` (`TurnState::laser`: hitscan with no
+    spread and a red beam along the aim) or `QuickWalk` (`TurnState::quick`: the turn's
+    mole walks twice as fast). Double damage is `Rally(factor: 2.0)`.
 - `AimMode`: `Angular`, `FreeCursor`, `DirectionOnly`, `Trajectory` (homing target pick),
   `None` (the last two keep the shot level).
 
@@ -832,6 +844,13 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
   (`TurnSnap::walker`). The AI leaves walking bombs alone for now. Walkers face their way
   and waddle (`ProjSnap::walker`);
   `cargo run -p tt-render --example walking_bombs` writes a contact sheet.
+- **Signature weapons** (#524): stink bomb (`Cloud`), black hole (`Attract`, collapsing
+  with `black_hole_blast`), pinball (`Ricochet` 6, a 5 s fuse), laser sight, quick walk
+  and double damage (instant boosts), and the mole squadron (a plane dropping three
+  walking bombs: `AirStrike` with a `Walk` body). Clouds draw as turning, breathing green
+  puffs; wells as a dark core under a violet glow with rings drawn in and sparks
+  spiralling (`SceneState::hazards`). The AI scores clouds and wells through its forward
+  model; it doesn't use the boosts yet.
 - Placed charges and fused charges at rest don't hold Flight (`Projectile::placed`, #141):
   the shooter retreats while the fuse burns and the final Settle waits for the blast.
 - **Strikes by plane** (#662, `AirStrikeSpec::plane_speed`): a plane flies over the way

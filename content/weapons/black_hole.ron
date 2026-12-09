@@ -1,0 +1,30 @@
+// A black-hole grenade (#524): where it stops, a gravity well opens and drags every mole,
+// mine, barrel, round and flame within reach toward it for two and a half seconds, then
+// collapses with a bang.
+Weapon(
+    id: "black_hole",
+    name: "Black Hole",
+    category: Projectile,
+    icon: "weapons/black_hole",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.25,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: Some(Fuse(seconds: 3.0, adjustable: true)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/black_hole",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Bounce(restitution: 0.35, max_bounces: 0),
+        trail: Some("spark"),
+    )),
+    effects: [
+        Attract(AttractSpec(radius_px: 150.0, strength: 0.3, ticks: 150, blast: Some("black_hole_blast"))),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/large"),
+    tags: [Standard],
+)

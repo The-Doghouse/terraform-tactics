@@ -1,0 +1,39 @@
+// A plane drops three mole bombs onto the cursor (#524). Each lands and marches off the
+// way the plane flew, going off on the first mole it walks into or when its fuse burns out.
+Weapon(
+    id: "mole_squadron",
+    name: "Mole Squadron",
+    category: Air,
+    icon: "weapons/mole_squadron",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    delay_turns: 2,
+    crate_probability: 0.15,
+    aim: FreeCursor,
+    fuse: Some(Fuse(seconds: 8.0, adjustable: false)),
+    launch: AirStrike(AirStrikeSpec(
+        projectile: ProjectileSpec(
+            sprite: "proj/mole_bomb",
+            mass: 1.0,
+            drag: 0.0,
+            wind_factor: 0.15,
+            gravity_scale: 1.0,
+            impact: Walk(speed: 0.9, hop: 3.2),
+            trail: None,
+        ),
+        count: 3,
+        spacing_px: 40.0,
+        speed: 1.0,
+        plane_speed: Some(3.0),
+        carry: Some(0.0),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 32, radius_px: 40, falloff: Linear, knockback: 0.9,
+            terrain_radius_px: 40, shake: 0.55,
+        )),
+    ],
+    sounds: (fire: "air/plane", impact: "explode/large"),
+    tags: [Standard],
+)

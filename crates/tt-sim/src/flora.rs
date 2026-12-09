@@ -476,6 +476,9 @@ mod tests {
             Fx::from_int(100),
         )
         .expect("setup");
+        // Loot caches and map objects block growth near them: none here.
+        w.objects = Default::default();
+        w.crates = Default::default();
         (c, w)
     }
 
