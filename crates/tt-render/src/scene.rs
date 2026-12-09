@@ -371,6 +371,10 @@ pub struct SceneSnapshot {
     pub projectiles: Vec<ProjSnap>,
     /// Mines and barrels in arena order.
     pub objects: Vec<ObjSnap>,
+    /// Warp pipes (#717): each pair's mouths (ground under the mouth, facing).
+    pub pipes: Vec<[(Vec2, i8); 2]>,
+    /// Moles inside a warp pipe (#717): not drawn until they come out.
+    pub piped: Vec<WormId>,
     /// Vehicles in arena order.
     pub vehicles: Vec<VehSnap>,
     /// Object collision radius, px.
@@ -1110,6 +1114,16 @@ impl SceneSnapshot {
         };
         let lava_dips = lava_dips(world);
         SceneSnapshot {
+            pipes: world
+                .pipes
+                .pipes
+                .iter()
+                .map(|p| {
+                    p.ends
+                        .map(|m| (Vec2::new(m.at.x as f32 + 0.5, m.at.y as f32), m.facing))
+                })
+                .collect(),
+            piped: world.pipes.trips.iter().map(|t| t.worm).collect(),
             lava_dips,
             tick: world.tick,
             worms,
@@ -1501,6 +1515,13 @@ impl SpriteInstance {
         self
     }
 }
+
+/// Warp pipe pairs' colours (#717), linear: verdigris green, signal orange, violet.
+pub const PIPE_TINTS: [[f32; 4]; 3] = [
+    [0.35, 0.85, 0.45, 1.0],
+    [1.0, 0.55, 0.2, 1.0],
+    [0.7, 0.45, 1.0, 1.0],
+];
 
 /// Sprite layers, drawn back to front, one draw call each (§10.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3977,6 +3998,59 @@ impl SceneState {
                         Vec2::new(0.0, -180.0),
                     );
                 }
+                // Warp pipes (#717): a puff of dust where a mole or a shot goes in, and a pop
+                // of dust and sparks where it comes out (the mole squashing as it lands).
+                SimEvent::PipeEnter { from, .. } => {
+                    let p = Vec2::new(from.x as f32, from.y as f32);
+                    self.burst(
+                        ParticleKind::Smoke,
+                        p,
+                        6,
+                        (10.0, 40.0),
+                        (0.4, 0.8),
+                        (3.0, 6.0),
+                        [0.75, 0.7, 0.62, 0.5],
+                        Vec2::new(0.0, -30.0),
+                    );
+                }
+                SimEvent::PipeExit { worm, at } => {
+                    let p = Vec2::new(at.x as f32, at.y as f32);
+                    self.anims.entry(*worm).or_default().landed_at = self.time;
+                    self.burst(
+                        ParticleKind::Smoke,
+                        p,
+                        8,
+                        (20.0, 60.0),
+                        (0.4, 0.8),
+                        (3.0, 6.0),
+                        [0.75, 0.7, 0.62, 0.55],
+                        Vec2::new(0.0, -30.0),
+                    );
+                    self.burst(
+                        ParticleKind::Spark,
+                        p,
+                        10,
+                        (40.0, 120.0),
+                        (0.3, 0.6),
+                        (1.0, 2.0),
+                        [1.4, 1.2, 0.7, 1.0],
+                        Vec2::new(0.0, -120.0),
+                    );
+                }
+                SimEvent::PipeShot { from, to } => {
+                    for at in [from, to] {
+                        self.burst(
+                            ParticleKind::Smoke,
+                            Vec2::new(at.x as f32, at.y as f32),
+                            5,
+                            (10.0, 50.0),
+                            (0.3, 0.6),
+                            (3.0, 5.0),
+                            [0.75, 0.7, 0.62, 0.5],
+                            Vec2::new(0.0, -30.0),
+                        );
+                    }
+                }
                 // A puff where the worm was, covering the swap to its gravestone (#252).
                 SimEvent::Died { worm, source } => {
                     if let tt_proto::DamageSource::Weapon { by: Some(by), .. } = source {
@@ -4203,7 +4277,35 @@ impl SceneState {
         let mut land_dust: Vec<(Vec2, f32)> = Vec::new();
         // Footsteps scuff a little dust behind them (#590): `(feet, which way it walks)`.
         let mut step_dust: Vec<(Vec2, f32)> = Vec::new();
+        // Warp pipes (#717): an elbow out of the ground per mouth, each pair in its own
+        // colour, standing where it was placed even when the ground goes.
+        for (k, pair) in cur.pipes.iter().enumerate() {
+            let tint = PIPE_TINTS[k % PIPE_TINTS.len()];
+            for (at, facing) in pair {
+                self.contact_shadow(
+                    atlas,
+                    *at + Vec2::new(-3.0 * f32::from(*facing), 0.5),
+                    18.0,
+                    0.5,
+                );
+                self.instances[Layer::Main as usize].push(SpriteInstance::new(
+                    atlas.region("obj/pipe"),
+                    *at,
+                    0.0,
+                    f32::from(*facing),
+                    tint,
+                ));
+            }
+        }
+
         for w in &cur.worms {
+            // Inside a warp pipe (#717): nowhere to be seen until it pops out.
+            if cur.piped.contains(&w.id) {
+                if let Some(a) = self.anims.get_mut(&w.id) {
+                    a.last_pos = None;
+                }
+                continue;
+            }
             let before = prev.worms.iter().find(|p| p.id == w.id).map(|p| p.pos);
             let pos = lerp(before, w.pos);
             let feet = pos + Vec2::new(0.0, cur.worm_radius);

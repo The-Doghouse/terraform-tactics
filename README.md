@@ -347,6 +347,14 @@ Kill the enemy leader and its passive is gone. A scheme's `leaders: (enabled: tr
 ["medic", "scout"])` picks the deck; the cards are files in `content/leaders/` and the API
 serves them at `/leaders`.
 
+## Warp pipes
+
+In `intermediate` (one pair) and `crazy_crates` (two), coloured pipes stand on the map in
+pairs. Walk into a pipe's mouth and you pop out of its twin, across the map; a shot fired
+into a mouth flies out of the other one at the same speed. Point at a mouth (or stand by
+one) to see where it leads. Pipes survive blasts, hanging in the air if the ground goes.
+Set the number of pairs with a scheme's `map: (pipes: 0..3)`.
+
 ## Weapon draft
 
 In `pro`, or with the Draft Day modifier, the match opens on a **draft**: a board of a dozen

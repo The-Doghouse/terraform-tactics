@@ -131,6 +131,9 @@ pub struct HudState {
     leaders_at: Option<f32>,
     /// The draft board's highlighted card (#716), when this machine's human is picking.
     pub draft_cursor: Option<usize>,
+    /// The mouse pointer, screen px, while it's over the window (a hovered warp pipe shows
+    /// where it leads, #717).
+    pub pointer: Option<Vec2>,
     /// When each draft card was taken, by index: it flips to its team's colour.
     draft_taken_at: Vec<(usize, f32)>,
     /// Key names for the weapon panel's hints, from the player's bindings (#255).
@@ -2579,6 +2582,58 @@ impl HudState {
                 small,
                 [1.0, 1.0, 1.0, a],
             );
+        }
+
+        // --- Warp pipes (#717): a dotted line to the twin when the pointer is on a mouth or
+        // the turn's mole stands by one ---
+        let near_mole = cur
+            .active
+            .and_then(|a| cur.worms.iter().find(|w| w.id == a.worm))
+            .map(|w| w.pos);
+        for (k, pair) in cur.pipes.iter().enumerate() {
+            let mouth = |i: usize| pair[i].0 + Vec2::new(0.0, -6.0);
+            let hovered = (0..2).any(|i| {
+                let s = camera.world_to_screen(mouth(i));
+                self.pointer.is_some_and(|p| (p - s).length() < 26.0 * u)
+                    || near_mole.is_some_and(|m| (m - mouth(i)).length() < 40.0)
+            });
+            if !hovered {
+                continue;
+            }
+            let lin = tt_render::scene::PIPE_TINTS[k % tt_render::scene::PIPE_TINTS.len()];
+            let c = [
+                lin[0].powf(1.0 / 2.2),
+                lin[1].powf(1.0 / 2.2),
+                lin[2].powf(1.0 / 2.2),
+                0.9,
+            ];
+            let (a, b) = (
+                camera.world_to_screen(mouth(0)),
+                camera.world_to_screen(mouth(1)),
+            );
+            let len = (b - a).length();
+            let step = 14.0 * u;
+            let n = (len / step) as i32;
+            // The dots march from each mouth toward the other.
+            let phase = (time * 1.5).fract();
+            for i in 0..n {
+                let t = (i as f32 + phase) / n.max(1) as f32;
+                let p = a + (b - a) * t;
+                if p.x < -8.0 || p.y < -8.0 || p.x > vp.x + 8.0 || p.y > vp.y + 8.0 {
+                    continue;
+                }
+                let d = 3.0 * u;
+                batch.rect(p - Vec2::splat(d / 2.0), Vec2::splat(d), c);
+            }
+            for p in [a, b] {
+                let r = 9.0 * u;
+                batch.icon("hud/white", p, Vec2::splat(2.0 * u), false, c);
+                for j in 0..12 {
+                    let ang = j as f32 / 12.0 * core::f32::consts::TAU + time;
+                    let q = p + Vec2::new(ang.cos(), ang.sin()) * r;
+                    batch.rect(q - Vec2::splat(1.0 * u), Vec2::splat(2.0 * u), c);
+                }
+            }
         }
 
         // The leaders' reveal waits for the weapon draft to finish (#716).

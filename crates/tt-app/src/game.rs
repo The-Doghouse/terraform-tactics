@@ -4692,6 +4692,7 @@ impl Game {
     /// Lay out this frame's HUD into `self.hud.1`.
     pub fn build_hud(&mut self) {
         // The draft board's highlight (#716), kept on a free card.
+        self.hud.0.pointer = self.point.mouse;
         self.hud.0.draft_cursor = None;
         if self.local_draft_team().is_some() {
             if let Some(d) = &self.world.turn.draft {

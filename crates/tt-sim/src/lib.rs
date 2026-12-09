@@ -44,6 +44,7 @@ pub mod firing;
 pub mod leaders;
 pub mod liquid;
 pub mod objects;
+pub mod pipes;
 pub mod projectile;
 pub mod reckoning;
 pub mod rng_domains;
