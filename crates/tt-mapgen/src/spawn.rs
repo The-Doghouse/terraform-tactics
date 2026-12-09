@@ -131,12 +131,15 @@ pub const OBJECT_SPAWN_CLEARANCE: i64 = 64;
 /// starts next to a mine, but a point is skipped if that would leave fewer than `min_spawns`.
 /// The choice comes from a stream of `seed`, and the result is sorted by `(x, y)`, so it is
 /// deterministic.
+/// None go within [`OBJECT_SPAWN_CLEARANCE`] of a room in `keep_out` (#530: a fort's rooms,
+/// where the moles start).
 pub fn object_points(
     t: &Terrain,
     spawns: &mut Vec<IVec2>,
     density: Fx,
     seed: u64,
     min_spawns: usize,
+    keep_out: &[tt_proto::Room],
 ) -> Vec<IVec2> {
     if density <= Fx::ZERO {
         return Vec::new();
@@ -163,6 +166,10 @@ pub fn object_points(
     };
     let mut out = Vec::new();
     for p in cands {
+        let pad = OBJECT_SPAWN_CLEARANCE as i32;
+        if keep_out.iter().any(|r| r.contains(p, pad)) {
+            continue;
+        }
         let crowded = spawns.iter().filter(|s| near(&p, s)).count();
         if spawns.len() - crowded >= min_spawns {
             spawns.retain(|s| !near(&p, s));

@@ -352,6 +352,11 @@ pub struct World {
     /// presentation (the facades that hide rooms): not part of the checksum, since the
     /// terrain already holds their walls.
     pub structures: Vec<tt_proto::Structure>,
+    /// Sides of the map the teams start on (#530, mapgen's `GeneratedMap::sides`): 0 deals
+    /// spawns across the whole map; `forts` maps say 2, one fort a team. It only steers
+    /// `setup_match`, whose result (where every mole stands) is in the checksum, and it
+    /// comes from the map's params like the terrain, so it isn't hashed itself.
+    pub sides: u8,
     /// Warp pipes (#717) and what's passing through them.
     pub pipes: crate::pipes::PipeState,
     /// Geysers and lava vents (#730).
@@ -417,6 +422,7 @@ impl World {
             turn: TurnState::default(),
             terrain,
             structures: Vec::new(),
+            sides: 0,
             pipes: Default::default(),
             vents: Default::default(),
             flora: Default::default(),
@@ -451,6 +457,7 @@ impl World {
             barrel_points,
             structures,
             vents,
+            sides,
             ..
         } = generate_map_with(
             &Registry::standard(),
@@ -461,6 +468,7 @@ impl World {
         )?;
         let mut world = Self::with_terrain(match_seed, content, terrain);
         world.structures = structures;
+        world.sides = sides;
         world.rules.apply_theme_bias(content, &map.theme.0);
         world.rules.flora = crate::flora::Flora::for_theme(&map.theme.0);
         world.place_map_objects(content, &object_points);
@@ -812,6 +820,8 @@ impl World {
             events: _,
             // Presentation only (#649): the walls are in the terrain.
             structures: _,
+            // Derived from the map's params; its effect (where moles start) is hashed.
+            sides: _,
             pipes,
             vents,
             flora,

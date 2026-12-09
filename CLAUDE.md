@@ -569,6 +569,7 @@ pipeline owns the RNG (one fork per attempt), spawn solving, validation, retries
 | `floating_platforms` | jittered grid of slabs, each with a bedrock core |
 | `sky_arena` | a few thin wide platforms, bedrock-cored, no floor |
 | `canyon` | two masses either side of a chasm with girder bridges; reads `bridges` |
+| `forts` | two fortresses across a strait (#530): keeps, towers, battlements, slits, hatches, a braced balcony; reads the theme; `sides` 2 |
 | `maze` | recursive backtracker braided by `braidPct`; water below the floor |
 | `ice_shelf` | ice crust over snow and rock, crevasses, bergs standing on the sea bed |
 | `volcano` | concave cone with a lava crater, lava basins to `lavaLevel`, half-full lava tubes |
@@ -630,6 +631,18 @@ worlds.
     emerald or glowing crystal, by theme.
   - Both rock materials have their own patterns in `terrain.wgsl` (`strata_bands`;
     crystals that glint).
+
+**Forts** (#530, `tt_mapgen::forts`): two headlands from the sea bed, a strait a fifth to
+a quarter of the width between them (cliffs over it, beaches at the outer ends), and on
+each a mirrored fort of `wall_material(theme)` (brick; ice in the arctic; concrete in the
+city and on alien worlds) on levelled ground: a keep of `floors(h)` storeys (`ROOM_H` 36 px
+rooms, `SLAB` 8 px floors of wood, ice or girder, a `HATCH` in each, alternating ends, so
+every room is reachable by a high jump), a `TOWER` at each end two storeys taller,
+crenellated roofs, a door at each foot, arrow slits in the enemy-facing tower and a girder
+balcony on braces off it. No structures are added. `MapGenerator::sides` is 2: the map's
+`GeneratedMap::sides` reaches `World::sides` (not hashed, like `structures`), and
+`setup_match` deals each team to its side (team i to side i mod sides, spread within it;
+the whole map if a side is short, `World::sided_points`). Reachability is 0 by design.
 
 **Imported maps** (#129): `content/maps/<id>.ron` (`MapDef`) plus `<id>.png`. The std loader
 maps each `#rrggbb` to a material (unknown colours are errors; transparent is air) into a
@@ -2244,7 +2257,9 @@ landing), then a badge in the bottom right; the pause card lists each with its l
 `/modifiers` CRUD and schema.
 
 Presets: `beginner`, `intermediate` (the default), `pro`, `shopper`, `crazy_crates`,
-`artillery`, `darkside`, `vehicles_only`, `survivor`, `blast_zone`.
+`artillery`, `darkside`, `vehicles_only`, `survivor`, `blast_zone`, `forts` (#530: the forts
+map, no rope, bungee, jetpack or teleport, heavier artillery, sudden death at turn 40;
+Quick Match deals it only on its map).
 
 `tt_content::scheme` (ADR 0002): `Content::for_match(scheme, lobby)` (or `for_preset(id)`)
 builds the **match content**: the flat weapon table, the sim-facing `SchemeRules` and the

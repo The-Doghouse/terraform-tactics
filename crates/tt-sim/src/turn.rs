@@ -367,7 +367,12 @@ impl World {
         let mut rng = self.rng.fork(crate::rng_domains::TURN_ORDER);
         let mut points: Vec<IVec2> = spawns.to_vec();
         rng.shuffle(&mut points);
-        let points = spread_points(&points, total);
+        // On a map with sides (#530, forts), each team starts on its own: team i on side
+        // i mod sides, its points spread over that side, laid out in the order the deal
+        // below takes them. Else (or if a side is short) spread over the whole map.
+        let points = self
+            .sided_points(&points, teams)
+            .unwrap_or_else(|| spread_points(&points, total));
         for (i, t) in teams.iter().enumerate() {
             self.teams
                 .push(crate::entities::Team::new(i as u8, t.player));
@@ -410,6 +415,48 @@ impl World {
             None => self.turn.phase = TurnPhase::Deploy { team: first },
         }
         Ok(())
+    }
+
+    /// [`World::setup_match`]'s points on a map with sides (#530): `None` without sides or
+    /// when some side lacks room for its teams.
+    fn sided_points(&self, points: &[IVec2], teams: &[TeamSetup]) -> Option<Vec<IVec2>> {
+        let sides = self.sides as usize;
+        if sides < 2 {
+            return None;
+        }
+        let w = self.terrain.width().max(1) as i32;
+        let side_of = |p: &IVec2| ((p.x.max(0) as usize * sides) / w as usize).min(sides - 1);
+        let mut queues: Vec<Vec<IVec2>> = Vec::new();
+        for s in 0..sides {
+            let want: usize = teams
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| i % sides == s)
+                .map(|(_, t)| t.worms as usize)
+                .sum();
+            let pts: Vec<IVec2> = points.iter().copied().filter(|p| side_of(p) == s).collect();
+            if pts.len() < want {
+                return None;
+            }
+            // Reversed, so popping takes them in spread order.
+            let mut q = spread_points(&pts, want);
+            q.truncate(want);
+            q.reverse();
+            queues.push(q);
+        }
+        // The same deal as `setup_match`: round by round, team by team.
+        let mut placed = alloc::vec![0u8; teams.len()];
+        let total: usize = teams.iter().map(|t| t.worms as usize).sum();
+        let mut out = Vec::with_capacity(total);
+        while out.len() < total {
+            for (i, t) in teams.iter().enumerate() {
+                if placed[i] < t.worms {
+                    out.push(queues[i % sides].pop()?);
+                    placed[i] += 1;
+                }
+            }
+        }
+        Some(out)
     }
 
     fn team_alive(&self, team: TeamId) -> bool {

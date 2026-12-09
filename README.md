@@ -275,6 +275,7 @@ The map type and the theme are independent, so any type works with any theme.
 | `floating_platforms` | Slabs hanging in the air over a long drop. |
 | `sky_arena` | A few thin, wide platforms high above the void. |
 | `canyon` | Two cliffs either side of a chasm, linked by girder bridges. |
+| `forts` | Two fortresses facing each other across the sea: keeps of rooms with hatches between floors, towers, battlements, arrow slits and a braced balcony, in the theme's stone (brick, ice or concrete). Each team starts in its own fort. |
 | `maze` | A braided maze with thick walls. |
 | `ice_shelf` | A slippery ice shelf with crevasses and icebergs. |
 | `volcano` | A cone with a lava-filled crater and lava lowlands. |
@@ -438,6 +439,7 @@ sudden death, mole selection, vehicles, and per-weapon ammo and damage. The pres
 | `vehicles_only` | Fight from tanks and helicopters; crates bring more vehicles. |
 | `survivor` | One tough mole per team, four teams, no health crates, early sudden death. |
 | `blast_zone` | Bigger explosions, harder falls and the weather turns hostile. |
+| `forts` | Two castles across the sea, one team in each. No rope, jetpack or teleport: bring them down with artillery. |
 
 ### Writing your own
 

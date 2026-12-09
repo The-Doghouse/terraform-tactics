@@ -1,0 +1,25 @@
+Scheme(
+    id: "forts",
+    name: "Forts",
+    description: "Two castles across the sea. No crossing: bring them down with artillery.",
+    match: (turn_time_s: 45.0, retreat_time_s: 3.0, round_time_limit_min: 20.0),
+    // A later sudden death: forts take a while to crack.
+    sudden_death: (trigger_turn: 40, mode: WaterRise),
+    map: (map_type: "forts", object_density: 0.1),
+    crates: (rate: 0.3),
+    misc: (deferred_death: true),
+    weapons: {
+        // No way across: the strait is the point.
+        "grapple_rope": (ammo: Limited(0), crate_probability: 0.0),
+        "bungee": (ammo: Limited(0), crate_probability: 0.0),
+        "jetpack": (ammo: Limited(0), crate_probability: 0.0),
+        "teleport": (ammo: Limited(0), crate_probability: 0.0),
+        // Heavy artillery.
+        "mortar": (ammo: Infinite),
+        "homing_missile": (ammo: Limited(3)),
+        "air_strike": (ammo: Limited(2)),
+        "napalm_strike": (ammo: Limited(1)),
+        "thunder_grenade": (ammo: Limited(1), delay_turns: 4),
+        "cluster_bomb": (ammo: Limited(4)),
+    },
+)

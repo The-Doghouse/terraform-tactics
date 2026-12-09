@@ -94,18 +94,29 @@ fn a_strong_ai_hurts_the_enemy_more_than_itself() {
 #[test]
 fn decisions_are_deterministic() {
     let c = content();
-    let w = world(&c, 5);
-    let mut until_aim = w.clone();
-    while !(matches!(until_aim.turn.phase, TurnPhase::Aim)
-        && until_aim.turn.team == Some(TeamId(0)))
-    {
-        until_aim.step(&TickInput::empty(until_aim.tick, 2), &c);
+    // The first of a few maps where the opening shot is worth taking (on some, nothing
+    // scores and the AI rightly declines): the same AI decides the same way twice.
+    let mut decided = 0;
+    for map_seed in 5..12 {
+        let w = world(&c, map_seed);
+        let mut until_aim = w.clone();
+        while !(matches!(until_aim.turn.phase, TurnPhase::Aim)
+            && until_aim.turn.team == Some(TeamId(0)))
+        {
+            until_aim.step(&TickInput::empty(until_aim.tick, 2), &c);
+        }
+        let d = |seed| {
+            AiPlayer::new(Profile::for_difficulty(4), seed).decide(&until_aim, &c, PlayerId(0), 2)
+        };
+        assert_eq!(d(1), d(1), "map {map_seed}");
+        if d(1).is_some() {
+            decided += 1;
+            if decided == 2 {
+                break;
+            }
+        }
     }
-    let d = |seed| {
-        AiPlayer::new(Profile::for_difficulty(4), seed).decide(&until_aim, &c, PlayerId(0), 2)
-    };
-    assert_eq!(d(1), d(1));
-    assert!(d(1).is_some());
+    assert!(decided >= 2, "it took a shot on some maps");
 }
 
 #[test]
