@@ -85,11 +85,16 @@ fn blast(content: &Content, weapon: WeaponId) -> Option<(Fx, Fx)> {
         .iter()
         .filter_map(|e| match e {
             EffectSpec::Explosion(x) => Some((x.damage, x.radius_px)),
-            EffectSpec::Cloud(c) => Some(((c.damage + c.poison) * 2, c.radius_px * 3 / 4)),
+            // A cloud stings evenly across its reach and poisons (#726: the forward model's
+            // toll); doubled against the filter's linear falloff, so gas makes the
+            // shortlist and the forward model judges it.
+            EffectSpec::Cloud(c) => Some(((c.damage * 2 + c.poison * 3) * 2, c.radius_px * 3 / 4)),
+            // A well drags moles into its collapse: its blast, doubled, over two thirds of
+            // its pull.
             EffectSpec::Attract(a) => {
                 let b = a.blast.as_deref().and_then(|b| content.weapons.id_of(b))?;
                 let (d, r) = blast(content, b)?;
-                Some((d, r.max(a.radius_px / 2)))
+                Some((d * 2, r.max(a.radius_px * 2 / 3)))
             }
             _ => None,
         })
@@ -697,8 +702,10 @@ pub fn simulate(
             fired = true;
         }
         // Settled: out of the shot's phases, and any charge it left behind has gone off.
+        // A gravity well (#726) pulls on into the retreat: wait for its collapse.
         let settled = fired
             && sim.projectiles.iter().all(|(_, p)| p.weather)
+            && sim.hazards.wells.is_empty()
             && !matches!(
                 phase,
                 TurnPhase::Charge | TurnPhase::Fire | TurnPhase::Flight | TurnPhase::Settle { .. }
@@ -715,6 +722,14 @@ pub fn simulate(
     // The Reckoning comes after the retreat (#567): doomed moles go off then, so count what
     // their blasts will do to the moles round them, as if the shot had done it.
     for (id, hurt) in reckoning_toll(&sim, content) {
+        if let Some(a) = after.iter_mut().find(|a| a.0 == id) {
+            a.2 = (a.2 - hurt).max(Fx::ZERO);
+        }
+    }
+    // Gas (#726): what clouds will still do after the shot settles. Each mole inside a
+    // cloud the shot laid takes its sting at this turn's end and likely the next, and
+    // poison it caught drains it at every Deploy until it's healed (three are counted).
+    for (id, hurt) in cloud_toll(world, &sim) {
         if let Some(a) = after.iter_mut().find(|a| a.0 == id) {
             a.2 = (a.2 - hurt).max(Fx::ZERO);
         }
@@ -742,6 +757,34 @@ pub fn simulate(
     // worth the same to us.
     score += device_worth(&sim, team) - device_worth(world, team);
     (score, ticks, fired)
+}
+
+/// What the clouds laid between `before` and `after` will do to each mole (#726): a new
+/// cloud's sting twice for every mole inside it, and three times the poison a mole caught
+/// (it drains at each Deploy until healed, never below 1 HP).
+pub fn cloud_toll(before: &World, after: &World) -> Vec<(WormId, Fx)> {
+    let fresh: Vec<&tt_sim::hazards::Cloud> = after
+        .hazards
+        .clouds
+        .iter()
+        .filter(|c| !before.hazards.clouds.iter().any(|o| o.pos == c.pos))
+        .collect();
+    after
+        .worms
+        .iter()
+        .filter(|(_, w)| w.is_alive())
+        .filter_map(|(id, w)| {
+            let was = before.worms.get(id).map_or(Fx::ZERO, |o| o.poison);
+            let caught = (w.poison - was).max(Fx::ZERO);
+            let sting: Fx = fresh
+                .iter()
+                .filter(|c| (w.pos - c.pos).length() <= c.radius())
+                .map(|c| c.damage)
+                .sum();
+            let toll = (sting * 2 + caught * 3).min((w.health - Fx::ONE).max(Fx::ZERO));
+            (toll > Fx::ZERO).then_some((id, toll))
+        })
+        .collect()
 }
 
 /// Does `weapon` set down a device (#692)?

@@ -886,7 +886,7 @@ doomsday, nuclear test, meteor shower, tsunami, earthquake-in-a-can).
   walking bombs: `AirStrike` with a `Walk` body). Clouds draw as turning, breathing green
   puffs; wells as a dark core under a violet glow with rings drawn in and sparks
   spiralling (`SceneState::hazards`). The AI scores clouds and wells through its forward
-  model; it doesn't use the boosts yet.
+  model and plays the boosts (#726, §9.4).
 - Placed charges and fused charges at rest don't hold Flight (`Projectile::placed`, #141):
   the shooter retreats while the fuse burns and the final Settle waits for the blast.
 - **Strikes by plane** (#662, `AirStrikeSpec::plane_speed`): a plane flies over the way
@@ -1242,6 +1242,13 @@ count simulated ticks; `AiPlayer::with_deadline` adds a wall-clock cut-off).
 - **The Reckoning** (#567): a simulated shot stops when it settles, before the doomed go
   off, so `reckoning_toll` adds each doomed mole's `death_blast` (linear falloff from each
   mole's edge, no chains) to the score, and a kill beside its own moles costs the AI.
+- **Gas, wells and boosts** (#726): a simulated shot waits for every gravity well to
+  collapse, and `search::cloud_toll` adds what new clouds will still do (each mole inside
+  takes the sting twice, and three times the poison it caught), as the Reckoning's toll
+  does; the filter doubles a cloud's and a well's value against its linear falloff so
+  they make the shortlist. Boosts are played like specials (tier 2+): double damage before
+  a shot worth 25 HP or more (`player::boost_for_shot`), the laser sight before a spread
+  hitscan shot worth 10, quick walk before a walk over `QUICK_WALK_PX` (120).
 - **Ammo has a price** (#688, `search::ammo_cost`): a limited weapon's shot scores 6 HP
   less plus 12 shared over the rounds left (18 for the last), in the filter and the forward
   model, so the AI saves scarce weapons for the shot that needs them. Hitscan candidates

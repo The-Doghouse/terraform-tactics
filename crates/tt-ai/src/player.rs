@@ -345,7 +345,26 @@ impl AiPlayer {
         if self.walked != Some(turn) && self.profile.walk_spots > 0 {
             self.walked = Some(turn);
             if let Some(x) = self.better_spot(world, content, active.worm) {
-                self.exec = Some(Executor::new([Step::Wait(lo), Step::WalkTo(x)]));
+                // A long walk goes quicker with quick walk (#726).
+                let far = world
+                    .worms
+                    .get(active.worm)
+                    .is_some_and(|w| (w.pos.x.floor_int() as i32 - x).abs() > QUICK_WALK_PX);
+                let quick = if far && self.profile.difficulty >= 2 {
+                    boost_of(world, content, active.worm, BoostKind::Quick)
+                } else {
+                    None
+                };
+                let mut steps = vec![Step::Wait(lo)];
+                if let Some(weapon) = quick {
+                    steps.extend([
+                        Step::Cmd(Command::SelectWeapon { weapon }),
+                        Step::Hold(tt_proto::Buttons::FIRE, 1),
+                        Step::Wait(CRAFT_SETTLE_TICKS),
+                    ]);
+                }
+                steps.push(Step::WalkTo(x));
+                self.exec = Some(Executor::new(steps));
                 self.shooting = false;
                 return;
             }
@@ -378,7 +397,21 @@ impl AiPlayer {
         match self.decide(world, content, player, players) {
             Some(d) => {
                 let aim = world.worms.get(active.worm).map_or(Fx::ZERO, |w| w.aim);
-                self.exec = Some(Executor::new(self.steps(&d.planned, aim)));
+                let mut steps: Vec<Step> = Vec::new();
+                // A boost first (#726), when the shot is worth it: double damage before a
+                // big hit, the laser sight before a spread-out hitscan shot.
+                if self.profile.difficulty >= 2 {
+                    if let Some(boost) = boost_for_shot(world, content, active.worm, &d) {
+                        steps.extend([
+                            Step::Wait(lo),
+                            Step::Cmd(Command::SelectWeapon { weapon: boost }),
+                            Step::Hold(tt_proto::Buttons::FIRE, 1),
+                            Step::Wait(CRAFT_SETTLE_TICKS),
+                        ]);
+                    }
+                }
+                steps.extend(self.steps(&d.planned, aim));
+                self.exec = Some(Executor::new(steps));
                 self.shooting = true;
                 self.awaiting = None;
             }
@@ -1046,6 +1079,74 @@ pub fn special_choice(
         _ => false,
     });
     want.then_some(card.special)
+}
+
+/// Walks longer than this take quick walk first, when the team has it (#726).
+pub const QUICK_WALK_PX: i32 = 120;
+
+/// The instant boosts (#524) the AI plays (#726).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoostKind {
+    /// Double damage (`Rally`).
+    Rally,
+    /// Laser sight.
+    Laser,
+    /// Quick walk.
+    Quick,
+}
+
+/// A boost of `kind` the team of `worm` can use now: an instant utility, not a leader's
+/// special, with ammo and not refused.
+pub fn boost_of(
+    world: &World,
+    content: &Content,
+    worm: tt_proto::WormId,
+    kind: BoostKind,
+) -> Option<tt_proto::WeaponId> {
+    use tt_content::weapon::{BuffKind, EffectSpec, Tag};
+    let team = world.worms.get(worm)?.team;
+    content.weapons.iter().find_map(|(id, w)| {
+        if !tt_sim::firing::instant(w) || w.tags.contains(&Tag::Leader) {
+            return None;
+        }
+        let fits = w.effects.iter().any(|e| match (e, kind) {
+            (EffectSpec::Rally(_), BoostKind::Rally) => true,
+            (EffectSpec::Buff(b), BoostKind::Laser) => b.kind == BuffKind::LaserSight,
+            (EffectSpec::Buff(b), BoostKind::Quick) => b.kind == BuffKind::QuickWalk,
+            _ => false,
+        });
+        let usable = world
+            .weapon_status(content, team, id)
+            .is_some_and(|s| s.usable());
+        (fits && usable).then_some(id)
+    })
+}
+
+/// The boost worth playing before decision `d` (#726): double damage when the shot is
+/// worth 25 HP or more (twice that is a kill or close to it), else the laser sight before
+/// a hitscan shot with spread worth 10 or more. Never when the turn has already been
+/// boosted.
+pub fn boost_for_shot(
+    world: &World,
+    content: &Content,
+    worm: tt_proto::WormId,
+    d: &Decision,
+) -> Option<tt_proto::WeaponId> {
+    use tt_content::weapon::LaunchKind;
+    if d.score >= Fx::from_int(25) && world.turn.rally.is_none() {
+        if let Some(b) = boost_of(world, content, worm, BoostKind::Rally) {
+            return Some(b);
+        }
+    }
+    let w = content.weapons.get(d.planned.weapon)?;
+    let spread = match &w.launch {
+        LaunchKind::Hitscan(h) => h.spread_deg > Fx::ZERO,
+        _ => false,
+    };
+    if spread && d.score >= Fx::from_int(10) && !world.turn.laser {
+        return boost_of(world, content, worm, BoostKind::Laser);
+    }
+    None
 }
 
 /// The recipe the AI crafts now, if any is ready and worth at least 12 points: the best,
