@@ -354,6 +354,8 @@ pub struct World {
     pub structures: Vec<tt_proto::Structure>,
     /// Warp pipes (#717) and what's passing through them.
     pub pipes: crate::pipes::PipeState,
+    /// Geysers and lava vents (#730).
+    pub vents: crate::vents::VentState,
     /// Living trees (#718).
     pub flora: crate::flora::FloraState,
     /// Gas clouds and gravity wells (#524).
@@ -416,6 +418,7 @@ impl World {
             terrain,
             structures: Vec::new(),
             pipes: Default::default(),
+            vents: Default::default(),
             flora: Default::default(),
             hazards: Default::default(),
             rules: Rules::for_content(content),
@@ -447,6 +450,7 @@ impl World {
             object_points,
             barrel_points,
             structures,
+            vents,
             ..
         } = generate_map_with(
             &Registry::standard(),
@@ -461,6 +465,7 @@ impl World {
         world.rules.flora = crate::flora::Flora::for_theme(&map.theme.0);
         world.place_map_objects(content, &object_points);
         world.place_barrels(content, &barrel_points);
+        world.vents = crate::vents::VentState::from_points(&vents);
         Ok((world, spawn_points))
     }
 
@@ -780,6 +785,7 @@ impl World {
             terrain: u128,
             rules: &'a Rules,
             pipes: &'a crate::pipes::PipeState,
+            vents: &'a crate::vents::VentState,
             flora: &'a crate::flora::FloraState,
             hazards: &'a crate::hazards::HazardState,
         }
@@ -807,6 +813,7 @@ impl World {
             // Presentation only (#649): the walls are in the terrain.
             structures: _,
             pipes,
+            vents,
             flora,
             hazards,
             diagnostics: _,
@@ -833,6 +840,7 @@ impl World {
             terrain: terrain.state_hash(),
             rules,
             pipes,
+            vents,
             flora,
             hazards,
         });
@@ -1042,5 +1050,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0x2cc6_6340_ba10_6870_65dc_4b14_9aef_e008;
+    const GOLDEN: u128 = 0xf793_c8ea_d0bc_e678_9e5f_a959_faab_43e1;
 }

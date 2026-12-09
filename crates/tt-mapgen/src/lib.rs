@@ -292,6 +292,8 @@ pub struct GeneratedMap {
     pub barrel_points: Vec<IVec2>,
     /// The set pieces placed (#696), for presentation, tools and tests.
     pub set_pieces: Vec<setpieces::SetPiece>,
+    /// Geysers and lava vents (#730), for the sim to erupt.
+    pub vents: Vec<setpieces::VentPoint>,
     /// Bases of the scenery props already stamped into `terrain` (#367); see
     /// [`place_scenery`]. Imported maps get none.
     pub scenery: Vec<IVec2>,
@@ -484,6 +486,7 @@ pub fn generate_map_with(
         GeneratedMap {
             object_points,
             barrel_points: set_pieces.barrels,
+            vents: set_pieces.vents,
             set_pieces: set_pieces.pieces,
             scenery,
             structures,

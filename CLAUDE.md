@@ -738,6 +738,21 @@ apart. Each is built of what the sim already acts on, so a match needs no code f
   pour it into the valley.
 - **Ammo dump**: six oil barrels 12 px apart on level, open ground
   (`GeneratedMap::barrel_points`, placed by `World::place_barrels`); they chain (§9.3).
+- **Vent** (#730, `build_vent`): a geyser (grassland, jungle, arctic) or a lava vent
+  (volcanic, alien; `vent_kind`) in a low rock rim with a pit, on level ground with a
+  140 px clear column over it, up to half as many as the other kinds. Mapgen rolls its
+  schedule (`VentPoint`: every 3–5 turns, first after 2 to period + 1) into
+  `GeneratedMap::vents`; the sim keeps them as `World::vents` (`tt_sim::vents`, in the
+  checksum). At each `EnvironmentalTick` a vent counts down: one turn ahead it rumbles
+  (`SimEvent::VentRumbling`), at zero it erupts (`VentErupted`), throwing everything in
+  its column (`COLUMN_HALF` 16 px either side, `COLUMN_PX` 180 up) straight up, moles on a
+  fresh fling (a geyser ~150 px, unhurt; lava ~100 px and `LAVA_DAMAGE` 20 HP), and a
+  lava vent leaves `LAVA_PIXELS` (140) of lava over its mouth for the liquid CA. The
+  Interlude waits for what it threw to land (`VentState::erupted`). The HUD dots a due
+  vent's column under a pulsing GEYSER NEXT / ERUPTS NEXT plate (pointing at any vent
+  says how many turns), the scene jets spray or fire for `JET_S` (1.1 s) with steam or
+  smoke rolling off (`SceneState::step_jets`), and the AI won't end its walk on a due
+  vent (`player::vent_risk`).
 
 Spawn points under a piece (or round a dump) are removed, keeping at least the match's
 minimum. `GeneratedMap::set_pieces` lists them for tools. In the arctic, wildlands'
@@ -1594,8 +1609,12 @@ closed form, #409):
   `MOLE_DEAD_ZONE` 22% × 28% of the half-view) so its steps don't make the world swim; a
   wide one (70%) while the mouse aims it, so the view never slides under a still pointer.
   Projectiles and outcomes are followed exactly. A long way to go eases at down to 0.45× the
-  follow rate (a cinematic hand-over, not a whip pan). Once caught up, the target is held
-  within `keep_in_view` (80%) of the half-view however fast it goes. A flight of more than
+  follow rate (a cinematic hand-over, not a whip pan). Once caught up, a target past
+  `keep_in_view` (80%) of the half-view is drawn back at `KEEP_RATE` (30/s), never past
+  `HARD_KEEP` (95%), so a shot reaching the edge of the view doesn't stop dead on screen;
+  while the view chases something fast (`chasing`: locked on, over 120 px/s) the map's
+  bounds give way and it eases back inside afterwards, so it neither brakes at the map's
+  edge nor lunges once the shot has left. A flight of more than
   1.5 half-views (a turn's hand-over) swoops (`swoop`): it pulls back to as little as 55% of
   the zoom as it goes and settles in as it arrives. A shot in flight is framed with where
   it will be `SHOT_LOOK_S` (0.9 s) later (`Game::fit_projectiles`), so a fast shell pulls

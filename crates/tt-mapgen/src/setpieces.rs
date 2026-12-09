@@ -7,6 +7,9 @@
 //! - **Dam**: a wall at the lip of a ledge holding back a reservoir. Breach it and the
 //!   liquid automaton (§8.2) floods the ground below.
 //! - **Ammo dump**: a row of oil barrels on level ground, which chain (§9.3).
+//! - **Vent** (#730): a geyser (grassland, jungle, arctic) or a lava vent (volcanic, alien)
+//!   in a low rock rim on level ground. The sim erupts it every few turns, telegraphed a
+//!   turn ahead (`tt_sim::vents`); mapgen only builds the rim and picks its schedule.
 //!
 //! Placed after structures and before objects, on the map seed's own stream, keeping the
 //! spawn count, and only on open ground; integer arithmetic only.
@@ -28,6 +31,21 @@ pub enum SetPieceKind {
     Dam,
     /// A barrel dump; `at` is its middle, on the ground.
     AmmoDump,
+    /// A geyser or lava vent (#730); `at` is its mouth.
+    Vent,
+}
+
+/// A vent the sim should erupt (#730).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VentPoint {
+    /// The mouth: the air pixel just above the floor of its pit.
+    pub at: IVec2,
+    /// Lava rather than water.
+    pub lava: bool,
+    /// Turns between eruptions (3–5).
+    pub period: u8,
+    /// Turns until the first eruption (2 to `period + 1`), so vents don't erupt together.
+    pub first: u8,
 }
 
 /// One placed set piece.
@@ -46,6 +64,8 @@ pub struct SetPieces {
     pub pieces: Vec<SetPiece>,
     /// Where barrels stand (centre of their foot), for the sim to place.
     pub barrels: Vec<IVec2>,
+    /// Vents (#730), for the sim to erupt.
+    pub vents: Vec<VentPoint>,
 }
 
 /// Barrels in a dump, and the gap from one to the next (a barrel is ~10 px wide).
@@ -63,6 +83,45 @@ fn top(t: &Terrain, x: i32) -> i32 {
 
 fn air(t: &Terrain, x: i32, y: i32) -> bool {
     t.material_at(x, y) == m::AIR
+}
+
+/// Whether a theme's vents are lava (`Some(true)`), geysers (`Some(false)`) or absent.
+pub fn vent_kind(theme: &str) -> Option<bool> {
+    match theme {
+        "volcanic" | "alien" => Some(true),
+        "grassland" | "jungle" | "arctic" => Some(false),
+        _ => None,
+    }
+}
+
+/// Half the width of a vent's rim, px.
+pub const VENT_RIM: i32 = 12;
+
+/// Build a vent's rim on level ground whose surface is at `floor` (the first solid row)
+/// around `x`: a low mound of rock, highest beside the mouth, with a pit 5 px wide down
+/// into the ground. Writes rock into air and carves the pit; returns the mouth.
+pub fn build_vent(t: &mut Terrain, x: i32, floor: i32) -> IVec2 {
+    for dx in -VENT_RIM..=VENT_RIM {
+        let a = dx.abs();
+        let rise = if a <= 2 {
+            0
+        } else {
+            (7 - (a - 3) * 7 / (VENT_RIM - 2)).max(1)
+        };
+        for y in floor - rise..floor {
+            if air(t, x + dx, y) {
+                t.set(x + dx, y, m::ROCK);
+            }
+        }
+    }
+    // The pit: 5 wide, 4 deep, lined with rock so a crater test still finds the vent.
+    for dx in -2..=2 {
+        for y in floor - 7..floor + 4 {
+            t.set(x + dx, y, m::AIR);
+        }
+        t.set(x + dx, floor + 4, m::ROCK);
+    }
+    IVec2::new(x, floor + 3)
 }
 
 /// What a dam is built of, by theme: wood burns (#689), ice melts.
@@ -336,6 +395,55 @@ pub fn place_set_pieces(
             at: IVec2::new(x, hi - 1),
         });
         dumps += 1;
+    }
+
+    // Vents: level ground open to the sky, by theme.
+    if let Some(lava) = vent_kind(theme) {
+        let mut vents = 0;
+        for &x in &xs {
+            if vents >= want.div_ceil(2) || !far(&out, x) {
+                continue;
+            }
+            let tops: Vec<i32> = (x - VENT_RIM..=x + VENT_RIM).map(|xx| top(t, xx)).collect();
+            let (lo, hi) = (
+                tops.iter().copied().min().unwrap_or(h),
+                tops.iter().copied().max().unwrap_or(h),
+            );
+            // Ground that stays ground under the pit: no liquid, no built material.
+            let floor = top(t, x);
+            let ground = (floor..floor + 12).all(|y| {
+                let mat = t.material_at(x, y);
+                mat == m::SOIL
+                    || mat == m::ROCK
+                    || mat == m::STRATA
+                    || mat == m::SAND
+                    || mat == m::SNOW
+            });
+            if hi - lo > 5 || hi >= water - 20 || !ground {
+                continue;
+            }
+            // A column it can throw a mole up through.
+            if (x - 16..=x + 16).any(|xx| (lo - 140..lo).any(|y| y >= 0 && !air(t, xx, y))) {
+                continue;
+            }
+            if !clear_spawns(spawns, x - 40, x + 40, lo - 60, hi + 20, min_spawns) {
+                continue;
+            }
+            let at = build_vent(t, x, floor);
+            let period = rng.int_in(3, 5) as u8;
+            let first = rng.int_in(2, i64::from(period) + 1) as u8;
+            out.vents.push(VentPoint {
+                at,
+                lava,
+                period,
+                first,
+            });
+            out.pieces.push(SetPiece {
+                kind: SetPieceKind::Vent,
+                at,
+            });
+            vents += 1;
+        }
     }
     out
 }

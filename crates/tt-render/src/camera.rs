@@ -75,6 +75,15 @@ pub const ROLL_FROM: f32 = 0.55;
 pub const MAX_ROLL: f32 = 0.026;
 /// The kick spring's frequency (Hz) and damping ratio (#590).
 const KICK_HZ: f32 = 4.2;
+/// The furthest past the centre, as a share of the half-view, a followed target can get
+/// before the view is pinned to it; past `keep_in_view` it is drawn after the target at
+/// [`KEEP_RATE`] instead.
+pub const HARD_KEEP: f32 = 0.95;
+/// How fast the view closes on a target past `keep_in_view`, per second.
+pub const KEEP_RATE: f32 = 30.0;
+/// A followed target faster than this (world px/s) may stretch the bounds before it leaves
+/// the map.
+pub const FAST_TARGET_PX_S: f32 = 120.0;
 const KICK_DAMPING: f32 = 0.38;
 
 /// Smooth follow with lookahead, zoom easing, explosion auto-zoom and trauma-based shake.
@@ -201,6 +210,15 @@ impl CameraController {
         }
     }
 
+    /// Following something fast that the view has caught up with (a shot in flight): the
+    /// map's bounds don't hold the view back from it.
+    fn chasing(&self) -> bool {
+        !self.manual
+            && self.target.is_some()
+            && self.locked
+            && self.target_velocity.length() > FAST_TARGET_PX_S
+    }
+
     /// Add shake (e.g. from a `SimEvent::Explosion`'s `shake`), clamped to 1, scaled by the
     /// player's [`CameraController::shake_strength`].
     pub fn add_trauma(&mut self, amount: f32) {
@@ -316,14 +334,22 @@ impl CameraController {
                         v.clamp(a, b)
                     }
                 };
-                goal.x = inside(goal.x, lo.x, hi.x, t.x, min.x, max.x);
-                goal.y = inside(goal.y, lo.y, hi.y, t.y, min.y, max.y);
+                // A fast target the view is locked on (a shot) is followed past the edge
+                // as it goes, the bounds giving way below, so the spring never brakes into
+                // the edge and then lunges when the shot leaves the map.
+                if !self.chasing() {
+                    goal.x = inside(goal.x, lo.x, hi.x, t.x, min.x, max.x);
+                    goal.y = inside(goal.y, lo.y, hi.y, t.y, min.y, max.y);
+                }
             }
             let (x, v) = spring(self.camera.center - goal, self.velocity, rate, dt);
             self.camera.center = goal + x;
             self.velocity = v;
-            // However fast it goes, the target stays on screen.
+            // However fast it goes, the target stays on screen: past `keep_in_view` the view
+            // is drawn after it quickly but smoothly (a hard hold would stop it dead on
+            // screen in one frame, a lurch), and never lets it past `HARD_KEEP`.
             let limit = half * self.keep_in_view.clamp(0.1, 1.0);
+            let hard = half * HARD_KEEP.max(self.keep_in_view);
             let rel = t - self.camera.center;
             let over = rel - rel.clamp(-limit, limit);
             // Only once caught up, and for the same thing moving on: a jump to a new target
@@ -337,7 +363,9 @@ impl CameraController {
             if over == Vec2::ZERO {
                 self.locked = true;
             } else if self.locked {
-                self.camera.center += over;
+                self.camera.center += over * (1.0 - (-KEEP_RATE * dt).exp());
+                let rel = t - self.camera.center;
+                self.camera.center += rel - rel.clamp(-hard, hard);
             }
             self.last_target = Some(t);
         } else {
@@ -364,6 +392,16 @@ impl CameraController {
             // bounds stretch to keep it in view, on the axes it has left by.
             let mut stretched = false;
             if let (Some(t), false) = (self.target, self.manual) {
+                // Chasing a fast target: the bounds give way wherever the view is, and it
+                // eases back inside once the chase is over.
+                if self.chasing() {
+                    let c = self.camera.center;
+                    if c.x < lo.x || c.x > hi.x || c.y < lo.y || c.y > hi.y {
+                        lo = lo.min(c);
+                        hi = hi.max(c);
+                        stretched = true;
+                    }
+                }
                 if t.x < min.x || t.x > max.x {
                     lo.x = lo.x.min(t.x);
                     hi.x = hi.x.max(t.x);
@@ -591,6 +629,45 @@ mod tests {
     }
 
     #[test]
+    fn a_shot_crossing_the_edge_of_the_map_glides_on_screen() {
+        // A shell flying out past the map's side: the view neither stops at the edge (its
+        // screen speed jumping) nor lunges after it once it has left, and it eases back
+        // inside when the shot is gone.
+        let mut k = CameraController::new(cam());
+        let half = k.camera.viewport / (2.0 * k.camera.zoom);
+        let c = k.camera.center;
+        k.bounds = Some((c - half * 1.5, c + half * 1.5));
+        let mut t = c;
+        let v = Vec2::new(600.0, -60.0);
+        let dt = 1.0 / 144.0;
+        let mut screen = Vec::new();
+        for _ in 0..(144 * 3) {
+            t += v * dt;
+            k.target = Some(t);
+            k.target_velocity = v;
+            k.update(dt);
+            screen.push(t - k.camera.center);
+        }
+        assert!(t.x > c.x + half.x * 3.0, "it left the map");
+        for w in screen.windows(3).skip(144) {
+            let jerk = ((w[2] - w[1]) - (w[1] - w[0])).length() / dt;
+            assert!(jerk < 200.0, "lurched {jerk:.0} px/s");
+            assert!(w[2].x.abs() <= half.x * HARD_KEEP + 1e-2);
+        }
+        // The shot is gone: back inside.
+        k.target = None;
+        k.target_velocity = Vec2::ZERO;
+        for _ in 0..(144 * 3) {
+            k.update(dt);
+        }
+        let (_, max) = k.bounds.unwrap();
+        assert!(
+            k.camera.center.x <= max.x - half.x + 1.0,
+            "eased back inside"
+        );
+    }
+
+    #[test]
     fn a_fast_target_never_leaves_the_screen() {
         let mut k = CameraController::new(cam());
         let half = k.camera.viewport / (2.0 * k.camera.zoom);
@@ -600,7 +677,7 @@ mod tests {
             k.target = Some(t);
             k.update(1.0 / 60.0);
             let rel = t - k.camera.center;
-            assert!(rel.x.abs() <= half.x * k.keep_in_view + 1e-2, "{rel:?}");
+            assert!(rel.x.abs() <= half.x * HARD_KEEP + 1e-2, "{rel:?}");
         }
     }
 

@@ -395,6 +395,9 @@ pub struct SceneSnapshot {
     pub objects: Vec<ObjSnap>,
     /// Warp pipes (#717): each pair's mouths (ground under the mouth, facing).
     pub pipes: Vec<[(Vec2, i8); 2]>,
+    /// Geysers and lava vents (#730): mouth, lava, and turn ends until it erupts (1: at
+    /// the end of this turn).
+    pub vents: Vec<(Vec2, bool, u8)>,
     /// Gas clouds (#524): centre, reach (px) and how much of its life is left (0–1).
     pub clouds: Vec<(Vec2, f32, f32)>,
     /// Gravity wells (#524): centre, reach (px) and how much of its pull is left (0–1).
@@ -1168,6 +1171,18 @@ impl SceneSnapshot {
                 })
                 .collect(),
             piped: world.pipes.trips.iter().map(|t| t.worm).collect(),
+            vents: world
+                .vents
+                .vents
+                .iter()
+                .map(|v| {
+                    (
+                        Vec2::new(v.at.x as f32 + 0.5, v.at.y as f32),
+                        v.lava,
+                        v.countdown,
+                    )
+                })
+                .collect(),
             clouds: world
                 .hazards
                 .clouds
@@ -1763,6 +1778,8 @@ pub const HOP_S: f32 = 0.38;
 /// A running helicopter's rotor raises dust from ground (or spray from the sea) this far
 /// below its skids, world px (#589).
 const DOWNWASH_PX: f32 = 110.0;
+/// How long an erupting vent's jet lasts, seconds (#730).
+pub const JET_S: f32 = 1.1;
 
 /// A standing mole's head relative to its centre (the rig's body and head offsets).
 fn head_of(centre: Vec2, radius: f32, facing: f32) -> Vec2 {
@@ -1882,6 +1899,9 @@ pub struct SceneState {
     anims: BTreeMap<WormId, WormAnim>,
     /// When each launch pad (#692) last flung someone, scene time.
     pad_flings: BTreeMap<tt_proto::ObjectId, f32>,
+    /// Erupting vents (#730): mouth, lava, and when it erupted (scene time); each jets
+    /// spray or fire for [`JET_S`].
+    jets: Vec<(Vec2, bool, f32)>,
     rng: PresentationRng,
     spawns: Vec<Particle>,
     instances: [Vec<SpriteInstance>; LAYERS],
@@ -2042,6 +2062,7 @@ impl Default for SceneState {
         SceneState {
             anims: BTreeMap::new(),
             pad_flings: BTreeMap::new(),
+            jets: Vec::new(),
             rng: PresentationRng::new(0x9E37_79B9_7F4A_7C15),
             spawns: Vec::new(),
             instances: Default::default(),
@@ -3303,6 +3324,77 @@ impl SceneState {
         }
     }
 
+    /// Erupting vents (#730): every frame for [`JET_S`], a jet of spray (a geyser) or of
+    /// lava drops and sparks (a vent) shoots up the column, strongest at the start and
+    /// falling away, with steam or smoke rolling off its top.
+    fn step_jets(&mut self, dt: f32, time: f32) {
+        let jets = std::mem::take(&mut self.jets);
+        for &(p, lava, t0) in &jets {
+            let age = time - t0;
+            if !(0.0..JET_S).contains(&age) {
+                continue;
+            }
+            let k = 1.0 - age / JET_S;
+            let n = ((if lava { 160.0 } else { 260.0 }) * dt * (0.4 + k)) as u32 + 1;
+            for _ in 0..n {
+                let up = self.rng.range(300.0, 480.0) * (0.55 + 0.45 * k);
+                let side = self.rng.range(-26.0, 26.0);
+                let at = p + Vec2::new(self.rng.range(-3.0, 3.0), -2.0);
+                let (kind, color, size) = if lava {
+                    if self.rng.range(0.0, 1.0) < 0.6 {
+                        (
+                            ParticleKind::Droplet,
+                            [4.0, 1.3, 0.25, 1.0],
+                            self.rng.range(2.5, 4.5),
+                        )
+                    } else {
+                        (
+                            ParticleKind::Spark,
+                            [4.5, 2.2, 0.6, 1.0],
+                            self.rng.range(1.2, 2.2),
+                        )
+                    }
+                } else {
+                    (
+                        ParticleKind::Droplet,
+                        [0.82, 0.9, 1.0, 0.85],
+                        self.rng.range(1.6, 3.4),
+                    )
+                };
+                let life = self.rng.range(0.9, 1.5);
+                self.spawns.push(Particle {
+                    pos: at.to_array(),
+                    vel: [side, -up],
+                    life,
+                    max_life: life,
+                    size,
+                    kind: kind as u32,
+                    color,
+                });
+            }
+            // Steam (or smoke) rolling off the top of the column.
+            if self.rng.range(0.0, 1.0) < dt * 14.0 {
+                let top = p - Vec2::new(0.0, self.rng.range(80.0, 170.0) * (0.5 + 0.5 * k));
+                let c = if lava {
+                    mix_rgb([0.2, 0.18, 0.17], self.particle_tint, 0.15, 0.7)
+                } else {
+                    [0.92, 0.94, 0.97, 0.45]
+                };
+                self.plume(
+                    top,
+                    1,
+                    Vec2::new(10.0, 10.0),
+                    (16.0, 28.0),
+                    (1.6, 2.8),
+                    c,
+                    24.0,
+                    0.0,
+                );
+            }
+        }
+        self.jets = jets.into_iter().filter(|j| time - j.2 < JET_S).collect();
+    }
+
     /// `count` lingering puffs around `at` (#512), within `spread` px, `size` px across,
     /// lasting `life` s, rising at `rise` px/s, appearing over `stagger` s.
     #[allow(clippy::too_many_arguments)]
@@ -4477,6 +4569,117 @@ impl SceneState {
                         Vec2::new(0.0, 0.0),
                     );
                 }
+                // A vent rumbles a turn ahead (#730): dust shaken off its rim and a wisp of
+                // steam or smoke from the mouth.
+                SimEvent::VentRumbling { at, lava } => {
+                    let p = Vec2::new(at.x as f32, at.y as f32);
+                    let (wisp, glow) = if *lava {
+                        ([0.3, 0.27, 0.25, 0.6], [3.0, 1.2, 0.3, 1.0])
+                    } else {
+                        ([0.85, 0.88, 0.9, 0.45], [0.8, 0.9, 1.0, 0.0])
+                    };
+                    self.plume(
+                        p,
+                        4,
+                        Vec2::new(3.0, 2.0),
+                        (8.0, 14.0),
+                        (1.6, 2.6),
+                        wisp,
+                        18.0,
+                        0.8,
+                    );
+                    self.burst(
+                        ParticleKind::Smoke,
+                        p,
+                        8,
+                        (10.0, 40.0),
+                        (0.4, 0.9),
+                        (3.0, 6.0),
+                        mix_rgb(self.particle_tint, [0.6, 0.55, 0.5], 0.5, 0.55),
+                        Vec2::new(0.0, -10.0),
+                    );
+                    if *lava {
+                        self.burst(
+                            ParticleKind::Spark,
+                            p,
+                            6,
+                            (20.0, 60.0),
+                            (0.4, 0.8),
+                            (1.0, 2.0),
+                            glow,
+                            Vec2::new(0.0, -60.0),
+                        );
+                    }
+                }
+                // A vent erupts (#730): a column of spray or fire as high as it throws.
+                SimEvent::VentErupted { at, lava } => {
+                    let p = Vec2::new(at.x as f32, at.y as f32);
+                    self.jets.push((p, *lava, self.time));
+                    if *lava {
+                        self.burst(
+                            ParticleKind::Droplet,
+                            p,
+                            60,
+                            (60.0, 160.0),
+                            (0.8, 1.4),
+                            (2.5, 4.5),
+                            [4.0, 1.4, 0.3, 1.0],
+                            Vec2::new(0.0, -260.0),
+                        );
+                        self.burst(
+                            ParticleKind::Spark,
+                            p,
+                            50,
+                            (30.0, 120.0),
+                            (0.8, 1.8),
+                            (1.5, 2.5),
+                            [4.0, 1.8, 0.5, 1.0],
+                            Vec2::new(0.0, -220.0),
+                        );
+                        let soot = mix_rgb([0.2, 0.18, 0.17], self.particle_tint, 0.15, 0.75);
+                        self.plume(
+                            p - Vec2::new(0.0, 60.0),
+                            10,
+                            Vec2::new(14.0, 50.0),
+                            (18.0, 34.0),
+                            (3.0, 5.0),
+                            soot,
+                            26.0,
+                            0.6,
+                        );
+                    } else {
+                        self.burst(
+                            ParticleKind::Droplet,
+                            p,
+                            90,
+                            (40.0, 120.0),
+                            (0.9, 1.5),
+                            (2.0, 3.5),
+                            [0.75, 0.88, 1.0, 0.9],
+                            Vec2::new(0.0, -330.0),
+                        );
+                        self.burst(
+                            ParticleKind::Droplet,
+                            p,
+                            30,
+                            (80.0, 200.0),
+                            (0.4, 0.8),
+                            (1.5, 2.5),
+                            [0.8, 0.9, 1.0, 0.8],
+                            Vec2::new(0.0, -120.0),
+                        );
+                        self.plume(
+                            p - Vec2::new(0.0, 80.0),
+                            12,
+                            Vec2::new(12.0, 70.0),
+                            (16.0, 30.0),
+                            (2.0, 3.5),
+                            [0.9, 0.92, 0.95, 0.5],
+                            30.0,
+                            0.5,
+                        );
+                    }
+                }
                 // A tree grew (#718): a puff of leaves drifting down from its crown.
                 SimEvent::TreeGrew { at, stage, .. } => {
                     let p = Vec2::new(at.x as f32, at.y as f32 + 6.0);
@@ -4614,6 +4817,7 @@ impl SceneState {
     pub fn new_match(&mut self) {
         self.anims.clear();
         self.pad_flings.clear();
+        self.jets.clear();
         self.spawns.clear();
         self.trail_accum = 0.0;
         self.spins.clear();
@@ -4678,6 +4882,7 @@ impl SceneState {
         }
         self.draw_crusts(atlas, time);
         self.draw_storm(atlas, cur.turn.storm_px, dt, time);
+        self.step_jets(dt, time);
 
         // Reactions (#516): a mole's team cheers when it hurts an enemy and facepalms when it
         // hurts itself; a kill gets a fist pump. Emotes play on the sending team's moles.

@@ -183,3 +183,110 @@ fn one_barrel_sets_off_the_dump() {
     }
     assert_eq!(w.objects.len(), 0, "the whole dump went up");
 }
+
+/// A world with one vent at x = 500 on flat ground at y = 400, erupting at the end of the
+/// coming turn, and moles at `moles`.
+fn vent_world(content: &Content, lava: bool, moles: &[IVec2]) -> (World, IVec2) {
+    let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+    ground(&mut t, 0, 1024, 400);
+    let mouth = tt_mapgen::setpieces::build_vent(&mut t, 500, 400);
+    let mut w = world(content, t, moles);
+    w.vents = tt_sim::vents::VentState::from_points(&[tt_mapgen::setpieces::VentPoint {
+        at: mouth,
+        lava,
+        period: 3,
+        first: 1,
+    }]);
+    (w, mouth)
+}
+
+/// Step until the turn ends and the next one starts, collecting events.
+fn through_turn_end(w: &mut World, content: &Content) -> Vec<SimEvent> {
+    let start = w.turn.turn_number;
+    w.turn.turn_ticks_left = 1;
+    let mut seen = Vec::new();
+    for _ in 0..3000 {
+        w.step(&TickInput::empty(w.tick, 2), content);
+        seen.extend(w.events.drain());
+        if w.turn.turn_number > start && w.active.is_some() {
+            break;
+        }
+    }
+    seen
+}
+
+#[test]
+fn a_geyser_throws_whoever_stands_on_it_and_tells_a_turn_ahead() {
+    let content = tt_content::load::workspace_content();
+    let moles = [IVec2::new(503, 394), IVec2::new(900, 394)];
+    let (mut w, mouth) = vent_world(&content, false, &moles);
+    let on = w
+        .worms
+        .iter()
+        .find(|(_, m)| (m.pos.x.floor_int() - 503).abs() < 20)
+        .map(|(id, _)| id)
+        .expect("a mole by the vent");
+    let hp = w.worms.get(on).unwrap().health;
+    // Watch the mole rise once the turn ends.
+    let start = w.turn.turn_number;
+    w.turn.turn_ticks_left = 1;
+    let (mut top, mut erupted, mut rumbled) = (i64::MAX, false, false);
+    for _ in 0..3000 {
+        w.step(&TickInput::empty(w.tick, 2), &content);
+        for e in w.events.drain() {
+            erupted |= matches!(e, SimEvent::VentErupted { lava: false, .. });
+            rumbled |= matches!(e, SimEvent::VentRumbling { .. });
+        }
+        top = top.min(w.worms.get(on).unwrap().pos.y.floor_int());
+        if w.turn.turn_number > start && w.active.is_some() {
+            break;
+        }
+    }
+    assert!(erupted, "it erupted at the turn's end");
+    assert!(
+        top < i64::from(mouth.y) - 100,
+        "thrown high: top {top}, mouth {}",
+        mouth.y
+    );
+    // The next turn starts only once the mole is down again, unhurt (a fresh fling).
+    let m = w.worms.get(on).unwrap();
+    assert_eq!(
+        m.motion.mode,
+        tt_sim::worm::MovementMode::Walk,
+        "landed first"
+    );
+    assert_eq!(m.health, hp, "a geyser doesn't hurt");
+    assert!(!rumbled, "period 3: not due again yet");
+    // Two turns later it is due: it rumbles at that turn's start.
+    let seen = through_turn_end(&mut w, &content);
+    assert!(!seen
+        .iter()
+        .any(|e| matches!(e, SimEvent::VentRumbling { .. })));
+    let seen = through_turn_end(&mut w, &content);
+    assert!(seen
+        .iter()
+        .any(|e| matches!(e, SimEvent::VentRumbling { .. })));
+    assert_eq!(w.vents.due().count(), 1);
+}
+
+#[test]
+fn a_lava_vent_burns_and_pours_lava() {
+    let content = tt_content::load::workspace_content();
+    let moles = [IVec2::new(497, 394), IVec2::new(900, 394)];
+    let (mut w, mouth) = vent_world(&content, true, &moles);
+    let total = |w: &World| w.worms.iter().map(|(_, m)| m.health).sum::<Fx>();
+    let before = total(&w);
+    let seen = through_turn_end(&mut w, &content);
+    assert!(seen
+        .iter()
+        .any(|e| matches!(e, SimEvent::VentErupted { lava: true, .. })));
+    assert!(
+        total(&w) <= before - Fx::from_int(tt_sim::vents::LAVA_DAMAGE),
+        "burned"
+    );
+    let lava = (mouth.x - 60..mouth.x + 60)
+        .flat_map(|x| (mouth.y - 40..mouth.y + 8).map(move |y| (x, y)))
+        .filter(|&(x, y)| w.terrain.material_at(x, y) == m::LAVA)
+        .count();
+    assert!(lava > 40, "lava poured out: {lava}");
+}

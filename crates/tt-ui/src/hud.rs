@@ -2776,6 +2776,80 @@ impl HudState {
             }
         }
 
+        // --- Vents (#730): one erupting at this turn's end shows its column, pulsing, under
+        // a warning plate; the others say when they go off while the pointer is near ---
+        for &(mouth, lava, countdown) in &cur.vents {
+            let s = camera.world_to_screen(mouth);
+            let near = self.pointer.is_some_and(|p| (p - s).length() < 40.0 * u);
+            if countdown != 1 && !near {
+                continue;
+            }
+            let due = countdown == 1;
+            let pulse = 0.55 + 0.45 * (time * 6.0).sin().abs();
+            let hue = if lava {
+                [1.0, 0.45, 0.2]
+            } else {
+                [0.6, 0.85, 1.0]
+            };
+            let a = if due { pulse } else { 0.6 };
+            let c = [hue[0], hue[1], hue[2], 0.9 * a];
+            if due {
+                let half = tt_sim::vents::COLUMN_HALF as f32;
+                let tall = tt_sim::vents::COLUMN_PX as f32;
+                let step = 10.0 / camera.zoom.max(0.1);
+                let n = (tall / step) as i32;
+                for side in [-half, half] {
+                    for i in 0..n {
+                        let w = mouth + Vec2::new(side, -(i as f32 + (time * 2.0).fract()) * step);
+                        let q = camera.world_to_screen(w);
+                        let d = 3.0 * u;
+                        batch.rect(
+                            q - Vec2::splat(d / 2.0 + u),
+                            Vec2::splat(d + 2.0 * u),
+                            [0.05, 0.04, 0.03, 0.6 * a],
+                        );
+                        batch.rect(q - Vec2::splat(d / 2.0), Vec2::splat(d), c);
+                    }
+                }
+            }
+            let label = match (due, lava) {
+                (true, true) => "ERUPTS NEXT".to_owned(),
+                (true, false) => "GEYSER NEXT".to_owned(),
+                (false, _) => format!("{} turns", countdown),
+            };
+            let w = HudBatch::text_width(&label, small);
+            let top = camera
+                .world_to_screen(
+                    mouth
+                        - Vec2::new(
+                            0.0,
+                            if due {
+                                tt_sim::vents::COLUMN_PX as f32
+                            } else {
+                                20.0
+                            },
+                        ),
+                )
+                .y
+                - small
+                - 6.0 * u;
+            if s.x + w < 0.0 || s.x - w > vp.x || top > vp.y {
+                continue;
+            }
+            batch.panel(
+                Vec2::new(s.x - w / 2.0 - 6.0 * u, top - 4.0 * u),
+                Vec2::new(w + 12.0 * u, small + 8.0 * u),
+                PLATE,
+            );
+            batch.text_centered(
+                &label,
+                s.x,
+                top,
+                small,
+                [hue[0], hue[1], hue[2], a.max(0.8)],
+            );
+        }
+
         // --- Devices (#692): what each covers, while the turn's mole holds a device or the
         // pointer is on one, and where the held one would reach from the mole ---
         self.device_rings(batch, cur, camera, u, time, vp);

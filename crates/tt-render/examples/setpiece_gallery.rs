@@ -2,7 +2,8 @@
 //! (run `cargo xtask assets` first). Three rows, each a set piece built by `tt_mapgen`'s own
 //! builders and set off by a blast, then stepped by the real sim with its events fed to
 //! the renderer as the app does (the first frame shows each before): a boulder on a chain under a shelf falling on a mole; a
-//! wooden dam breached, flooding the valley below; and an ammo dump going up in a chain.
+//! wooden dam breached, flooding the valley below; an ammo dump going up in a chain; and a
+//! geyser and a lava vent erupting under a mole (#730).
 //! Writes `target/screenshots/setpiece_gallery.png`.
 
 use glam::Vec2;
@@ -27,6 +28,8 @@ struct Row {
     blast_r: i32,
     centre: Vec2,
     ticks: [u32; 4],
+    /// Erupt this vent (#730) instead of the blast.
+    vent: Option<tt_sim::vents::Vent>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -35,7 +38,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gpu = Gpu::new_headless()?;
     let dirs =
         tt_render::style::GraphicsStyle::default().atlas_dirs(&root.join("assets/generated"));
-    let rows = vec![boulder(&content)?, dam(&content)?, dump(&content)?];
+    let rows = vec![
+        boulder(&content)?,
+        dam(&content)?,
+        dump(&content)?,
+        vent(&content, false)?,
+        vent(&content, true)?,
+    ];
     let mut frames = Vec::new();
     for mut row in rows {
         let mut r = Renderer::new(&gpu, CAPTURE_FORMAT, CELL);
@@ -50,7 +59,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut time = 0.0f32;
         for tick in 0..=row.ticks[3] {
             if tick == 1 {
-                blast(&mut row.world, &content, row.blast, row.blast_r);
+                match row.vent {
+                    Some(v) => tt_sim::vents::erupt(&mut row.world, v),
+                    None => blast(&mut row.world, &content, row.blast, row.blast_r),
+                }
             }
             if tick > 0 {
                 row.world
@@ -173,6 +185,7 @@ fn boulder(content: &Content) -> Result<Row, Box<dyn std::error::Error>> {
         blast_r: 12,
         centre: Vec2::new(500.0, 260.0),
         ticks: [0, 18, 32, 90],
+        vent: None,
     })
 }
 
@@ -189,6 +202,7 @@ fn dam(content: &Content) -> Result<Row, Box<dyn std::error::Error>> {
         blast_r: 14,
         centre: Vec2::new(420.0, 300.0),
         ticks: [0, 120, 480, 1500],
+        vent: None,
     })
 }
 
@@ -208,5 +222,26 @@ fn dump(content: &Content) -> Result<Row, Box<dyn std::error::Error>> {
         blast_r: 30,
         centre: Vec2::new(500.0, 300.0),
         ticks: [0, 12, 26, 70],
+        vent: None,
+    })
+}
+
+fn vent(content: &Content, lava: bool) -> Result<Row, Box<dyn std::error::Error>> {
+    let mut t = Terrain::new(1024, 512, &MaterialTable::standard());
+    ground(&mut t, 0, 1024, 380);
+    let at = tt_mapgen::setpieces::build_vent(&mut t, 500, 380);
+    let world = settle(content, t, &[IVec2::new(504, 374), IVec2::new(900, 379)])?;
+    Ok(Row {
+        world,
+        blast: at,
+        blast_r: 0,
+        centre: Vec2::new(500.0, 270.0),
+        ticks: [0, 8, 36, if lava { 240 } else { 110 }],
+        vent: Some(tt_sim::vents::Vent {
+            at,
+            lava,
+            period: 3,
+            countdown: 3,
+        }),
     })
 }
