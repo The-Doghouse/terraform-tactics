@@ -554,6 +554,8 @@ mod tests {
     fn an_alchemist_pays_one_less_of_the_largest_input() {
         let mut m = Match::new(5);
         m.give(0, "alchemist");
+        // Not dealt the same card by chance.
+        m.give(1, "medic");
         let rc =
             m.c.craft
                 .recipes

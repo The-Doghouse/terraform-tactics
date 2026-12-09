@@ -4121,6 +4121,34 @@ impl SceneState {
                         Vec2::new(0.0, -120.0),
                     );
                 }
+                // The ground crumbling (#711): the crust bursts into a sandy haze along the
+                // coast and a fan of grit spills down.
+                SimEvent::Crumbled { points, .. } => {
+                    let c = self.material_colors[tt_terrain::materials::SAND.0 as usize % 16];
+                    for p in points {
+                        let at = Vec2::new(p.x as f32 + 0.5, p.y as f32);
+                        self.burst(
+                            Debris,
+                            at,
+                            6,
+                            (20.0, 70.0),
+                            (0.4, 0.9),
+                            (1.0, 2.2),
+                            [c.base[0], c.base[1], c.base[2], 1.0],
+                            Vec2::new(0.0, 60.0),
+                        );
+                        self.burst(
+                            Smoke,
+                            at - Vec2::new(0.0, 4.0),
+                            3,
+                            (10.0, 30.0),
+                            (1.2, 2.4),
+                            (10.0, 22.0),
+                            [c.base[0], c.base[1], c.base[2], 0.45],
+                            Vec2::new(0.0, -8.0),
+                        );
+                    }
+                }
                 // Sand and snow pour (#521): grains trickle and bounce down where they moved,
                 // with a faint dust (or powder) hanging over the stream.
                 SimEvent::GrainsPoured {

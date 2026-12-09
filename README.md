@@ -109,8 +109,9 @@ rules the big weapons only turn up in crates from the second act, weather strike
 as the match goes on, and a third of crates land near the team that's behind. Long matches
 go into **sudden death**, announced on the banner. The sea then rises every turn until
 someone wins; in the standard rules a storm also closes in from both sides of the map, hurting
-every mole caught in it more each turn (in other schemes every mole drops to 1 HP, or meteors
-fall).
+every mole caught in it more each turn (in other schemes every mole drops to 1 HP, meteors
+fall, or, in Forts and with the Crumbling Earth modifier, the ground crumbles to sand from
+the shore up a band each turn and pours into the sea).
 
 When a match ends you see each team's damage, kills, turns and best shot. Enter starts a new match (a fresh press, a second after the result shows), R replays the same seed, and Esc goes to the main menu. The replay is saved either way.
 

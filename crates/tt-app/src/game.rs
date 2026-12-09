@@ -491,6 +491,13 @@ impl Game {
                         self.time,
                     ));
                 }
+                // The ground crumbling in sudden death (#711) shakes the whole view.
+                tt_proto::SimEvent::Crumbled { ref points, .. } => {
+                    if let Some(p) = points.get(points.len() / 2) {
+                        self.camera
+                            .on_explosion(Vec2::new(p.x as f32, p.y as f32), 0.45);
+                    }
+                }
                 // Falling terrain lands with weight (#520): a kick by its mass and speed.
                 tt_proto::SimEvent::DebrisLanded {
                     pos,
@@ -7446,6 +7453,8 @@ pub(crate) mod tests {
         while g.world.active.is_none() || g.world.turn.phase != TurnPhase::Aim {
             g.update(STEP_S);
         }
+        // No warp pipes: a charge dropped into one comes out flying, and is followed.
+        g.world.pipes.pipes.clear();
         let dynamite = g.content.weapons.id_of("dynamite").expect("dynamite");
         g.input
             .push_command(Command::SelectWeapon { weapon: dynamite });

@@ -196,6 +196,7 @@ impl Rules {
                     M::HealthTo1 => Some(K::HealthTo1),
                     M::Doomsday => Some(K::Doomsday),
                     M::Storm => Some(K::Storm),
+                    M::Collapse => Some(K::Collapse),
                     M::None => None,
                 },
                 trigger_turn: sd.trigger_turn,
@@ -210,6 +211,8 @@ impl Rules {
                     .unwrap_or(Fx::ZERO),
                 doomsday: content.effect_id("doomsday"),
                 storm: tt_content::fixed::decimal_to_fx(sd.storm_px_per_turn).unwrap_or(Fx::ZERO),
+                collapse: tt_content::fixed::decimal_to_fx(sd.collapse_px_per_turn)
+                    .unwrap_or(Fx::ZERO),
             };
         }
         r
@@ -1060,5 +1063,5 @@ mod tests {
 
     /// Changes whenever `World`'s state layout or step behaviour changes — that is a sim change
     /// (bump SIM_VERSION, re-bless replays; CLAUDE.md §19).
-    const GOLDEN: u128 = 0xf793_c8ea_d0bc_e678_9e5f_a959_faab_43e1;
+    const GOLDEN: u128 = 0x0f9f_d04a_397d_fcae_e799_92a0_bf22_dabc;
 }

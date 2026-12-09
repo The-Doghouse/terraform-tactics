@@ -1436,6 +1436,17 @@ impl HudState {
             self.last_charge.push((team, name, c));
         }
         self.charge_seen = cur.turn.charge;
+        // A collapse sudden death (#711) says so each turn it climbs.
+        if events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Crumbled { .. }))
+            && !self
+                .round_banner
+                .as_ref()
+                .is_some_and(|b| b.2 && time < b.1)
+        {
+            self.round_banner = Some(("The ground crumbles".to_string(), time + 3.0, false));
+        }
         // The tally (#567): damage taken while the shot played out shows when the count
         // starts, one number a mole.
         let hold = tally_held(cur);

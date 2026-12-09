@@ -419,6 +419,20 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                     sfx(&mut out, cue, Vec2Fx::from_ints(p.x, p.y), db);
                 }
             }
+            // The ground crumbling (#711): a rumble under everything and the crust going.
+            SimEvent::Crumbled { points, .. } => {
+                out.push(PlayRequest {
+                    bus: Bus::Sfx,
+                    cue: QUAKE_CUE.into(),
+                    pan: 0.0,
+                    gain_db: -6.0,
+                    muffled: false,
+                    delay_s: 0.0,
+                });
+                if let Some(p) = points.get(points.len() / 2) {
+                    sfx(&mut out, "debris/thud", Vec2Fx::from_ints(p.x, p.y), -4.0);
+                }
+            }
             SimEvent::Quake { .. } => out.push(PlayRequest {
                 bus: Bus::Sfx,
                 cue: QUAKE_CUE.into(),
