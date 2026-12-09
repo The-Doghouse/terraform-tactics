@@ -395,6 +395,12 @@ pub struct SceneSnapshot {
     pub objects: Vec<ObjSnap>,
     /// Warp pipes (#717): each pair's mouths (ground under the mouth, facing).
     pub pipes: Vec<[(Vec2, i8); 2]>,
+    /// Gas clouds (#524): centre, reach (px) and how much of its life is left (0–1).
+    pub clouds: Vec<(Vec2, f32, f32)>,
+    /// Gravity wells (#524): centre, reach (px) and how much of its pull is left (0–1).
+    pub wells: Vec<(Vec2, f32, f32)>,
+    /// A laser sight is on this turn (#524).
+    pub laser: bool,
     /// The device (#692) the turn's weapon would set down, if it is one.
     pub held_device: Option<tt_content::weapon::EntityKind>,
     /// Moles inside a warp pipe (#717): not drawn until they come out.
@@ -1162,6 +1168,31 @@ impl SceneSnapshot {
                 })
                 .collect(),
             piped: world.pipes.trips.iter().map(|t| t.worm).collect(),
+            clouds: world
+                .hazards
+                .clouds
+                .iter()
+                .map(|c| {
+                    (
+                        Vec2::new(to_f32(c.pos.x), to_f32(c.pos.y)),
+                        to_f32(c.radius()),
+                        c.left as f32 / c.turns.max(1) as f32,
+                    )
+                })
+                .collect(),
+            wells: world
+                .hazards
+                .wells
+                .iter()
+                .map(|w| {
+                    (
+                        Vec2::new(to_f32(w.pos.x), to_f32(w.pos.y)),
+                        to_f32(w.radius),
+                        w.left as f32 / w.ticks.max(1) as f32,
+                    )
+                })
+                .collect(),
+            laser: world.turn.laser,
             lava_dips,
             tick: world.tick,
             worms,
@@ -3112,6 +3143,137 @@ impl SceneState {
         );
     }
 
+    /// Gas clouds and gravity wells (#524).
+    ///
+    /// A cloud is a ring of soft, sickly green puffs that turn slowly round its centre and
+    /// breathe, thinning as its turns run out, with now and then a bubble of gas rising. A
+    /// well is a dark core under a violet glow, its rim turning, rings drawn in toward it
+    /// over and over, sparks spiralling in, and a swelling flash as it ends.
+    fn hazards(
+        &mut self,
+        atlas: &GpuAtlas,
+        cur: &SceneSnapshot,
+        prev: &SceneSnapshot,
+        alpha: f32,
+        dt: f32,
+    ) {
+        if !atlas.has("fx/glow") {
+            return;
+        }
+        let t = self.time;
+        for (i, (pos, r, life)) in cur.clouds.iter().enumerate() {
+            let before = prev.clouds.get(i).map_or(*pos, |c| c.0);
+            let at = before.lerp(*pos, alpha);
+            let fade = 0.45 + 0.55 * life;
+            let n = 9;
+            for k in 0..n {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU + t * 0.12 + i as f32;
+                let wob = 0.55 + 0.25 * (t * 0.7 + k as f32 * 1.7).sin();
+                let p = at + Vec2::new(a.cos() * r * wob, a.sin() * r * wob * 0.55 - r * 0.1);
+                let s = r * (0.75 + 0.2 * (t * 0.9 + k as f32).sin());
+                self.instances[Layer::Overlay as usize].push(
+                    SpriteInstance::new(
+                        atlas.region("fx/glow"),
+                        p,
+                        0.0,
+                        1.0,
+                        [0.42, 0.58, 0.16, 0.42 * fade],
+                    )
+                    .sized(Vec2::splat(s * 1.3)),
+                );
+            }
+            self.instances[Layer::Overlay as usize].push(
+                SpriteInstance::new(
+                    atlas.region("fx/glow"),
+                    at,
+                    0.0,
+                    1.0,
+                    [0.32, 0.46, 0.1, 0.5 * fade],
+                )
+                .sized(Vec2::new(r * 2.4, r * 1.7)),
+            );
+            if (t * 2.5 + i as f32 * 0.37).fract() < dt * 2.5 {
+                let off = Vec2::new(((t * 13.7).sin()) * r * 0.6, ((t * 7.3).cos()) * r * 0.3);
+                self.burst(
+                    ParticleKind::Smoke,
+                    at + off,
+                    2,
+                    (4.0, 12.0),
+                    (1.2, 2.2),
+                    (4.0, 8.0),
+                    [0.5, 0.65, 0.2, 0.55 * fade],
+                    Vec2::new(0.0, -8.0),
+                );
+            }
+        }
+        for (i, (pos, r, left)) in cur.wells.iter().enumerate() {
+            let core = 10.0 + 6.0 * (1.0 - left);
+            self.instances[Layer::Overlay as usize].push(
+                SpriteInstance::new(
+                    atlas.region("fx/glow"),
+                    *pos,
+                    0.0,
+                    1.0,
+                    [0.9, 0.35, 1.6, 0.35],
+                )
+                .sized(Vec2::splat(core * 4.0)),
+            );
+            self.instances[Layer::Overlay as usize].push(
+                SpriteInstance::new(
+                    atlas.region("fx/glow"),
+                    *pos,
+                    0.0,
+                    1.0,
+                    [0.02, 0.0, 0.05, 0.95],
+                )
+                .sized(Vec2::splat(core * 1.6)),
+            );
+            if atlas.has("fx/ring") {
+                // The rim, turning; and rings pulled in from its reach, one after another.
+                self.instances[Layer::Overlay as usize].push(
+                    SpriteInstance::new(
+                        atlas.region("fx/ring"),
+                        *pos,
+                        t * 2.0,
+                        1.0,
+                        [1.2, 0.5, 2.0, 0.6],
+                    )
+                    .sized(Vec2::splat(core * 2.4)),
+                );
+                for k in 0..3 {
+                    let f = 1.0 - ((t * 0.9 + k as f32 / 3.0 + i as f32 * 0.13).fract());
+                    self.instances[Layer::Overlay as usize].push(
+                        SpriteInstance::new(
+                            atlas.region("fx/ring"),
+                            *pos,
+                            -t,
+                            1.0,
+                            [0.8, 0.4, 1.4, 0.28 * (1.0 - f) * f * 4.0],
+                        )
+                        .sized(Vec2::splat(2.0 * r * f)),
+                    );
+                }
+            }
+            // Sparks drawn in along a spiral.
+            if (t * 18.0).fract() < dt * 18.0 {
+                let a = t * 5.3 + i as f32;
+                let from = *pos + Vec2::new(a.cos(), a.sin()) * r * 0.8;
+                let toward = (*pos - from).normalize_or_zero();
+                let swirl = Vec2::new(-toward.y, toward.x);
+                self.burst(
+                    ParticleKind::Spark,
+                    from,
+                    1,
+                    (2.0, 6.0),
+                    (0.5, 0.8),
+                    (0.8, 1.4),
+                    [1.6, 0.8, 2.6, 1.0],
+                    (toward * 1.6 + swirl * 0.6) * r,
+                );
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn burst(
         &mut self,
@@ -4252,6 +4414,49 @@ impl SceneState {
                         Vec2::new(0.0, -40.0),
                     );
                 }
+                // A gas cloud bursts out (#524): a gout of green smoke.
+                SimEvent::CloudLaid { pos, radius } => {
+                    let p = Vec2::new(to_f32(pos.x), to_f32(pos.y));
+                    let r = to_f32(*radius);
+                    self.burst(
+                        ParticleKind::Smoke,
+                        p,
+                        26,
+                        (r * 0.4, r * 1.1),
+                        (1.0, 2.0),
+                        (6.0, 12.0),
+                        [0.45, 0.62, 0.18, 0.6],
+                        Vec2::new(0.0, -10.0),
+                    );
+                }
+                // A gravity well opens (#524): a violet flash and a ring of sparks sucked in.
+                SimEvent::WellOpened { pos, radius, .. } => {
+                    let p = Vec2::new(to_f32(pos.x), to_f32(pos.y));
+                    self.burst(
+                        ParticleKind::Spark,
+                        p,
+                        24,
+                        (to_f32(*radius) * 0.6, to_f32(*radius) * 1.2),
+                        (0.3, 0.6),
+                        (1.0, 2.0),
+                        [1.6, 0.7, 2.8, 1.0],
+                        Vec2::ZERO,
+                    );
+                }
+                // It collapses (#524): the blast is the weapon's; add a violet burst.
+                SimEvent::WellCollapsed { pos } => {
+                    let p = Vec2::new(to_f32(pos.x), to_f32(pos.y));
+                    self.burst(
+                        ParticleKind::Spark,
+                        p,
+                        30,
+                        (60.0, 180.0),
+                        (0.3, 0.7),
+                        (1.0, 2.2),
+                        [1.8, 0.8, 3.0, 1.0],
+                        Vec2::ZERO,
+                    );
+                }
                 // A decoy draws a homing shot (#692): a glint on the decoy.
                 SimEvent::Decoyed { at, .. } => {
                     let p = Vec2::new(to_f32(at.x), to_f32(at.y));
@@ -4545,6 +4750,8 @@ impl SceneState {
         let mut land_dust: Vec<(Vec2, f32)> = Vec::new();
         // Footsteps scuff a little dust behind them (#590): `(feet, which way it walks)`.
         let mut step_dust: Vec<(Vec2, f32)> = Vec::new();
+        // Lingering hazards (#524).
+        self.hazards(atlas, cur, prev, alpha, dt);
         // Warp pipes (#717): an elbow out of the ground per mouth, each pair in its own
         // colour, standing where it was placed even when the ground goes.
         for (k, pair) in cur.pipes.iter().enumerate() {
@@ -5395,6 +5602,22 @@ impl SceneState {
                     let grip = pos + dir * (cur.worm_radius + 3.0);
                     self.instances[Layer::Overlay as usize]
                         .push(SpriteInstance::new(region, grip, rot, 1.0, [1.0; 4]));
+                }
+                // A laser sight (#524): a long red beam along the aim, fading with distance.
+                if cur.laser {
+                    let flicker = 0.85 + 0.15 * (time * 31.0).sin();
+                    for (len, width, a) in [(520.0, 1.2, 0.55), (520.0, 3.5, 0.12)] {
+                        let mut beam = SpriteInstance::new(
+                            atlas.region("hud/white"),
+                            pos + dir * 8.0,
+                            dir.y.atan2(dir.x),
+                            1.0,
+                            [3.0, 0.25, 0.2, a * flicker],
+                        );
+                        beam.pivot = [0.0, 0.5];
+                        beam.size = [len, width];
+                        self.instances[Layer::Overlay as usize].push(beam);
+                    }
                 }
                 for (p, size, tint) in aim_dots(pos, dir, cur.turn.charge) {
                     let ov = &mut self.instances[Layer::Overlay as usize];

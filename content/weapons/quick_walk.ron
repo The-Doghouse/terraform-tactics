@@ -1,0 +1,17 @@
+// Quick feet (#524): the turn's mole walks twice as fast for the rest of the turn. Doesn't
+// end the turn.
+Weapon(
+    id: "quick_walk",
+    name: "Quick Walk",
+    category: Utility,
+    icon: "weapons/quick_walk",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.4,
+    aim: None,
+    launch: Utility,
+    effects: [Buff(BuffSpec(kind: QuickWalk))],
+    sounds: (fire: "move/whoosh"),
+    tags: [Standard],
+)

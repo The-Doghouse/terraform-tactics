@@ -1,0 +1,17 @@
+// Double damage (#524): every weapon the team fires this turn hits twice as hard. Doesn't
+// end the turn.
+Weapon(
+    id: "double_damage",
+    name: "Double Damage",
+    category: Utility,
+    icon: "weapons/double_damage",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: false,
+    crate_probability: 0.3,
+    aim: None,
+    launch: Utility,
+    effects: [Rally(RallySpec(factor: 2.0))],
+    sounds: (fire: "fire/super"),
+    tags: [Standard],
+)

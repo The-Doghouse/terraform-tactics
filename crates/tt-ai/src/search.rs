@@ -76,13 +76,21 @@ fn usable_with(
         .is_some_and(|s| s.locked_rounds == 0 && s.ammo != Some(0))
 }
 
-/// The strongest explosion a weapon's effects make: (damage, radius px).
+/// The strongest explosion a weapon's effects make: (damage, radius px). A gas cloud
+/// (#524) counts as its sting and poison over two turns across its reach; a gravity well as
+/// its collapse blast, felt across half its reach (it drags moles in first).
 fn blast(content: &Content, weapon: WeaponId) -> Option<(Fx, Fx)> {
     let w = content.weapons.get(weapon)?;
     w.effects
         .iter()
         .filter_map(|e| match e {
             EffectSpec::Explosion(x) => Some((x.damage, x.radius_px)),
+            EffectSpec::Cloud(c) => Some(((c.damage + c.poison) * 2, c.radius_px * 3 / 4)),
+            EffectSpec::Attract(a) => {
+                let b = a.blast.as_deref().and_then(|b| content.weapons.id_of(b))?;
+                let (d, r) = blast(content, b)?;
+                Some((d, r.max(a.radius_px / 2)))
+            }
             _ => None,
         })
         .max_by_key(|(d, _)| *d)
@@ -747,7 +755,7 @@ pub fn places_device(content: &Content, weapon: WeaponId) -> bool {
 
 /// What the devices on the map are worth to `team` (#692): its own count for it, the
 /// enemy's against it. A sentry is worth 6, and 20 more with an enemy in its cone and
-/// reach; a dome 4, and 16 more with one of `team`'s own moles under it and an enemy within
+/// reach; a dome 4, and 12 more with one of `team`'s own moles under it and an enemy within
 /// 300 px; a decoy 4; a launch pad 2; a beacon 6 while crates drop. A device is worth nothing as it wears out
 /// past half its health.
 pub fn device_worth(world: &World, team: TeamId) -> Fx {
@@ -785,6 +793,20 @@ pub fn device_value(
                     && theirs(w.team)
                     && dv.length() <= d::SENTRY_RANGE
                     && dv.x * f >= dv.length() * d::SENTRY_CONE_COS
+                    // It needs a clear line of fire, from about its muzzle's height.
+                    && world
+                        .terrain
+                        .first_solid_along(
+                            tt_proto::IVec2::new(
+                                pos.x.floor_int() as i32,
+                                pos.y.floor_int() as i32 - 8,
+                            ),
+                            tt_proto::IVec2::new(
+                                w.pos.x.floor_int() as i32,
+                                w.pos.y.floor_int() as i32,
+                            ),
+                        )
+                        .is_none()
             });
             6 + if covers { 20 } else { 0 }
         }
@@ -794,9 +816,16 @@ pub fn device_value(
                 w.is_alive() && !theirs(w.team) && (w.pos - pos).length() <= d::DOME_RADIUS
             });
             let threat = world.worms.iter().any(|(_, w)| {
-                w.is_alive() && theirs(w.team) && (w.pos - pos).length() <= Fx::from_int(300)
+                w.is_alive()
+                    && theirs(w.team)
+                    && (w.pos - pos).length() <= Fx::from_int(300)
+                    // Not sealed away: open sky above it, so it could shoot at us.
+                    && {
+                        let (x, y) = (w.pos.x.floor_int() as i32, w.pos.y.floor_int() as i32);
+                        (8..60).step_by(4).all(|dy| !world.terrain.solid_at(x, y - dy))
+                    }
             });
-            4 + if covers && threat { 16 } else { 0 }
+            4 + if covers && threat { 12 } else { 0 }
         }
         K::Decoy => 4,
         K::LaunchPad => 2,

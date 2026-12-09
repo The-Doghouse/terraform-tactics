@@ -232,7 +232,8 @@ fn hitscan_rays(
         .map_or(world.rules.movement.radius, |(_, v)| v.radius);
     let mut rng = world.rng.fork(crate::rng_domains::WEAPON_SPREAD);
     for _ in 0..n {
-        let jitter = if h.spread_deg.is_zero() {
+        // A laser sight (#524) steadies every round.
+        let jitter = if h.spread_deg.is_zero() || world.turn.laser {
             Fx::ZERO
         } else {
             rng.triangular(h.spread_deg)
@@ -2145,6 +2146,43 @@ mod tests {
             assert!(windy >= calm, "{weapon}: drifts downwind");
             assert!(windy - calm <= most, "{weapon}: drifts {} px", windy - calm);
         }
+    }
+
+    #[test]
+    fn a_mole_squadron_drops_bombs_that_walk() {
+        // #524: an air strike whose bodies are walking bombs.
+        let c = content();
+        let mut w = duel(&c);
+        let mut p = Pad {
+            w: &mut w,
+            c: &c,
+            events: Vec::new(),
+        };
+        p.idle(30);
+        p.w.turn.turn_number = 40;
+        p.select("mole_squadron");
+        // Clear of both moles (400 and 600), so none goes off on landing.
+        let x = 860;
+        let gy = (0..p.w.terrain.height() as i32)
+            .find(|&y| p.w.terrain.solid_at(x, y))
+            .expect("ground");
+        p.tick(
+            Buttons::empty(),
+            Some(Command::Target {
+                at: tt_proto::IVec2::new(x, gy - 4),
+            }),
+        );
+        let mut walkers = 0;
+        for _ in 0..900 {
+            p.idle(1);
+            walkers = walkers.max(
+                p.w.projectiles
+                    .iter()
+                    .filter(|(_, b)| b.walker.is_some_and(|k| k.grounded))
+                    .count(),
+            );
+        }
+        assert!(walkers >= 2, "its bombs land and walk ({walkers})");
     }
 
     #[test]

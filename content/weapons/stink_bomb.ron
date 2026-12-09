@@ -1,0 +1,34 @@
+// A grenade of gas (#524): a small pop, then a green cloud that drifts with the wind,
+// poisons every mole it touches and stings those inside at each turn's end for three turns,
+// thinning as it goes.
+Weapon(
+    id: "stink_bomb",
+    name: "Stink Bomb",
+    category: Projectile,
+    icon: "weapons/stink_bomb",
+    ammo: Limited(1),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.5,
+    charge: Some(Charge(min_power: 0.0, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: Some(Fuse(seconds: 3.0, adjustable: true)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/stink_bomb",
+        mass: 1.0,
+        drag: 0.002,
+        wind_factor: 0.0,
+        gravity_scale: 1.0,
+        impact: Bounce(restitution: 0.4, max_bounces: 0),
+        trail: None,
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 8, radius_px: 20, falloff: Linear, knockback: 0.4,
+            terrain_radius_px: 10, shake: 0.2,
+        )),
+        Cloud(CloudSpec(radius_px: 70.0, poison: 5.0, damage: 6.0, turns: 3, drift: 0.35)),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/small"),
+    tags: [Standard, WindAffected],
+)

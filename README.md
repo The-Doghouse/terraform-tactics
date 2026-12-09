@@ -362,6 +362,21 @@ shows a light in your colour, and can be worn down and wrecked by blasts:
 
 While you hold one, or point at one on the map, dotted rings show what each device covers.
 
+## Signature weapons
+
+A few weapons do something other than blow up:
+
+- **Stink Bomb:** a green cloud that drifts with the wind. It poisons every mole it
+  touches and stings those inside at the end of each turn, thinning out over three turns.
+- **Black Hole:** where it stops, a gravity well drags moles, mines, barrels and shots
+  toward it for a few seconds, then collapses with a bang.
+- **Pinball:** a steel ball that bounces off the ground at full speed up to six times,
+  then goes off on whatever it touches next.
+- **Mole Squadron:** a plane drops three mole bombs onto the cursor, and they march off.
+- **Laser Sight**, **Quick Walk** and **Double Damage:** boosts for the rest of your turn
+  (guns fire dead straight, your mole walks twice as fast, your weapons hit twice as
+  hard). Using one doesn't end your turn.
+
 ## Living trees
 
 In `intermediate` (4) and `crazy_crates` (6), saplings stand on the map at the start and

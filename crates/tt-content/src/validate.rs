@@ -353,6 +353,23 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
             }
             EffectSpec::Revive(r) => v.range(&f("hp"), r.hp, 1.0, 1000.0),
             EffectSpec::Rally(r) => v.range(&f("factor"), r.factor, 1.0, 5.0),
+            EffectSpec::Cloud(c) => {
+                v.range(&f("radiusPx"), c.radius_px, 4.0, 400.0);
+                v.range(&f("poison"), c.poison, 0.0, 50.0);
+                v.range(&f("damage"), c.damage, 0.0, 100.0);
+                v.range(&f("drift"), c.drift, 0.0, 4.0);
+                if c.turns == 0 || c.turns > 20 {
+                    v.error(&f("turns"), "must be 1-20");
+                }
+            }
+            EffectSpec::Attract(a) => {
+                v.range(&f("radiusPx"), a.radius_px, 8.0, 600.0);
+                v.range(&f("strength"), a.strength, 0.01, 2.0);
+                if a.ticks == 0 || a.ticks > 600 {
+                    v.error(&f("ticks"), "must be 1-600");
+                }
+            }
+            EffectSpec::Buff(_) => {}
         }
     }
     // A Utility that doesn't end the turn is an instant action, not a shot (#363): only
@@ -366,12 +383,13 @@ pub fn validate_weapon(w: &WeaponDef) -> Report {
                     | EffectSpec::Heal(_)
                     | EffectSpec::Revive(_)
                     | EffectSpec::Rally(_)
+                    | EffectSpec::Buff(_)
             ) {
                 v.error(
                     &format!("effects[{i}]"),
                     format!(
                         "{} can't be an instant action: a Utility with endsTurn: false may only \
-                         have CrateSpy, Shield, Heal, Revive or Rally",
+                         have CrateSpy, Shield, Heal, Revive, Rally or Buff",
                         e.kind()
                     ),
                 );
@@ -439,7 +457,9 @@ fn projectile(v: &mut V<'_>, p: &str, s: &ProjectileSpec<f64>, id: &str, fused: 
             }
         }
         ImpactBehaviour::Cluster { spawn, count } => cluster(v, &f("impact"), spawn, *count, id),
-        ImpactBehaviour::Pierce { count } | ImpactBehaviour::Smash { count } => {
+        ImpactBehaviour::Pierce { count }
+        | ImpactBehaviour::Smash { count }
+        | ImpactBehaviour::Ricochet { count } => {
             if *count == 0 {
                 v.error(&f("impact.count"), "must be at least 1");
             }
@@ -565,6 +585,31 @@ pub fn validate_weapons(weapons: &[WeaponDef]) -> Report {
                             "{:?} spawns objects itself (objects would multiply)",
                             sp.blast
                         ),
+                    )
+                }
+                Some(_) => {}
+            }
+        }
+        // A gravity well's collapse blast (#524) must be a weapon that doesn't make wells.
+        for (i, e) in w.effects.iter().enumerate() {
+            let EffectSpec::Attract(at) = e else {
+                continue;
+            };
+            let Some(blast) = &at.blast else {
+                continue;
+            };
+            let path = format!("{}.effects[{i}].blast", w.id);
+            match by_id.get(blast.as_str()) {
+                None => Report::push(&mut r.errors, path, format!("unknown weapon {blast:?}")),
+                Some(b)
+                    if b.effects
+                        .iter()
+                        .any(|e| matches!(e, EffectSpec::Attract(_))) =>
+                {
+                    Report::push(
+                        &mut r.errors,
+                        path,
+                        format!("{blast:?} makes a well itself (wells would multiply)"),
                     )
                 }
                 Some(_) => {}
@@ -818,6 +863,19 @@ mod tests {
             EffectSpec::Shield(ShieldSpec {
                 factor: 0.5,
                 turns: 1,
+            }),
+            EffectSpec::Cloud(CloudSpec {
+                radius_px: 60.0,
+                poison: 5.0,
+                damage: 5.0,
+                turns: 3,
+                drift: 0.3,
+            }),
+            EffectSpec::Attract(AttractSpec {
+                radius_px: 120.0,
+                strength: 0.3,
+                ticks: 120,
+                blast: None,
             }),
         ];
         let mut w = with(

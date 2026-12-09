@@ -568,6 +568,35 @@ fn step_one(world: &mut World, content: &Content, id: ProjectileId, wind: Fx, st
                             p.resting = true;
                         }
                     }
+                    // A pinball (#524): off the ground it reflects at full speed, `count`
+                    // times; anything else, or the next contact after, sets it off.
+                    ImpactBehaviour::Ricochet { count } => {
+                        let Contact::Terrain(n) = contact else {
+                            detonate(world, content, id, &p, at);
+                            return;
+                        };
+                        if p.bounces >= count {
+                            detonate(world, content, id, &p, at);
+                            return;
+                        }
+                        let n = n.unwrap_or(Vec2Fx::new(Fx::ZERO, -Fx::ONE));
+                        let vn = p.vel.dot(n);
+                        if vn < Fx::ZERO {
+                            let speed = p.vel.length();
+                            p.vel -= n * (vn * 2);
+                            // Exactly the speed it came in at: no rounding drift.
+                            p.vel = p.vel.normalize_or_zero() * speed;
+                            p.bounces += 1;
+                            world.events.push(SimEvent::Bounced {
+                                id,
+                                pos: at,
+                                speed,
+                                on,
+                            });
+                        }
+                        // Nudge it off the surface so the next sweep starts clear.
+                        p.pos = at + n / 2;
+                    }
                     ImpactBehaviour::Stick => {
                         p.vel = Vec2Fx::ZERO;
                         p.stuck = true;

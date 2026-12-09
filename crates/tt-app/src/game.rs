@@ -2257,6 +2257,20 @@ impl Game {
         if d.effects.iter().any(|e| matches!(e, EffectSpec::Shield(_))) {
             return "Your team is already shielded";
         }
+        if d.effects.iter().any(|e| matches!(e, EffectSpec::Revive(_))) {
+            return "Nobody to bring back yet";
+        }
+        if d.effects.iter().any(|e| matches!(e, EffectSpec::Rally(_))) {
+            return "Already fired up this turn";
+        }
+        for e in &d.effects {
+            if let EffectSpec::Buff(b) = e {
+                return match b.kind {
+                    tt_content::weapon::BuffKind::LaserSight => "The laser sight is already on",
+                    tt_content::weapon::BuffKind::QuickWalk => "Already quick on your feet",
+                };
+            }
+        }
         "Can't use that here"
     }
 

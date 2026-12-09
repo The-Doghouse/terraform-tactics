@@ -1501,7 +1501,24 @@ impl HudState {
                 SimEvent::Rallied { percent, .. } => match &cur.active {
                     Some(a) => (
                         a.worm,
-                        format!("War cry! x{}", f32::from(*percent) / 100.0),
+                        if *percent >= 200 {
+                            "Double damage!".to_owned()
+                        } else {
+                            format!("War cry! x{}", f32::from(*percent) / 100.0)
+                        },
+                        [1.0, 0.78, 0.3, 1.0],
+                    ),
+                    None => continue,
+                },
+                SimEvent::Buffed { laser, .. } => match &cur.active {
+                    Some(a) => (
+                        a.worm,
+                        if *laser {
+                            "Laser sight!"
+                        } else {
+                            "Quick feet!"
+                        }
+                        .to_owned(),
                         [1.0, 0.78, 0.3, 1.0],
                     ),
                     None => continue,

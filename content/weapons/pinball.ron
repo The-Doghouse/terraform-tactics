@@ -1,0 +1,32 @@
+// A steel ball that ricochets off the ground at full speed up to six times (#524), then
+// goes off on the next thing it touches. A mole, or its five-second fuse, sets it off sooner.
+Weapon(
+    id: "pinball",
+    name: "Pinball",
+    category: Projectile,
+    icon: "weapons/pinball",
+    ammo: Limited(2),
+    uses_per_turn: 1,
+    ends_turn: true,
+    crate_probability: 0.5,
+    charge: Some(Charge(min_power: 0.2, max_power: 1.0, charge_ticks: 60)),
+    aim: Angular(min_deg: -90.0, max_deg: 90.0),
+    fuse: Some(Fuse(seconds: 5.0, adjustable: false)),
+    launch: Projectile(ProjectileSpec(
+        sprite: "proj/pinball",
+        mass: 1.0,
+        drag: 0.0,
+        wind_factor: 0.0,
+        gravity_scale: 0.6,
+        impact: Ricochet(count: 6),
+        trail: Some("spark"),
+    )),
+    effects: [
+        Explosion(ExplosionSpec(
+            damage: 40, radius_px: 38, falloff: Linear, knockback: 1.0,
+            terrain_radius_px: 36, shake: 0.55,
+        )),
+    ],
+    sounds: (fire: "fire/throw", impact: "explode/medium"),
+    tags: [Standard],
+)

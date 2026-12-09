@@ -438,6 +438,11 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
                 sfx(&mut out, "move/whoosh", *pos, -2.0);
             }
             SimEvent::BeaconCalled { pos } => sfx(&mut out, "mine/beep", *pos, -2.0),
+            // Hazards (#524): the gas hisses out, a well hums open and booms shut, a boost
+            // sounds like it.
+            SimEvent::CloudLaid { pos, .. } => sfx(&mut out, "fire/flame", *pos, -4.0),
+            SimEvent::WellOpened { pos, .. } => sfx(&mut out, "fire/super", *pos, -1.0),
+            SimEvent::WellCollapsed { pos } => sfx(&mut out, "fire/zap", *pos, 0.0),
             SimEvent::Decoyed { at, .. } => sfx(&mut out, "mine/beep", *at, -4.0),
             // A tree grew (#718): a soft rustle of leaves.
             SimEvent::TreeGrew { at, .. } => sfx(&mut out, "foley/step/soft", ipos(*at), -10.0),
@@ -483,6 +488,8 @@ pub fn plan(events: &[SimEvent], l: &Listener, ctx: &Context) -> Vec<PlayRequest
             // Leaders (#715): a war cry is shouted by the whole team; a mole back from the
             // dead says so, over the heal's chime.
             SimEvent::Rallied { team, .. } => speech.push((team.0, SpeechCue::Fire)),
+            // A boost (#524): the team cheers.
+            SimEvent::Buffed { team, .. } => speech.push((team.0, SpeechCue::Fire)),
             // The draft (#716): a card taken thunks down, and the team is pleased with it.
             SimEvent::Drafted { team, .. } => {
                 speech.push((team.0, SpeechCue::CrateGet));

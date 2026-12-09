@@ -122,7 +122,24 @@ pub fn apply(
         EffectSpec::Shield(s) => shield(world, ctx, s),
         EffectSpec::Revive(r) => revive(world, ctx, r.hp),
         EffectSpec::Rally(r) => rally(world, ctx, r.factor),
+        EffectSpec::Cloud(c) => crate::hazards::lay_cloud(world, ctx, at, c),
+        EffectSpec::Attract(a) => crate::hazards::open_well(world, content, ctx, at, a),
+        EffectSpec::Buff(b) => buff(world, ctx, b.kind),
     }
+}
+
+/// A turn boost for the firing worm's team (#524).
+fn buff(world: &mut World, ctx: &EffectCtx, kind: tt_content::weapon::BuffKind) {
+    let Some(team) = ctx.owner.and_then(|o| world.worms.get(o)).map(|w| w.team) else {
+        return;
+    };
+    let laser = kind == tt_content::weapon::BuffKind::LaserSight;
+    if laser {
+        world.turn.laser = true;
+    } else {
+        world.turn.quick = true;
+    }
+    world.events.push(SimEvent::Buffed { team, laser });
 }
 
 /// Whether `effect`, used by `worm` as an instant action, would change anything (#363).
@@ -137,6 +154,10 @@ pub fn would_act(world: &World, worm: WormId, effect: &EffectSpec<Fx>) -> bool {
             .any(|(_, m)| m.shield_turns < s.turns || m.shield_factor > s.factor),
         EffectSpec::Revive(_) => world.last_fallen(w.team).is_some(),
         EffectSpec::Rally(r) => world.turn.rally.is_none_or(|f| f < r.factor),
+        EffectSpec::Buff(b) => match b.kind {
+            tt_content::weapon::BuffKind::LaserSight => !world.turn.laser,
+            tt_content::weapon::BuffKind::QuickWalk => !world.turn.quick,
+        },
         _ => true,
     }
 }

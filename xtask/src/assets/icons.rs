@@ -298,6 +298,104 @@ fn drawn(id: &str, c: &mut Canvas, find: &dyn Fn(&str) -> Option<Canvas>) -> boo
             sprite(c, &get("worm/idle/0"), 0.0, 0.85, (M, M + 1.0));
         }
         "mine" | "hover_mine" => sprite(c, &get("obj/mine"), 0.0, 0.85, (M, M + 4.0)),
+        // Signature weapons (#524).
+        "stink_bomb" => {
+            for (x, y, r, a) in [
+                (13.0, 14.0, 9.0, 0.55),
+                (25.0, 11.0, 8.0, 0.5),
+                (29.0, 20.0, 7.0, 0.45),
+            ] {
+                c.fill(circle(x, y, r), move |px, py| {
+                    let d = (((px - x).powi(2) + (py - y).powi(2)).sqrt() / r).min(1.0);
+                    let mut k = hex(0x9ad040);
+                    k[3] = a * (1.0 - d * d);
+                    k
+                });
+            }
+            sprite(c, &get("proj/stink_bomb"), 0.0, 0.5, (M - 2.0, M + 8.0));
+        }
+        "black_hole" => {
+            c.fill(circle(M, M, 17.0), |x, y| {
+                let d = (((x - M).powi(2) + (y - M).powi(2)).sqrt() / 17.0).min(1.0);
+                let mut k = mix(hex(0xe0a0ff), hex(0x6a20c0), d);
+                k[3] = 1.0 - d * d;
+                k
+            });
+            for i in 0..3 {
+                let r = 7.0 + 4.0 * i as f32;
+                c.fill(
+                    move |x: f32, y: f32| {
+                        let d = ((x - M).powi(2) + (y - M).powi(2)).sqrt();
+                        (d - r).abs() - 0.6
+                    },
+                    move |_, _| {
+                        let mut k = hex(0xf0d0ff);
+                        k[3] = 0.6 - 0.15 * i as f32;
+                        k
+                    },
+                );
+            }
+            c.fill(circle(M, M, 6.0), |_, _| hex(0x08040e));
+        }
+        "pinball" => {
+            for (x0, y0, x1, y1) in [(6.0, 30.0, 16.0, 12.0), (16.0, 12.0, 26.0, 26.0)] {
+                for k in 0..12 {
+                    let t = k as f32 / 11.0;
+                    let (x, y) = (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+                    if k % 2 == 0 {
+                        c.fill(circle(x, y, 0.9), |_, _| hex(0xd0d8e0));
+                    }
+                }
+            }
+            sprite(c, &get("proj/pinball"), 0.0, 0.42, (29.0, 29.0));
+        }
+        "laser_sight" => {
+            c.shape(
+                rbox(14.0, M, 9.0, 4.5, 1.5),
+                INK,
+                1.2,
+                shade(hex(0x6a7480), hex(0x2a3038)),
+            );
+            c.fill(circle(23.0, M, 2.2), |_, _| hex(0xff4030));
+            c.fill(rbox(31.0, M, 8.0, 0.8, 0.4), |_, _| hex(0xff3020));
+            c.fill(circle(38.0, M, 2.0), |_, _| hex(0xff8060));
+        }
+        "quick_walk" => {
+            sprite(c, &get("worm/idle/0"), 0.0, 0.7, (M + 4.0, M + 2.0));
+            for dy in [-6.0, 0.0, 6.0] {
+                whoosh(c, 9.0, M + dy, (-1.0, 0.0), hex(0xffffff));
+            }
+        }
+        "double_damage" => {
+            c.fill(circle(M, M, 17.0), |x, y| {
+                let d = (((x - M).powi(2) + (y - M).powi(2)).sqrt() / 17.0).min(1.0);
+                let mut k = mix(hex(0xffe070), hex(0xd0401a), d);
+                k[3] = 1.0 - d.powi(3);
+                k
+            });
+            c.shape(
+                polyv(vec![
+                    (12.0, 12.0),
+                    (17.0, 12.0),
+                    (M, 18.0),
+                    (23.0, 12.0),
+                    (28.0, 12.0),
+                    (22.5, M),
+                    (28.0, 28.0),
+                    (23.0, 28.0),
+                    (M, 22.0),
+                    (17.0, 28.0),
+                    (12.0, 28.0),
+                    (17.5, M),
+                ]),
+                INK,
+                1.2,
+                |_, _| hex(0xffffff),
+            );
+        }
+        "mole_squadron" => {
+            salvo(c, &get("proj/mole_bomb"), 3, 0.4);
+        }
         // Devices (#692).
         "sentry" => sprite(c, &get("obj/sentry"), 0.0, 0.85, (M, M + 1.0)),
         "launch_pad" => {
