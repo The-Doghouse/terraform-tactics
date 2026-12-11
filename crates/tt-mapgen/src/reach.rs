@@ -560,3 +560,88 @@ mod reference {
         assert!(checked > 300, "{checked}");
     }
 }
+
+/// Open air (#743): the air a flying mole (rope, jetpack, parachute, helicopter) can reach
+/// from the sky, on a grid of [`OpenAir::CELL`] px cells. A cell is passable when none of
+/// its corners or its centre is solid or liquid; the flood starts from the top row and
+/// both sides above the sea. A spawn point whose air is open can be reached with movement
+/// tools even when no walk joins it to the rest; one in a sealed pocket can't.
+#[derive(Clone, Debug)]
+pub struct OpenAir {
+    w: i32,
+    h: i32,
+    open: Vec<bool>,
+}
+
+impl OpenAir {
+    /// Cell size, px: under a mole's width, so a passage it fits through has open cells.
+    pub const CELL: i32 = 4;
+
+    /// Flood the open air of `t`.
+    pub fn new(t: &Terrain) -> OpenAir {
+        let c = Self::CELL;
+        let (tw, th) = (t.width() as i32, t.height() as i32);
+        let (w, h) = (tw / c, th / c);
+        let blocked = |x: i32, y: i32| {
+            let x = x.clamp(0, tw - 1);
+            let y = y.clamp(0, th - 1);
+            t.is_solid(x, y)
+                || t.material_flags(t.material_at(x, y))
+                    .contains(MaterialFlags::LIQUID)
+        };
+        let pass: Vec<bool> = (0..h)
+            .flat_map(|cy| (0..w).map(move |cx| (cx, cy)))
+            .map(|(cx, cy)| {
+                let (x0, y0) = (cx * c, cy * c);
+                ![
+                    (0, 0),
+                    (c - 1, 0),
+                    (0, c - 1),
+                    (c - 1, c - 1),
+                    (c / 2, c / 2),
+                ]
+                .iter()
+                .any(|&(dx, dy)| blocked(x0 + dx, y0 + dy))
+            })
+            .collect();
+        let mut open = vec![false; (w * h) as usize];
+        let mut stack: Vec<(i32, i32)> = Vec::new();
+        let sea = (t.water_level.floor_int() as i32 / c).clamp(0, h);
+        let seed = |cx: i32, cy: i32, open: &mut Vec<bool>, stack: &mut Vec<(i32, i32)>| {
+            let i = (cy * w + cx) as usize;
+            if pass[i] && !open[i] {
+                open[i] = true;
+                stack.push((cx, cy));
+            }
+        };
+        for cx in 0..w {
+            seed(cx, 0, &mut open, &mut stack);
+        }
+        for cy in 0..sea {
+            seed(0, cy, &mut open, &mut stack);
+            seed(w - 1, cy, &mut open, &mut stack);
+        }
+        while let Some((cx, cy)) = stack.pop() {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (cx + dx, cy + dy);
+                if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                    seed(nx, ny, &mut open, &mut stack);
+                }
+            }
+        }
+        OpenAir { w, h, open }
+    }
+
+    /// Whether the air at a mole's head over feet `p` (a few px up) is open to the sky.
+    pub fn reaches(&self, p: IVec2) -> bool {
+        let c = Self::CELL;
+        (2..=4).any(|k| {
+            let (cx, cy) = (p.x / c, (p.y - k * c) / c);
+            cx >= 0
+                && cy >= 0
+                && cx < self.w
+                && cy < self.h
+                && self.open[(cy * self.w + cx) as usize]
+        })
+    }
+}

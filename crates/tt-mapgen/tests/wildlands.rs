@@ -236,3 +236,49 @@ fn the_land_towers_over_the_sea() {
     assert!(mean >= 24, "the land should stand tall: mean {mean}%");
     assert!(peak >= 62, "the peaks should tower: {peak}%");
 }
+
+/// The owner (#743): the map isn't walkable end to end. Moles start spread over areas a
+/// mole can't walk between (rope, jetpack, teleport and helicopter territory), and every
+/// start is open to the sky, so movement tools reach it.
+#[test]
+fn moles_start_across_areas_no_walk_joins() {
+    let reg = Registry::standard();
+    let mats = MaterialTable::standard();
+    let (mut share_sum, mut split, mut n) = (0i64, 0, 0i64);
+    for theme in THEMES {
+        for seed in 1..=2 {
+            let map = generate_map(
+                &reg,
+                &params(theme, seed, MapSize::Medium),
+                &mats,
+                &Requirements::for_match(4, 4),
+            )
+            .unwrap();
+            let t = &map.terrain;
+            let air = tt_mapgen::OpenAir::new(t);
+            for &p in &map.spawn_points {
+                assert!(air.reaches(p), "{theme} {seed}: {p:?} sealed in");
+            }
+            let field = tt_mapgen::ReachField::new(t, &Requirements::for_match(4, 4).reach);
+            let (_, share) = field.main_component(&map.spawn_points).unwrap();
+            let pct = (share * 100).floor_int();
+            eprintln!(
+                "{theme} {seed}: largest walkable area holds {pct}% of {} starts",
+                map.spawn_points.len()
+            );
+            share_sum += pct;
+            split += i32::from(pct < 80);
+            n += 1;
+        }
+    }
+    let mean = share_sum / n;
+    eprintln!("mean {mean}%, {split} of {n} maps split");
+    assert!(
+        mean <= 75,
+        "the largest walkable area should not hold most starts: {mean}%"
+    );
+    assert!(
+        split * 2 >= n as i32,
+        "most maps split into areas: {split} of {n}"
+    );
+}

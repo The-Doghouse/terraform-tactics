@@ -358,11 +358,11 @@ impl MapGenerator for Wildlands {
         true
     }
 
-    /// Towering land (#738) has cliffs no mole can walk up: those are rope and jetpack
-    /// territory, as in the classics. Half the spawns sharing one walkable area is enough
-    /// (the others are dropped, so every team still starts within walking reach).
+    /// The map isn't meant to be walked end to end (#743, the owner): cliffs, islands and
+    /// high ground are rope, jetpack, teleport and helicopter territory. Moles start
+    /// anywhere open to the sky, spread over every area, not herded into one.
     fn min_reachable_fraction(&self) -> Option<Fx> {
-        Some(Fx::HALF)
+        Some(Fx::ZERO)
     }
 
     fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain {
@@ -1090,8 +1090,13 @@ impl MapGenerator for Wildlands {
             }
         }
 
-        // Bridges over chasms: a stone arch, or girders in the city.
+        // Bridges over chasms: a stone arch, or girders in the city. Only now and then
+        // (#743, the owner): a chasm or a strait is meant to be crossed with a rope, a
+        // jetpack, a teleport or a helicopter, not walked over.
         for reg in regions.iter().filter(|r| r.kind == Kind::Chasm) {
+            if !rng.chance(fx(1, 4)) {
+                continue;
+            }
             let gx: Vec<i32> = (reg.x0..reg.x1)
                 .filter(|&x| surface[x as usize].is_none())
                 .collect();

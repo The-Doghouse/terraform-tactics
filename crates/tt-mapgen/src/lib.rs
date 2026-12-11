@@ -71,7 +71,7 @@ pub mod wildlands;
 pub use classic_hills::ClassicHills;
 pub use error::{MapGenError, Rejection};
 pub use params::{ParamDef, ParamKind, ParamSchema, ResolvedParams};
-pub use reach::{ReachField, ReachRules};
+pub use reach::{OpenAir, ReachField, ReachRules};
 pub use scenery::{place_scenery, Prop};
 pub use spawn::{object_points, solve_spawn_points, SpawnRules, OBJECT_SPAWN_CLEARANCE};
 
@@ -400,6 +400,11 @@ fn attempts(
                 continue;
             }
             spawns.retain(|&p| field.component_at(p) == Some(main));
+        } else if !spawns.is_empty() {
+            // Areas apart by design (#743): every spawn a flying mole can reach from the
+            // sky is kept, wherever it is; sealed pockets are not.
+            let air = reach::OpenAir::new(&terrain);
+            spawns.retain(|&p| air.reaches(p));
         }
         if (spawns.len() as u64) < req.min_spawn_points as u64 {
             last = Rejection::TooFewSpawnPoints {
@@ -517,6 +522,24 @@ pub fn generate_map_with(
                 min_spawns,
             )
         };
+        // Rooms add spawns, dams flood ground and props can plug a gap: where areas are apart by design (#743),
+        // keep only spawns a flying mole can reach from the sky (none sealed by a room's
+        // walls, a reservoir or the sea).
+        let spread = registry
+            .get(id)
+            .and_then(|g| g.min_reachable_fraction())
+            .is_some_and(|f| f == Fx::ZERO);
+        if spread {
+            let air = reach::OpenAir::new(&terrain);
+            let open: Vec<IVec2> = spawn_points
+                .iter()
+                .copied()
+                .filter(|&p| air.reaches(p))
+                .collect();
+            if open.len() >= min_spawns.min(spawn_points.len()) {
+                spawn_points = open;
+            }
+        }
         GeneratedMap {
             object_points,
             barrel_points: set_pieces.barrels,
