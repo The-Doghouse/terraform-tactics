@@ -1532,6 +1532,14 @@ through `gpu::color_pass`.
     sideways push), a flicker coasting, a pilot light parked. `cargo run -p tt-render
     --example gadget_gallery` writes a sheet (gadgets, a jetpack flight, then thrown
     rounds beside a mole).
+  - **Ordnance is issued kit** (#746): rounds are matte olive drab, gunmetal and brass
+    with stencil bands (`art::rocket_banded`, `art::drab`): a segmented frag grenade with
+    its spoon and ring, the cluster a banded canister with bomblet ports, the flask a
+    stoppered brown field bottle, the sticky bomb a charge in ochre glue; joke weapons stay
+    funny but painted straight (a muddy turnip). Guns in the grid and in a mole's paw have
+    a receiver, port, sights, trigger guard and furniture (`icons::gun`). A leader special
+    shows its card's badge (`icons::SPECIALS`); `no_listed_weapon_shows_the_fallback_badge`
+    fails if any listed weapon would show the plain disc.
   - **Flames** (#551): each `tt_sim::fires` flame draws a looping flipbook (`fx/flame`,
     `fx/flame1`, `fx/flame2`, picked and staggered by its slot; `scene::flame_look`), HDR
     just past 1 at its root, flickering in size and brightness, leaning with the wind, and

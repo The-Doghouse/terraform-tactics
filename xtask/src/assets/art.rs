@@ -1037,22 +1037,61 @@ fn worm_frames(items: &mut Vec<Item>, anims: &mut BTreeMap<String, Animation>) {
 // -------------------------------------------------------------------------- projectiles
 
 fn rocket(body: Rgba, nose: Rgba) -> Canvas {
+    rocket_banded(body, nose, hex(0xc8a83a))
+}
+
+/// A rocket (faces +x): gunmetal fins, a matte body lit from above with a painted band
+/// behind the warhead, and a nose cone (#746: issued ordnance, not a toy).
+fn rocket_banded(body: Rgba, nose: Rgba, band: Rgba) -> Canvas {
     let mut c = canvas(24, 12);
-    // Fins.
+    // Fins, a darker one behind.
+    c.shape(rbox(4.5, 6.0, 3.0, 5.0, 1.0), INK, 0.8, |_, y| {
+        mix(hex(0x5a5e62), hex(0x26292c), (y - 1.0) / 10.0)
+    });
+    // Body: lit from above (y), not left to right, so it reads as a cylinder.
+    c.shape(capsule(4.0, 6.0, 16.0, 6.0, 3.0), INK, 0.9, move |_, y| {
+        let t = ((y - 3.0) / 6.0).clamp(0.0, 1.0);
+        mix(mix(body, hex(0xf0ead8), 0.28), mix(body, INK, 0.45), t)
+    });
+    // A seam and the band.
+    c.fill(rbox(7.6, 6.0, 0.25, 2.9, 0.0), |_, _| mix(body, INK, 0.5));
+    c.fill(rbox(12.4, 6.0, 0.8, 2.95, 0.1), move |_, y| {
+        mix(band, mix(band, INK, 0.5), ((y - 3.0) / 6.0).clamp(0.0, 1.0))
+    });
+    // The nose: an ogive cone.
     c.shape(
-        |x, y| rbox(4.5, 6.0, 3.0, 5.0, 1.0)(x, y),
+        |x, y| {
+            circle(16.0, 6.0, 3.0)(x, y)
+                .max(-(x - 15.0))
+                .min(capsule(16.0, 6.0, 19.6, 6.0, 1.6)(x, y))
+        },
         INK,
-        0.8,
-        |_, _| hex(0x404850),
+        0.6,
+        move |_, y| {
+            mix(
+                mix(nose, hex(0xffffff), 0.2),
+                mix(nose, INK, 0.4),
+                (y - 3.0) / 6.0,
+            )
+        },
     );
-    c.shape(
-        capsule(4.0, 6.0, 17.0, 6.0, 3.0),
-        INK,
-        0.9,
-        lit(mix(body, hex(0xffffff), 0.3), body, 0.0, 12.0),
-    );
-    c.fill(circle(19.0, 6.0, 2.6), |_, _| nose);
     c
+}
+
+/// A drab sphere-ish round lit from the upper left, with only a faint sheen (#746: no
+/// candy highlights).
+fn drab(
+    c: &mut Canvas,
+    sdf: impl Fn(f32, f32) -> f32,
+    light: Rgba,
+    dark: Rgba,
+    x0: f32,
+    y0: f32,
+    span: f32,
+) {
+    c.shape(sdf, INK, 0.85, move |x, y| {
+        mix(light, dark, (((x - x0) + (y - y0)) / span).clamp(0.0, 1.0))
+    });
 }
 
 fn ball(r: f32, size: u32, light: Rgba, dark: Rgba) -> Canvas {
@@ -1062,26 +1101,55 @@ fn ball(r: f32, size: u32, light: Rgba, dark: Rgba) -> Canvas {
         mix(light, dark, ((x - m + r) + (y - m + r)) / (4.0 * r))
     });
     c.fill(circle(m - r * 0.35, m - r * 0.35, r * 0.3), |_, _| {
-        [1.0, 1.0, 1.0, 0.5]
+        [1.0, 1.0, 1.0, 0.16]
     });
     c
 }
 
 fn projectiles(items: &mut Vec<Item>) {
+    // Ordnance is issued kit (#746): olive drab, gunmetal and brass, stencil bands.
     items.push(item(
         "proj/rocket",
-        rocket(hex(0x9aa4ae), hex(0xd23a2a)),
+        rocket_banded(hex(0x5c6338), hex(0x3a3e40), hex(0xc8a83a)),
         [12, 6],
     ));
+    // The homing missile: light grey with an orange band and a dark seeker glass.
     items.push(item(
         "proj/homing",
-        rocket(hex(0x5a82c8), hex(0xf0c020)),
+        rocket_banded(hex(0xa8aca0), hex(0x26343e), hex(0xd0702a)),
         [12, 6],
     ));
-    let mut g = ball(5.0, 14, hex(0x7aa04a), hex(0x34502a));
-    g.shape(rbox(7.0, 1.8, 1.6, 1.2, 0.4), INK, 0.6, |_, _| {
-        hex(0xb0b0b0)
+    // A frag grenade: a segmented olive body, a gunmetal fuse head, the spoon down its side
+    // and the pin's ring.
+    let mut g = canvas(14, 14);
+    let body = |x: f32, y: f32| {
+        let k = ((x - 7.0) / 4.3).powi(2) + ((y - 8.3) / 4.8).powi(2);
+        (k.sqrt() - 1.0) * 4.3
+    };
+    drab(&mut g, body, hex(0x7a8048), hex(0x262a16), 2.5, 3.5, 13.0);
+    // The grooves: two across, one down the middle, clipped to the body.
+    for y in [6.6, 9.9] {
+        g.fill(
+            |x, yy| capsule(2.0, y, 12.0, y, 0.32)(x, yy).max(body(x, yy) + 0.5),
+            |_, _| [0.08, 0.09, 0.05, 0.75],
+        );
+    }
+    g.fill(
+        |x, y| capsule(7.0, 3.6, 7.0, 13.0, 0.3)(x, y).max(body(x, y) + 0.5),
+        |_, _| [0.08, 0.09, 0.05, 0.6],
+    );
+    // Fuse head and spoon.
+    g.shape(rbox(7.0, 3.0, 1.9, 1.3, 0.4), INK, 0.5, |_, y| {
+        mix(hex(0x8a8e90), hex(0x3a3e42), (y - 1.7) / 2.6)
     });
+    g.shape(capsule(8.6, 2.4, 10.9, 7.6, 0.5), INK, 0.4, |_, _| {
+        hex(0x9a9e98)
+    });
+    // The ring.
+    g.fill(
+        |x, y| (circle(4.4, 2.2, 1.35)(x, y)).abs() - 0.32,
+        |_, _| hex(0xb8b4a8),
+    );
     items.push(item("proj/grenade", g, [7, 7]));
     // Signature rounds (#524). A stink bomb: a drab canister with a green band, a whiff
     // of gas curling from its cap.
@@ -1100,16 +1168,34 @@ fn projectiles(items: &mut Vec<Item>) {
     let mut pb = ball(4.2, 12, hex(0xe8eef4), hex(0x5a6470));
     pb.fill(circle(4.6, 4.4, 1.2), |_, _| hex(0xffffff));
     items.push(item("proj/pinball", pb, [6, 6]));
-    items.push(item(
-        "proj/cluster",
-        ball(6.0, 16, hex(0xd8503a), hex(0x7a2018)),
-        [8, 8],
-    ));
-    items.push(item(
-        "proj/bomblet",
-        ball(3.5, 10, hex(0x606870), hex(0x202428)),
-        [5, 5],
-    ));
+    // The cluster bomb: a fat olive canister with a yellow stencil band and the bomblets'
+    // caps showing through its ports.
+    let mut cl = canvas(16, 16);
+    drab(
+        &mut cl,
+        rbox(8.0, 8.8, 4.8, 5.6, 2.2),
+        hex(0x7a8048),
+        hex(0x262a16),
+        3.0,
+        3.0,
+        17.0,
+    );
+    cl.fill(rbox(8.0, 5.4, 4.75, 0.7, 0.1), |_, _| hex(0xc8a83a));
+    for (x, y) in [(5.8, 9.4), (10.2, 9.4), (8.0, 11.8)] {
+        cl.fill(circle(x, y, 1.25), |_, _| hex(0x24272a));
+        cl.fill(circle(x - 0.3, y - 0.3, 0.5), |_, _| hex(0x6a6e70));
+    }
+    cl.shape(rbox(8.0, 2.6, 2.4, 1.1, 0.5), INK, 0.5, |_, y| {
+        mix(hex(0x8a8e90), hex(0x3a3e42), (y - 1.5) / 2.2)
+    });
+    items.push(item("proj/cluster", cl, [8, 8]));
+    // A bomblet: a small gunmetal ball with a yellow band.
+    let mut bl = ball(3.5, 10, hex(0x6a6e66), hex(0x1e2022));
+    bl.fill(
+        |x, y| rbox(5.0, 5.0, 3.6, 0.55, 0.1)(x, y).max(circle(5.0, 5.0, 3.5)(x, y)),
+        |_, _| hex(0xc8a83a),
+    );
+    items.push(item("proj/bomblet", bl, [5, 5]));
     // A rolled carpet (#662): a red rug wound into a tube, a gold border stripe at each end,
     // its spiral end showing, tassels; it tumbles end over end as it falls.
     let k = 2.4; // art units to texels: about a third of a mole long
@@ -1165,7 +1251,7 @@ fn projectiles(items: &mut Vec<Item>) {
             rbox(x, 7.8, 1.25, 5.9, 0.9),
             INK,
             0.6,
-            lit(hex(0xe85a40), hex(0x9a2a1a), x - 1.2, x + 1.2),
+            lit(hex(0xc8503a), hex(0x6e2014), x - 1.2, x + 1.2),
         );
     }
     for y in [4.6, 10.8] {
@@ -1267,7 +1353,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
                     cy - 6.6 * s,
                     0.9 * s,
                 ),
-                |_, _| hex(0x4aa83a),
+                |_, _| hex(0x4a6a2a),
             );
         }
         c.fill(
@@ -1280,8 +1366,8 @@ fn more_projectiles(items: &mut Vec<Item>) {
             0.8 * s.max(0.7),
             move |_, y| {
                 mix(
-                    hex(0x9a3aa8),
-                    hex(0xf6f0ea),
+                    hex(0x6a2e5a),
+                    hex(0xe2d8c2),
                     ((y - (cy - 4.0 * s)) / (6.0 * s)).clamp(0.0, 1.0),
                 )
             },
@@ -1294,14 +1380,27 @@ fn more_projectiles(items: &mut Vec<Item>) {
     // Thunder grenade: a steel-blue orb with a yellow lightning band and a short fuse cap.
     let mut h = canvas(16, 20);
     h.shape(circle(8.0, 13.0, 6.0), INK, 0.9, |x, y| {
-        mix(hex(0xa8c8ec), hex(0x2a4a7a), ((x - 2.0) + (y - 7.0)) / 20.0)
+        mix(hex(0x7a8690), hex(0x1c2228), ((x - 2.0) + (y - 7.0)) / 20.0)
     });
+    // A copper coil wound round its equator.
+    h.fill(
+        |x, y| rbox(8.0, 12.0, 6.0, 1.5, 0.2)(x, y).max(circle(8.0, 13.0, 6.0)(x, y)),
+        |x, _| {
+            if (x * 2.2) as i32 % 2 == 0 {
+                hex(0xb8743a)
+            } else {
+                hex(0x6a3a1a)
+            }
+        },
+    );
     for (a, b) in [
         ((3.5, 12.2), (7.5, 10.8)),
         ((7.5, 10.8), (8.6, 13.4)),
         ((8.6, 13.4), (12.6, 11.8)),
     ] {
-        h.fill(capsule(a.0, a.1, b.0, b.1, 0.9), |_, _| hex(0xffd83a));
+        h.fill(capsule(a.0, a.1 + 3.0, b.0, b.1 + 3.0, 0.7), |_, _| {
+            hex(0xe8d040)
+        });
     }
     h.shape(rbox(8.0, 6.0, 2.2, 1.6, 0.4), INK, 0.7, |_, _| {
         hex(0x5a5e66)
@@ -1309,19 +1408,32 @@ fn more_projectiles(items: &mut Vec<Item>) {
     h.fill(capsule(8.0, 4.4, 9.5, 1.6, 0.6), |_, _| hex(0xc89a5a));
     items.push(item("proj/thunder", h, [8, 13]));
 
-    // Acid flask: round green glass with a cork.
+    // Acid flask (#746): a stoppered brown-glass field bottle, the acid's sickly glow
+    // showing low in it, a paper label with a black band.
     let mut f = canvas(14, 18);
-    f.shape(
-        |x, y| circle(7.0, 12.0, 5.0)(x, y).min(rbox(7.0, 5.0, 2.0, 3.5, 0.6)(x, y)),
-        INK,
-        0.8,
-        |x, y| mix(hex(0xb8ff60), hex(0x3a9a20), ((x - 2.0) + (y - 6.0)) / 18.0),
+    let bottle =
+        |x: f32, y: f32| circle(7.0, 12.0, 5.0)(x, y).min(rbox(7.0, 5.0, 2.0, 3.5, 0.6)(x, y));
+    f.shape(bottle, INK, 0.8, |x, y| {
+        mix(hex(0x6a5a34), hex(0x241c10), ((x - 2.0) + (y - 6.0)) / 18.0)
+    });
+    f.fill(
+        |x, y| bottle(x, y).max(-(y - 11.0)).max(bottle(x, y) + 0.7),
+        |x, y| {
+            mix(
+                hex(0xb8c840),
+                hex(0x4a6a1a),
+                ((x - 2.0) + (y - 11.0)) / 12.0,
+            )
+        },
     );
-    f.fill(rbox(7.0, 2.0, 2.4, 1.4, 0.5), |_, _| hex(0x9a6a3a));
-    f.fill(circle(5.0, 10.5, 1.3), |_, _| [1.0, 1.0, 1.0, 0.6]);
+    f.fill(rbox(7.0, 12.2, 4.4, 1.6, 0.2), |_, _| hex(0xd8ccae));
+    f.fill(rbox(7.0, 12.2, 4.4, 0.45, 0.0), |_, _| hex(0x2a241c));
+    f.fill(rbox(7.0, 2.0, 2.4, 1.4, 0.5), |_, _| hex(0x8a6a44));
+    f.fill(circle(4.8, 9.6, 0.9), |_, _| [1.0, 1.0, 1.0, 0.25]);
     items.push(item("proj/flask", f, [7, 11]));
 
-    // Sticky bomb: a green blob with drips.
+    // Sticky bomb (#746): a charge in a sock of glue, ochre goo dripping off it, a
+    // gunmetal fuse cap on top.
     let mut st = canvas(16, 16);
     st.shape(
         |x, y| {
@@ -1331,9 +1443,12 @@ fn more_projectiles(items: &mut Vec<Item>) {
         },
         INK,
         0.8,
-        |x, y| mix(hex(0x9ae04a), hex(0x2e7a1a), (x + y) / 26.0),
+        |x, y| mix(hex(0xc8a848), hex(0x5a4416), (x + y) / 26.0),
     );
-    st.fill(circle(6.0, 5.0, 1.5), |_, _| [1.0, 1.0, 1.0, 0.55]);
+    st.fill(circle(6.2, 5.2, 1.2), |_, _| [1.0, 0.95, 0.8, 0.3]);
+    st.shape(rbox(8.0, 1.8, 1.8, 1.1, 0.4), INK, 0.5, |_, y| {
+        mix(hex(0x8a8e90), hex(0x3a3e42), (y - 0.7) / 2.2)
+    });
     items.push(item("proj/sticky", st, [8, 7]));
 
     // Flame fist: a glowing fireball.
@@ -1432,7 +1547,7 @@ fn more_projectiles(items: &mut Vec<Item>) {
     ));
     items.push(item(
         "proj/napalm",
-        airbomb(hex(0xc83a20), hex(0xf0e040)),
+        airbomb(hex(0x8a3a22), hex(0xd8b840)),
         [11, 7],
     ));
 
@@ -1467,10 +1582,10 @@ fn more_projectiles(items: &mut Vec<Item>) {
         rbox(7.0, 8.0, 5.0, 6.5, 1.6),
         INK,
         0.8,
-        lit(hex(0x9aa0a8), hex(0x4a5058), 2.0, 12.0),
+        lit(hex(0x7a8048), hex(0x2e321c), 2.0, 12.0),
     );
-    ca.fill(circle(7.0, 8.0, 2.4), |_, _| hex(0xd23a2a));
-    ca.fill(rbox(7.0, 2.0, 5.0, 0.8, 0.2), |_, _| hex(0xf0c020));
+    ca.fill(circle(7.0, 8.0, 2.2), |_, _| hex(0x9a2e22));
+    ca.fill(rbox(7.0, 2.0, 5.0, 0.8, 0.2), |_, _| hex(0xc8a83a));
     items.push(item("proj/canister", ca, [7, 8]));
 
     // Meteor (faces +x, flying right): a big rock with a burning edge and a fiery tail.
