@@ -636,8 +636,12 @@ worlds.
   longer (a ninth to a fifth of the width) so tall land slopes into the sea rather than
   ending in a wall; canyon walls lean by their depth; landmark arches stand on the ground
   under both legs. Floating islands are few and big, spires 160–340 px, boulders few and
-  lumpy, and loose ground under about 80 × 80 px is dropped. Cliffs that tall are rope
-  territory, so wildlands asks for half the spawn points in one walkable area, not 70%.
+  lumpy, and loose ground under about 80 × 80 px is dropped.
+- **Not walkable end to end** (#743, the owner): cliffs, islands and chasms are rope,
+  jetpack, teleport and helicopter territory. Only one chasm or strait in four gets a
+  bridge, and wildlands has no walkable-share floor (`min_reachable_fraction` 0): moles
+  start spread over every area (on average the largest walkable area holds about two
+  thirds of the starts, `moles_start_across_areas_no_walk_joins`).
 - **Strata** (#648) are laid down before the caves are carved, so cave walls show them:
   - `materials::STRATA` bands fold through the rock under the soil, half as steep as the
     surface: shale, sandstone, blue ice, obsidian, clay and so on, by theme;
@@ -684,8 +688,12 @@ verdict):
   (`MapGenerator::min_solid_fraction`: `floating_platforms` 0.03, `sky_arena` 0.005).
 - Reachability: at least 70% of spawn points in one area, else retry with a derived seed (8
   tries, then `classic_hills`). Types separated by design opt out
-  (`min_reachable_fraction`: 0 for islands, platforms and sky arena, 0.5 for cavern and wildlands). Only
-  spawn points in the main area are kept.
+  (`min_reachable_fraction`: 0 for islands, platforms, sky arena and wildlands, 0.5 for
+  cavern). Only spawn points in the main area are kept. Where the floor is 0, a spawn is
+  kept only if it's open to the sky instead (`reach::OpenAir`, #743: a flood of the air
+  a flying mole reaches from the top and sides, on 4 px cells, liquid blocking), checked
+  again on the final list after structures, set pieces and props, so nobody starts in a
+  sealed pocket, a room a reservoir seals, or under a lake's line.
 - `tt_mapgen::ReachField` (#40) is a union-find over standable ground (the preview's
   `areas=1` colours spawn points by area). Edges join what a worm
   can walk to (step ≤ 7), drop to, or jump to (≈26 px up over 64, or 60 up over 18: a

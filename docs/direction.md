@@ -273,3 +273,10 @@ What that means for each part:
 
 Don't: make the world cute (pastel props, toy flowers), make maps flat or fiddly, or make
 moles small to make the land look big (they stay readable, #510; the land gets bigger).
+
+10 December 2026, the owner's sixth note: **not walkable end to end** (#743). "The map
+doesn't need to be fully walkable (it actually shouldn't be). Movement items, helicopters,
+etc. should be needed to navigate the full map." Islands, high ground and the far side of a
+chasm are rope, jetpack, teleport and helicopter territory; bridges are the exception.
+Moles start spread over every area, never herded into one walkable pocket, but never
+sealed in where no tool reaches them.

@@ -498,15 +498,18 @@ fn build(
         }
         MineShaft => {
             wall = m::WOOD;
-            // Headframe over the shaft: two legs and a beam with a wheel housing.
+            // A gallows over the shaft: one post and a beam out over the mouth, with a brace.
+            // Two legs under the beam boxed the shaft in from the surface (#743).
             let sx0 = cx - 9;
             let sx1 = cx + 9;
-            p.rect(sx0 - 6, floor - 40, sx0 - 2, floor, m::WOOD);
-            p.rect(sx1 + 2, floor - 40, sx1 + 6, floor, m::WOOD);
-            p.rect(sx0 - 10, floor - 44, sx1 + 10, floor - 40, m::WOOD);
-            // The shaft down, lined with timber props every 30 px.
+            // The shaft down, dug from above the ground (the site may stand a little
+            // higher than its floor, which left a lip roofing the shaft over, #743), lined
+            // with timber props every 30 px.
             let depth = 120 + rng.below(50) as i32;
-            p.rect(sx0, floor - 1, sx1, floor + depth, m::AIR);
+            p.rect(sx0, floor - 36, sx1, floor + depth, m::AIR);
+            p.rect(sx0 - 6, floor - 40, sx0 - 2, floor, m::WOOD);
+            p.rect(sx0 - 10, floor - 44, sx1 + 4, floor - 40, m::WOOD);
+            p.rect(sx0 - 2, floor - 40, sx0 + 2, floor - 36, m::WOOD);
             let mut y = floor + 26;
             while y < floor + depth - 10 {
                 p.rect(sx0 - 3, y, sx0, y + 4, m::WOOD);
@@ -526,8 +529,11 @@ fn build(
             p.rect(sx0 - 2, g, sx1 + 2, g + 4, m::WOOD);
             let mut x = ax + 10;
             while x < bx - 6 {
-                p.rect(x, g - ROOM_H, x + 3, g, m::WOOD);
+                // A cap on short struts under the roof: full-height props were walls that
+                // sealed moles in (#743).
                 p.rect(x - 4, g - ROOM_H, x + 7, g - ROOM_H + 3, m::WOOD);
+                p.rect(x - 4, g - ROOM_H + 3, x - 2, g - ROOM_H + 6, m::WOOD);
+                p.rect(x + 5, g - ROOM_H + 3, x + 7, g - ROOM_H + 6, m::WOOD);
                 x += 26;
             }
             // Only the gallery hides; the shaft is open to the sky. Its facade is the
