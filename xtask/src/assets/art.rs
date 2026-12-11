@@ -1926,50 +1926,121 @@ fn more_projectiles(items: &mut Vec<Item>) {
 
 // ------------------------------------------------------------------------------ objects
 
+/// A field crate (#752): a painted plank face lit from above with grime low down, a frame
+/// of boards, steel corner brackets with rivets, then the type's stencil `mark`.
 fn crate_box(face: Rgba, edge: Rgba, mark: impl Fn(&mut Canvas)) -> Canvas {
     let mut c = canvas(28, 28);
-    c.shape(rbox(14.0, 14.0, 12.0, 12.0, 2.0), INK, 1.0, move |_, y| {
-        mix(face, edge, (y - 2.0) / 30.0)
-    });
-    // Frame.
-    let ring = |x: f32, y: f32| {
-        let o = rbox(14.0, 14.0, 12.0, 12.0, 2.0)(x, y);
-        (-o - 2.2).max(o)
+    let paint = move |x: f32, y: f32| {
+        let t = ((y - 2.0) / 24.0).clamp(0.0, 1.0);
+        let k = mix(mix(face, hex(0xf8f0d8), 0.12), mix(face, INK, 0.25), t);
+        // Weathering: a faint mottle and grime gathering at the foot.
+        let n = tile_noise(x * 0.6, y * 0.6, 1024, 3);
+        let k = mix(k, mix(face, INK, 0.4), (n - 0.6).max(0.0) * 0.8);
+        mix(k, hex(0x4a3a26), ((y - 21.0) / 5.0).clamp(0.0, 1.0) * 0.35)
     };
-    c.fill(ring, |_, _| edge);
+    c.shape(rbox(14.0, 14.0, 12.0, 12.0, 1.4), INK, 1.0, paint);
+    // Plank seams across the face.
+    for y in [9.6, 18.4] {
+        c.fill(rbox(14.0, y, 10.0, 0.25, 0.0), move |_, _| {
+            mix(face, INK, 0.45)
+        });
+    }
+    // The frame boards.
+    let ring = |x: f32, y: f32| {
+        let o = rbox(14.0, 14.0, 12.0, 12.0, 1.4)(x, y);
+        (-o - 2.0).max(o)
+    };
+    c.fill(ring, move |_, y| {
+        mix(
+            edge,
+            mix(edge, INK, 0.35),
+            ((y - 2.0) / 24.0).clamp(0.0, 1.0),
+        )
+    });
+    // Steel corner brackets and rivets.
+    for (cx, cy, sx, sy) in [
+        (2.0, 2.0, 1.0, 1.0),
+        (26.0, 2.0, -1.0, 1.0),
+        (2.0, 26.0, 1.0, -1.0),
+        (26.0, 26.0, -1.0, -1.0),
+    ] {
+        c.fill(
+            move |x, y| convex_tri((cx, cy), (cx + sx * 5.0, cy), (cx, cy + sy * 5.0))(x, y),
+            |_, y| mix(hex(0x8a8e8c), hex(0x2e3032), (y - 2.0) / 24.0),
+        );
+        c.fill(circle(cx + sx * 1.6, cy + sy * 1.6, 0.45), |_, _| {
+            hex(0x1a1c1e)
+        });
+    }
     mark(&mut c);
     c
 }
 
+/// A filled triangle's approximate SDF.
+fn convex_tri(a: (f32, f32), b: (f32, f32), cc: (f32, f32)) -> impl Fn(f32, f32) -> f32 {
+    let pts = {
+        // Wind them consistently.
+        let cross = (b.0 - a.0) * (cc.1 - a.1) - (b.1 - a.1) * (cc.0 - a.0);
+        if cross > 0.0 {
+            vec![a, b, cc]
+        } else {
+            vec![a, cc, b]
+        }
+    };
+    convex(pts)
+}
+
+/// Stencil paint for crate marks.
+const CRATE_STENCIL: Rgba = hex(0xe2dcc4);
+
 fn objects(items: &mut Vec<Item>) {
-    let wood = (hex(0xc08a50), hex(0x7a5028));
+    // Weapons: an olive ammo crate stencilled with three rounds over a bar.
     items.push(item(
         "crate/weapon",
-        crate_box(wood.0, wood.1, |c| {
-            for d in [-1.0f32, 1.0] {
+        crate_box(hex(0x6e7444), hex(0x4a4e2c), |c| {
+            for x in [10.0f32, 14.0, 18.0] {
                 c.fill(
-                    rotate(rbox(14.0, 14.0, 10.0, 1.4, 0.5), 14.0, 14.0, d * PI / 4.0),
-                    |_, _| hex(0x6a4420),
+                    move |px, py| capsule(x, 9.2, x, 15.0, 1.3)(px, py).max(-(py - 7.0)),
+                    |_, _| CRATE_STENCIL,
                 );
+                c.fill(rbox(x, 17.2, 1.5, 1.2, 0.2), |_, _| CRATE_STENCIL);
             }
+            c.fill(rbox(14.0, 20.6, 6.5, 0.8, 0.1), |_, _| CRATE_STENCIL);
         }),
         [14, 27],
     ));
+    // Health: a worn white medical case with a red cross.
     items.push(item(
         "crate/health",
-        crate_box(hex(0xf4f4f0), hex(0xb8b8b0), |c| {
-            c.fill(rbox(14.0, 14.0, 7.0, 2.4, 0.5), |_, _| hex(0xd82a2a));
-            c.fill(rbox(14.0, 14.0, 2.4, 7.0, 0.5), |_, _| hex(0xd82a2a));
+        crate_box(hex(0xd8d4c4), hex(0x9a968a), |c| {
+            c.fill(rbox(14.0, 14.0, 7.0, 2.4, 0.3), |_, _| hex(0xb02a22));
+            c.fill(rbox(14.0, 14.0, 2.4, 7.0, 0.3), |_, _| hex(0xb02a22));
         }),
         [14, 27],
     ));
+    // Utility: a grey equipment case under a band of hazard chevrons, a wrench stencilled.
     items.push(item(
         "crate/utility",
-        crate_box(hex(0x4a7ad0), hex(0x26407a), |c| {
+        crate_box(hex(0x6e767e), hex(0x464c52), |c| {
+            c.fill(rbox(14.0, 7.4, 10.0, 2.0, 0.0), |x, y| {
+                if ((x + y) * 0.55) as i32 % 2 == 0 {
+                    hex(0xd8a82a)
+                } else {
+                    hex(0x1e1e1a)
+                }
+            });
             c.fill(
-                rotate(rbox(14.0, 14.0, 4.5, 4.5, 0.8), 14.0, 14.0, PI / 4.0),
-                |_, _| hex(0xf0d040),
+                rotate(rbox(14.0, 16.0, 6.0, 1.1, 0.5), 14.0, 16.0, -PI / 4.0),
+                |_, _| CRATE_STENCIL,
             );
+            for (x, y) in [(18.4, 11.6), (9.6, 20.4)] {
+                c.fill(
+                    move |px, py| {
+                        circle(x, y, 2.4)(px, py).max(-circle(x + 0.9, y - 0.9, 1.2)(px, py))
+                    },
+                    |_, _| CRATE_STENCIL,
+                );
+            }
         }),
         [14, 27],
     ));
@@ -2013,24 +2084,37 @@ fn objects(items: &mut Vec<Item>) {
         },
         [14, 27],
     ));
-    // A donor card (#567): a fallen team's weapons, a deep purple crate with a white card
-    // and a gold heart on it.
+    // A donor crate (#567): a fallen team's weapons, in a dark footlocker with its dog tags
+    // hung on a ball chain over the lid.
     items.push(item(
         "crate/donor",
-        crate_box(hex(0x7a4ab0), hex(0x3e2266), |c| {
-            c.shape(
-                rotate(rbox(14.0, 14.0, 5.0, 6.6, 1.0), 14.0, 14.0, -0.12),
-                INK,
-                0.8,
-                |_, _| hex(0xf6f2ea),
-            );
-            let heart = |x: f32, y: f32| {
-                let (x, y) = (x - 14.0, y - 14.2);
-                let lobes = circle(-1.5, -1.0, 1.8)(x, y).min(circle(1.5, -1.0, 1.8)(x, y));
-                let tip = (x.abs() * 0.95 + y - 2.6).max(-1.2 - y);
-                lobes.min(tip)
-            };
-            c.fill(heart, |_, _| hex(0xe0a020));
+        crate_box(hex(0x3e3c36), hex(0x26241f), |c| {
+            // The chain, a loop of beads.
+            for k in 0..15 {
+                let t = k as f32 / 14.0;
+                let x = 8.0 + 12.0 * t;
+                let y = 6.5 + 5.0 * (t * PI).sin();
+                c.fill(circle(x, y, 0.45), |_, _| hex(0xb8bcb8));
+            }
+            for (x, y, a) in [(12.6, 15.0, -0.18), (15.6, 15.6, 0.14)] {
+                c.shape(
+                    rotate(rbox(x, y, 2.6, 4.0, 1.6), x, y, a),
+                    INK,
+                    0.5,
+                    |px, py| {
+                        mix(
+                            hex(0xe0e4e2),
+                            hex(0x7a7e80),
+                            ((px - 10.0) + (py - 11.0)) / 12.0,
+                        )
+                    },
+                );
+                for r in [-1.6f32, -0.4, 0.8] {
+                    c.fill(rotate(rbox(x, y + r, 1.5, 0.22, 0.1), x, y, a), |_, _| {
+                        hex(0x4a4e50)
+                    });
+                }
+            }
         }),
         [14, 27],
     ));
@@ -2192,19 +2276,29 @@ fn objects(items: &mut Vec<Item>) {
     dc.fill(rbox(6.0, 10.5, 3.2, 0.4, 0.2), |_, _| hex(0xa06a6a));
     dc.fill(circle(3.0, 12.0, 0.6), |_, _| hex(0xe0d040));
     items.push(item_f("obj/decoy", dc, [6.0, 17.6]));
-    // A barrel (#600): about a mole's height, two hoops, a hazard roundel.
+    // A barrel (#600, #752): an oil drum about a mole's height, red paint gone to rust in
+    // streaks, rolling hoops, a flammable diamond.
     let mut b = canvas(12, 15);
-    b.shape(
-        rbox(6.0, 7.6, 4.9, 6.9, 1.4),
-        INK,
-        0.8,
-        lit(hex(0xe04a2a), hex(0x8a2414), 1.5, 10.5),
-    );
-    for y in [3.4, 11.8] {
-        b.fill(rbox(6.0, y, 4.9, 0.55, 0.2), |_, _| hex(0x5a1a10));
+    b.shape(rbox(6.0, 7.6, 4.9, 6.9, 1.0), INK, 0.8, |x, y| {
+        let k = lit(hex(0xb83a24), hex(0x5a160c), 1.5, 10.5)(x, y);
+        let streak = tile_noise(x * 2.4, y * 0.3, 1024, 5);
+        let rust = (streak - 0.55).max(0.0) * 1.6 + ((y - 9.0) / 6.0).clamp(0.0, 1.0) * 0.25;
+        mix(k, hex(0x6a3a1a), rust.min(0.8))
+    });
+    for y in [1.6, 5.4, 9.8, 13.6] {
+        b.fill(rbox(6.0, y, 4.9, 0.4, 0.1), |x, _| {
+            lit(hex(0xd0583a), hex(0x4a1208), 1.5, 10.5)(x, 0.0)
+        });
     }
-    b.fill(circle(6.0, 7.6, 1.9), |_, _| hex(0xf0d040));
-    b.fill(circle(6.0, 7.6, 0.8), |_, _| hex(0x5a1a10));
+    b.fill(
+        |x, y| ((x - 6.0).abs() + (y - 7.6).abs()) - 2.3,
+        |_, _| hex(0xd8a02a),
+    );
+    b.fill(
+        |x, y| ((x - 6.0).abs() + (y - 7.6).abs()) - 1.6,
+        |_, _| hex(0xb02a18),
+    );
+    b.fill(circle(6.0, 8.0, 0.55), |_, _| hex(0xe8c040));
     items.push(item_f("obj/barrel", b, [6.0, 14.6]));
     // Vehicles (§9.2), pivot at the base; drawn facing right. Each whole sprite is its
     // rig's parts at rest (#749), so the icon, the fallback and the rig agree.
