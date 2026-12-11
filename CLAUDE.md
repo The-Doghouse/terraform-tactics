@@ -1184,6 +1184,12 @@ A distinct entity (`tt_sim::vehicles`, #55). Kinds are content (`content/vehicle
     quarter.
 
   `cargo run -p tt-render --example vehicle_motion` writes a contact sheet.
+- **Liveries** (#749): service kit, not toys: olive drab armour (the tank, the strike plane
+  over a grey belly), a field-grey gunship and walker, navy-grey hovercraft and submarine
+  (red-brown below the waterline), a worn engineering-yellow drill rig with hazard
+  stripes; stencilled markings, panel lines, mud low down, dark tinted glass. Each whole
+  sprite is drawn by the same painters as its rig's parts (`art::tank_hull`,
+  `heli_body`, …), so they always agree.
 
 ### 9.3 Mines, objects and scenery
 
