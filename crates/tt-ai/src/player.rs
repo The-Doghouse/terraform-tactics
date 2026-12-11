@@ -343,6 +343,15 @@ impl AiPlayer {
             }
         }
         if self.walked != Some(turn) && self.profile.walk_spots > 0 {
+            // A leader in danger blinks out (#720); that ends the turn.
+            if self.profile.difficulty >= 2 {
+                if let Some(steps) = blink_escape(world, content, active.worm) {
+                    self.walked = Some(turn);
+                    self.exec = Some(Executor::new(core::iter::once(Step::Wait(lo)).chain(steps)));
+                    self.shooting = true;
+                    return;
+                }
+            }
             self.walked = Some(turn);
             if let Some(x) = self.better_spot(world, content, active.worm) {
                 // A long walk goes quicker with quick walk (#726).
@@ -394,7 +403,21 @@ impl AiPlayer {
                 return;
             }
         }
-        match self.decide(world, content, player, players) {
+        let decided = self.decide(world, content, player, players);
+        // Nothing worth shooting: the Engineer walls off a hurt mole instead (#720).
+        if self.profile.difficulty >= 2
+            && decided
+                .as_ref()
+                .is_none_or(|d| d.score < Fx::from_int(WALL_BEFORE_SCORE))
+        {
+            if let Some(steps) = wall_plan(world, content, active.worm) {
+                self.exec = Some(Executor::new(core::iter::once(Step::Wait(lo)).chain(steps)));
+                self.shooting = true;
+                self.awaiting = None;
+                return;
+            }
+        }
+        match decided {
             Some(d) => {
                 let aim = world.worms.get(active.worm).map_or(Fx::ZERO, |w| w.aim);
                 let mut steps: Vec<Step> = Vec::new();
@@ -471,6 +494,30 @@ impl AiPlayer {
                     walk + CRATE_SHOT_TICKS <= world.turn.turn_ticks_left
                 }),
         );
+        // Beside each enemy a walk away, holding a placed charge (#720: the Sapper's
+        // satchel): walk up, set it down, retreat.
+        let placer = shots.iter().any(|s| {
+            content
+                .weapons
+                .get(s.weapon)
+                .is_some_and(|w| matches!(w.launch, tt_content::weapon::LaunchKind::Placed(_)))
+        });
+        if placer {
+            for (_, o) in world.worms.iter() {
+                if !o.is_alive() || o.team == worm.team {
+                    continue;
+                }
+                let ex = o.pos.x.floor_int() as i32;
+                for x in [ex - 14, ex + 14] {
+                    let walk = (x - feet.x).unsigned_abs();
+                    if walk <= PLACE_WALK_PX
+                        && walk * 2 + CRATE_SHOT_TICKS <= world.turn.turn_ticks_left
+                    {
+                        xs.push(x);
+                    }
+                }
+            }
+        }
         for x in xs {
             if self.expired() {
                 break;
@@ -1083,6 +1130,158 @@ pub fn special_choice(
     });
     want.then_some(card.special)
 }
+
+/// The leader's special, if it's this worm's to play now and `pick` likes it (#720).
+fn own_special(
+    world: &World,
+    content: &Content,
+    me: tt_proto::WormId,
+    pick: impl Fn(&tt_content::weapon::ResolvedWeapon) -> bool,
+) -> Option<WeaponId> {
+    let team = world.worms.get(me)?.team;
+    let card = world.leader_card(team)?;
+    let w = content.weapons.get(card.special)?;
+    (pick(w)
+        && world.may_use_special(team, me, card.special)
+        && world
+            .weapon_status(content, team, card.special)
+            .is_some_and(|s| s.usable()))
+    .then_some(card.special)
+}
+
+/// Living enemies' centres.
+fn enemies_of(world: &World, team: tt_proto::TeamId) -> Vec<tt_fixed::Vec2Fx> {
+    world
+        .worms
+        .iter()
+        .filter(|(_, o)| o.is_alive() && o.team != team)
+        .map(|(_, o)| o.pos)
+        .collect()
+}
+
+/// Leader in danger: this hurt and an enemy this close (#720).
+const BLINK_DANGER: [(i64, i32); 2] = [(55, 320), (80, 140)];
+/// Blink lands at least this far from every enemy, px.
+const BLINK_CLEAR_PX: i32 = 300;
+
+/// The Scout's Blink out of danger (#720): when the leader is hurt with an enemy close, a
+/// teleport to the standing spot farthest from every enemy (at least [`BLINK_CLEAR_PX`]),
+/// well above the sea. It ends the turn, like any teleport.
+pub fn blink_escape(world: &World, content: &Content, me: tt_proto::WormId) -> Option<Vec<Step>> {
+    let worm = world.worms.get(me)?;
+    let wid = own_special(world, content, me, |w| {
+        w.effects.iter().any(|e| matches!(e, EffectSpec::Teleport))
+    })?;
+    let enemies = enemies_of(world, worm.team);
+    let dist = |p: tt_fixed::Vec2Fx| {
+        enemies
+            .iter()
+            .map(|e| (*e - p).length().floor_int())
+            .min()
+            .unwrap_or(i64::MAX)
+    };
+    let near = dist(worm.pos);
+    let hp = worm.health.round_int();
+    if !BLINK_DANGER
+        .iter()
+        .any(|&(h, d)| hp <= h && near < i64::from(d))
+    {
+        return None;
+    }
+    let (w, h) = (world.terrain.width() as i32, world.terrain.height() as i32);
+    let sea = world.terrain.water_level - Fx::from_int(40);
+    let at = (1..w / 48)
+        .filter_map(|k| moves::stand_at(world, k * 48, 0, h))
+        .filter(|at| at.y < sea)
+        .map(|at| (dist(at), at))
+        .filter(|(d, _)| *d >= i64::from(BLINK_CLEAR_PX))
+        .max_by_key(|(d, _)| *d)?
+        .1;
+    Some(vec![
+        Step::Cmd(Command::SelectWeapon { weapon: wid }),
+        Step::Cmd(Command::Target {
+            at: tt_proto::IVec2::new(at.x.floor_int() as i32, at.y.floor_int() as i32),
+        }),
+    ])
+}
+
+/// A wall goes up instead of a shot worth less than this (#720).
+const WALL_BEFORE_SCORE: i32 = 35;
+
+/// A mole this hurt is worth walling off (#720).
+const WALL_HURT_HP: i64 = 75;
+/// From enemies at most this far, px.
+const WALL_REACH_PX: i64 = 600;
+
+/// The Engineer's Steel Wall (#720): an upright wall between the team's most hurt mole
+/// (under [`WALL_HURT_HP`]) and the nearest enemy at about its height within
+/// [`WALL_REACH_PX`] (one with a clear line first), a little in front of the mole. Used
+/// instead of a shot worth less than [`WALL_BEFORE_SCORE`].
+pub fn wall_plan(world: &World, content: &Content, me: tt_proto::WormId) -> Option<Vec<Step>> {
+    use tt_content::weapon::PaintShape;
+    let team = world.worms.get(me)?.team;
+    let wid = own_special(world, content, me, |w| {
+        w.effects.iter().any(|e| {
+            matches!(e, EffectSpec::TerrainPaint(p) if matches!(p.shape, PaintShape::Bar { .. }))
+        })
+    })?;
+    let enemies = enemies_of(world, team);
+    let mut mine: Vec<&tt_sim::entities::Worm> = world
+        .worms
+        .iter()
+        .map(|(_, w)| w)
+        .filter(|w| w.team == team && w.is_alive() && w.health.round_int() <= WALL_HURT_HP)
+        .collect();
+    mine.sort_by_key(|w| w.health);
+    let px =
+        |v: tt_fixed::Vec2Fx| tt_proto::IVec2::new(v.x.floor_int() as i32, v.y.floor_int() as i32);
+    for m in mine {
+        // The nearest enemy within reach at about its height (direct fire comes from
+        // there), one with a clear line first.
+        let threat = enemies
+            .iter()
+            .filter(|e| (**e - m.pos).length().floor_int() <= WALL_REACH_PX)
+            .filter(|e| (e.y - m.pos.y).abs() < Fx::from_int(150))
+            .min_by_key(|e| {
+                (
+                    world.terrain.first_solid_along_fx(m.pos, **e).is_some(),
+                    (**e - m.pos).length(),
+                )
+            });
+        let Some(e) = threat else { continue };
+        let dir = if e.x < m.pos.x { -1 } else { 1 };
+        let c = px(m.pos);
+        let at = tt_proto::IVec2::new(c.x + 18 * dir, c.y - 12);
+        // Not into anyone: no mole within reach of the wall's line.
+        let clear = world.worms.iter().all(|(_, o)| {
+            !o.is_alive() || {
+                let p = px(o.pos);
+                (p.x - at.x).abs() > 10 || (p.y - at.y).abs() > 38
+            }
+        });
+        if !clear {
+            continue;
+        }
+        let step = world
+            .teams
+            .get(team.0 as usize)
+            .map_or(0, |t| t.girder_step);
+        // Upright is step 4 of 8 (`firing::girder_dir`).
+        let turns = (4 + 8 - step % 8) % 8;
+        let mut steps = vec![Step::Cmd(Command::SelectWeapon { weapon: wid })];
+        steps.extend((0..turns).map(|_| Step::Cmd(Command::CycleVariant)));
+        steps.push(Step::Wait(14));
+        steps.push(Step::Cmd(Command::Target { at }));
+        // Placed, the turn is done: nothing else may be selected after a shot.
+        steps.push(Step::Wait(30));
+        steps.push(Step::Cmd(Command::SkipTurn));
+        return Some(steps);
+    }
+    None
+}
+
+/// How far the AI walks to set a placed charge down beside an enemy, px (#720).
+pub const PLACE_WALK_PX: u32 = 320;
 
 /// Walks longer than this take quick walk first, when the team has it (#726).
 pub const QUICK_WALK_PX: i32 = 120;
