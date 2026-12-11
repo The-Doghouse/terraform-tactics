@@ -85,6 +85,85 @@ fn mole(p: Pose) -> Canvas {
 }
 
 /// [`mole`] at `scale` pixels per unit.
+/// A flak vest over a mole's body (#739, the owner's "bulletproof vests"): olive plates
+/// with a collar, two chest pouches and a webbing belt, from just under the head to the
+/// hips. `base` is the bottom of the body's axis and `head` its top, as in [`mole_at`];
+/// the body is a capsule of radius 7 between them.
+fn vest(c: &mut Canvas, base: (f32, f32), head: (f32, f32)) {
+    let (top, bot) = (head.1 + 4.4, base.1 + 3.4);
+    let shell = move |x: f32, y: f32| {
+        capsule(base.0, base.1, head.0, head.1, 7.35)(x, y)
+            .max(top - y)
+            .max(y - bot)
+    };
+    c.shape(
+        shell,
+        INK,
+        0.9,
+        lit(hex(0x8a8a56), hex(0x3a3c22), 7.0, 22.0),
+    );
+    // The collar: a padded roll along the top edge.
+    c.fill(
+        move |x, y| {
+            capsule(base.0 - 6.4, top + 0.9, base.0 + 6.4, top + 0.9, 0.9)(x, y).max(shell(x, y))
+        },
+        |_, _| [0.16, 0.17, 0.09, 0.55],
+    );
+    // Stitched plate seams down the front.
+    for k in [-2.6f32, 2.2] {
+        c.fill(
+            capsule(base.0 + k, top + 2.4, base.0 + k * 1.05, bot - 2.2, 0.22),
+            |_, _| [0.12, 0.12, 0.06, 0.45],
+        );
+    }
+    // Two magazine pouches with flaps, on the front.
+    for (px, py) in [(base.0 + 3.7, base.1 - 2.2), (base.0 + 0.4, base.1 - 2.0)] {
+        c.shape(
+            rbox(px, py, 1.55, 2.0, 0.5),
+            INK,
+            0.55,
+            lit(hex(0x9a9862), hex(0x4a4a2a), px - 1.6, px + 1.6),
+        );
+        c.fill(
+            capsule(px - 1.3, py - 1.0, px + 1.3, py - 1.0, 0.3),
+            |_, _| [0.14, 0.14, 0.07, 0.7],
+        );
+    }
+    // The webbing belt and its buckle.
+    c.fill(
+        move |x, y| {
+            capsule(base.0 - 7.0, bot - 1.0, base.0 + 7.0, bot - 1.0, 0.95)(x, y).max(shell(x, y))
+        },
+        |_, _| hex(0x2e2c1c),
+    );
+    c.shape(
+        rbox(base.0 + 2.2, bot - 1.0, 0.9, 0.8, 0.2),
+        INK,
+        0.35,
+        |_, _| hex(0xb8aa6a),
+    );
+}
+
+/// A heavy brow over an eye at `(ex, ey)`, slanting down toward the snout (#739): a
+/// soldier's set look, not a baby's wide stare.
+fn brow(c: &mut Canvas, ex: f32, ey: f32) {
+    // A heavy upper lid of fur over the top of the eye, its edge slanting down toward the
+    // snout, so the eyes are set and narrowed rather than round and wide.
+    let lid = move |x: f32, y: f32| y - (ey - 0.75 + 0.28 * (x - ex));
+    c.fill(
+        move |x, y| circle(ex, ey, 2.05)(x, y).max(lid(x, y)),
+        |_, _| hex(0x5e4e44),
+    );
+    c.fill(
+        move |x, y| circle(ex, ey, 2.0)(x, y).max(lid(x, y).abs() - 0.28),
+        |_, _| INK,
+    );
+    c.fill(
+        capsule(ex - 2.0, ey - 2.4, ex + 1.6, ey - 1.5, 0.72),
+        |_, _| INK,
+    );
+}
+
 fn mole_at(p: Pose, scale: u32) -> Canvas {
     let mut c = Canvas::scaled(32, 32, scale);
     let (light, dark) = (hex(0x8e7a6e), hex(0x3e302a));
@@ -112,6 +191,7 @@ fn mole_at(p: Pose, scale: u32) -> Canvas {
         capsule(base.0 - 4.0, base.1 - 2.0, head.0 - 3.5, head.1 + 2.0, 1.3),
         |_, _| [1.0, 0.95, 0.9, 0.22],
     );
+    vest(&mut c, base, head);
     // Feet.
     c.shape(ellipse(base.0 + 2.5, 30.0, 2.6, 1.4), INK, 0.8, |_, _| pink);
     // Snout and nose, forward of the head.
@@ -158,10 +238,11 @@ fn mole_at(p: Pose, scale: u32) -> Canvas {
                 );
             }
             Eyes::Open => {
-                c.shape(circle(ex, ey, 2.2), INK, 0.7, |_, _| hex(0xffffff));
-                c.fill(circle(ex + 0.8, ey + 0.2, 1.0), |_, _| INK);
+                c.shape(circle(ex, ey, 1.9), INK, 0.7, |_, _| hex(0xffffff));
+                c.fill(circle(ex + 0.7, ey + 0.2, 0.95), |_, _| INK);
             }
         }
+        brow(&mut c, ex, ey);
     }
     if p.mouth {
         c.shape(
@@ -481,6 +562,19 @@ fn mole_rig(items: &mut Vec<Item>) {
         hex(0xd2505e)
     });
     items.push(item_f("mole/body", body, [bx, by + 7.0]));
+    // The flak vest (#739), drawn on the body's canvas with its pivot, so it leans, bobs and
+    // squashes with it; and a chest patch in white for the team's colour.
+    let mut kit = canvas(32, 34);
+    vest(&mut kit, (bx, by), (bx, hy));
+    items.push(item_f("mole/vest", kit, [bx, by + 7.0]));
+    let mut patch = canvas(32, 34);
+    patch.shape(
+        rbox(bx - 3.4, hy + 7.4, 1.5, 1.15, 0.3),
+        INK,
+        0.4,
+        |_, _| hex(0xffffff),
+    );
+    items.push(item_f("mole/vest/patch", patch, [bx, by + 7.0]));
     // Tail, pivot at its root.
     let mut tail = canvas(12, 6);
     tail.shape(capsule(10.0, 3.5, 2.0, 2.0, 1.1), INK, 0.8, |_, _| pink);
@@ -528,13 +622,16 @@ fn mole_rig(items: &mut Vec<Item>) {
                     );
                 }
                 Eyes::Open => {
-                    c.shape(circle(ex, ey, 2.2), INK, 0.7, |_, _| hex(0xffffff));
-                    c.fill(circle(ex + 0.8, ey + 0.2, 1.0), |_, _| INK);
+                    c.shape(circle(ex, ey, 1.9), INK, 0.7, |_, _| hex(0xffffff));
+                    c.fill(circle(ex + 0.7, ey + 0.2, 0.95), |_, _| INK);
                     // A catch-light, so the eyes look wet and alive.
                     c.fill(circle(ex + 0.3, ey - 0.5, 0.45), |_, _| {
                         [1.0, 1.0, 1.0, 0.9]
                     });
                 }
+            }
+            if eyes != Eyes::Cross {
+                brow(&mut c, ex, ey);
             }
         }
         items.push(item_f(&format!("mole/eyes/{name}"), c, [hx, hy]));
@@ -547,8 +644,9 @@ fn mole_rig(items: &mut Vec<Item>) {
         let mut pupils = canvas(12, 8);
         for ex in [hx - 0.2, hx + 3.8] {
             let ey = hy - 2.0;
-            white.shape(circle(ex, ey, 2.2), INK, 0.7, |_, _| hex(0xffffff));
-            pupils.fill(circle(ex, ey, 1.0), |_, _| INK);
+            white.shape(circle(ex, ey, 1.9), INK, 0.7, |_, _| hex(0xffffff));
+            brow(&mut white, ex, ey);
+            pupils.fill(circle(ex, ey, 0.95), |_, _| INK);
             pupils.fill(circle(ex - 0.5, ey - 0.7, 0.45), |_, _| {
                 [1.0, 1.0, 1.0, 0.9]
             });
