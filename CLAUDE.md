@@ -1757,7 +1757,8 @@ The menu experience (`tt-app`):
   in the brand's warm orange worn to the primer at the edges, inked and extruded into a
   dark block. The intro drops it in with the mole peeking over its top right; the hub
   and every screen's header show it (`Menu::logo`, set by the app; without the art the
-  name is set in the UI font).
+  name is set in the UI font). Hub tiles are stamped plates: tight corners, corner rivets, titles in
+  capitals, and a hazard-stripe band along Quick Match's foot.
 - **Backdrop** (#412, `backdrop`): behind the menus, a small local match in a theme and map
   type picked from the clock, with `Game::idle` running its clock without stepping (moles
   breathe, the sea moves, the camera drifts over 90 s). Each screen sits on a translucent

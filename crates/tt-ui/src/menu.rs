@@ -2106,7 +2106,9 @@ fn tile(
         0.0
     };
     let r = rect.translate(egui::vec2(0.0, down - 3.0 * k));
-    let radius = 12.0;
+    // Stamped plates (#747): tight corners, rivets, titles in capitals like stencilling.
+    let radius = 4.0;
+    let title = &title.to_uppercase();
     let p = ui.painter();
     // A soft drop shadow that deepens as the tile lifts.
     for (grow, a) in [(6.0, 18.0), (3.0, 34.0), (0.0, 60.0)] {
@@ -2157,7 +2159,47 @@ fn tile(
         egui::Stroke::new(1.0, Color32::from_rgb(0x55, 0x47, 0x3a))
     };
     p.rect_stroke(r, radius, stroke, egui::StrokeKind::Inside);
-    let title_font = FontId::proportional(if tone == Tone::Hero { 34.0 } else { 23.0 });
+    if tone == Tone::Hero {
+        // A band of hazard stripes along the hero plate's foot.
+        let band = egui::Rect::from_min_max(
+            egui::pos2(r.left() + 2.0, r.bottom() - 9.0),
+            egui::pos2(r.right() - 2.0, r.bottom() - 2.0),
+        );
+        let painter = p.with_clip_rect(band);
+        painter.rect_filled(band, 0.0, Color32::from_rgb(0x2a, 0x1c, 0x10));
+        let mut x = band.left() - band.height();
+        while x < band.right() {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(x, band.bottom()),
+                    egui::pos2(x + band.height(), band.top()),
+                    egui::pos2(x + band.height() + 7.0, band.top()),
+                    egui::pos2(x + 7.0, band.bottom()),
+                ],
+                Color32::from_rgb(0xe0, 0xa0, 0x30),
+                egui::Stroke::NONE,
+            ));
+            x += 14.0;
+        }
+    }
+    // Rivets in the corners.
+    for (dx, dy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        let c = egui::pos2(
+            if dx > 0.0 {
+                r.left() + 7.0
+            } else {
+                r.right() - 7.0
+            },
+            if dy > 0.0 {
+                r.top() + 7.0
+            } else {
+                r.bottom() - if tone == Tone::Hero { 15.0 } else { 7.0 }
+            },
+        );
+        p.circle_filled(c, 2.2, Color32::from_black_alpha(120));
+        p.circle_filled(c - egui::vec2(0.5, 0.5), 1.6, Color32::from_white_alpha(40));
+    }
+    let title_font = FontId::proportional(if tone == Tone::Hero { 34.0 } else { 20.0 });
     let sub_font = FontId::proportional(15.0);
     if tone == Tone::Hero {
         // Icon in a disc on the left, the text beside it.

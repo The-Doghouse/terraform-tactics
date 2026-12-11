@@ -274,6 +274,27 @@ What that means for each part:
 Don't: make the world cute (pastel props, toy flowers), make maps flat or fiddly, or make
 moles small to make the land look big (they stay readable, #510; the land gets bigger).
 
+**The kit** (December 2026 coherence pass: #746 ordnance and icons, #749 vehicles, #752
+crates, #747 the logotype and menu plates). Anything made by people in the world is issued
+kit, painted from one palette (`xtask/src/assets/art.rs`):
+- **Olive drab** (`OD`, `0x6e7444`) for weapons, ammo crates and armour; **field grey**
+  (`FIELD`) for aircraft and walkers; **navy grey** (`NAVY`) for anything that floats;
+  **worn engineering yellow** (`ENG`) with hazard stripes for engineering kit; gunmetal
+  and brass for guns and rounds.
+- **Stencil paint** (`STENCIL`, a cream) for markings: chevrons, hull numbers, bands,
+  crate glyphs. **Muted reds** only where the real thing is red (oil drums, medical
+  crosses, anti-fouling, dynamite).
+- Matte, lit from above, **mud low down**, panel lines and rivets; glass is dark and
+  tinted with one cool glint, never toy blue.
+- Silhouettes stay simple and readable; the goofy is in the moles and the joke weapons
+  (a turnip, a mole with a bomb), painted straight.
+- The brand is the **stencilled logotype** in warm orange (`splash/logo`), and the menus
+  are stamped plates with rivets and a hazard band on the main call to action.
+
+Don't: candy colours (lime, pink, purple, sky blue) on kit; glossy white highlights on
+rounds; a new weapon icon that falls back to the plain disc
+(`no_listed_weapon_shows_the_fallback_badge` fails).
+
 10 December 2026, the owner's sixth note: **not walkable end to end** (#743). "The map
 doesn't need to be fully walkable (it actually shouldn't be). Movement items, helicopters,
 etc. should be needed to navigate the full map." Islands, high ground and the far side of a
