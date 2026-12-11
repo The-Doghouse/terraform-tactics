@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use tt_proto::IVec2;
 use tt_proto::{MaterialId, Room, Structure, StructureKind};
 use tt_rng::Pcg64;
-use tt_terrain::{materials as m, Terrain};
+use tt_terrain::{materials as m, MaterialFlags, Terrain};
 
 /// The RNG domain structures draw from (off the map seed, like scenery).
 pub const STRUCTURE_DOMAIN: u64 = 0x5752_5543_5455_5245; // "STRUCTURE"
@@ -228,6 +228,18 @@ pub fn place_structures(
         if !clear {
             continue;
         }
+        // Never cut into a lake (#738): the stamp leaves water standing, so a room would
+        // hold a block of it hanging beside air, with a spawn point inside.
+        let wet_px = |x: i32, y: i32| {
+            t.material_flags(t.material_at(x, y))
+                .contains(MaterialFlags::LIQUID)
+        };
+        let dry = (x0 - 4..x1 + 4)
+            .step_by(2)
+            .all(|x| (floor - sh - 4..floor + below + 4).all(|y| !wet_px(x, y)));
+        if !wet && !dry {
+            continue;
+        }
         let Some(s) = build(t, kind, cx, floor, &mut rng) else {
             continue;
         };
@@ -248,7 +260,8 @@ pub fn place_structures(
             let stand = |x: i32| {
                 let feet = r.max.y - 1;
                 t.is_solid(x, feet + 1)
-                    && (feet - 22..=feet).all(|y| (x - 5..=x + 5).all(|xx| !t.is_solid(xx, y)))
+                    && (feet - 22..=feet)
+                        .all(|y| (x - 5..=x + 5).all(|xx| t.material_at(xx, y) == m::AIR))
             };
             if let Some(x) = (r.min.x + 6..r.max.x - 6).step_by(4).find(|&x| stand(x)) {
                 spawns.push(IVec2::new(x, r.max.y - 1));
