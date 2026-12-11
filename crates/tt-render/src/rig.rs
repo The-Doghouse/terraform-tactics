@@ -857,6 +857,21 @@ pub fn pose(st: &mut RigState, f: Frame) -> Vec<Part> {
             scale: Vec2::new(sx, sy),
             shade: 1.0,
         },
+        // The flak vest and its team patch (#739) ride the body.
+        Part {
+            name: "mole/vest",
+            at: body_at,
+            rot,
+            scale: Vec2::new(sx, sy),
+            shade: 1.0,
+        },
+        Part {
+            name: "mole/vest/patch",
+            at: body_at,
+            rot,
+            scale: Vec2::new(sx, sy),
+            shade: 1.0,
+        },
         Part {
             name: eyes_name,
             at: head,
@@ -1242,6 +1257,8 @@ mod tests {
             "mole/tail",
             "mole/foot",
             "mole/body",
+            "mole/vest",
+            "mole/vest/patch",
             "mole/paw",
             "mole/mouth",
             "mole/eyes/white",

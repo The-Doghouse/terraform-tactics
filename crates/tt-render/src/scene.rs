@@ -5659,6 +5659,7 @@ impl SceneState {
                 let silhouettes: Vec<SpriteInstance> = match &rig_parts {
                     Some(parts) => parts
                         .iter()
+                        .filter(|p| atlas.has(p.name) || p.name == "mole/eyes/white")
                         .map(|p| {
                             let r = atlas.region(p.name);
                             let local = Vec2::new(p.at.x * facing, p.at.y);
@@ -5685,10 +5686,16 @@ impl SceneState {
                             let r = atlas.region(name);
                             let local = Vec2::new(p.at.x * facing, p.at.y);
                             let at = feet + Vec2::from_angle(rot).rotate(local);
+                            // The vest's patch wears the team's colour (#739).
+                            let k = if p.name == "mole/vest/patch" {
+                                [ring[0], ring[1], ring[2]]
+                            } else {
+                                [1.0; 3]
+                            };
                             let shade = [
-                                tint[0] * p.shade,
-                                tint[1] * p.shade,
-                                tint[2] * p.shade,
+                                tint[0] * p.shade * k[0],
+                                tint[1] * p.shade * k[1],
+                                tint[2] * p.shade * k[2],
                                 tint[3],
                             ];
                             let inst =

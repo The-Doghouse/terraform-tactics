@@ -1456,6 +1456,12 @@ through `gpu::color_pass`.
     #487) tumbles head over heels with its speed (`PoseKind::Tumble`, wincing) and rights
     itself once at rest. `cargo run -p tt-render --example mole_motion` writes a contact
     sheet of it moving, the last row a point-blank bazooka throw.
+  - Moles are soldiers (#739, the owner's "bulletproof vests"): every mole wears a flak
+    vest (`mole/vest`: olive plates, a collar, seams, two magazine pouches, a webbing belt;
+    `art::vest`, also on pixel8's whole frames) that rides the body's pivot, lean and
+    squash, with a chest patch in the team's colour (`mole/vest/patch`, white art tinted by
+    `team_color_linear`). Faces are set, not wide-eyed: smaller eye whites under a heavy
+    lid of fur slanting toward the snout and a thick brow (`art::brow`).
   - Teams wear hats (#518): team content names one of `tt_content::team::HATS` (`hat`), drawn
     as `hat/<id>` on the head's pivot over the face (`scene::head_wear`; on whole frames in
     pixel8), turning with the head; the team marker and nameplate rise over it
