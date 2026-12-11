@@ -5,7 +5,7 @@
 //!    landform: rolling hills, a mesa with a cliff on one side and a ramp on the other,
 //!    pinnacles, terraces of short steps, dunes with slip faces, a basin, a field of
 //!    craters, or a chasm down to the sea. Neighbouring regions blend over a wide band, the
-//!    land keeps a quarter of the map's height as sky, and the island slopes into the sea
+//!    land towers up to a tenth of the map's height from the top (#738), and slopes into the sea
 //!    at both ends with open sea beyond (a coast's cliff stands back from the edge too).
 //! 2. **Ground.** A deep body of soil over a rock plinth by the sea (rock rises under the
 //!    soil only where the land is low), with soil pockets in the rock. The theme sets the
@@ -146,17 +146,18 @@ impl Layout {
     fn mean(self, u: Fx) -> Fx {
         let c = (u * 2 - Fx::ONE).abs(); // 0 in the middle, 1 at the ends
         match self {
-            Layout::Continent => fx(48, 100),
-            Layout::Archipelago => fx(44, 100),
+            // #738: substantial land, filling most of the map's height.
+            Layout::Continent => fx(50, 100),
+            Layout::Archipelago => fx(48, 100),
             Layout::Highlands => {
                 let bell = Fx::ONE - c * c;
-                fx(10, 100) + bell * bell.sqrt() * fx(66, 100)
+                fx(18, 100) + bell * bell.sqrt() * fx(68, 100)
             }
-            Layout::Valley => fx(22, 100) + c * c * fx(54, 100),
+            Layout::Valley => fx(22, 100) + c * c * fx(62, 100),
             Layout::Coast(right) => {
                 let k = if right { u } else { Fx::ONE - u };
                 // The low end is a shore just above the sea, not a drowned plain (#648).
-                fx(20, 100) + crate::noise::fade(k) * fx(60, 100)
+                fx(20, 100) + crate::noise::fade(k) * fx(64, 100)
             }
         }
     }
@@ -165,8 +166,8 @@ impl Layout {
     fn jitter(self) -> Fx {
         match self {
             // Regions stand at clearly different heights (#674): plateaus over lowlands.
-            Layout::Continent => fx(24, 100),
-            _ => fx(18, 100),
+            Layout::Continent => fx(30, 100),
+            _ => fx(24, 100),
         }
     }
 }
@@ -259,8 +260,8 @@ fn landform(reg: &Region, x: i32, crater_r: i32) -> Option<Fx> {
             // A table: cliff on one side, a long ramp on the other.
             let (a, b) = (fx(25, 100), fx(70, 100));
             let k = if reg.flip { u } else { Fx::ONE - u };
-            let top = reg.level + fx(22, 100) + fbm_1d(s ^ 3, px(80), oct(2)) / 60;
-            let low = reg.level - fx(8, 100);
+            let top = reg.level + fx(32, 100) + fbm_1d(s ^ 3, px(80), oct(2)) / 60;
+            let low = reg.level - fx(10, 100);
             if k < a {
                 // the ramp up
                 low.lerp(top, crate::noise::fade(k / a))
@@ -280,7 +281,7 @@ fn landform(reg: &Region, x: i32, crater_r: i32) -> Option<Fx> {
             // One octave: a second sawtoothed the ridgeline (#663).
             let r = ridged_1d(s ^ 5, px(420), oct(1)); // -1..1, sharp crests
             let crest = ((r + Fx::ONE) / 2).min(fx(85, 100));
-            base - fx(6, 100) + crest * fx(46, 100) + fbm_1d(s ^ 15, px(60), oct(2)) / 60
+            base - fx(6, 100) + crest * fx(62, 100) + fbm_1d(s ^ 15, px(60), oct(2)) / 60
         }
         Kind::Terraces => {
             // Hills, cut into steps a worm can jump up (≤ 20 px each; the caller snaps).
@@ -357,6 +358,13 @@ impl MapGenerator for Wildlands {
         true
     }
 
+    /// Towering land (#738) has cliffs no mole can walk up: those are rope and jetpack
+    /// territory, as in the classics. Half the spawns sharing one walkable area is enough
+    /// (the others are dropped, so every team still starts within walking reach).
+    fn min_reachable_fraction(&self) -> Option<Fx> {
+        Some(Fx::HALF)
+    }
+
     fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain {
         let (w, h) = ctx.params.size.dims();
         let (w, h) = (w as i32, h as i32);
@@ -366,9 +374,10 @@ impl MapGenerator for Wildlands {
         let sc = |v: i32| (v * h / 1024).max(v / 2);
         let water = ctx.params.water_level.clamp(fx(3, 100), fx(40, 100));
         let water_y = (Fx::from_i64(h as i64) - water * h).floor_int() as i32;
-        // The land band: from just above the sea to a quarter of the way down, so there's
-        // sky to fight in over the land (#663).
-        let (low_y, high_y) = (water_y - sc(30), h * 27 / 100);
+        // The land band: from just above the sea to a tenth of the way down (#738: land
+        // that towers over the moles, as in W.M.D). Layouts keep their mean below the top,
+        // so most of the map still has sky over it to fight in.
+        let (low_y, high_y) = (water_y - sc(30), h * 10 / 100);
         let band = (low_y - high_y).max(40);
 
         // ---- 1. Regions
@@ -383,8 +392,9 @@ impl MapGenerator for Wildlands {
         // The land's ends slope into the sea (#663), each over its own length (#674), so
         // no two maps end alike.
         let shore = (w / 10).max(32);
-        let shore_a = rng.int_in((w / 16).max(32) as i64, (w / 6).max(33) as i64) as i32;
-        let shore_b = rng.int_in((w / 16).max(32) as i64, (w / 6).max(33) as i64) as i32;
+        // Tall land (#738) needs long shores, or its ends are sheer walls.
+        let shore_a = rng.int_in((w / 9).max(32) as i64, (w / 5).max(33) as i64) as i32;
+        let shore_b = rng.int_in((w / 9).max(32) as i64, (w / 5).max(33) as i64) as i32;
         let land = w - 2 * shore;
         let mut cuts: Vec<i32> = (0..=n).map(|i| shore + land * i / n).collect();
         for c in cuts.iter_mut().take(n as usize).skip(1) {
@@ -547,14 +557,30 @@ impl MapGenerator for Wildlands {
             Look::Desert | Look::Volcanic | Look::Arctic => h,
             _ => sc(190),
         };
+        let plinth_seed = rng.next_u64();
         for x in 0..w {
             match surface[x as usize] {
                 Some(y) => {
                     let n = fbm_1d(soil_seed, fx(x as i64, 140), oct3);
-                    let depth = soil_base + (n * (soil_base / 2)).floor_int() as i32;
-                    // Rock is the land's plinth by the sea (#663), rising under the soil
-                    // only where the land is low; under high ground it's soil all the way.
-                    let rock = (y + depth.max(4)).max(water_y - plinth);
+                    let mut depth = soil_base + (n * (soil_base / 2)).floor_int() as i32;
+                    // Steep faces show their rock (#738): soil holds on gentle ground, so a
+                    // cliff is a cliff of stone under a cap of earth.
+                    let slope = |d: i32| {
+                        let a = surface[(x - d).clamp(0, w - 1) as usize].unwrap_or(y);
+                        let b = surface[(x + d).clamp(0, w - 1) as usize].unwrap_or(y);
+                        (a - b).abs()
+                    };
+                    let steep = slope(sc(10)).max(slope(sc(24)) / 2);
+                    if steep > sc(22) {
+                        let k = (steep - sc(22)).min(sc(24));
+                        depth = depth * (sc(24) - k).max(sc(6)) / sc(24);
+                    }
+                    // Rock is the land's plinth by the sea (#663), its top a ragged,
+                    // rolling line (never a ruled shelf, #738), rising under the soil
+                    // where the land is low.
+                    let roll = fbm_1d(plinth_seed, fx(x as i64, sc(320) as i64), oct3);
+                    let plinth_top = water_y - plinth + (roll * sc(60)).floor_int() as i32;
+                    let rock = (y + depth.max(sc(10))).max(plinth_top);
                     c.column(x, y, rock, Op::Fill(m::SOIL));
                     c.column(x, rock, h, Op::Fill(m::ROCK));
                     if let Some((mat, d)) = crust {
@@ -588,8 +614,10 @@ impl MapGenerator for Wildlands {
                 let t = fx((y - rim).max(0) as i64, (floor - rim).max(1) as i64);
                 let wob = fbm_1d(seed, fx(y as i64, 60), oct3) * (reg.gap / 2);
                 let cx = mid + wob.floor_int() as i32;
-                // Wide at the top, narrowing with depth: a V.
-                let r = reg.gap - (t * (reg.gap * 2 / 5)).floor_int() as i32;
+                // Wide at the top, narrowing with depth: a V whose walls lean by its
+                // depth (#738), so a deep gorge is a gorge, not a ruled slot.
+                let lean = ((Fx::ONE - t) * ((floor - rim).max(0) / 4)).floor_int() as i32;
+                let r = reg.gap - (t * (reg.gap * 2 / 5)).floor_int() as i32 + lean;
                 c.capsule(prev, (cx, y), r, Op::Carve);
                 // Ledges: now and then a shelf juts from one wall.
                 if rng.chance(fx(1, 6)) && y < water_y - sc(30) {
@@ -717,7 +745,8 @@ impl MapGenerator for Wildlands {
                     .find(|r| x >= r.x0 && x < r.x1)
                     .map_or(Kind::Hills, |r| r.kind)
             };
-            let base_amp = ((sc(64) as i64 * features.raw()) >> 32) as i32;
+            // Chunky (#738): big folds, shelves several moles deep.
+            let base_amp = ((sc(110) as i64 * features.raw()) >> 32) as i32;
             let amp = |x: i32| {
                 let k = match kind_at(x) {
                     Kind::Hills | Kind::Spires | Kind::Chasm => 100,
@@ -733,7 +762,7 @@ impl MapGenerator for Wildlands {
                 let edge = x.min(w - 1 - x);
                 let shore_k = fx(edge.min(shore) as i64, shore.max(1) as i64);
                 let a = (m * (base_amp * k / 100) * shore_k).floor_int() as i32;
-                a.clamp(0, sc(90))
+                a.clamp(0, sc(150))
             };
             let fill = match look {
                 Look::Desert | Look::Arctic | Look::Volcanic => m::ROCK,
@@ -744,7 +773,7 @@ impl MapGenerator for Wildlands {
                 relief_seed,
                 &surface,
                 &amp,
-                (sc(230) as i64, sc(70) as i64),
+                (sc(380) as i64, sc(120) as i64),
                 fill,
             );
         }
@@ -1034,14 +1063,24 @@ impl MapGenerator for Wildlands {
             }
             let span = (x1 - x0) * 3 / 10;
             let cx = (x0 + x1) / 2;
+            let thick = rng.int_in(sc(26) as i64, sc(40) as i64) as i32;
             let (fl, fr) = (top_of(cx - span), top_of(cx + span));
             let floor = top_of(cx);
             let deck = fl.min(fr) - sc(6);
-            let ry = (floor - deck).max(sc(30)) + sc(10);
-            if deck < h / 8 {
+            // Both legs stand on ground (#738): down to the lowest ground under either
+            // leg, never a hook ending in the air.
+            // The ground as carved (the relief has folded it since `surface` was drawn).
+            let leg = |a: i32| {
+                (a - thick..=a + thick)
+                    .map(|x| (deck.max(0)..h).find(|&y| c.solid(x, y)).unwrap_or(h))
+                    .max()
+                    .unwrap_or(h)
+            };
+            let foot = floor.max(leg(cx - span)).max(leg(cx + span));
+            let ry = (foot - deck).max(sc(30)) + sc(10);
+            if deck < h / 8 || deck + ry >= water_y {
                 continue;
             }
-            let thick = rng.int_in(sc(26) as i64, sc(40) as i64) as i32;
             c.arch(cx, deck + ry, span + thick, ry, thick, Op::Fill(m::ROCK));
             for x in cx - span - thick..=cx + span + thick {
                 let t = c.top(x);
@@ -1242,7 +1281,8 @@ impl MapGenerator for Wildlands {
         }
 
         // Floating islands, anchored by bedrock cores.
-        let islands = amount(w / 450 + if look == Look::Alien { 3 } else { 1 });
+        // Few and big (#738): a floating island is a landmark, not a crumb.
+        let islands = amount(w / 900 + if look == Look::Alien { 2 } else { 1 });
         // Islands are their own reach areas, so their spawn points count against the
         // main one: keep their total width to about a tenth of the map.
         let mut island_budget = w / 8;
@@ -1251,8 +1291,8 @@ impl MapGenerator for Wildlands {
                 (inner.0 + sc(120)) as i64,
                 (inner.1 - sc(120)).max(inner.0 + sc(121)) as i64,
             ) as i32;
-            let half = rng.int_in(sc(60) as i64, sc(140) as i64) as i32;
-            let thick = rng.int_in(sc(36) as i64, sc(64) as i64) as i32;
+            let half = rng.int_in(sc(110) as i64, sc(190) as i64) as i32;
+            let thick = rng.int_in(sc(60) as i64, sc(110) as i64) as i32;
             if 2 * half > island_budget {
                 continue;
             }
@@ -1324,7 +1364,7 @@ impl MapGenerator for Wildlands {
             if surface[x as usize].is_none() || placed.iter().any(|&p| (p - x).abs() < sc(260)) {
                 continue;
             }
-            let half = rng.int_in(sc(14) as i64, sc(26) as i64) as i32;
+            let half = rng.int_in(sc(24) as i64, sc(46) as i64) as i32;
             let base = (x - half..=x + half).map(|xx| c.top(xx)).max().unwrap_or(h);
             let flat = (x - half..=x + half).map(|xx| c.top(xx)).min().unwrap_or(h);
             // On the land itself, on open ground: not on a cliff edge, a ledge with a drop
@@ -1333,8 +1373,8 @@ impl MapGenerator for Wildlands {
             if base - flat > half || base >= water_y - sc(16) || !held {
                 continue;
             }
-            let height = rng.int_in(sc(90) as i64, sc(190) as i64) as i32;
-            if base - height < h / 10 {
+            let height = rng.int_in(sc(160) as i64, sc(340) as i64) as i32;
+            if base - height < h / 14 {
                 continue;
             }
             let peak = rng.chance(fx(1, 3));
@@ -1351,15 +1391,16 @@ impl MapGenerator for Wildlands {
             placed.push(x);
         }
 
-        // Boulders, half buried.
-        for _ in 0..amount(w / 260) {
+        // Boulders, half buried: few and big, lumpy rather than round (#738).
+        for _ in 0..amount(w / 700) {
             let x = rng.int_in(inner.0 as i64, inner.1 as i64) as i32;
             if surface[x as usize].is_none() {
                 continue;
             }
-            let r = rng.int_in(sc(8) as i64, sc(17) as i64) as i32;
+            let r = rng.int_in(sc(18) as i64, sc(30) as i64) as i32;
             let t = c.top(x);
-            c.disc(x, t + r / 3, r, Op::Add(m::ROCK));
+            c.ellipse(x, t + r / 3, r + r / 3, r, Op::Add(m::ROCK));
+            c.ellipse(x + r / 2, t, r * 2 / 3, r * 2 / 3, Op::Add(m::ROCK));
         }
 
         // Ruins: a ruined city in the urban theme, an occasional old tower elsewhere.
@@ -1417,7 +1458,8 @@ impl MapGenerator for Wildlands {
             }
         }
 
-        c.drop_crumbs(sc(40) as usize * sc(40) as usize);
+        // Nothing fiddly left floating (#738).
+        c.drop_crumbs(sc(80) as usize * sc(80) as usize);
         let mut t = c.to_terrain(ctx.materials);
         t.water_level = Fx::from_i64(water_y as i64);
         t.border = BorderFlags::empty();

@@ -1,8 +1,8 @@
-//! `cargo run -p tt-render --example map_gallery --release [-- TYPE [SEEDS] [SIZE]]`: whole
+//! `cargo run -p tt-render --example map_gallery --release [-- TYPE [SEEDS] [SIZE] [THEME]]`: whole
 //! generated maps rendered in the classic style with their theme's sky, terrain and sea
 //! (#469), one PNG per theme and seed in `target/screenshots/map-<type>-<theme>-<seed>.png`,
 //! for reviewing map generation. `TYPE` defaults to `wildlands`, `SEEDS` to `1..=2`, `SIZE`
-//! to `medium`.
+//! to `medium`; a fourth argument renders only that theme.
 
 use glam::Vec2;
 use tt_proto::{Fx, MapParams, MapSize, MapTypeId, ThemeId};
@@ -27,7 +27,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gpu = Gpu::new_headless()?;
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screenshots");
     std::fs::create_dir_all(&dir)?;
+    let only = args.get(3).cloned();
     for theme in content.themes.values() {
+        if only.as_ref().is_some_and(|t| *t != theme.id) {
+            continue;
+        }
         for seed in 1..=seeds {
             let params = MapParams {
                 map_type: MapTypeId(map_type.clone()),

@@ -611,7 +611,7 @@ worlds.
   stretches), so the land folds into shelves, lips and undercuts anywhere.
   `Canvas::drop_loose` then clears whatever was left without an anchor (the bottom row or
   bedrock), of any size.
-- **Landmarks and water** (#728): tall stout spires (`sculpt::spire`, 90–190 px, pointed
+- **Landmarks and water** (#728): tall stout spires (`sculpt::spire`, pointed
   or flat-topped) on open ground, sea stacks rising from the sea bed, and lakes in every
   bowl of the land (not only basins; at most ~34 px deep, sealed, stepping stones 38 px
   apart across the wider ones). Floating islands are bigger and thicker.
@@ -625,9 +625,19 @@ worlds.
   bedrock.
 - **Every seed its own map** (#674): each end's shore runs its own length, islands are
   the likeliest layout, hills and pinnacles stand taller.
-- **The land is earth** (#663): a deep body of soil over a rock plinth by the sea (rock
-  rises under the soil only where the land is low), a quarter of the map's height kept as
-  sky, and open sea at both ends (a coast's cliff stands back from the edge).
+- **The land is earth** (#663): a deep body of soil over a rock plinth by the sea (its top
+  a rolling line; rock rises under the soil only where the land is low, and steep faces
+  show it under a thin cap of earth), and open sea at both ends (a coast's cliff stands
+  back from the edge).
+- **Epic scale** (#738, the owner's W.M.D reference): the land band runs from the sea to a
+  tenth of the map's height from the top, layouts stand at about half of it, regions stray
+  ±24–30%, mesas and pinnacles rise higher, and the relief folds deeper (up to ~150 px over
+  380 × 120 px), so a map is a few towering, chunky masses that dwarf the moles. Shores are
+  longer (a ninth to a fifth of the width) so tall land slopes into the sea rather than
+  ending in a wall; canyon walls lean by their depth; landmark arches stand on the ground
+  under both legs. Floating islands are few and big, spires 160–340 px, boulders few and
+  lumpy, and loose ground under about 80 × 80 px is dropped. Cliffs that tall are rope
+  territory, so wildlands asks for half the spawn points in one walkable area, not 70%.
 - **Strata** (#648) are laid down before the caves are carved, so cave walls show them:
   - `materials::STRATA` bands fold through the rock under the soil, half as steep as the
     surface: shale, sandstone, blue ice, obsidian, clay and so on, by theme;
@@ -674,7 +684,7 @@ verdict):
   (`MapGenerator::min_solid_fraction`: `floating_platforms` 0.03, `sky_arena` 0.005).
 - Reachability: at least 70% of spawn points in one area, else retry with a derived seed (8
   tries, then `classic_hills`). Types separated by design opt out
-  (`min_reachable_fraction`: 0 for islands, platforms and sky arena, 0.5 for cavern). Only
+  (`min_reachable_fraction`: 0 for islands, platforms and sky arena, 0.5 for cavern and wildlands). Only
   spawn points in the main area are kept.
 - `tt_mapgen::ReachField` (#40) is a union-find over standable ground (the preview's
   `areas=1` colours spawn points by area). Edges join what a worm

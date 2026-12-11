@@ -192,3 +192,47 @@ fn loose_ground_is_cleared_and_anchored_ground_kept() {
     assert!(c.solid(320, 60));
     assert!(c.solid(10, 190));
 }
+
+/// The owner's direction (#738): land that towers over the moles, as in W.M.D. Measured
+/// as the land's mean height over the sea (columns with ground above it) and its highest
+/// point, against the map's height. Before #738: mean 18%, peak 55%; after: 28%, 67%.
+#[test]
+fn the_land_towers_over_the_sea() {
+    let reg = Registry::standard();
+    let mats = MaterialTable::standard();
+    let (mut mean_sum, mut peak_sum, mut n) = (0i64, 0i64, 0i64);
+    for theme in THEMES {
+        for seed in 1..=2 {
+            let map = generate_map(
+                &reg,
+                &params(theme, seed, MapSize::Medium),
+                &mats,
+                &Requirements::for_match(4, 4),
+            )
+            .unwrap();
+            let t = &map.terrain;
+            let (w, h) = (t.width() as i32, t.height() as i32);
+            let sea = t.water_level.floor_int() as i32;
+            // The first ground from the top that stands on more ground: floating islands
+            // and thin bridges aren't the land's height.
+            let land_top = |x: i32| {
+                (0..sea).find(|&y| {
+                    (y..(y + 120).min(sea))
+                        .step_by(8)
+                        .all(|yy| t.is_solid(x, yy))
+                })
+            };
+            let tops: Vec<i32> = (0..w).step_by(4).filter_map(land_top).collect();
+            let mean =
+                tops.iter().map(|&y| (sea - y) as i64).sum::<i64>() / tops.len().max(1) as i64;
+            let peak = tops.iter().map(|&y| (sea - y) as i64).max().unwrap_or(0);
+            mean_sum += mean * 100 / h as i64;
+            peak_sum += peak * 100 / h as i64;
+            n += 1;
+        }
+    }
+    let (mean, peak) = (mean_sum / n, peak_sum / n);
+    eprintln!("land height: mean {mean}% peak {peak}% of the map's height");
+    assert!(mean >= 24, "the land should stand tall: mean {mean}%");
+    assert!(peak >= 62, "the peaks should tower: {peak}%");
+}
