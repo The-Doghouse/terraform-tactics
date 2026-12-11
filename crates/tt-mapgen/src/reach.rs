@@ -564,8 +564,10 @@ mod reference {
 /// Open air (#743): the air a flying mole (rope, jetpack, parachute, helicopter) can reach
 /// from the sky, on a grid of [`OpenAir::CELL`] px cells. A cell is passable when none of
 /// its corners or its centre is solid or liquid; the flood starts from the top row and
-/// both sides above the sea. A spawn point whose air is open can be reached with movement
-/// tools even when no walk joins it to the rest; one in a sealed pocket can't.
+/// both sides above the sea. On an enclosed map (a cavern, #745) the main body of air is
+/// open too: the largest connected air, when it's bigger than what the sky reaches. A
+/// spawn point whose air is open can be reached with movement tools even when no walk
+/// joins it to the rest; one in a sealed pocket can't.
 #[derive(Clone, Debug)]
 pub struct OpenAir {
     w: i32,
@@ -621,12 +623,52 @@ impl OpenAir {
             seed(0, cy, &mut open, &mut stack);
             seed(w - 1, cy, &mut open, &mut stack);
         }
-        while let Some((cx, cy)) = stack.pop() {
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let (nx, ny) = (cx + dx, cy + dy);
-                if nx >= 0 && ny >= 0 && nx < w && ny < h {
-                    seed(nx, ny, &mut open, &mut stack);
+        let flood = |open: &mut Vec<bool>, stack: &mut Vec<(i32, i32)>| {
+            let mut n = 0usize;
+            while let Some((cx, cy)) = stack.pop() {
+                n += 1;
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (nx, ny) = (cx + dx, cy + dy);
+                    if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                        seed(nx, ny, open, stack);
+                    }
                 }
+            }
+            n
+        };
+        let sky = flood(&mut open, &mut stack);
+        // Label the air the sky doesn't reach and find its largest body (ties to the first
+        // in scan order).
+        let mut label = vec![0u32; (w * h) as usize];
+        let (mut best, mut best_n, mut next) = (0u32, 0usize, 0u32);
+        for start in 0..(w * h) as usize {
+            if !pass[start] || open[start] || label[start] != 0 {
+                continue;
+            }
+            next += 1;
+            label[start] = next;
+            stack.push((start as i32 % w, start as i32 / w));
+            let mut n = 0usize;
+            while let Some((cx, cy)) = stack.pop() {
+                n += 1;
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (nx, ny) = (cx + dx, cy + dy);
+                    if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                        let j = (ny * w + nx) as usize;
+                        if pass[j] && !open[j] && label[j] == 0 {
+                            label[j] = next;
+                            stack.push((nx, ny));
+                        }
+                    }
+                }
+            }
+            if n > best_n {
+                (best, best_n) = (next, n);
+            }
+        }
+        if best_n > sky {
+            for (o, &l) in open.iter_mut().zip(&label) {
+                *o |= l == best;
             }
         }
         OpenAir { w, h, open }
