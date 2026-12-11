@@ -87,7 +87,7 @@ pub struct Executor {
     /// The release tick after a `Hold`.
     releasing: bool,
     /// Walking: last x and how many ticks it has not changed.
-    stuck: (i32, u32),
+    stuck: (i32, i32),
 }
 
 impl Executor {
@@ -167,12 +167,23 @@ impl Executor {
                 match here {
                     Some(h) if (h - x).abs() > 3 && self.progress < 300 => {
                         out.buttons = if x < h { Buttons::LEFT } else { Buttons::RIGHT };
-                        // Stuck (a wall or a step too high): give up after 30 ticks without
-                        // a pixel of progress. `stuck` packs the last x and its age.
+                        // Stuck (a wall or a step too high): after `HOP_AFTER` ticks without
+                        // a pixel of progress, tap Jump and leap it the way a player would
+                        // (#713; `search::safe_walk` allows rises up to `HOP_RISE_PX`); the
+                        // age goes negative to cover the crouch and the leap. Give up after
+                        // 30 ticks stuck past that. `stuck` packs the last x and its age.
                         let (last, age) = self.stuck;
-                        self.stuck = if last == h { (h, age + 1) } else { (h, 0) };
+                        self.stuck = if last == h {
+                            (h, age + 1)
+                        } else {
+                            (h, age.min(0))
+                        };
+                        if self.stuck.1 == HOP_AFTER {
+                            out.buttons |= Buttons::JUMP;
+                            self.stuck.1 = -HOP_TICKS;
+                        }
                         self.progress += 1;
-                        done = self.stuck.1 > 30;
+                        done = self.stuck.1 > 30 || self.progress >= 300;
                     }
                     _ => done = true,
                 }
@@ -196,6 +207,12 @@ impl Executor {
         out
     }
 }
+
+/// Ticks stuck against a wall before a walk hops it (#713): longer than the input delay
+/// (up to 8), so the worm has really stopped.
+const HOP_AFTER: i32 = 10;
+/// Ticks a hop takes: the crouch (27) and the leap, with room to spare.
+const HOP_TICKS: i32 = 80;
 
 /// Charge power for holding `hold` of `charge_ticks` (the sim's exact rule).
 pub fn power_for(min: Fx, max: Fx, hold: u32, charge_ticks: u32) -> Fx {

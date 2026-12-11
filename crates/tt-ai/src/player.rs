@@ -226,7 +226,17 @@ impl AiPlayer {
             TurnPhase::Charge | TurnPhase::Fire => {}
             TurnPhase::Retreat { .. } => {
                 self.exec = None;
-                return search::retreat_input(world, active.worm);
+                let flee = search::retreat_input(world, active.worm);
+                // Nothing to run from: grab a crate close by, as a player would (#713).
+                if flee.buttons.is_empty() {
+                    if let Some(dir) = retreat_pickup(world, active.worm) {
+                        return PlayerInput {
+                            buttons: dir,
+                            ..PlayerInput::EMPTY
+                        };
+                    }
+                }
+                return flee;
             }
             _ => {
                 self.exec = None;
@@ -477,19 +487,26 @@ impl AiPlayer {
         let mut best: Option<(Fx, i32)> = None;
         // Spots: 40, -40, 80, -80, … then every resting crate within reach (#694), so it
         // goes for a cache or crate a short walk away when nothing better holds it.
-        let mut xs: Vec<i32> = (1..=self.profile.walk_spots as i32)
-            .map(|k| feet.x + 40 * ((k + 1) / 2) * if k % 2 == 1 { 1 } else { -1 })
+        // A spot is a column and, for a crate, the height it rests at: a cache in a
+        // room (#713) stands on the room's floor, not the roof over it.
+        let mut xs: Vec<(i32, Option<i32>)> = (1..=self.profile.walk_spots as i32)
+            .map(|k| {
+                (
+                    feet.x + 40 * ((k + 1) / 2) * if k % 2 == 1 { 1 } else { -1 },
+                    None,
+                )
+            })
             .collect();
         xs.extend(
             world
                 .crates
                 .iter()
                 .filter(|(_, c)| c.resting)
-                .map(|(_, c)| c.pos.x.floor_int() as i32)
-                .filter(|&x| (x - feet.x).abs() <= CRATE_WALK_PX && (x - feet.x).abs() > 8)
+                .map(|(_, c)| (c.pos.x.floor_int() as i32, Some(c.pos.y.floor_int() as i32)))
+                .filter(|&(x, _)| (x - feet.x).abs() <= CRATE_WALK_PX && (x - feet.x).abs() > 8)
                 // Only with time to walk there (at under 1 px a tick, with stops) and
                 // still aim and fire after.
-                .filter(|&x| {
+                .filter(|&(x, _)| {
                     let walk = (x - feet.x).unsigned_abs() * 2;
                     walk + CRATE_SHOT_TICKS <= world.turn.turn_ticks_left
                 }),
@@ -513,17 +530,19 @@ impl AiPlayer {
                     if walk <= PLACE_WALK_PX
                         && walk * 2 + CRATE_SHOT_TICKS <= world.turn.turn_ticks_left
                     {
-                        xs.push(x);
+                        xs.push((x, None));
                     }
                 }
             }
         }
-        for x in xs {
+        for (x, at) in xs {
             if self.expired() {
                 break;
             }
-            // Ground in that column near our height (walkable spots stay close in y).
-            let ground = (feet.y - 40..feet.y + 80)
+            // Ground in that column near our height (walkable spots stay close in y), or
+            // under the crate.
+            let (top, bottom) = at.map_or((feet.y - 40, feet.y + 80), |y| (y - 12, y + 24));
+            let ground = (top..bottom)
                 .find(|&y| world.terrain.is_solid(x, y + 1) && !world.terrain.is_solid(x, y));
             let Some(fy) = ground else { continue };
             if field.component_at(tt_proto::IVec2::new(x, fy)) != Some(home) {
@@ -536,14 +555,22 @@ impl AiPlayer {
             }
             let centre =
                 tt_fixed::Vec2Fx::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(fy + 1) - r);
-            let v = best_from(centre) + pickups_on_the_way(world, feet.x, x, fy)
-                - vent_risk(world, tt_proto::IVec2::new(x, fy));
+            let loot = pickups_on_the_way(world, feet.x, x, fy);
+            // A pickup is certain where a better shot is a guess (#713): a walk that
+            // collects something needs no margin over staying, only to come out ahead.
+            let margin = if loot > Fx::ZERO {
+                Fx::ONE
+            } else {
+                Fx::from_int(10)
+            };
+            // Scored net of the margin it must clear.
+            let v =
+                best_from(centre) + loot - vent_risk(world, tt_proto::IVec2::new(x, fy)) - margin;
             if best.is_none_or(|(b, _)| v > b) {
                 best = Some((v, x));
             }
         }
-        best.filter(|(v, _)| *v >= here + Fx::from_int(10))
-            .map(|(_, x)| x)
+        best.filter(|(v, _)| *v >= here).map(|(_, x)| x)
     }
 
     /// Tiers 4–5 (#145): a jetpack flight to a spot walking can't reach whose best shot
@@ -579,7 +606,16 @@ impl AiPlayer {
             let field =
                 tt_mapgen::ReachField::new(&world.terrain, &tt_mapgen::ReachRules::default());
             let home = field.component_at(feet);
-            let mut spots: Vec<(Fx, tt_fixed::Vec2Fx)> = moves::tool_spots(world, worm.pos)
+            // Spots every 40 px, plus where resting crates and caches lie (#713): a flight
+            // that lands by one is worth what it holds as well as the shot from there.
+            let mut targets = moves::tool_spots(world, worm.pos);
+            for (_, c) in world.crates.iter().filter(|(_, c)| c.resting) {
+                let (cx, cy) = (c.pos.x.floor_int() as i32, c.pos.y.floor_int() as i32);
+                if (cx - feet.x).abs() <= moves::JET_SPAN {
+                    targets.extend(moves::stand_at(world, cx, cy - 40, cy + 24));
+                }
+            }
+            let mut spots: Vec<(Fx, tt_fixed::Vec2Fx)> = targets
                 .into_iter()
                 .filter(|at| {
                     // Only where walking can't take it (or not safely).
@@ -589,7 +625,14 @@ impl AiPlayer {
                         || field.component_at(tt_proto::IVec2::new(x, fy)) != home
                         || !search::safe_walk(world, worm.pos, x)
                 })
-                .map(|at| (moves::value_at(world, content, me, &shots, at, wind), at))
+                .map(|at| {
+                    let (x, fy) = (at.x.floor_int() as i32, (at.y + r).floor_int() as i32 - 1);
+                    let loot = pickups_on_the_way(world, x - 12, x + 12, fy);
+                    (
+                        moves::value_at(world, content, me, &shots, at, wind) + loot,
+                        at,
+                    )
+                })
                 .filter(|(v, _)| *v >= here + Fx::from_int(10))
                 .collect();
             // Best first; ties to the nearer spot.
@@ -611,7 +654,7 @@ impl AiPlayer {
                         &mut spent,
                         self.profile.tool_budget,
                     ) {
-                        return Some(ToolMove::Jetpack(steps));
+                        return Some(ToolMove::Jetpack(pick_up_after(world, steps, at)));
                     }
                 }
                 // No jetpack, or it can't make the trip: the rope (#273).
@@ -627,7 +670,7 @@ impl AiPlayer {
                         &mut spent,
                         self.profile.tool_budget * 2,
                     ) {
-                        return Some(ToolMove::Rope(steps));
+                        return Some(ToolMove::Rope(pick_up_after(world, steps, at)));
                     }
                 }
             }
@@ -958,6 +1001,53 @@ const CRATE_WALK_PX: i32 = 300;
 /// Ticks a crate walk leaves for planning, aiming and firing after it.
 const CRATE_SHOT_TICKS: u32 = 15 * 60;
 
+/// How far the AI walks in retreat for a crate (#713), px: what the shortest retreat
+/// (2 s) walks with room to spare.
+const RETREAT_PICKUP_PX: i32 = 90;
+
+/// The way to walk in retreat for the nearest resting crate within [`RETREAT_PICKUP_PX`]
+/// that a safe walk reaches at about this height (#713), with no live charge or shot near
+/// (the caller only asks when there's nothing to run from).
+fn retreat_pickup(world: &World, me: tt_proto::WormId) -> Option<tt_proto::Buttons> {
+    let worm = world.worms.get(me)?;
+    if worm.motion.mode != tt_sim::worm::MovementMode::Walk {
+        return None;
+    }
+    let (wx, wy) = (worm.pos.x.floor_int() as i32, worm.pos.y.floor_int() as i32);
+    let x = world
+        .crates
+        .iter()
+        .filter(|(_, c)| c.resting)
+        .map(|(_, c)| (c.pos.x.floor_int() as i32, c.pos.y.floor_int() as i32))
+        .filter(|&(x, y)| (x - wx).abs() <= RETREAT_PICKUP_PX && (y - wy).abs() <= 40)
+        .filter(|&(x, _)| search::safe_walk(world, worm.pos, x))
+        .min_by_key(|&(x, _)| (x - wx).abs())?
+        .0;
+    Some(if x < wx {
+        tt_proto::Buttons::LEFT
+    } else {
+        tt_proto::Buttons::RIGHT
+    })
+}
+
+/// A flight to `at` (#713) that lands beside a resting crate or cache walks on to it:
+/// the flight only lands within 24 px of its mark, and a crate is collected by touch.
+fn pick_up_after(world: &World, mut steps: Vec<Step>, at: tt_fixed::Vec2Fx) -> Vec<Step> {
+    let near = world
+        .crates
+        .iter()
+        .filter(|(_, c)| c.resting)
+        .map(|(_, c)| c.pos)
+        .filter(|p| {
+            (p.x - at.x).abs() <= Fx::from_int(40) && (p.y - at.y).abs() <= Fx::from_int(30)
+        })
+        .min_by_key(|p| (p.x - at.x).abs());
+    if let Some(p) = near {
+        steps.push(Step::WalkTo(p.x.floor_int() as i32));
+    }
+    steps
+}
+
 /// What the crates and materials resting along a walk from `from_x` to `to_x` near
 /// ground height `fy` are worth, in HP-ish points (#693): a crate 12, a cache 22, each
 /// material 3. So
@@ -973,7 +1063,7 @@ fn pickups_on_the_way(world: &World, from_x: i32, to_x: i32, fy: i32) -> Fx {
         .crates
         .iter()
         .filter(|(_, c)| c.resting && near(c.pos))
-        .map(|(_, c)| if c.cache { 22 } else { 12 })
+        .map(|(_, c)| if c.cache { 30 } else { 12 })
         .sum();
     let mats: i64 = if world.rules.craft.enabled {
         world
