@@ -1117,7 +1117,7 @@ Weight keys must name loaded events.
   crafting on, a third of the time two rare materials. A cache in a hidden room stays
   hidden with it. Ore pockets yield 1.5 crystals a crater. The AI walks up to
   `CRATE_WALK_PX` (300) for a crate (a cache is worth 22 to it); the balance report counts
-  caches collected (36% at tier 4: rooms up stairs need the rope, #713).
+  caches collected (44% at tier 4 after #713; the rest mostly lie where a shot was worth more).
 - **Donor cards** (#567, `misc.donorCards`, on in `intermediate` and `pro`): when a team's
   last mole leaves the world (`crates::present_teams` before and after each step), a
   `CrateContents::Donor(team)` parachutes onto the nearest dry column to where it was,
@@ -1289,10 +1289,14 @@ count simulated ticks; `AiPlayer::with_deadline` adds a wall-clock cut-off).
 - **Difficulty** (`Profile::for_difficulty`, tiers 1–5): aim and power error, temperature,
   `keep`, forward budget, wind awareness, reaction delays, and movement:
   - walking (tier 3+, `better_spot`, ±160 px in its `ReachField` area along a
-    `safe_walk` path, if 10 HP better);
+    `safe_walk` path, if 10 HP better; a walk that collects a crate or cache needs only to
+    come out ahead). Walks hop walls up to `HOP_RISE_PX` (22 px, #713): stuck for
+    `HOP_AFTER` ticks, `Step::WalkTo` taps Jump. In retreat, with nothing to run from, it
+    walks to a resting crate within `RETREAT_PICKUP_PX` (90);
   - jetpack, rope and teleport (tiers 4–5, `moves`, `tool_move`): open-loop plans tried on
-    clones and taken only if they land unhurt within 24 px; teleport only when nothing can
-    be hit from here;
+    clones and taken only if they land unhurt within 24 px; spots include resting crates
+    and caches, valued with what they hold, and a flight landing by one walks on to it
+    (#713); teleport only when nothing can be hit from here;
   - vehicles (#270, #275): call in a kind when its weapons beat on-foot shots by 10 HP, get
     out when they don't, and drive (`moves::drive_plans`) when that beats staying by 10 HP.
 - **New mechanics** (#502): walking bombs are candidates (the filter values the first

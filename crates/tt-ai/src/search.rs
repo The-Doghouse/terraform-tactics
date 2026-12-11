@@ -945,10 +945,14 @@ pub fn reckoning_toll(world: &World, content: &Content) -> Vec<(WormId, Fx)> {
     out
 }
 
+/// The highest rise a walk hops (#713): well inside a forward jump's ~40 px, so the hop
+/// clears it even when started a little early or late.
+pub const HOP_RISE_PX: i32 = 22;
+
 /// Whether walking the worm at `pos` straight to column `to_x` stays on its feet: following
-/// the ground column by column, every rise is a climbable step, every drop is short enough
-/// not to hurt, and nothing on the way is in the sea (#188). `WalkTo` and retreat don't
-/// jump, so neither does this.
+/// the ground column by column, every rise is a climbable step or a wall `WalkTo` hops
+/// (up to [`HOP_RISE_PX`], #713), every drop is short enough not to hurt, and nothing on
+/// the way is in the sea (#188). Retreat doesn't hop; its walks are short.
 pub fn safe_walk(world: &World, pos: Vec2Fx, to_x: i32) -> bool {
     let t = &world.terrain;
     let m = &world.rules.movement;
@@ -965,7 +969,14 @@ pub fn safe_walk(world: &World, pos: Vec2Fx, to_x: i32) -> bool {
     let dir = (to_x - x).signum();
     while x != to_x {
         x += dir;
-        match ground_at(x, y, step) {
+        let hop = || {
+            // A wall: ground over it within a hop, with headroom to land.
+            (y - HOP_RISE_PX..y - step)
+                .rev()
+                .find(|&g| t.is_solid(x, g + 1) && !t.is_solid(x, g))
+                .filter(|&g| (g - 14..g).all(|h| !t.is_solid(x, h)))
+        };
+        match ground_at(x, y, step).or_else(|| t.is_solid(x, y).then(hop).flatten()) {
             Some(g) => y = g,
             None => {
                 // A drop: where does it land?
