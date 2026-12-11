@@ -2390,8 +2390,13 @@ keeps while the leader lives and a special only the leader can play.
   (`WormSnap::leader`, `TeamSnap::leader`), "Revived!" in a burst of gold, "War cry!". The
   grid lists a special only for the team holding it and says "only your leader can use it".
 - **AI:** a leader's death is worth 25 more, its own leader's HP counts double; at tier 2+ it
-  plays instant specials when they help (`special_choice`). It doesn't yet use the Satchel,
-  Steel Wall or Blink well.
+  plays instant specials when they help (`special_choice`), and a special costs it a flat 4
+  HP of ammo value (it's meant to be played). #720: a hurt Scout with an enemy close blinks
+  to the spot farthest from every enemy (`blink_escape`); the Engineer walls off its most
+  hurt mole from the nearest enemy at its height instead of a shot worth under 35
+  (`wall_plan`); a fused placed charge no longer counts its placer in the filter (it
+  retreats), and a mole holding one considers walking up beside an enemy within
+  `PLACE_WALK_PX` (320). The Sapper still rarely gets its satchel off.
 - **Balance:** the report has a Leaders table (win % per card, specials played); target
   40–60% each. 96 tier-4 matches: every card 33–61%, within noise of ~25 deals each.
 

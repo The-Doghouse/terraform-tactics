@@ -519,9 +519,27 @@ pub fn estimate_from(
                 None => Fx::ZERO,
             }
         }
-        // A charge at the feet: the blast there. The AI does not retreat yet (#142), so its
-        // own damage counts.
-        LaunchKind::Placed(_) => blast_value(world, team, from, damage, radius),
+        // A charge at the feet: the blast there. A fused charge leaves time to retreat
+        // (#720: the live AI and the forward model both do), so the placer itself doesn't
+        // count against it; its teammates still do.
+        LaunchKind::Placed(_) => {
+            let fused = w
+                .fuse
+                .as_ref()
+                .is_some_and(|f| f.seconds >= Fx::from_int(2));
+            let v = blast_value(world, team, from, damage, radius);
+            match world.worms.get(me) {
+                Some(m) if fused => {
+                    let d = (m.pos - from).length();
+                    if d < radius {
+                        v + damage * (Fx::ONE - d / radius) * 2
+                    } else {
+                        v
+                    }
+                }
+                _ => v,
+            }
+        }
         _ => Fx::ZERO,
     }
 }
@@ -640,6 +658,11 @@ pub fn ammo_cost(world: &World, content: &Content, team: TeamId, weapon: WeaponI
         LaunchKind::Movement(_) | LaunchKind::VehicleEntry(_)
     ) {
         return Fx::ZERO;
+    }
+    // A leader's special (#715) is meant to be played: the leader may fall with it unused,
+    // so it isn't hoarded like crate ammo (#720).
+    if w.tags.contains(&Tag::Leader) {
+        return Fx::from_int(4);
     }
     match world
         .weapon_status(content, team, weapon)
