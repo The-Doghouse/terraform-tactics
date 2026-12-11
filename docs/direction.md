@@ -238,3 +238,38 @@ that let you teleport between them, maybe tree growth over time."
 - **Living trees** (#718): saplings grow through the match into cover that burns and falls.
 Every one of these is dealt or grown in the sim from the match seed, so it goes through
 lockstep and replays with no special path, and each gets a visible tell.
+
+10 December 2026, the owner's fifth note: **one feeling, and maps that feel epic**. "The
+project is feeling a bit directionless as far as aesthetics are concerned, and it's
+impacting art and map generation. I just played Worms W.M.D and the map generation there is
+very nice: lots of vertical variation, epic feeling. The art style of the current moles is
+also a bit too childish; maybe they should be wearing bulletproof vests or something to look
+a bit more on theme. The whole feeling of the game should be united around chaotic, kind of
+goofy, but also kind of epic. Map generation is especially important and really needs to be
+addressed so it feels chunky and substantial and large compared to the moles."
+
+**The north star: chaotic, goofy, epic.** Every choice is checked against all three:
+- **Epic** is scale and weight. The land towers over the moles: cliffs many moles high,
+  overhangs you can shelter a squad under, landmasses that fill the frame from the sea to
+  near the top of the sky. Blasts, music and camera moves have mass.
+- **Goofy** is the characters, not the world. Moles are earnest little soldiers in kit too
+  big for them, with big expressions and slapstick reactions; the world around them is
+  played straight.
+- **Chaotic** is what the battlefield does: chain reactions, falling rock, fire, pouring
+  sand, things that break and keep moving.
+
+What that means for each part:
+- **Maps (first priority, #738):** chunky, substantial land that dwarfs the moles. Big
+  silhouettes with real vertical drama (tall towers and mesas, deep valleys, sheer cliffs,
+  huge overhangs and arches), land filling most of the map's height, and few thin or tiny
+  pieces (no flimsy floating crumbs, no hairline bridges unless built). Every map reads
+  as a place at a glance, the way W.M.D's do. The current maps are two low lumps in a lot of
+  sky; that's the thing to fix.
+- **Moles (#739):** less childish, more soldier: tactical vests or flak jackets, webbing,
+  pouches, goggles or a scuffed helmet, in the team's colour, still round and readable, still
+  expressive. Kit that looks issued, not cute.
+- **Everything else** follows the same chord: weathered military kit over a dramatic,
+  painted world (#673), martial music (#671), blasts with weight (#512).
+
+Don't: make the world cute (pastel props, toy flowers), make maps flat or fiddly, or make
+moles small to make the land look big (they stay readable, #510; the land gets bigger).
