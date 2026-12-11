@@ -569,7 +569,7 @@ pipeline owns the RNG (one fork per attempt), spawn solving, validation, retries
 | `wildlands` | the default (#469): regions of different landforms, then caves, arches, islands, ruins (below) |
 | `classic_hills` | fBm ridge noise heightfield; reads `cavern` |
 | `multi_island` | asymmetric flat-topped bumps `(1 − d⁸)²` from the sea bed, ridged/fBm erosion |
-| `cavern` | 4-5 CA on 16 px cells, largest cave kept, unattached walls dissolved (`fillPct` 0.42–0.50) |
+| `cavern` | 4-5 CA on 16 px cells, largest cave kept, unattached walls dissolved, walls worn back while over 68% solid (`cavern::open_up`, #745) (`fillPct` 0.42–0.50) |
 | `tunnels` | random-walk diggers biased horizontal |
 | `floating_platforms` | jittered grid of slabs, each with a bedrock core |
 | `sky_arena` | a few thin wide platforms, bedrock-cored, no floor |
@@ -688,10 +688,11 @@ verdict):
   (`MapGenerator::min_solid_fraction`: `floating_platforms` 0.03, `sky_arena` 0.005).
 - Reachability: at least 70% of spawn points in one area, else retry with a derived seed (8
   tries, then `classic_hills`). Types separated by design opt out
-  (`min_reachable_fraction`: 0 for islands, platforms, sky arena and wildlands, 0.5 for
-  cavern). Only spawn points in the main area are kept. Where the floor is 0, a spawn is
+  (`min_reachable_fraction`: 0 for islands, platforms, sky arena, wildlands and cavern,
+  #745). Only spawn points in the main area are kept. Where the floor is 0, a spawn is
   kept only if it's open to the sky instead (`reach::OpenAir`, #743: a flood of the air
-  a flying mole reaches from the top and sides, on 4 px cells, liquid blocking), checked
+  a flying mole reaches from the top and sides, on 4 px cells, liquid blocking; on an
+  enclosed map the largest body of air when it outgrows the sky's), checked
   again on the final list after structures, set pieces and props, so nobody starts in a
   sealed pocket, a room a reservoir seals, or under a lake's line.
 - `tt_mapgen::ReachField` (#40) is a union-find over standable ground (the preview's

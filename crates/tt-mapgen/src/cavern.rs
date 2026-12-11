@@ -96,6 +96,42 @@ fn smooth(g: &[bool], gw: usize, gh: usize) -> Vec<bool> {
     out
 }
 
+/// The most of the grid that may be wall (#745): past it the map fails the solid-fraction
+/// check, so the cave's walls are worn back.
+const MAX_WALL: (i64, i64) = (68, 100);
+
+/// Wear back the cave's walls while the grid is too solid (#745): each pass turns wall
+/// cells touching air (4-neighbours) with at most five wall neighbours of 8 into air, so the
+/// cave only grows (it stays one body, and no pocket opens), up to four passes.
+fn open_up(g: &mut [bool], gw: usize, gh: usize) {
+    let inner = |x: usize, y: usize| x >= 2 && y >= 2 && x + 2 < gw && y + 2 < gh;
+    for _ in 0..4 {
+        let walls = g.iter().filter(|&&c| c).count() as i64;
+        if walls * MAX_WALL.1 <= (gw * gh) as i64 * MAX_WALL.0 {
+            return;
+        }
+        let before = g.to_vec();
+        for y in 0..gh {
+            for x in 0..gw {
+                if !inner(x, y) || !before[y * gw + x] {
+                    continue;
+                }
+                let at = |dx: i64, dy: i64| {
+                    before[(y as i64 + dy) as usize * gw + (x as i64 + dx) as usize]
+                };
+                let touches = !at(1, 0) || !at(-1, 0) || !at(0, 1) || !at(0, -1);
+                let n = (-1..=1)
+                    .flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)))
+                    .filter(|&(dx, dy)| (dx, dy) != (0, 0) && at(dx, dy))
+                    .count();
+                if touches && n <= 5 {
+                    g[y * gw + x] = false;
+                }
+            }
+        }
+    }
+}
+
 /// Fill every open region but the largest (4-connected).
 fn keep_largest(g: &mut [bool], gw: usize, gh: usize) {
     let mut label = vec![0u32; gw * gh];
@@ -191,9 +227,11 @@ impl MapGenerator for Cavern {
         &SCHEMA
     }
 
-    /// Tall shafts are rope territory: half the spawns sharing an area is enough.
+    /// Tall shafts and ledges are rope and jetpack territory (#743, #745): no walkable
+    /// share is required; every spawn must be in the cave's air, which `keep_largest`
+    /// makes one body (checked by `OpenAir`).
     fn min_reachable_fraction(&self) -> Option<Fx> {
-        Some(Fx::HALF)
+        Some(Fx::ZERO)
     }
 
     fn generate(&self, ctx: &GenContext<'_>, rng: &mut Pcg64) -> Terrain {
@@ -216,6 +254,7 @@ impl MapGenerator for Cavern {
             keep_largest(&mut g, gw, gh);
         }
         drop_floating_walls(&mut g, gw, gh);
+        open_up(&mut g, gw, gh);
         let edge_seed = rng.next_u64();
         let oct = Octaves {
             count: 2,
