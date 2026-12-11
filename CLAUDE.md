@@ -1745,6 +1745,12 @@ The menu experience (`tt-app`):
   Not before command-line matches or replays, nor with `settings.ron` `skip_intro`. In the
   browser it waits for the page's "Click to play" (`<body data-tt-started>`), which also
   starts sound. The mole is the `splash` atlas, drawn at 6× (`Canvas::scaled`).
+- **Logotype** (#747): `splash/logo` (`art::logotype`), TERRAFORM in chunky stencil letters
+  (`art::stencil_letter`, with the bridges a stencil leaves) over TACTICS between bars,
+  in the brand's warm orange worn to the primer at the edges, inked and extruded into a
+  dark block. The intro drops it in with the mole peeking over its top right; the hub
+  and every screen's header show it (`Menu::logo`, set by the app; without the art the
+  name is set in the UI font).
 - **Backdrop** (#412, `backdrop`): behind the menus, a small local match in a theme and map
   type picked from the clock, with `Game::idle` running its clock without stepping (moles
   breathe, the sea moves, the camera drifts over 90 s). Each screen sits on a translucent

@@ -922,8 +922,16 @@ impl App {
             .map_or(0, |d| d.as_nanos() as u64);
         // The title card (#422): not before a command-line match or replay, nor when the
         // player turned it off.
+        let art = files::splash_images();
+        if let Some(logo) = art.as_ref().and_then(|a| a.logo.clone()) {
+            st.ui.menu.logo = Some(tt_ui::menu::Logo(st.ui.ctx.load_texture(
+                "logo",
+                logo,
+                egui::TextureOptions::LINEAR,
+            )));
+        }
         if !settings.skip_intro && !self.args.direct && self.args.replay.is_none() {
-            st.splash = Some(splash::Splash::new(&st.ui.ctx, files::splash_images()));
+            st.splash = Some(splash::Splash::new(&st.ui.ctx, art));
         }
         // Match flags on the command line skip the menu (scripts, tests, old habits).
         // It's set up off the window thread like a menu start, so hosting shows the lobby
@@ -2530,6 +2538,10 @@ mod tests {
     /// RGBA8.
     fn render_menu(gpu: &Gpu, menu: &mut tt_ui::menu::Menu, size: (u32, u32)) -> Vec<u8> {
         let ctx = egui::Context::default();
+        // The logotype's art (#747), as the app loads it.
+        menu.logo = files::splash_images()
+            .and_then(|a| a.logo)
+            .map(|l| tt_ui::menu::Logo(ctx.load_texture("logo", l, egui::TextureOptions::LINEAR)));
         render_ui(gpu, &ctx, size, |ui| {
             let _ = menu.show(ui);
         })

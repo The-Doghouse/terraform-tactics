@@ -182,9 +182,15 @@ pub fn load_sprites(renderer: &mut Renderer, gpu: &Gpu) {
     }
 }
 
-/// The intro's mole, open-eyed and blinking (#422), from the `splash` atlas; `None` when
-/// `cargo xtask assets` hasn't made it.
-pub fn splash_images() -> Option<[egui::ColorImage; 2]> {
+/// The intro's art from the `splash` atlas: the mole, open-eyed and blinking (#422), and
+/// the logotype (#747).
+pub struct SplashArt {
+    pub mole: [egui::ColorImage; 2],
+    pub logo: Option<egui::ColorImage>,
+}
+
+/// The intro's art; `None` when `cargo xtask assets` hasn't made it.
+pub fn splash_images() -> Option<SplashArt> {
     #[cfg(not(target_arch = "wasm32"))]
     let decoded = [
         PathBuf::from("assets/generated"),
@@ -207,7 +213,10 @@ pub fn splash_images() -> Option<[egui::ColorImage; 2]> {
             &px,
         ))
     };
-    Some([image("splash/mole")?, image("splash/blink")?])
+    Some(SplashArt {
+        mole: [image("splash/mole")?, image("splash/blink")?],
+        logo: image("splash/logo"),
+    })
 }
 
 /// Reads embedded atlas files under `prefix` (a style's directory, or the classic root).

@@ -722,7 +722,252 @@ pub fn splash() -> Vec<Item> {
     vec![
         item("splash/mole", mole_at(rest, 6), [16, 32]),
         item("splash/blink", mole_at(blink, 6), [16, 32]),
+        item_f("splash/logo", logotype(), [100.0, 25.0]),
     ]
+}
+
+/// A convex polygon's approximate SDF (screen order, y down).
+fn convex(pts: Vec<(f32, f32)>) -> impl Fn(f32, f32) -> f32 {
+    move |x, y| {
+        let n = pts.len();
+        (0..n)
+            .map(|i| {
+                let (ax, ay) = pts[i];
+                let (bx, by) = pts[(i + 1) % n];
+                let (ex, ey) = (bx - ax, by - ay);
+                let len = (ex * ex + ey * ey).sqrt().max(1e-6);
+                ((x - ax) * ey - (y - ay) * ex) / len
+            })
+            .fold(f32::MIN, f32::max)
+    }
+}
+
+type Sdf = Box<dyn Fn(f32, f32) -> f32>;
+
+/// An axis box from `(x0, y0)` to `(x1, y1)` with corner radius `r`.
+fn bx(x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> Sdf {
+    Box::new(rbox(
+        (x0 + x1) / 2.0,
+        (y0 + y1) / 2.0,
+        (x1 - x0) / 2.0,
+        (y1 - y0) / 2.0,
+        r,
+    ))
+}
+
+/// One stencil letter of the logotype (#747) in a cell 14 units tall, and its width:
+/// chunky strokes with the bridges a stencil leaves (thin gaps where strokes meet).
+fn stencil_letter(ch: char) -> (Sdf, f32) {
+    const S: f32 = 3.4; // stroke
+    const G: f32 = 0.7; // bridge gap
+    let union = |parts: Vec<Sdf>| -> Sdf {
+        Box::new(move |x, y| parts.iter().map(|p| p(x, y)).fold(f32::MAX, f32::min))
+    };
+    let cut = |shape: Sdf, gaps: Vec<Sdf>| -> Sdf {
+        Box::new(move |x, y| gaps.iter().fold(shape(x, y), |d, g| d.max(-g(x, y))))
+    };
+    let ring = |w: f32, r: f32| -> Sdf {
+        let (o, i) = (bx(0.0, 0.0, w, 14.0, r), bx(S, S, w - S, 14.0 - S, 1.0));
+        Box::new(move |x, y| o(x, y).max(-i(x, y)))
+    };
+    match ch {
+        'T' => (
+            cut(
+                union(vec![
+                    bx(0.0, 0.0, 11.0, S, 0.6),
+                    bx(3.8, 0.0, 7.2, 14.0, 0.6),
+                ]),
+                vec![bx(3.0, S, 8.0, S + G, 0.0)],
+            ),
+            11.0,
+        ),
+        'E' | 'F' => {
+            let mut parts = vec![
+                bx(0.0, 0.0, S, 14.0, 0.6),
+                bx(0.0, 0.0, 9.5, S, 0.6),
+                bx(0.0, 5.3, 8.0, 5.3 + S, 0.6),
+            ];
+            if ch == 'E' {
+                parts.push(bx(0.0, 14.0 - S, 9.5, 14.0, 0.6));
+            }
+            (cut(union(parts), vec![bx(S, -1.0, S + G, 15.0, 0.0)]), 9.5)
+        }
+        'R' => {
+            let bowl = {
+                let (o, i) = (
+                    bx(0.0, 0.0, 10.5, 8.4, 3.4),
+                    bx(S, S, 10.5 - S, 8.4 - S, 0.8),
+                );
+                Box::new(move |x: f32, y: f32| o(x, y).max(-i(x, y))) as Sdf
+            };
+            let leg: Sdf = Box::new(convex(vec![
+                (4.8, 7.0),
+                (8.4, 7.0),
+                (11.0, 14.0),
+                (7.2, 14.0),
+            ]));
+            (
+                cut(
+                    union(vec![bx(0.0, 0.0, S, 14.0, 0.6), bowl, leg]),
+                    vec![bx(S, -1.0, S + G, 8.6, 0.0)],
+                ),
+                10.5,
+            )
+        }
+        'A' => {
+            let l: Sdf = Box::new(convex(vec![
+                (4.3, 0.0),
+                (7.2, 0.0),
+                (3.5, 14.0),
+                (0.0, 14.0),
+            ]));
+            let r: Sdf = Box::new(convex(vec![
+                (4.8, 0.0),
+                (7.7, 0.0),
+                (12.0, 14.0),
+                (8.5, 14.0),
+            ]));
+            (
+                cut(
+                    union(vec![l, r, bx(2.4, 8.2, 9.6, 8.2 + 2.8, 0.2)]),
+                    vec![bx(5.65, -1.0, 6.35, 4.0, 0.0)],
+                ),
+                12.0,
+            )
+        }
+        'O' => (
+            cut(
+                ring(11.0, 4.2),
+                vec![
+                    bx(5.15, -1.0, 5.85, S + 0.2, 0.0),
+                    bx(5.15, 14.0 - S - 0.2, 5.85, 15.0, 0.0),
+                ],
+            ),
+            11.0,
+        ),
+        'C' => (
+            cut(
+                ring(10.5, 4.2),
+                vec![
+                    bx(7.2, 4.6, 12.0, 9.4, 0.0),
+                    bx(4.9, -1.0, 5.6, S + 0.2, 0.0),
+                ],
+            ),
+            10.5,
+        ),
+        'M' => {
+            let l: Sdf = Box::new(convex(vec![(0.0, 0.0), (3.6, 0.0), (8.7, 9.6), (5.3, 9.6)]));
+            let r: Sdf = Box::new(convex(vec![
+                (10.4, 0.0),
+                (14.0, 0.0),
+                (8.7, 9.6),
+                (5.3, 9.6),
+            ]));
+            (
+                cut(
+                    union(vec![
+                        bx(0.0, 0.0, S, 14.0, 0.6),
+                        bx(14.0 - S, 0.0, 14.0, 14.0, 0.6),
+                        l,
+                        r,
+                    ]),
+                    vec![
+                        bx(S, 2.0, S + G, 7.0, 0.0),
+                        bx(14.0 - S - G, 2.0, 14.0 - S, 7.0, 0.0),
+                    ],
+                ),
+                14.0,
+            )
+        }
+        'I' => (bx(0.0, 0.0, S, 14.0, 0.6), S),
+        'S' => (
+            cut(
+                union(vec![
+                    bx(0.0, 0.0, 10.0, S, 1.6),
+                    bx(0.0, 0.0, S, 7.0, 1.2),
+                    bx(0.0, 5.3, 10.0, 5.3 + S, 1.2),
+                    bx(10.0 - S, 7.0, 10.0, 14.0, 1.2),
+                    bx(0.0, 14.0 - S, 10.0, 14.0, 1.6),
+                ]),
+                vec![
+                    bx(S, -1.0, S + G, S + 0.2, 0.0),
+                    bx(10.0 - S - G, 14.0 - S - 0.2, 10.0 - S, 15.0, 0.0),
+                ],
+            ),
+            10.0,
+        ),
+        _ => (bx(0.0, 0.0, 0.0, 0.0, 0.0), 6.0),
+    }
+}
+
+/// `text` as stencil letters, `k` units per letter unit, its top left at `(x0, y0)`.
+fn stencil_word(text: &str, x0: f32, y0: f32, k: f32) -> (Sdf, f32) {
+    let mut parts: Vec<(Sdf, f32)> = Vec::new();
+    let mut x = 0.0;
+    for ch in text.chars() {
+        let (sdf, w) = stencil_letter(ch);
+        parts.push((sdf, x));
+        x += w + 1.6;
+    }
+    let width = (x - 1.6) * k;
+    (
+        Box::new(move |px, py| {
+            let (u, v) = ((px - x0) / k, (py - y0) / k);
+            parts
+                .iter()
+                .map(|(f, ox)| f(u - ox, v) * k)
+                .fold(f32::MAX, f32::min)
+        }),
+        width,
+    )
+}
+
+/// The logotype (#747, the north star: chaotic, goofy, epic): TERRAFORM in chunky stencil
+/// letters over TACTICS between two bars, painted in the brand's warm orange worn to the
+/// primer at the edges, outlined in ink, and extruded down and back into a dark block so
+/// it has weight. 200 × 48 units, its centre the pivot.
+fn logotype() -> Canvas {
+    let mut c = Canvas::scaled(200, 50, 5);
+    let (_, top_w) = stencil_word("TERRAFORM", 0.0, 2.0, 1.72);
+    let x0 = (200.0 - top_w) / 2.0;
+    let (top, _) = stencil_word("TERRAFORM", x0, 2.0, 1.72);
+    let (_, low_w) = stencil_word("TACTICS", 0.0, 0.0, 0.92);
+    let lx = (200.0 - low_w) / 2.0;
+    let (low, _) = stencil_word("TACTICS", lx, 31.0, 0.92);
+    let bars: Sdf = {
+        let (a, b) = (
+            bx(lx - 34.0, 35.6, lx - 6.0, 39.4, 0.6),
+            bx(lx + low_w + 6.0, 35.6, lx + low_w + 34.0, 39.4, 0.6),
+        );
+        Box::new(move |x, y| a(x, y).min(b(x, y)))
+    };
+    let all = move |x: f32, y: f32| top(x, y).min(low(x, y)).min(bars(x, y));
+    // The extrusion: the shape stepped down and back into a dark block.
+    for i in (1..=10).rev() {
+        let d = i as f32 * 0.22;
+        let shade = mix(hex(0x3a200c), hex(0x170c04), i as f32 / 10.0);
+        c.fill(|x, y| all(x - d, y - d * 1.2) - 0.9, move |_, _| shade);
+    }
+    // Ink outline, then the painted face.
+    c.fill(|x, y| all(x, y) - 0.9, |_, _| INK);
+    c.fill(&all, |x, y| {
+        let t = (((y - 2.0) % 29.0) / 26.0).clamp(0.0, 1.0);
+        let mut k = mix(hex(0xffc060), hex(0xd8661a), t);
+        // A bevel of light along the top of each stroke.
+        if all(x, y - 0.7) > 0.0 {
+            k = mix(k, hex(0xfff0c8), 0.55);
+        }
+        // Worn paint: chips only along the edges show dark primer; a faint grime
+        // mottles the face.
+        let inside = -all(x, y);
+        let n = tile_noise(x * 1.3, y * 1.3, 1024, 7);
+        if inside < 1.1 && n > 0.7 {
+            k = mix(k, hex(0x4a2410), 0.8);
+        }
+        let grime = tile_noise(x * 0.35, y * 0.35, 1024, 11);
+        mix(k, hex(0x8a4012), (grime - 0.55).max(0.0) * 0.6)
+    });
+    c
 }
 
 /// Frames in the walk cycle (#409; the scene steps them by distance walked).

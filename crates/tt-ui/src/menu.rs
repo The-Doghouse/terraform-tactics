@@ -204,6 +204,18 @@ pub struct Menu {
     /// Where Quick Match's seed and theme come from (#534); the app seeds it from the clock,
     /// and each Quick Match moves it on.
     pub entropy: u64,
+    /// The logotype's art (#747); without it the title is set in the UI font.
+    pub logo: Option<Logo>,
+}
+
+/// The logotype's texture (#747); the handle keeps it alive.
+#[derive(Clone)]
+pub struct Logo(pub egui::TextureHandle);
+
+impl std::fmt::Debug for Logo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Logo")
+    }
 }
 
 /// The menus' card over the backdrop (#412): the window colour, mostly opaque so text keeps
@@ -248,6 +260,7 @@ impl Menu {
             backdrop: false,
             tip: 0,
             entropy: 0,
+            logo: None,
         }
     }
 
@@ -466,7 +479,7 @@ impl Menu {
             scrim(root);
         }
         panel.show(root, |ui| {
-            title(ui, self.screen == Screen::Main);
+            title(ui, self.screen == Screen::Main, self.logo.as_ref());
             if self.screen == Screen::Main {
                 card(ui, backdrop, HUB_WIDTH, |ui| self.main(ui, &mut action));
                 return;
@@ -2450,9 +2463,27 @@ fn scrim(ui: &egui::Ui) {
     p.add(mesh);
 }
 
-/// The logotype (#412): large, in the accent colour, over a soft dark shadow, with the
-/// version underneath on the main screen.
-fn title(ui: &mut egui::Ui, version: bool) {
+/// The logotype (#412, #747): the stencilled art when the app has it (large on the hub,
+/// smaller on the other screens), else the name in the accent colour over a soft shadow;
+/// the version underneath on the main screen.
+fn title(ui: &mut egui::Ui, version: bool, logo: Option<&Logo>) {
+    if let Some(Logo(logo)) = logo {
+        let h: f32 = if version { 132.0 } else { 72.0 };
+        let w = (h * 4.0).min(ui.available_width());
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Image::new((logo.id(), egui::vec2(w, w / 4.0))));
+            if version {
+                ui.label(
+                    RichText::new(version_line())
+                        .small()
+                        .color(Color32::from_gray(170)),
+                );
+            }
+        });
+        ui.add_space(8.0);
+        return;
+    }
     let size = if version { 64.0 } else { 44.0 };
     let font = FontId::proportional(size);
     let h = size * 1.25;
