@@ -128,27 +128,80 @@ fn whoosh(c: &mut Canvas, x: f32, y: f32, dir: (f32, f32), color: Rgba) {
     }
 }
 
-/// A gun: a body and barrel along +x, a grip, at the given lengths.
-fn gun(c: &mut Canvas, barrel: f32, body: Rgba, extra: impl Fn(&mut Canvas)) {
+/// Gunmetal, lit from above: `y0`..`y0 + h` light to dark.
+fn steel(y0: f32, h: f32) -> impl Fn(f32, f32) -> Rgba {
+    move |_, y| mix(hex(0x8a9096), hex(0x24282c), ((y - y0) / h).clamp(0.0, 1.0))
+}
+
+/// Furniture (stock, grip, forend) in `wood`, lit from above.
+fn furniture(wood: Rgba, y0: f32, h: f32) -> impl Fn(f32, f32) -> Rgba {
+    move |_, y| {
+        mix(
+            mix(wood, hex(0xf0e0c0), 0.25),
+            mix(wood, INK, 0.45),
+            ((y - y0) / h).clamp(0.0, 1.0),
+        )
+    }
+}
+
+/// A gun along +x (#746, issued kit): a barrel `barrel` long with a front sight, a
+/// gunmetal receiver with an ejection port, a trigger guard and a raked grip in `wood`;
+/// long guns get a stock. `extra` draws on top (magazines, pumps).
+fn gun(c: &mut Canvas, barrel: f32, wood: Rgba, extra: impl Fn(&mut Canvas)) {
     let y = 17.0;
+    let long = barrel > 20.0;
+    let rx = if long { 15.0 } else { 12.0 };
+    // Stock, behind everything.
+    if long {
+        c.shape(
+            polyv(vec![
+                (1.5, y + 1.0),
+                (9.0, y - 1.5),
+                (9.0, y + 4.0),
+                (2.5, y + 7.5),
+            ]),
+            INK,
+            1.0,
+            furniture(wood, y - 2.0, 10.0),
+        );
+    }
+    // Barrel and its front sight.
+    let bx = rx + 5.0 + barrel / 2.0;
     c.shape(
-        rbox(20.0 + barrel / 4.0, y - 1.0, barrel / 2.0, 2.2, 1.0),
+        rbox(bx, y - 1.2, barrel / 2.0, 1.5, 0.6),
+        INK,
+        0.9,
+        steel(y - 2.7, 3.0),
+    );
+    c.fill(
+        rbox(bx + barrel / 2.0 - 1.0, y - 3.2, 0.6, 0.9, 0.2),
+        |_, _| hex(0x2a2e32),
+    );
+    // Grip, raked back, and the trigger guard.
+    c.shape(
+        rotate(
+            rbox(rx - 3.0, y + 7.0, 2.4, 5.2, 1.0),
+            rx - 3.0,
+            y + 7.0,
+            -0.32,
+        ),
         INK,
         1.0,
-        |_, _| hex(0x5a6068),
+        furniture(wood, y + 2.0, 10.0),
     );
+    c.fill(
+        |px, py| (circle(rx + 1.6, y + 4.4, 2.2)(px, py)).abs() - 0.5,
+        |_, _| hex(0x2a2e32),
+    );
+    // Receiver, a port and a rear sight.
     c.shape(
-        rbox(13.0, y + 1.0, 7.0, 4.0, 1.5),
+        rbox(rx, y + 0.4, 6.5, 3.3, 1.0),
         INK,
         1.0,
-        shade(mix(body, hex(0xffffff), 0.3), body),
+        steel(y - 3.0, 7.0),
     );
-    c.shape(
-        rotate(rbox(10.0, y + 8.0, 2.6, 5.5, 1.2), 10.0, y + 8.0, -0.35),
-        INK,
-        1.0,
-        |_, _| hex(0x6a4630),
-    );
+    c.fill(rbox(rx + 1.5, y - 0.6, 2.2, 0.7, 0.3), |_, _| hex(0x1a1c1e));
+    c.fill(rbox(rx - 4.5, y - 3.4, 0.9, 0.7, 0.2), |_, _| hex(0x2a2e32));
     extra(c);
 }
 
@@ -199,16 +252,25 @@ fn crate_icon(c: &mut Canvas, face: Rgba, mark: impl Fn(&mut Canvas)) {
 fn drawn(id: &str, c: &mut Canvas, find: &dyn Fn(&str) -> Option<Canvas>) -> bool {
     let get = |n: &str| find(n).unwrap_or_else(|| Canvas::new(8, 8));
     match id {
-        "handgun" => gun(c, 12.0, hex(0x4a5058), |_| {}),
-        "shotgun" => gun(c, 26.0, hex(0x7a4a2a), |c| {
-            c.shape(rbox(25.0, 19.5, 8.0, 1.6, 0.8), INK, 0.8, |_, _| {
-                hex(0x3a3e44)
-            });
+        "handgun" => gun(c, 10.0, hex(0x3a3630), |_| {}),
+        "shotgun" => gun(c, 18.0, hex(0x7a4a2a), |c| {
+            // A tube magazine under the barrel and a wooden pump on it.
+            c.shape(rbox(30.0, 19.0, 7.5, 1.1, 0.5), INK, 0.7, steel(17.9, 2.2));
+            c.shape(
+                rbox(28.0, 19.0, 4.2, 1.8, 0.8),
+                INK,
+                0.8,
+                furniture(hex(0x7a4a2a), 17.2, 3.6),
+            );
         }),
-        "smg" => gun(c, 14.0, hex(0x3a4048), |c| {
-            c.shape(rbox(17.0, 25.0, 2.2, 5.0, 0.8), INK, 1.0, |_, _| {
-                hex(0x2a2e34)
-            });
+        "smg" => gun(c, 12.0, hex(0x2e3236), |c| {
+            // A straight box magazine ahead of the grip, olive like the kit.
+            c.shape(
+                rotate(rbox(16.5, 25.0, 1.8, 4.6, 0.5), 16.5, 25.0, 0.12),
+                INK,
+                0.9,
+                |_, y| mix(hex(0x7a8048), hex(0x2e321c), (y - 20.0) / 10.0),
+            );
         }),
         "minigun" | "tank_mg" => {
             for k in [-3.0f32, 0.0, 3.0] {
@@ -260,8 +322,8 @@ fn drawn(id: &str, c: &mut Canvas, find: &dyn Fn(&str) -> Option<Canvas>) -> boo
             // A gloved fist, with motion lines: up for an uppercut, forward for a nudge,
             // down for the mech's stomp.
             let (dir, glove) = match id {
-                "uppercut" => ((0.0, -1.0), hex(0xd8322a)),
-                "nudge" => ((1.0, 0.0), hex(0x3a7ad8)),
+                "uppercut" => ((0.0, -1.0), hex(0xa8322a)),
+                "nudge" => ((1.0, 0.0), hex(0x7a7048)),
                 _ => ((0.0, 1.0), hex(0x7a8088)),
             };
             let (x, y) = (M + dir.0 * 4.0, M + dir.1 * 4.0 + 2.0);
@@ -716,33 +778,60 @@ fn ellipse(cx: f32, cy: f32, a: f32, b: f32) -> impl Fn(f32, f32) -> f32 {
     }
 }
 
+/// Leader specials (#715) and the card whose badge they show (#746), so a special reads
+/// as its leader's. The Sapper's satchel has a drawing of its own.
+const SPECIALS: [(&str, &str); 7] = [
+    ("field_surgery", "medic"),
+    ("gunner_volley", "gunner"),
+    ("steel_wall", "engineer"),
+    ("elixir", "alchemist"),
+    ("scout_blink", "scout"),
+    ("bulwark", "juggernaut"),
+    ("war_cry", "warlord"),
+];
+
 /// The icon for weapon `id` whose flight sprite (if any) is `sprite_name`, drawing from the
 /// atlas's other sprites through `find`.
 pub fn icon(id: &str, sprite_name: Option<&str>, find: &dyn Fn(&str) -> Option<Canvas>) -> Canvas {
+    icon_of(id, sprite_name, find).unwrap_or_else(|| {
+        // A plain badge, so a new weapon never shows a hole.
+        let mut c = Canvas::new(SIZE, SIZE);
+        c.shape(
+            circle(M, M, 14.0),
+            INK,
+            1.2,
+            shade(hex(0xc0c8d0), hex(0x606870)),
+        );
+        c
+    })
+}
+
+/// The icon for `id`, or `None` when nothing but the fallback badge would show.
+fn icon_of(
+    id: &str,
+    sprite_name: Option<&str>,
+    find: &dyn Fn(&str) -> Option<Canvas>,
+) -> Option<Canvas> {
     let mut c = Canvas::new(SIZE, SIZE);
     if drawn(id, &mut c, find) {
-        return c;
+        return Some(c);
+    }
+    if let Some((_, card)) = SPECIALS.iter().find(|(w, _)| *w == id) {
+        let badge = find(&format!("leader/{card}"))?;
+        sprite(&mut c, &badge, 0.0, 0.92, (M, M));
+        return Some(c);
     }
     if let Some(kind) = id.strip_prefix("call_") {
         if let Some(v) = find(&format!("veh/{kind}")) {
             sprite(&mut c, &v, 0.0, 0.92, (M, M));
-            return c;
+            return Some(c);
         }
     }
-    if let Some(s) = sprite_name.and_then(find) {
-        // Long things fly nose first along +x: turn them up and to the right.
-        let angle = if s.w > s.h * 3 / 2 { -PI / 4.0 } else { 0.0 };
-        sprite(&mut c, &s, angle, 0.88, (M, M));
-        return c;
-    }
-    // A plain badge, so a new weapon never shows a hole.
-    c.shape(
-        circle(M, M, 14.0),
-        INK,
-        1.2,
-        shade(hex(0xc0c8d0), hex(0x606870)),
-    );
-    c
+    let s = sprite_name.and_then(find)?;
+    // Long things fly nose first along +x: turn them up and to the right.
+    let angle = if s.w > s.h * 3 / 2 { -PI / 4.0 } else { 0.0 };
+    sprite(&mut c, &s, angle, 0.88, (M, M));
+    Some(c)
 }
 
 /// Every weapon's icon, as atlas items named `weapons/<id>`. `weapons` is `(id, sprite)` for
@@ -808,6 +897,26 @@ mod tests {
             assert!(
                 items.iter().any(|i| i.name == format!("weapons/{id}")),
                 "no icon for {id}"
+            );
+        }
+    }
+
+    /// #746: every weapon a player can see in the grid has a real icon, never the fallback
+    /// badge (the leader specials used to be grey discs). Fragments are hidden.
+    #[test]
+    fn no_listed_weapon_shows_the_fallback_badge() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let (items, _) = super::super::art::sprites();
+        let find = |n: &str| items.iter().find(|i| i.name == n).map(|i| i.img.clone());
+        for (id, spr) in roster(&root.join("content")) {
+            let text =
+                std::fs::read_to_string(root.join(format!("content/weapons/{id}.ron"))).unwrap();
+            if text.contains("Fragment") {
+                continue;
+            }
+            assert!(
+                icon_of(&id, spr.as_deref(), &find).is_some(),
+                "{id} would show the fallback badge"
             );
         }
     }
