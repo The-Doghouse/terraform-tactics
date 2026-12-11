@@ -1122,7 +1122,14 @@ Weight keys must name loaded events.
   `CrateContents::Donor(team)` parachutes onto the nearest dry column to where it was,
   unless the match is decided. Collecting it hands over every limited weapon the fallen
   team had left (not fragments; nothing where the collector's ammo is infinite). It is a
-  purple crate with a card (`crate/donor`) and is always labelled "Donor card".
+  dark footlocker with the fallen team's dog tags on a chain (`crate/donor`) and is always
+  labelled "Donor card".
+- **Look** (#752): crates are field kit (`art::crate_box`: a painted plank face, board
+  frame, steel corner brackets, grime at the foot), each type distinct at a glance: an
+  olive ammo crate stencilled with rounds (weapon), a worn white case with a red cross
+  (health), a grey equipment case under hazard chevrons with a wrench (utility), the
+  footlocker (donor) and the iron-bound chest (cache). The oil barrel is a rust-streaked
+  red drum with hoops and a flammable diamond.
 
 ### 9.2 Vehicles
 
