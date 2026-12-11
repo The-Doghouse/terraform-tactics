@@ -33,6 +33,8 @@ pub struct Splash {
     dust: Vec<Dust>,
     /// The mole's open and blinking frames, if the atlas had them.
     mole: Option<[egui::TextureHandle; 2]>,
+    /// The logotype (#747), if the atlas had it; else the title is set in the UI font.
+    logo: Option<egui::TextureHandle>,
     sting_due: bool,
 }
 
@@ -48,19 +50,24 @@ fn smooth(t: f32) -> f32 {
 }
 
 impl Splash {
-    /// A new intro. `mole` is the mole's open-eyed and blinking frames as RGBA images.
-    pub fn new(ctx: &egui::Context, mole: Option<[egui::ColorImage; 2]>) -> Splash {
-        let mole = mole.map(|[open, blink]| {
-            let o = egui::TextureOptions::LINEAR;
-            [
-                ctx.load_texture("splash-mole", open, o),
-                ctx.load_texture("splash-mole-blink", blink, o),
-            ]
-        });
+    /// A new intro from the `splash` atlas's art.
+    pub fn new(ctx: &egui::Context, art: Option<crate::files::SplashArt>) -> Splash {
+        let o = egui::TextureOptions::LINEAR;
+        let (mole, logo) = match art {
+            Some(a) => (
+                Some([
+                    ctx.load_texture("splash-mole", a.mole[0].clone(), o),
+                    ctx.load_texture("splash-mole-blink", a.mole[1].clone(), o),
+                ]),
+                a.logo.map(|l| ctx.load_texture("splash-logo", l, o)),
+            ),
+            None => (None, None),
+        };
         Splash {
             t: 0.0,
             dust: Vec::new(),
             mole,
+            logo,
             sting_due: true,
         }
     }
@@ -141,7 +148,35 @@ impl Splash {
         let drop = back_out((self.t - 0.3) / (LAND - 0.3));
         let size = unit * 0.11;
         let title_at = Pos2::new(base.x, base.y - (1.0 - drop) * h * 0.7);
-        if self.t > 0.3 {
+        // The logotype art (#747) is 4:1, as wide as the old title set in type.
+        let logo_w = (w * 0.62).min(unit * 1.6);
+        let logo_rect = egui::Rect::from_center_size(
+            title_at - Vec2::new(0.0, logo_w / 8.0),
+            Vec2::new(logo_w, logo_w / 4.0),
+        );
+        // The mole pops up behind the logotype's top right, peeking over it, and blinks.
+        if let (Some(mole), true, true) = (&self.mole, self.t > POP, self.logo.is_some()) {
+            let s = back_out((self.t - POP) / 0.35) * unit * 0.2;
+            let centre = Pos2::new(
+                logo_rect.right() - logo_w * 0.16,
+                logo_rect.top() - s * 0.18,
+            );
+            let blink = (1.75..1.88).contains(&self.t);
+            p.image(
+                mole[usize::from(blink)].id(),
+                egui::Rect::from_center_size(centre, Vec2::splat(s)),
+                egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::from_white_alpha(alpha(1.0)),
+            );
+        }
+        if let (Some(logo), true) = (&self.logo, self.t > 0.3) {
+            p.image(
+                logo.id(),
+                logo_rect,
+                egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::from_white_alpha(alpha(1.0)),
+            );
+        } else if self.t > 0.3 {
             let font = FontId::proportional(size);
             for (d, a) in [(6.0, 0.35), (3.5, 0.5), (2.0, 0.7)] {
                 p.text(
@@ -195,8 +230,8 @@ impl Splash {
                 );
             }
         }
-        // The mole pops up on the right of the logotype and blinks once.
-        if let (Some(mole), true) = (&self.mole, self.t > POP) {
+        // Without the logotype's art, the mole pops up on the right of the title.
+        if let (Some(mole), true, None) = (&self.mole, self.t > POP, &self.logo) {
             let s = back_out((self.t - POP) / 0.35) * unit * 0.16;
             let half = title_width(ctx, size) / 2.0;
             let centre = Pos2::new(base.x + half + unit * 0.12, base.y - s * 0.5);
